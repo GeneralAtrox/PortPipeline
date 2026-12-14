@@ -14,7 +14,7 @@ static ID3D11Buffer *buf[2];
 static ID3D11ShaderResourceView *srv[2];
 static ID3D11DepthStencilState *depth[8];
 static ID3D11BlendState *blend,*mask_only;
-static ID3D11RasterizerState *raster;
+static ID3D11RasterizerState *raster,*raster_clamp;
 static ID3D11DepthStencilView *zview;
 static ID3D11RenderTargetView *rtv;
 static ID3D11Texture2D *color;
@@ -23,7 +23,7 @@ static u32 width,height;
 #define CHECK(x) do { if (FAILED(x)) port_exit(#x,1); } while (0)
 
 void rdp_release(void) {
-    DROP(indices); DROP(vs); DROP(ps); DROP(blend); DROP(mask_only); DROP(raster);
+    DROP(indices); DROP(vs); DROP(ps); DROP(blend); DROP(mask_only); DROP(raster); DROP(raster_clamp);
     DROP(vi_vs); DROP(vi_ps); DROP(scanout.srv); DROP(scanout.tex);
     scanout.w=scanout.h=0;
     DROP(zview); DROP(rtv); DROP(color);
@@ -60,6 +60,8 @@ static void init(void) {
     r.ScissorEnable=TRUE;
     r.MultisampleEnable=TRUE;
     CHECK(ID3D11Device_CreateRasterizerState(dev,&r,&raster));
+    r.DepthClipEnable=FALSE;
+    CHECK(ID3D11Device_CreateRasterizerState(dev,&r,&raster_clamp));
     for (int i=0;i<8;i++) {
         D3D11_DEPTH_STENCIL_DESC d={0};
         d.DepthEnable=i!=0;
@@ -161,14 +163,15 @@ void rdp_draw(Frame *f) {
     ID3D11DeviceContext_VSSetShaderResources(ctx,0,1,srv);
     ID3D11DeviceContext_PSSetShaderResources(ctx,1,1,srv+1);
     for (u32 i=0,j;i<f->count;i=j) {
-        u32 mode=f->v[i].mode&(19|DEPTH_MASK);
+        u32 mode=f->v[i].mode&(19|DEPTH_MASK|DEPTH_CLAMP);
         const Scissor *s=f->clip+i/3;
-        for (j=i+3;j<f->count && (f->v[j].mode&(19|DEPTH_MASK))==mode &&
+        for (j=i+3;j<f->count && (f->v[j].mode&(19|DEPTH_MASK|DEPTH_CLAMP))==mode &&
              !memcmp(s,f->clip+j/3,sizeof(*s));j+=3) {}
         Scissor bounds=scissor_pixels(s,vp.Width,vp.Height);
         D3D11_RECT rect={(LONG)bounds.left,(LONG)bounds.top,(LONG)bounds.right,(LONG)bounds.bottom};
         if (rect.left>=rect.right || rect.top>=rect.bottom) continue;
         ID3D11DeviceContext_RSSetScissorRects(ctx,1,&rect);
+        ID3D11DeviceContext_RSSetState(ctx,(mode&DEPTH_CLAMP)?raster_clamp:raster);
         u32 state=(mode&3)|((mode&DEPTH_MASK)?4:0);
         ID3D11DeviceContext_OMSetDepthStencilState(ctx,depth[state],(state&4)?1:0);
         ID3D11DeviceContext_OMSetBlendState(ctx,(mode&DEPTH_MASK)?mask_only:(mode&16)?blend:NULL,NULL,UINT32_MAX);

@@ -52,7 +52,7 @@ void texture_cmd(Tmem *t,u32 a,u32 b,u32 addr) {
     }
     }
 }
-static u32 rgba16(u32 w) {
+u32 rgba16(u32 w) {
     u32 q=((w&0xf800)<<16)|((w&0x7c0)<<13)|((w&62)<<10);
     return q|((q>>5)&0x07070700)|((w&1)*255);
 }

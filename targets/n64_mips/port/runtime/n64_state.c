@@ -89,6 +89,9 @@ static void resume_voice(const Voice *voice) {
 static int load(const SaveStateIn *in) {
     u32 bytes=recovering?(u32)offsetof(Machine,pak_bank):VOLATILE_BYTES;
     const u8 *regs=block(in,"VR4300",bytes);
+    /* States from before the deferred RSP completion end at sp_due. */
+    if (!regs && !recovering && (regs=block(in,"VR4300",bytes=(u32)offsetof(Machine,sp_due)))!=NULL)
+        m.sp_due=0;
     const u8 *sp=block(in,"SP",sizeof(m.dmem)),*pif=block(in,"PIF",sizeof(m.pif));
     const u8 *data=block(in,"RDRAM",m.ram_size);
     const u8 *flash=block(in,"FLASH",sizeof(m.flash));

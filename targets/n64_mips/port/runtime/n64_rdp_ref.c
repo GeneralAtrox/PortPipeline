@@ -106,6 +106,7 @@ static void triangle(const Vertex *v,int w,int h,float *z,u8 *rgba,const Scissor
         if (a<0 || d<0 || c<0) continue;
         int idx=y*w+x;
         float depth=a*p[0].z+d*p[1].z+c*p[2].z;
+        if (v->mode&DEPTH_CLAMP) depth=fminf(fmaxf(depth,0),1);
         if (depth<0 || depth>1 || ((v->mode&1) && depth>z[idx])) continue;
         float fog=a*v[0].visibility+d*v[1].visibility+c*v[2].visibility;
         a*=p[0].q; d*=p[1].q; c*=p[2].q;

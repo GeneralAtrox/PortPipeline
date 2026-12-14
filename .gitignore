@@ -15,3 +15,6 @@ targets/*/translator/out*/
 
 # junctions to a game workspace whose path Ghidra refuses (core/paths._ghidra_base)
 ghidra_links/
+
+# Game folders live in the workspace (../../Integrations), never inside this repository.
+/Integrations/

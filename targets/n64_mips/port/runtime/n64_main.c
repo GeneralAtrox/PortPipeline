@@ -20,10 +20,12 @@ int screenshot(const char *path);
 int reference_png(const char *path,u32 w,u32 h);
 static const char *save_path;
 static char save[1024]="n64";
-static u32 capture_vi;
+static u32 capture_vi,dump_vi;
+static const char *dump_path;
 static const char *capture_path;
 static struct { u32 at; const char *path; } shots[32];
-static struct { u32 start,end,pad; } input[128];
+enum { MAX_INPUTS=512 };
+static struct { u32 start,end,pad; } input[MAX_INPUTS];
 static int nshots,ninputs,failed;
 
 static int round_trip(void) {
@@ -126,11 +128,13 @@ int port_main(int argc,char **argv) {
         else if (!strcmp(a,"--ref")) ref=v;
         else if (!strcmp(a,"--png")) out=v;
         else if (!strcmp(a,"--fps")) extra_set_fps((u32)atoi(v));
-        else if (!strcmp(a,"--capture") && strchr(v,',')) {
+        else if (!strcmp(a,"--dump-ram") && strchr(v,',')) {
+            dump_vi=(u32)atoi(v); dump_path=strchr(v,',')+1;
+        } else if (!strcmp(a,"--capture") && strchr(v,',')) {
             capture_vi=(u32)atoi(v); capture_path=strchr(v,',')+1;
         } else if (!strcmp(a,"--shot") && nshots<32 && strchr(v,',')) {
             shots[nshots].at=(u32)atoi(v); shots[nshots++].path=strchr(v,',')+1;
-        } else if (!strcmp(a,"--pad") && ninputs<128) {
+        } else if (!strcmp(a,"--pad") && ninputs<MAX_INPUTS) {
             if (sscanf(v,"%u-%u:%x",&input[ninputs].start,&input[ninputs].end,&input[ninputs].pad)!=3) return 2;
             ninputs++;
         } else continue;
@@ -194,6 +198,10 @@ int port_main(int argc,char **argv) {
         gbi_end_vi();
         if (timed) measure_end();
         take_shots();
+        if (dump_path && m.vi==dump_vi) {
+            FILE *f=fopen(dump_path,"wb");
+            if (f) { fwrite(ram,1,m.ram_size,f); fwrite(&m.cpu,sizeof(m.cpu),1,f); fclose(f); }
+        }
         if (render) scene_dump_poll(m.vi);
         save_state_tick(m.vi);
         if (save_state_pending) {

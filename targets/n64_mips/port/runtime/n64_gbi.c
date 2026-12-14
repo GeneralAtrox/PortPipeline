@@ -1,24 +1,11 @@
-#include "n64_gbi.h"
+#include "n64_gbi_state.h"
 #include "cart.h"
 
 Frame frame;
 int f3dex,render=1,quiet_step;
-typedef struct { float mat[4][4]; } Matrix;
-typedef struct {
-    Matrix model[32],proj;
-    u32 top,seg[16],geom,lights,other[2],cc[2],env,prim,fill,depth,image,tile;
-    float scale[2],viewport[4],pixel;
-    Scissor clip;
-    u32 fog,factors,half;
-    u8 light[9][16];
-    Vertex v[64];
-    u32 source[64];
-    Tmem t;
-    int textured,blend;
-} Gbi;
-static Gbi g;
+Gbi gbi_s;
 
-static u32 physical(u32 p) { return (g.seg[p>>24&15]+(p&0xffffff))&0xffffff; }
+u32 physical(u32 p) { return (g.seg[p>>24&15]+(p&0xffffff))&0xffffff; }
 static void transform(float *dst,const float *v,const Matrix *mat) {
     for (int j=0;j<4;j++) {
         dst[j]=0;
@@ -88,7 +75,7 @@ static void vertex(Vertex *out,u8 *p) {
         }
     }
 }
-static void emit(Vertex v,int rect,u32 tile,u32 source) {
+void emit(Vertex v,int rect,u32 tile,u32 source) {
     if (frame.count>=MAX_VERTS) return;
     v.prim=g.prim; v.env=g.env;
     v.cc0=g.cc[0]; v.cc1=g.cc[1];
@@ -98,6 +85,7 @@ static void emit(Vertex v,int rect,u32 tile,u32 source) {
      * near plane. With geometry depth off, keep them in D3D's clip volume. */
     if (f3dex && !rect && !(g.geom&1) && v.p[3]==1 && g.proj.mat[2][3]==0)
         v.p[2]=0;
+    if (no_near && !rect) v.mode|=DEPTH_CLAMP;
     v.fog=g.fog;
     if (!rect && (g.other[0]>>30)==3 && (g.geom&0x10000)) v.mode|=128;
     if ((v.mode&1) && (g.other[0]&0xc00)==0xc00)
@@ -109,7 +97,7 @@ static void emit(Vertex v,int rect,u32 tile,u32 source) {
      * Mark the passing samples as near depth without touching visible RGB. */
     if (!rect && g.depth && g.image==g.depth) v.mode|=DEPTH_MASK;
     if (rect==1 || (!rect && g.textured)) texture_bind(&g.t,tile,&v);
-    else { v.w=v.h=1; v.base=0; }
+    else if (rect!=4) { v.w=v.h=1; v.base=0; }
     /* One/two-cycle G_TF_BILERP and G_TF_AVERAGE use the RDP's 3-point
      * filter. Perspective triangles sample at texel centers; rectangles
      * already carry corner S/T. COPY sprites and orthographic screen
@@ -158,7 +146,7 @@ static void modify(u32 index,u32 where,u32 value) {
     case 0x18:
         g.source[index]=0;
         v->p[0]=((float)(s16)(value>>16)*g.pixel/640-1)*v->p[3];
-        v->p[1]=(1-(float)(s16)value*g.pixel/480)*v->p[3];
+        v->p[1]=(1-(float)(s16)value*g.py/480)*v->p[3];
         break;
     case 0x1c: v->p[2]=(float)value/65536/1023*v->p[3]; break;
     }
@@ -173,62 +161,6 @@ static int outside(u32 first,u32 last) {
               (p[2]<0?16u:0)|(p[2]>p[3]?32u:0);
     }
     return mask!=0;
-}
-static void rectangle(u32 a,u32 b,u32 st,u32 delta) {
-    int fill=(a>>24)==0xf6;
-    if (g.image==g.depth) return;
-    u32 cycle=g.other[1]>>20&3;
-    /* 10.2 edges. One/two-cycle mode writes every pixel a quarter-pixel
-     * sample reaches, so fractional edges round outward. FILL and COPY
-     * also include the lower-right pixel. */
-    float x0=(float)(b>>12&4095)/4,y0=(float)(b&4095)/4;
-    float x=floorf(x0),y=floorf(y0);
-    float r=(float)(a>>12&4095)/4,d=(float)(a&4095)/4;
-    r=cycle>=2?floorf(r)+1:ceilf(r);
-    d=cycle>=2?floorf(d)+1:ceilf(d);
-    float ds=(float)(s16)(delta>>16)/(cycle==2?4096:1024),dt=(float)(s16)delta/1024;
-    float s=(float)(s16)(st>>16)/32,t=(float)(s16)st/32;
-    /* The RDP steps S/T from each pixel's top-left corner. The bilinear
-     * filter blends only when a step or origin is fractional; centre those
-     * on the corner value. Other sprites keep whole texels at any output
-     * size: each pixel spans [s, s+|ds|), so mirrored sprites (negative
-     * DsDx) read the RDP's texel instead of the one past their edge. */
-    g.blend=cycle<2 && (g.other[1]>>12&3)>=2 &&
-        (fabsf(ds)!=1 || fabsf(dt)!=1 || s!=floorf(s) || t!=floorf(t));
-    float su=g.blend?0.5f*ds:fminf(ds,0),sv=g.blend?0.5f*dt:fminf(dt,0);
-    Vertex v={0};
-    v.p[3]=1;
-    /* TEXRECT has no vertex shade. Never feed the last depth clear's
-     * fill color to a shade-only combiner (e.g. overscan mattes). */
-    v.color=fill ?
-        ((g.fill&0xf800)<<16)|((g.fill&0x7c0)<<13)|((g.fill&62)<<10)|255 : 255;
-    /* Shade-only overscan bars use inclusive outer coordinates. */
-    if (!fill && !g.textured && cycle==1 && (g.cc[1]&0x1ff)==0x38 &&
-        ((r-x>=319 && d-y<=20) || (d-y>=210 && r-x<=12))) {
-        if (y==1) y=0;
-        if (r==319) r=320;
-    }
-    int cover=x*g.pixel<=8 && y*g.pixel<=8 && r*g.pixel>=312 && d*g.pixel>=232;
-    static const int corners[]={0,1,2,1,3,2};
-    for (int i=0;i<6;i++) {
-        int j=corners[i];
-        float px=j&1?r:x,py=j&2?d:y;
-        v.p[0]=px*g.pixel/160-1;
-        v.p[1]=1-py*g.pixel/120;
-        if (wide>1 && cover) {
-            v.p[0]=j&1?wide:-wide;
-            v.p[1]=j&2?-1.0f:1.0f;
-            if (!fill) { px=(160+160*v.p[0])/g.pixel; py=(120-120*v.p[1])/g.pixel; }
-        } else if (x==0 && r*g.pixel>=319 && (fill || !g.textured)) v.p[0]*=wide;
-        else if (y*g.pixel<=8 && d*g.pixel>=220 && (r-x)*g.pixel<=12) {
-            if (x==0) v.p[0]-=wide-1;
-            if (r*g.pixel>=319) v.p[0]+=wide-1;
-        }
-        int flip=(a>>24)==0xe5;
-        v.uv[0]=s+(flip?py-y0:px-x0)*ds-su;
-        v.uv[1]=t+(flip?px-x0:py-y0)*dt-sv;
-        emit(v,fill?(cycle==3?2:3):1,b>>24&7,0);
-    }
 }
 /* F3DEX2 moved the geometry commands and repacked their fields. Map
  * shared commands to the original decoder, retaining the RDP words. */
@@ -293,9 +225,12 @@ void gbi(u32 data,u32 size) {
         memset(&g,0,sizeof(g));
         g.clip=(Scissor){0,0,1,1};
         g.t.changed=1;
-        g.pixel=1;
+        g.pixel=g.py=1;
+        /* Banjo-Kazooie sets its scissor before its color image. */
+        if (image_last) image_scale(image_last);
         g.viewport[0]=g.viewport[1]=1;
         g.prim=g.env=0xffffffff;
+        g.s2dex=task_s2dex;
         frame.count=0; frame.used=1; frame.tex[0]=0xffffffff;
     }
     for (u32 steps=0;steps<100000 && frame.count<=MAX_VERTS-6;steps++) {
@@ -303,6 +238,9 @@ void gbi(u32 data,u32 size) {
         if (!p) break;
         u32 a=be32(p),b=be32(p+4),op=a>>24,id=a>>16&255,addr=physical(b);
         pc+=8;
+        /* F3DEX2 lists load S2DEX2 for prerendered backgrounds and back. */
+        if (f3dex==2 && op==0xdd) { g.s2dex=ucode_s2dex(physical(g.half),(a&0xffff)+1); continue; }
+        if (g.s2dex && op<0xd0) { if (op==9 || op==10) bg_draw(addr,op==9); continue; }
         if (f3dex==2) op=decode2(a,b,&id);
         switch (op) {
         case 1: matrix(id,addr); break;
@@ -311,9 +249,9 @@ void gbi(u32 data,u32 size) {
             if (!p) break;
             if (id==128) {
                 g.viewport[0]=(float)(s16)be16(p)*g.pixel/640;
-                g.viewport[1]=(float)(s16)be16(p+2)*g.pixel/480;
+                g.viewport[1]=(float)(s16)be16(p+2)*g.py/480;
                 g.viewport[2]=(float)(s16)be16(p+8)*g.pixel/640-1;
-                g.viewport[3]=1-(float)(s16)be16(p+10)*g.pixel/480;
+                g.viewport[3]=1-(float)(s16)be16(p+10)*g.py/480;
             } else if (id>=134 && id<=150) memcpy(g.light[(id-134)/2],p,16);
             break;
         case 0x101: case 4: {
@@ -357,6 +295,11 @@ void gbi(u32 data,u32 size) {
             if (!sp) goto end;
             pc=stack[--sp];
             break;
+        case 0xef: /* G_RDPSETOTHERMODE replaces both words. */
+            g.other[1]=a&0xffffff;
+            g.other[0]=b;
+            g.t.tlut=g.other[1]>>14&3;
+            break;
         case 0xb9: case 0xba: {
             u32 shift=a>>8&31,len=a&255,mask=len>=32?UINT32_MAX:((1u<<len)-1)<<shift;
             u32 *mode=&g.other[op-0xb9];
@@ -381,8 +324,8 @@ void gbi(u32 data,u32 size) {
             pc+=16;
             break;
         case 0xed:
-            g.clip=gbi_scissor((float)(a>>12&4095)*g.pixel/4,(float)(a&4095)*g.pixel/4,
-                               (float)(b>>12&4095)*g.pixel/4,(float)(b&4095)*g.pixel/4);
+            g.clip=gbi_scissor((float)(a>>12&4095)*g.pixel/4,(float)(a&4095)*g.py/4,
+                               (float)(b>>12&4095)*g.pixel/4,(float)(b&4095)*g.py/4);
             break;
         case 0xf6: rectangle(a,b,0,0); break;
         case 0xf7: g.fill=b; break;
@@ -395,7 +338,8 @@ void gbi(u32 data,u32 size) {
             g.image=addr;
             /* Stadium switches to a 640x480 target for menus. Keep
              * texture coordinates in guest pixels at both resolutions. */
-            g.pixel=f3dex==2 && (a&4095)==639?0.5f:1.0f;
+            g.pixel=g.py=f3dex==2 && (a&4095)==639?0.5f:1.0f;
+            image_scale(a&4095);
             break;
         case 0xf0: case 0xf2: case 0xf3: case 0xf4: case 0xf5: case 0xfd:
             texture_cmd(&g.t,a,b,addr);

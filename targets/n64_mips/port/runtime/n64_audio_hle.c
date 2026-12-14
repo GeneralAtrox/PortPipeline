@@ -210,6 +210,10 @@ void audio_task(u32 data,u32 size) {
         u32 w=be32(list+i),b=be32(list+i+4),flags=w>>16&255,op=w>>24;
         u32 pos=w&65535,n=b&65535,dst=b>>16,addr=(b&0xffffff)+a.seg[b>>24&15];
         if (nead==3 ? naudio(w,b) : nead && nead_command(w,b)) continue;
+        /* The nead ABI reuses 3, 6, 7 and 9 for commands the ABI1 cases below
+         * do not mean (7 is a filter, not a segment). Taking 7 as a segment
+         * made Ocarina of Time's ADPCM state land on loaded object data. */
+        if (nead && (op==3 || op==6 || op==7 || op==9)) continue;
         switch (op) {
         case 1: adpcm(flags,addr); break;
         case 2: if (fits(pos,n)) memset(a.buf+pos,0,n); break;

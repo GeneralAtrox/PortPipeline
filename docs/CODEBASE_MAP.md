@@ -188,9 +188,9 @@ Both merge gates check each section’s source fingerprint. See [TOOLS.md](TOOLS
 - `targets/genesis_m68k/addons/sonic3_widescreen/build.py` (13) Only the three verified 2 MiB retail revisions share these…
 - `targets/genesis_m68k/audio/audio.cpp` (347) audio module `Synth, ChipState`
 
-## targets/n64_mips (84 files)
+## targets/n64_mips (87 files)
 
-<!-- 2bc1c8fa1d7467f9 -->
+<!-- a5649cd147737be0 -->
 - `targets/n64_mips/hooks.py` (60) DP target hooks. `prepare, oracle_files`
 - `targets/n64_mips/translate.py` (32) One invocation or many core.tx_child requests. `main`
 - `targets/n64_mips/ghidra_lang/install_lang.py` (94) Build a private Ghidra language module from the operator's… `run, config`
@@ -200,7 +200,7 @@ Both merge gates check each section’s source fingerprint. See [TOOLS.md](TOOLS
 - `targets/n64_mips/n64ref/cpu.py` (288) Direct MIPS III execution from guest words `CPU, divide`
 - `targets/n64_mips/port/runtime/n64_ai.c` (60) n64 ai module `audio_open, audio_clear`
 - `targets/n64_mips/port/tests/test_wave2.c` (81) Synthetic PI, FlashRAM, mapped execution and packed audio checks. `main, voice_gain`
-- `targets/n64_mips/port/tools/gen_n64.py` (78) Build a cartridge-specific N64 port in the integration directory. `build`
+- `targets/n64_mips/port/tools/gen_n64.py` (79) Build a cartridge-specific N64 port in the integration directory. `build`
 - `targets/n64_mips/runtime/runner.c` (44) runner module `main`
 - `targets/n64_mips/template/TcInputs.java` (12) TcInputs module `TcInputs`
 - `targets/n64_mips/tools/n64rom.py` (70) Identify a cart by bytes `normalize, metadata`
@@ -277,7 +277,7 @@ Both merge gates check each section’s source fingerprint. See [TOOLS.md](TOOLS
 
 ## tools (163 files)
 
-<!-- 05ac597c0636edc4 -->
+<!-- 4ee1c88121787dcf -->
 - `tools/doctor.py` (39) Workspace consistency check `main`
 - `tools/game_setup.py` (399) One command from a Dreamcast `main, sha256`
 - `tools/gen_codebase_map.py` (227) Locate source definitions and generate the tracked codebase… `main, sources`

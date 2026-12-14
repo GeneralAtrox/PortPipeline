@@ -2,7 +2,7 @@
 #include <windows.h>
 #include "path_utf8.h"
 
-u32 cart_storage;
+u32 cart_storage, cart_pak=1;
 
 /* A fresh one-bank Controller Pak has four redundant ID blocks and
  * two copies of the page allocation table. Pages 0..4 are reserved. */

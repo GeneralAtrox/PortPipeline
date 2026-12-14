@@ -6,6 +6,7 @@ void advance(u32 ticks) {
         u64 deadline=m.next_vi;
         if (m.compare<deadline) deadline=m.compare;
         if (m.ai_due && m.ai_due<deadline) deadline=m.ai_due;
+        if (m.sp_due>m.clock && m.sp_due<deadline) deadline=m.sp_due;
         ticks=(u32)(deadline-m.clock);
     }
     m.clock+=ticks;
@@ -19,6 +20,8 @@ void advance(u32 ticks) {
         m.ai_due=m.ai_next;
         m.ai_next=0;
     }
+    /* Complete the RSP once the guest has taken a pending DP interrupt. */
+    if (m.sp_due && m.clock>=m.sp_due && !(m.mi[2]&m.mi[3]&DP)) sp_complete();
     if (m.clock>=m.next_vi) {
         m.next_vi+=VI_PERIOD;
         m.vi++;

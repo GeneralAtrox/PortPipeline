@@ -4,8 +4,9 @@
 
 enum { MAX_VERTS=65536, MAX_TEXELS=1048576, VI_GAMMA=8 };
 /* Mode bits beyond the combiner state. RECT_FILTER marks texture rectangles
- * whose S/T are already RDP pixel-corner values; AVERAGE is G_TF_AVERAGE. */
-enum { DEPTH_MASK=512, RECT_FILTER=1024, AVERAGE=2048 };
+ * whose S/T are already RDP pixel-corner values; AVERAGE is G_TF_AVERAGE.
+ * DEPTH_CLAMP draws without near/far depth clipping, depth clamped. */
+enum { DEPTH_MASK=512, RECT_FILTER=1024, AVERAGE=2048, DEPTH_CLAMP=4096 };
 typedef struct { float left,top,right,bottom; } Scissor;
 typedef struct {
     float p[4],uv[2];
@@ -31,10 +32,13 @@ typedef struct {
     u32 tex[MAX_TEXELS];
 } Frame;
 extern Frame frame;
-extern int f3dex,msaa,interpolate,render,quiet_step;
+extern int f3dex,msaa,interpolate,render,quiet_step,no_near;
 extern float wide,tall;
 void texture_cmd(Tmem *t,u32 a,u32 b,u32 addr);
 void texture_bind(Tmem *t,u32 id,Vertex *v);
+u32 rgba16(u32 w);
+int ucode_s2dex(u32 addr,u32 size);
+extern int task_s2dex;
 void rdp_draw(Frame *f);
 void rdp_release(void);
 void gbi_present(void);

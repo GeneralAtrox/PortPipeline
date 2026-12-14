@@ -26,7 +26,7 @@ static int joy(u32 ch,u8 *p,u32 tx,u8 *r,u32 rx) {
     }
     if (ch>=4 || !(m.connected&(1u<<ch))) return 0;
     if ((*p==0 || *p==255) && rx>=3) {
-        r[0]=5; r[1]=0; r[2]=1;
+        r[0]=5; r[1]=0; r[2]=cart_pak?1:0;
     } else if (*p==1 && rx>=4) put32(r,m.pad[ch]);
     else if (tx>=3 && ((*p==2 && rx>=33) || (*p==3 && tx>=35 && rx))) {
         u32 a=be16(p+1)&0xffe0u;

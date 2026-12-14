@@ -56,10 +56,22 @@ int n64_boot(const char *path,u32 size) {
     m.compare=1ull<<32;
     m.mi[1]=0x02020102;
     m.sp[4]=1;
+    /* IPL3 leaves these RSP memory words behind. Banjo-Kazooie checks both
+     * before its first task and stalls graphics if either differs. */
+    put32(m.dmem,0xffffffffu);
+    put32(m.dmem+0x1000,0x17d7u);
+    /* The 6103 IPL3 also leaves these RDRAM words. Banjo-Kazooie compares
+     * them and shrinks its player and alters physics when they differ. */
+#if CART_SEED==0x78
+    put32(ram+0x1d8,0xac2b0010u);
+    put32(ram+0x238,0x10000003u);
+    put32(ram+0x310,0x17d7u);
+#endif
     m.connected=1;
     pak_format();
     m.ee_size=CART_EEPROM;
     cart_storage=CART_STORAGE;
+    cart_pak=CART_PAK;
     if (cart_storage==FLASH_BYTES) memset(m.storage,0xff,FLASH_BYTES);
     return 1;
 }

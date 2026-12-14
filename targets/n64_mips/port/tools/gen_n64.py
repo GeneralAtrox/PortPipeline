@@ -41,6 +41,7 @@ def build(args):
                                f'#define CART_NEAD {dict(NKT=1, NFX=2, CZL=2, NYW=3, NAL=3, NBK=3, NPO=3, NMQ=3).get(cart, 0)}\n'
                                f'#define CART_MONITOR {int(info["id"][:3] == "NKT")}\n'
                                f'#define CART_RUMBLE {int(info["id"][:3] == "NFX")}u\n'
+                               f'#define CART_PAK {int(cart != "NBK")}u\n'
                                f'#define CART_TITLE {json.dumps(name)}\n'
                                f'#define CART_CRC 0x{image[16:20].hex()}u\n')
     shader = (runtime / "n64_rdp_cc.hlsl").read_bytes()

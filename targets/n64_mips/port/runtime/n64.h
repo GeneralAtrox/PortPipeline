@@ -7,7 +7,7 @@
 typedef uint8_t u8;
 typedef uint16_t u16;
 typedef int16_t s16;
-enum { SP=1, SI=2, AI=4, VI=8, PI=16, DP=32, VI_PERIOD=781250, MAX_RAM=8388608 };
+enum { SP=1, SI=2, AI=4, VI=8, PI=16, DP=32, VI_PERIOD=781250, SP_AFTER_DP=4096, DP_CMD_BUSY=0x40, MAX_RAM=8388608 };
 enum { SRAM_BYTES=32768, FLASH_BYTES=131072 };
 typedef struct {
     u32 mode,page;
@@ -20,12 +20,13 @@ typedef struct {
     u32 sp[8], mi[4], vi_reg[16], pi[16], si, si_status, ai[8], dp[8];
     u32 pad[4], connected, rumble, motor, ee_size;
     u8 pak_bank[4];
+    u64 sp_due;
     u32 dirty;
     u8 dmem[8192], pif[64], eeprom[2048], pak[4][32768];
     Flash flash;
     u8 storage[FLASH_BYTES];
 } Machine;
-extern u32 cart_storage;
+extern u32 cart_storage, cart_pak;
 extern Machine m;
 extern u8 ram[MAX_RAM], *rom;
 extern u32 rom_size;
@@ -49,8 +50,11 @@ u32 flash_status(void);
 void flash_command(u32 command);
 void si_dma(int receive);
 void sp_run(void);
+void sp_complete(void);
+void rdp_done(void);
 void gbi(u32 data,u32 size);
 void audio_task(u32 data,u32 size);
+void jpeg_task(u32 data,u32 size);
 void ai_write(u32 len);
 u32 rcp_read(u32 a);
 void rcp_write(u32 a,u32 w);

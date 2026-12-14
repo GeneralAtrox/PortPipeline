@@ -49,7 +49,10 @@ void rcp_write(u32 a,u32 v) {
         } else if (i<8) m.sp[i]=i==7?0:v;
         break;
     case 0x410:
-        if (i==3) m.dp[3]=pairs(m.dp[3],v,3);
+        if (i==3) {
+            m.dp[3]=pairs(m.dp[3],v,3);
+            if ((m.dp[3]&(DP_CMD_BUSY|2))==DP_CMD_BUSY) rdp_done();
+        }
         else m.dp[i&7]=v;
         break;
     case 0x430:

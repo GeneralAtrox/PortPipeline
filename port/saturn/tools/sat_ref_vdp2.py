@@ -9,7 +9,7 @@ types 0-7 and the 8-bit types 8-15 read from each word's low byte, RGB dots with
 PRISA..PRISD, colour calculation by SPCCCS/SPCCN and CCRSA..CCRSD); the sprite window (SPWINEN: in types 2-7 the dots
 whose bit 15, SD, is set and that are not RGB dots; its enable and area in each layer's window control byte, with W0 and
 W1 through the AND/OR logic); special priority and colour calculation by character, dot code or colour MSB; per dot
-the top two layers by priority (a later layer in sprite, NBG0..NBG3 order only wins with a higher one; 0 hides); the
+the top two layers by priority (a later layer in sprite, RBG0, NBG0..NBG3 order only wins with a higher one; 0 hides); the
 top layer's colour calculation with the second (ratio (31-r):(r+1) of 32, or added and held at 255: CCMD); colour offset
 A or B (9-bit signed, held at 0..255) by CLOFEN/CLOFSL; the back screen (one colour or per line). 5-bit channels show
 as c << 3 | c >> 2. A pack using what this does not model (RBG1, rotation parameter B, coefficients in colour RAM or their line colour, the
@@ -93,6 +93,9 @@ def _sprite(p, fbw, w, h, crgb, cmsb, cmask):
     pr = np.where(is_rgb, 0, pr)
     ccb = np.where(is_rgb, 0, ccb)
     shown = is_rgb | (dc != 0)
+    # VDP1 still stores opaque RGB black. VDP2 skips that colour when it marks a sprite window.
+    if spctl & 0x10 and 2 <= (spctl & 15) <= 7:
+        shown &= word != 0x8000
     prio_tab = np.array([(r2(0xF0 + (i & 6)) >> (8 * (i & 1))) & 7 for i in range(8)])
     ratio_tab = np.array([(r2(0x100 + (i & 6)) >> (8 * (i & 1))) & 31 for i in range(8)])
     prio = prio_tab[pr & 7]
@@ -117,7 +120,9 @@ def compose(p, fb_words):
     extra = ["sprite window holding dots"] if sw.any() else []
     best = np.full((h, w), -1)
     second, pb, ps, cb, cs, cce, rat = best.copy(), *(np.zeros((h, w), dtype=np.int64) for _ in range(6))
-    for li, lay in enumerate(layers):
+    # ST-238-R1 p. 43. Keep layer IDs for window and colour-offset lookups.
+    for li in (0, 5, 1, 2, 3, 4):
+        lay = layers[li]
         if lay is None:
             continue
         m, pr, rgb, lcce, lrat = lay

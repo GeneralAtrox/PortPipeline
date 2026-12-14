@@ -26,9 +26,11 @@
  *     missing file is a blank formatted card, and a --fixed-clock run without --save-dir keeps none. A write reaches
  *     the file at the next vertical blank. LCD writes go to the host's VMU screen (gfx/gfx_vmu.c).
  *   - Everything else is empty: no vibration pack (sdk/maple_pad.c gives one; here it is not modelled yet). */
+#include "dc_vmu.h"
 #include <string.h>
 #include "port.h"
 #include "platform.h"
+#include "dc_addons.h"
 #include "../sdk/vmu_flash.h"
 
 #define REG(off) ((off) / 4u) /* a register's index in guest_hw_regs(), which starts at 0x005f0000 */
@@ -66,7 +68,17 @@ typedef struct Card {
     u8 image[VMFS_SIZE];
 } Card;
 static Card g_cards[CARD_SOCKETS];
-static int g_hooked, g_dma_done;
+static int g_hooked;
+
+int dc_maple_writing(void)
+{
+    for (unsigned i = 0; i < CARD_SOCKETS; i++)
+        if (g_cards[i].dirty) return 1;
+    return 0;
+}
+
+#include "dc_rewind_region.h"
+static int g_dma_done;
 static HostPad g_pads[HOST_PADS];
 static u32 g_connected = 1u; /* bit p: connector p has a controller (the last transfer's sample) */
 static u32 g_dmas, g_frames[3], g_cut, g_logged; /* g_frames: to a controller, to a card, to nothing */
@@ -77,7 +89,7 @@ u32 maple_card_sockets(void)
 {
     const char *s = host_arg("--vmu");
     u32 mask = 0;
-    if (!s) return 1u;
+    if (!s) return dc_private_vmus ? 0x55u : 1u; /* A1/B1/C1/D1 for private hands */
     if (!strcmp(s, "off") || !strcmp(s, "none")) return 0u;
     for (; s[0] && s[1]; s++)
         if (s[0] >= 'A' && s[0] <= 'D' && (s[1] == '1' || s[1] == '2'))
@@ -110,7 +122,7 @@ static Card *card(u32 socket)
     if (c->loaded) return c;
     c->loaded = 1;
     card_name(name, socket);
-    got = host_save_read(name, c->image, VMFS_SIZE);
+    got = dc_vmu_read(name, c->image, VMFS_SIZE);
     if (got != 1 || !vmfs_formatted(c->image)) {
         vmfs_format(c->image);
         port_log("maple: %c%u: a blank card%s\n", 'A' + socket / 2u, 1u + socket % 2u,
@@ -187,7 +199,7 @@ static void clock_bytes(Out *o)
 }
 
 /* An LCD block reaches the host's screen: dot (x, y) is bit x % 8 of the row's byte 5 - x / 8, 1 dark. */
-static void lcd_show(u32 socket, const u8 *block)
+void maple_lcd_show(u32 socket, const u8 *block)
 {
     u8 dots[LCD_W * LCD_H];
     for (u32 y = 0; y < LCD_H; y++)
@@ -249,7 +261,7 @@ static u32 memory_card(u32 socket, u32 cmd, const u32 *in, u32 n, Out *o)
         }
         if (fn == FN_LCD && n >= 2u + LCD_BYTES / 4u) {
             memcpy(c->lcd, in + 2, LCD_BYTES);
-            lcd_show(socket, c->lcd);
+            maple_lcd_show(socket, c->lcd);
             return RE_ACK;
         }
         return fn == FN_CLOCK ? RE_ACK : RE_NO_FUNCTION;
@@ -304,7 +316,7 @@ static void dma(volatile u32 *r)
 {
     u32 at = r[REG(SB_MDSTAR)] & 0x1fffffe0u, e = 0;
     static u32 in[MAX_WORDS], out[MAX_WORDS];
-    g_connected = (host_pads_read(g_pads) & ((1u << HOST_GAME_PADS) - 1u)) | 1u; /* the frame's input poll */
+    g_connected = (dc_pads_read(g_pads) & ((1u << HOST_GAME_PADS) - 1u)) | 1u; /* the frame's input poll */
     if (!g_dmas++ && ram(at, 32u)) {
         const u32 *w = (const u32 *)ram(at, 32u);
         port_log("maple: first transfer (SB_MMSEL %u), list %08x: %08x %08x %08x %08x %08x %08x %08x %08x: controllers "
@@ -364,7 +376,7 @@ void maple_bus_vblank(void)
         u32 status = r[REG(SB_ISTNRM)];
         g_dma_done = 0;
         r[REG(SB_ISTNRM)] = IRQ_MAPLE_DMA;
-        port_sh4_irq(0x360u, 0x22cu); /* Shinobi's ASIC interrupt dispatcher */
+        port_sh4_irq_event(0x360u, 0x22cu); /* Shinobi dispatches the level 4 event from r4. */
         r[REG(SB_ISTNRM)] = status & ~IRQ_MAPLE_DMA;
     }
     for (u32 s = 0; s < CARD_SOCKETS; s++)
@@ -372,7 +384,7 @@ void maple_bus_vblank(void)
             char name[16];
             g_cards[s].dirty = 0;
             card_name(name, s);
-            if (!host_save_write(name, g_cards[s].image, VMFS_SIZE))
+            if (!dc_vmu_write(name, g_cards[s].image, VMFS_SIZE))
                 port_log("maple: cannot write %s: the change lasts only until the port exits\n", name);
         }
 }

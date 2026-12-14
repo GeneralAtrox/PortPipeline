@@ -22,7 +22,7 @@
 // The oracle runs the ORIGINAL machine code in Ghidra's p-code emulator (patched
 // SuperH4:LE:32:tcfix language). Calls leaving the function are not executed: the
 // target and argument registers are recorded and a scripted value is returned in r0/fr0.
-//@category DecompPipeline
+//@category PortPipeline
 import ghidra.app.decompiler.*;
 import ghidra.app.emulator.EmulatorHelper;
 import ghidra.app.script.GhidraScript;
@@ -41,7 +41,6 @@ import java.io.*;
 import java.math.BigInteger;
 import java.nio.file.*;
 import java.util.*;
-
 public class TcPrepare extends TcVectors {
     // ---------- main ----------
     @Override
@@ -67,13 +66,10 @@ public class TcPrepare extends TcVectors {
         List<String> hints = hintsFile.equals("-") ? new ArrayList<>() : Files.readAllLines(Paths.get(hintsFile));
         Files.createDirectories(packet);
         Files.createDirectories(harness);
-
         mem = currentProgram.getMemory();
         listing = currentProgram.getListing();
         fm = currentProgram.getFunctionManager();
-
         if (!marks.equals("-") && Files.exists(Paths.get(marks))) applyMarks(Paths.get(marks));
-
         fn = fm.getFunctionAt(toAddr(entry));
         if (fn == null) throw new IllegalArgumentException("no function at " + a[0]);
         body = TcTail.extent(currentProgram, fn);  // its body and the shared tails it runs: listed, blocked, covered, run
@@ -81,7 +77,6 @@ public class TcPrepare extends TcVectors {
         TcFpscr.on = TcFpscr.of(listing, body, facts.fpscrModel);  // FPSCR is state when the body reads or writes it
         TcTrack.on = null;  // set once the prototype is known
         String name = "fn_" + a[0].toLowerCase();
-
         // blocks
         BasicBlockModel bbm = new BasicBlockModel(currentProgram);
         CodeBlockIterator it = bbm.getCodeBlocksContaining(body, monitor);
@@ -94,7 +89,6 @@ public class TcPrepare extends TcVectors {
         for (int i = 0; i < blocks.size(); i++) blockIndex.put(blocks.get(i)[0], i);
         if (facts.branchCoverage || facts.targetedVectors) dirs = TcDirs.of(listing, body);  // TcDirs, TcBound
         if (facts.boundaryVectors) edges = TcBound.Edges.of(listing, body);  // compare edges (TcBoundPass.edges)
-
         // fsca table (core/fsca.py): 2 x 65536 x (sin bits, cos bits), little endian; round to nearest, toward zero
         byte[] tb = Files.readAllBytes(fsca);
         if (tb.length != 2 * 65536 * 8)
@@ -111,7 +105,6 @@ public class TcPrepare extends TcVectors {
             float angle = (Float.intBitsToFloat(0x40c90fdb) * (float) i) / 65536f;
             angleToFraction.put(Float.floatToIntBits(angle), i);
         }
-
         // disassembly + constants + globals
         DecompInterface di = TcDi.open(currentProgram);  // kept open by a slot server with serve_keep_decompiler (TcDi)
         StringBuilder asm = new StringBuilder();
@@ -160,7 +153,6 @@ public class TcPrepare extends TcVectors {
             asm.append(String.format("  %s  %-34s%s\n", hex(ia), text, note));
         }
         Files.write(packet.resolve("asm.txt"), asm.toString().getBytes("UTF-8"));
-
         Proto proto = prototypeOf(di, fn);
         String hwWhy = TcHw.on == null || proto.unsupported != null ? null : TcHw.on.check(this, body);
         if (hwWhy != null) {  // a hardware op the listing does not name: as unsupported as before (TcHw)

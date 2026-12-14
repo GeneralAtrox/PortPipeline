@@ -19,6 +19,7 @@
 #include "sat_sys.h"
 #include "sat_vdp.h"
 #include "sat_gpu.h"
+#include "sat_display.h"
 #include "present_cpu.h"
 #include "sat_hooks.h"
 
@@ -209,6 +210,7 @@ void sat_v2g_end(const SatV2gFrame *f)
 int sat_v2g_post(int current, u32 w, u32 h, u32 vb, u32 sw)
 {
     if (current ? !g_cur : !g_held_ok) return 0;
+    if (sat_display.resolution && sat_display_post(NULL, current ? g_pic : g_held, w, h, sw, vb)) return 1;
     cpu_present_post_gpu(current ? g_pic : g_held, current ? g_pw : g_hw, current ? g_ph : g_hh, w, h, vb, sw);
     return 1;
 }

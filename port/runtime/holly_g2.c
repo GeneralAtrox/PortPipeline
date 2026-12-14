@@ -25,8 +25,12 @@
 enum { STAG, STAR, LEN, DIR, TSEL, EN, ST, SUSP };
 static const u32 k_mask[] = {0x1fffffe0u, 0x1fffffe0u, 0x81ffffe0u, 1u, 7u, 1u, 1u, 1u};
 static const u32 k_views[] = {0xa05f0000u, 0x805f0000u, 0x005f0000u};
+#include "dc_rewind_region.h"
 static u32 g_views;
 static int g_irq_active, g_in_irq, g_sdk_vblank;
+static volatile u32 g_done;
+#pragma data_seg()
+#pragma bss_seg()
 static __declspec(thread) u32 t_addr, t_old;
 static __declspec(thread) int t_write;
 
@@ -141,6 +145,14 @@ static void start(volatile u32 *r, volatile u32 *ch, u32 channel)
     ch[STAG] += len, ch[STAR] += len;
     ch[LEN] = 0;
     r[REG(SB_ISTNRM)] |= 1u << (15u + channel);
+    g_done |= 1u << channel;
+}
+
+u32 holly_g2_take_done(void)
+{
+    u32 done = g_done;
+    g_done = 0;
+    return done;
 }
 
 int holly_g2_guarded(u32 addr)

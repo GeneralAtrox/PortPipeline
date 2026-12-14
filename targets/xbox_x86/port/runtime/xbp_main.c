@@ -12,11 +12,22 @@
 #include <stdlib.h>
 #include <string.h>
 #include "xbp.h"
+#include "xbp_rewind_internal.h"
 #include "xbp_d3d.h"
 #include "console.h"
 #include "game_log.h"
 #include "scene_dump.h"
 #include "session.h"
+#include "save_state.h"
+
+static int history;
+#if __has_include("rewind.h")
+#include "frame_diag.h"
+#include "rewind.h"
+static int rewind_safe(void) { return !rw_hdd_busy(); }
+static const ConsoleRewindOps xbox_history = {.safe = rewind_safe, .step_back = xbp_rewind_step_back,
+                                              .seek = rw_seek, .clock_ms = rw_clock_ms};
+#endif
 #include "play_stats.h"
 #include "pace.h"
 #include "present.h"
@@ -24,24 +35,70 @@
 #include "host.h"
 #include "base.h"
 #include "frame_capture.h"
+#include "draw_split.h"
+#include "native_game.h"
+#include "xbp_dsound.h"
+#include "audio_stems.h"
+#include "xbp_hook.h"
+#include "xbp_local.h"
+#include "port_addon.h"
+#include "xbp_display.h"
+#include "xbp_net.h"
+
+char xbp_disc_digest[65];
+void (*xbp_addons_ready)(void);
 
 static u32 s_frames;
+static u64 clock_offset, system_offset;
 static DWORD s_t0;
+static int s_make_ended;
+int xbp_deterministic_clock;
 
 u32 xbp_frame_number(void) { return s_frames; }
 
 /* The machine's clock in ms: the computer's, ahead or behind by fast forward and Game speed (as fast as it goes: 16x) */
-u64 xbp_now_ms(void)
+u64 rw_clock_ms(void)
 {
     static PortSpeedClock clk;
     static LARGE_INTEGER hz;
     LARGE_INTEGER t;
     u32 speed = port_speed();
     s64 us;
+    if (xbp_deterministic_clock) return *host_virt_ptr() / (VIRT_HZ / 1000u);
     if (!hz.QuadPart) QueryPerformanceFrequency(&hz);
     QueryPerformanceCounter(&t);
     us = t.QuadPart / hz.QuadPart * 1000000 + t.QuadPart % hz.QuadPart * 1000000 / hz.QuadPart;
-    return (u64)port_speed_clock(&clk, us, speed == PORT_SPEED_FREE ? 16u : speed) / 1000u;
+    return (u64)port_speed_clock(&clk, us, speed == PORT_SPEED_FREE ? 16u : speed) / 1000u - clock_offset;
+}
+
+u64 rw_clock_system(void)
+{
+    FILETIME time;
+    if (xbp_deterministic_clock)
+        return 125911584000000000ull + *host_virt_ptr() * 10000000ull / VIRT_HZ; /* 2000-01-01 UTC at tick zero */
+    GetSystemTimeAsFileTime(&time);
+    return ((u64)time.dwHighDateTime << 32 | time.dwLowDateTime) - system_offset;
+}
+
+u64 xbp_now_ms(void)
+{
+    u64 ms = rw_clock_ms();
+    return xbp_state_active > 0 && !xbp_deterministic_clock ? xbp_state_ms(ms) : ms;
+}
+
+u64 xbp_system_time(void)
+{
+    u64 t = rw_clock_system();
+    if (xbp_state_active > 0 && !xbp_deterministic_clock) xbp_state_event(&t, sizeof t);
+    return t;
+}
+
+void xbp_state_resume(u64 ms, u64 system)
+{
+    if (!xbp_deterministic_clock) {
+        clock_offset += rw_clock_ms() - ms;
+        system_offset += rw_clock_system() - system;
+    }
 }
 
 /* The title's id as a GPU pack's game (a slug: letters, digits, - and _) */
@@ -73,9 +130,12 @@ void port_exit(const char *why, int code)
 {
     static LONG exiting;
     if (InterlockedExchange(&exiting, 1)) return;
+    if (code != 4 && code != 3) { xbp_net_shutdown(); xbp_state_end(); xbp_rewind_shutdown(); }
+    if (code != 4) port_addons_shutdown(); /* watchdog cannot interrupt guest callbacks */
     port_log("EXIT: %s after %u frames, %u ms (code %d)\n", why, s_frames, GetTickCount() - s_t0, code);
     report();
     play_stats_report();
+    pg_native_split_report();
     game_log_end(!strcmp(why, "the window was closed") ? "the window was closed by the user" : why, code, code != 0);
     port_log_flush();
     ExitProcess((UINT)code);
@@ -107,23 +167,84 @@ static DWORD WINAPI watchdog(LPVOID p)
     return 0;
 }
 
-/* A frame ends here (D3DDevice_Swap): the base's per-frame work, then the wait for the next 1/60 s */
+/* Pace scanout, not the host refresh rate. The high bit permits a late
+ * swap to go straight through. Never accumulate credit across a load.
+ * Fixed-clock checks and state reconstruction already have their own clock. */
+/* Most of the wait is the guest's own (xbp_thread_pace): the other threads run in it, as on the console, where a
+ * loader that hands its work to the presenting thread otherwise moved once a time slice (MechAssault's first boot,
+ * 2026-12-14: three minutes for 44 MB). It stops a millisecond short of the slot on the machine's clock, which a
+ * save state records, so reconstruction repeats it; the host nap below lands on the slot. */
+static u64 s_pace_ms;
+static void pace_guest(u32 blanks)
+{
+    u64 now = xbp_now_ms(), wake = s_pace_ms + (1000u * blanks) / 60u - 1u;
+    if (s_pace_ms && now < wake) xbp_thread_pace(wake);
+    s_pace_ms = xbp_now_ms();
+}
+
+static void pace_swap(void)
+{
+    static u64 last;
+    static PortSpeedClock clock;
+    u32 interval = g_xd.presentation_interval & 0x7FFFFFFFu;
+    u32 blanks = interval == 2u ? 2u : interval == 4u ? 3u : interval == 8u ? 4u : 1u;
+    if (!host_fixed_clock() && !xbp_net_active()) pace_guest(blanks);
+    if (host_fixed_clock() || xbp_state_loading || xbp_net_active()) {
+        last = 0;
+        if (!g_gfx.headless && !xbp_state_loading && xbp_net_seat() == 0) xbp_net_pace(blanks);
+        return;
+    }
+    for (;;) {
+        u32 speed = port_speed();
+        if (speed == PORT_SPEED_FREE) { last = 0; return; }
+        u64 now = (u64)port_speed_clock(&clock, (s64)host_ticks(1000000u), speed);
+        u64 due = last + (1000000u * blanks + 59u) / 60u;
+        if (!last || now >= due) { last = now; return; }
+        u32 pct = speed > 1u ? speed * 100u : port_game_speed_paced();
+        u64 wait = (due - now) * 100u / (pct ? pct : 1u);
+        pace_nap_until(host_ticks(1000000u) + (wait > 10000u ? 10000u : wait), 0);
+    }
+}
+
+void xbp_make_end(void)
+{
+    play_stats_wait(1);
+    s_make_ended = 1;
+    pace_swap();
+}
+
 void xbp_tick_end(void)
 {
     u32 frame = ++s_frames;
-    xbp_disc_io_poll();
-    game_log_poll(frame);
-    scene_dump_poll(frame);
-    fcap_poll_frame(frame);
+    if (!s_make_ended) xbp_make_end();
+    s_make_ended = 0;
     play_stats_shown();
-    play_stats_wait(1);
+    xbp_disc_io_poll();
+    if (!xbp_state_loading) {
+        game_log_poll(frame);
+        port_menu_pick_poll(frame);
+        int tag, index;
+        while (pg_native_menu_take(&tag, &index))
+            if (!port_addons_pick(tag, index) && xbp_local.pick) xbp_local.pick(tag, index);
+        scene_dump_poll(frame);
+        fcap_poll_frame(frame);
+    }
     if (host_fixed_clock()) host_virt_to_tick();
+    xbp_net_poll();
+    if (!xbp_net_active() && !xbp_state_tick() && history) xbp_rewind_tick();
     play_stats_wait(0);
+    if (g_draw_split && draw_split_on()) {
+        draw_split_waited();
+        gfx_lock();
+        draw_split_frame();
+        gfx_unlock();
+    }
 }
 
 typedef struct KitRun {
-    const char *iso, *log;
+    const char *iso, *log, *audio_pcm;
     unsigned seconds;
+    int rewind;
 } KitRun;
 
 static int kit_option(const char *a, const char *v, KitRun *r)
@@ -133,7 +254,14 @@ static int kit_option(const char *a, const char *v, KitRun *r)
     else if (!strcmp(a, "--log")) r->log = v;
     else if (!strcmp(a, "--seconds")) r->seconds = (unsigned)atoi(v);
     else if (!strcmp(a, "--fixed-clock")) host_set_fixed_clock(atoi(v) != 0);
+    else if (!strcmp(a, "--xbox-deterministic")) xbp_deterministic_clock = atoi(v) != 0;
+    else if (!strcmp(a, "--xbox-rewind")) {
+        r->rewind = atoi(v) ? 1 : -2;
+        rewind_option("--rewind-60s", r->rewind > 0 ? "on" : "off");
+    }
+    else if (!strcmp(a, "--rewind-test")) r->rewind = rw_test_option(v) ? 2 : -1;
     else if (!strcmp(a, "--shot-frames")) xbp_shot_option(v);
+    else if (!strcmp(a, "--audio-pcm")) r->audio_pcm = v;
     else if (!strcmp(a, "--fcap-pack")) return fcap_option(a, v);
     else return 0;
     return 2;
@@ -149,6 +277,7 @@ static int boot(const KitRun *run)
     xbp_kmem_reserve(0, xbp_image_base + xbp_image_size);
     xbp_kmem_reserve(XBP_KRES - XBP_STACK_SIZE, XBP_RAM_SIZE);
     xbp_kernel_init();
+    xbp_sha256(xbe, size, xbp_disc_digest);
     ok = xbp_xbe_load(xbe, size);
     if (ok < 0) return port_log("%s: default.xbe is not the build this port was made from (%s)\n", run->iso, xbp_game_id), 5;
     if (!ok) return port_log("%s: default.xbe could not be loaded\n", run->iso), 2;
@@ -158,18 +287,35 @@ static int boot(const KitRun *run)
 
 int port_main(int argc, char **argv)
 {
-    KitRun run = {NULL, "xbox_port.log", 0};
-    int rc;
+    KitRun run = {.log = "xbox_port.log"};
+    int rc, check = 0, audit = 0;
+    xds_stems_begin();
+    xbp_display_register();
     host_set_args(argc, argv);
     for (int i = 1, used; i < argc; i += used) {
         const char *o = argv[i], *v = i + 1 < argc ? argv[i + 1] : NULL;
+        if (!strcmp(o, "--headless") || !strncmp(o, "--lockstep", 10)) check = 1;
+        if (!strcmp(o, "--xbox-display-audit")) { audit = 1; used = 1; continue; }
+        if ((used = save_state_test_option(o, v))) { xbp_state_test = 1; continue; }
+        used = xbp_net_option(o, v);
+        if (!used) used = audio_stems_option(o, v);
+        if (!used) used = xbp_display_option(o, v);
+        if (!used) used = port_addons_option(o, v);
+        if (used < 0) return 2;
+        if (used || (used = port_menu_pick_option(o, v))) continue;
+        if ((used = pad_style_option(o, v))) continue;
         if ((used = input_live_option(o, v)) != 0) continue;
         if ((used = kit_option(o, v, &run)) == 0 && (used = input_option(o, v)) == 0 && (used = session_option(o, v)) == 0 &&
             (used = scene_dump_option(o, v)) == 0 && (used = game_log_option(o, v)) == 0 && (used = play_stats_option(o, v)) == 0 &&
             (used = host_window_option(o, v)) == 0 && (used = pace_option(o, v)) == 0 && (used = cpu_present_option(o, v)) == 0)
             used = 1;
     }
+    if (audio_stems_finish() || port_addons_list_requested()) return 0;
     port_log_open(run.log);
+    if (xbp_deterministic_clock) {
+        host_set_fixed_clock(1);
+        *host_virt_ptr() = VIRT_HZ; /* keep 0 and 1 ms available as the wait sentinels */
+    }
     game_log_start();
     host_phangrade_start();
     s_t0 = GetTickCount();
@@ -182,11 +328,49 @@ int port_main(int argc, char **argv)
     if (!gfx_init_window_later()) return port_log("the base's Direct3D 11 device did not open\n"), 2;
     if (!xbp_mem_init() || !xbp_call_init()) return port_log("cannot set up guest memory or the call table\n"), 2;
     if ((rc = boot(&run)) != 0) return rc;
+    if (run.audio_pcm && !xds_pcm_open(run.audio_pcm)) return port_log("cannot open %s for PCM capture\n", run.audio_pcm), 2;
     pack_game();
+    /* --no-window is a silent play run. Check runs must also suppress explicit
+     * CLI enables and recorded menu picks, which take priority over defaults. */
+    if (audit && (check || !g_gfx.headless || !xbp_deterministic_clock || session_replaying())) return 2;
+    if (check || (host_fixed_clock() && !audit)) port_addons_option("--addons", "off");
+    port_addons_init(!check && !host_fixed_clock());
+    if (xbp_addons_ready) xbp_addons_ready();
+    port_log("addons: active %08x, guest hooks %u\n", port_addons_active_mask(), xbp_hook_count);
+    if (run.rewind == -1 || (run.rewind > 0 && !xbp_rewind_init()))
+        return port_log("rewind unavailable (test needs --headless and a positive start frame)\n"), 2;
+#if __has_include("rewind.h")
+    if ((xbp_state_test || (!check && !g_gfx.headless)) && xbp_rewind_init()) xbp_state_active = -1;
+    history = rw_enabled && run.rewind != -2;
+    static const ConsoleRewindOps disabled = {0};
+    if (rw_enabled) console_rewind_ops = history ? &xbox_history : &disabled;
+#endif
     if (run.seconds) CreateThread(NULL, 0, watchdog, (LPVOID)(UINT_PTR)run.seconds, 0, NULL);
     port_log("start %s (%s) at %08x on stack %08x: %u functions in the table\n", xbp_game_name, xbp_game_id, xbp_entry,
              XBP_STACK_TOP, xbp_fn_count);
+    if (!xbp_net_init()) return port_log("Xbox netplay initialization failed\n"), 2;
+    if (xbp_net_active()) xbp_net_poll();
     xbp_threads_run(xbp_entry);
     port_exit("every guest thread ended", 0);
     return 0;
+}
+
+void rw_main(RwState *s)
+{
+    /* A title relaunch keeps the same input stream and frame timeline. */
+    if (xbp_relaunching) return;
+    u64 now = rw_clock_ms(), system = rw_clock_system();
+    xbp_state_cursor(s);
+    RW(s_frames); RW(now); RW(system); RW(s_pace_ms);
+#if __has_include("rewind.h")
+    SessionCursor cursor = {0};
+    if (!s->load) session_cursor(&cursor);
+    RW(cursor);
+    if (s->load && s->slot != RW_BOOT) {
+        session_truncate(&cursor);
+        frame_diag_truncate(s_frames);
+    }
+#endif
+    if (xbp_deterministic_clock) RW(*host_virt_ptr());
+    else if (s->load) xbp_state_resume(now, system);
 }

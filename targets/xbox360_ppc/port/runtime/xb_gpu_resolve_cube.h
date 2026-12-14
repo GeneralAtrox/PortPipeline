@@ -25,7 +25,7 @@ XbHostTex *xb_gpu_resolved_face(u32 key, unsigned face, unsigned level)
     return r->faces[face][level].srv ? &r->faces[face][level] : 0;
 }
 
-static void release_cube_texture(XbHostTex *tex)
+static void release_resolved_view(XbHostTex *tex)
 {
     if (tex->srv) ID3D11ShaderResourceView_Release(tex->srv);
     if (tex->rtv) ID3D11RenderTargetView_Release(tex->rtv);
@@ -40,9 +40,9 @@ static void make_resolved_cube(XbResolvedCube *r, D3D11_TEXTURE2D_DESC d, unsign
     HRESULT hr;
     unsigned face, level;
     if (cube->tex) {
-        release_cube_texture(cube);
+        release_resolved_view(cube);
         for (face = 0; face < CUBE_FACES; face++)
-            for (level = 0; level < r->levels; level++) release_cube_texture(&r->faces[face][level]);
+            for (level = 0; level < r->levels; level++) release_resolved_view(&r->faces[face][level]);
     }
     d.MipLevels = levels;
     d.ArraySize = CUBE_FACES;
@@ -61,17 +61,17 @@ static void make_resolved_cube(XbResolvedCube *r, D3D11_TEXTURE2D_DESC d, unsign
     r->levels = levels;
 }
 
-static void make_resolved_face(XbHostTex *tex, D3D11_TEXTURE2D_DESC d, unsigned size)
+static void make_resolved_view(XbHostTex *tex, D3D11_TEXTURE2D_DESC d, unsigned width, unsigned height)
 {
     HRESULT hr;
-    d.Width = d.Height = size;
+    d.Width = width, d.Height = height;
     hr = ID3D11Device_CreateTexture2D(s_dev, &d, 0, &tex->tex);
-    if (FAILED(hr)) gpu_fail("CreateTexture2D (resolved face)", hr);
+    if (FAILED(hr)) gpu_fail("CreateTexture2D (resolved view)", hr);
     hr = ID3D11Device_CreateShaderResourceView(s_dev, (ID3D11Resource *)tex->tex, 0, &tex->srv);
-    if (FAILED(hr)) gpu_fail("CreateShaderResourceView (resolved face)", hr);
+    if (FAILED(hr)) gpu_fail("CreateShaderResourceView (resolved view)", hr);
     hr = ID3D11Device_CreateRenderTargetView(s_dev, (ID3D11Resource *)tex->tex, 0, &tex->rtv);
-    if (FAILED(hr)) gpu_fail("CreateRenderTargetView (resolved face)", hr);
-    tex->w = tex->h = size;
+    if (FAILED(hr)) gpu_fail("CreateRenderTargetView (resolved view)", hr);
+    tex->w = width, tex->h = height;
     tex->format = (int)d.Format;
 }
 
@@ -90,12 +90,12 @@ int xb_gpu_resolve_cube(XbHostTex *src, XbHostTex *base, int bias, u32 guest, Xb
     for (size = d.Width; size && mip_count < levels; size >>= 1) mip_count++;
     if (level >= mip_count) return 0;
     size = d.Width >> level;
-    x = point ? resolve_coord(point, size) : 0;
-    y = point ? resolve_coord(point + 4, size) : 0;
-    box.left = rect ? resolve_coord(rect, src->w) : 0;
-    box.top = rect ? resolve_coord(rect + 4, src->h) : 0;
-    box.right = rect ? resolve_coord(rect + 8, src->w) : src->w;
-    box.bottom = rect ? resolve_coord(rect + 12, src->h) : src->h;
+    x = point ? resolve_coord(point, size, s_scale_y) : 0;
+    y = point ? resolve_coord(point + 4, size, s_scale_y) : 0;
+    box.left = rect ? resolve_coord(rect, src->w, s_scale_y) : 0;
+    box.top = rect ? resolve_coord(rect + 4, src->h, s_scale_y) : 0;
+    box.right = rect ? resolve_coord(rect + 8, src->w, s_scale_y) : src->w;
+    box.bottom = rect ? resolve_coord(rect + 12, src->h, s_scale_y) : src->h;
     if (box.right > box.left + size - x) box.right = box.left + size - x;
     if (box.bottom > box.top + size - y) box.bottom = box.top + size - y;
     if (box.right <= box.left || box.bottom <= box.top) return 0;
@@ -104,7 +104,7 @@ int xb_gpu_resolve_cube(XbHostTex *src, XbHostTex *base, int bias, u32 guest, Xb
     if (!r->cube.tex || r->cube.w != d.Width || r->cube.format != (int)d.Format || r->levels != mip_count)
         make_resolved_cube(r, d, mip_count);
     view = &r->faces[face][level];
-    if (!view->tex) make_resolved_face(view, d, size);
+    if (!view->tex) make_resolved_view(view, d, size, size);
     resolve_region(src, view, bias, guest, mode, &box, x, y, 0);
     box.right = x + box.right - box.left;
     box.bottom = y + box.bottom - box.top;

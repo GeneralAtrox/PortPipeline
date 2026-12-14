@@ -1,17 +1,18 @@
-/* The Xbox hard disk over a host folder: "\Device\Harddisk0\partitionN\x" is <hdd>\partitionN\x, where <hdd> is the
- * "hdd" folder beside the run's log (partition1 is E:, the title's saves and data; 2 is C:; 3 to 5 are the X:, Y: and
+/* The Xbox hard disk over a host folder: "\Device\Harddisk0\partitionN\x" is <hdd>\partitionN\x, where <hdd> is
+ * <--save-dir>\hdd, or the "hdd" folder beside the run's log without one (xbp_hdd_root.h; partition1 is E:, the title's saves and data; 2 is C:; 3 to 5 are the X:, Y: and
  * Z: caches). Files and folders are real host ones, so a save outlives the run; the volume answers the console's
  * 16 KB clusters (XapiValidateDiskPartition checks them). A partition opened without a path is its raw device, a
  * host file <hdd>\partitionN.raw that reads zeros past its end (partition0 holds the cache partitions' table that
  * XMountUtilityDrive reads and writes; a cache partition is formatted through it). xbp_kernel_io.c sends a path or an
- * object here when it is on the hard disk.
- *
- * Nearest existing: runtime/xbp_kernel_io.c (the disc, read only, from the ISO's XDVDFS) - the hard disk is written,
- * created and listed, so it keeps host handles and its own table. */
+ * object here when it is on the hard disk. */
 #include <windows.h>
 #include <string.h>
 #include "xbp.h"
 #include "base.h"
+#include "host.h"
+#include "xbp_hook.h"
+#include "xbp_rewind_internal.h"
+#include "xbp_hdd_root.h"
 
 #define SLOTS 256u
 static HANDLE s_file[SLOTS], s_find[SLOTS];
@@ -24,20 +25,84 @@ static const char k_prefix[] = "\\Device\\Harddisk0\\partition";
 
 int xbp_hdd_path(const char *full) { return !_strnicmp(full, k_prefix, sizeof k_prefix - 1u); }
 
+/* Select the whole disk before the first guest access, including raw devices
+ * and caches. Never import a retail tree or switch back under open handles. */
+static int isolated;
+static int directory(const char *path)
+{
+    if (!CreateDirectoryA(path, NULL) && GetLastError() != ERROR_ALREADY_EXISTS) return 0;
+    DWORD attr = GetFileAttributesA(path);
+    return (attr & (FILE_ATTRIBUTE_DIRECTORY | FILE_ATTRIBUTE_REPARSE_POINT)) == FILE_ATTRIBUTE_DIRECTORY;
+}
+
+int xbp_hdd_isolate(const char *profile)
+{
+    char root[MAX_PATH], path[MAX_PATH];
+    if (s_root[0] || !profile || strlen(profile) != 64 || strspn(profile, "0123456789abcdef") != 64) return 0;
+    int n = snprintf(root, sizeof root, "%s\\profiles", host_data_folder());
+    if (n < 0 || n + 65 + 16 >= MAX_PATH || !directory(root)) return 0;
+    strcat_s(root, sizeof root, "\\");
+    strcat_s(root, sizeof root, profile);
+    if (!directory(root)) return 0;
+    sprintf_s(path, sizeof path, "%s\\partition1", root);
+    if (!directory(path)) return 0;
+    sprintf_s(path, sizeof path, "%s\\partition1\\probe.tmp", root);
+    HANDLE f = CreateFileA(path, GENERIC_WRITE | DELETE, 0, NULL, CREATE_NEW, FILE_FLAG_DELETE_ON_CLOSE, NULL);
+    if (f == INVALID_HANDLE_VALUE) return 0;
+    CloseHandle(f);
+    strcpy_s(s_root, sizeof s_root, root);
+    isolated = 1;
+    port_log("hdd: isolated profile %s\n", profile);
+    return 1;
+}
+
+/* Switch only after restoring boot, when no title handles are live. */
+int xbp_net_disk(const char *profile)
+{
+    static char local[MAX_PATH];
+    static int prior;
+    if (profile) {
+        strcpy_s(local, sizeof local, s_root);
+        prior = isolated;
+        s_root[0] = 0;
+        if (xbp_hdd_isolate(profile)) return 1;
+    }
+    strcpy_s(s_root, sizeof s_root, local); isolated = prior;
+    return !profile;
+}
+/* Do not follow a junction or parent component out of the profile. */
+static void check_profile(char *path)
+{
+    char *part = path + strlen(s_root) + 1;
+    for (; *part;) {
+        char *end = strchr(part, '\\');
+        if (end) *end = 0;
+        size_t n = strlen(part);
+        DWORD attr = GetFileAttributesA(path);
+        if (!n || part[n - 1] == '.' || part[n - 1] == ' ' || strchr(part, ':') ||
+            (attr != INVALID_FILE_ATTRIBUTES && (attr & FILE_ATTRIBUTE_REPARSE_POINT)))
+            xbp_stop("hdd", "invalid profile path", 0);
+        if (!end) break;
+        *end = '\\';
+        part = end + 1;
+    }
+}
+
 static void host(const char *full, char *out, u32 cap)
 {
-    if (!s_root[0]) {
-        const char *log = port_log_path(), *cut = strrchr(log, '\\'), *cut2 = strrchr(log, '/');
-        size_t n = cut2 > cut ? (size_t)(cut2 - log) : cut ? (size_t)(cut - log) : 0;
-        sprintf_s(s_root, sizeof s_root, "%.*s%shdd", (int)n, log, n ? "\\" : "");
-        CreateDirectoryA(s_root, NULL);
-    }
+    if (!s_root[0]) hdd_root(s_root, sizeof s_root);
+    if (isolated && (full[sizeof k_prefix - 1u] < '0' || full[sizeof k_prefix - 1u] > '5' ||
+        strlen(s_root) + strlen(full + sizeof k_prefix - 1u) + 15 >= MAX_PATH))
+        xbp_stop("hdd", "invalid isolated partition path", 0);
     sprintf_s(out, cap, "%s\\partition%c", s_root, full[sizeof k_prefix - 1u]);
-    CreateDirectoryA(out, NULL);
+    if (!xbp_state_loading) CreateDirectoryA(out, NULL);
     sprintf_s(out, cap, "%s\\partition%s", s_root, full + sizeof k_prefix - 1u);
     for (char *q = out; *q; q++)
         if (*q == '/') *q = '\\';
+    if (isolated) check_profile(out);
 }
+
+#include "xbp_rewind_hdd.h"
 
 static u32 status(DWORD e)
 {
@@ -57,7 +122,7 @@ static u32 fail(u32 iosb, u32 st)
 
 /* NtCreateFile / NtOpenFile: disposition 0 supersede, 1 open, 2 create, 3 open-if, 4 overwrite, 5 overwrite-if;
  * option 1 a directory, 0x40 not a directory. */
-u32 xbp_hdd_open(const char *full, u32 ph, u32 iosb, u32 disp, u32 opts)
+u32 xbp_hdd_open(const char *full, u32 access, u32 ph, u32 iosb, u32 disp, u32 opts)
 {
     static const DWORD how[6] = {CREATE_ALWAYS, OPEN_EXISTING, CREATE_NEW, OPEN_ALWAYS, TRUNCATE_EXISTING, CREATE_ALWAYS};
     char p[MAX_PATH + 64];
@@ -66,18 +131,22 @@ u32 xbp_hdd_open(const char *full, u32 ph, u32 iosb, u32 disp, u32 opts)
     HANDLE f = INVALID_HANDLE_VALUE;
     host(full, p, sizeof p);
     at = GetFileAttributesA(p);
+    DWORD missing = at == INVALID_FILE_ATTRIBUTES ? GetLastError() : 0;
     s_opens++;
     if (!full[sizeof k_prefix] && full[sizeof k_prefix - 1u]) { /* "...partitionN": the raw device */
         strcat_s(p, sizeof p, ".raw");
+        if (isolated) check_profile(p);
         at = INVALID_FILE_ATTRIBUTES, disp = 3u, opts = 0x40u;
     }
     for (slot = 1; slot < SLOTS && (s_file[slot] || s_find[slot] || s_mask[slot][0]); slot++) {}
     if (slot == SLOTS) xbp_stop("files", "more than 255 hard disk files open", 0);
+    xbp_state_event(&at, sizeof at);
+    xbp_state_event(&missing, sizeof missing);
     if (disp > 5u) return fail(iosb, 0xC000000Du);
     if ((opts & 1u) || (at != INVALID_FILE_ATTRIBUTES && (at & FILE_ATTRIBUTE_DIRECTORY) && !(opts & 0x40u))) {
         if (at == INVALID_FILE_ATTRIBUTES) {
-            if (disp != 2u && disp != 3u) return fail(iosb, status(GetLastError()));
-            if (!CreateDirectoryA(p, NULL)) return fail(iosb, status(GetLastError()));
+            if (disp != 2u && disp != 3u) return fail(iosb, status(missing));
+            if (!xbp_state_loading && !CreateDirectoryA(p, NULL)) return fail(iosb, status(GetLastError()));
             info = 2u, s_creates++;
         } else if (!(at & FILE_ATTRIBUTE_DIRECTORY)) {
             return fail(iosb, 0xC0000103u); /* NOT_A_DIRECTORY */
@@ -88,14 +157,23 @@ u32 xbp_hdd_open(const char *full, u32 ph, u32 iosb, u32 disp, u32 opts)
     } else {
         if (at != INVALID_FILE_ATTRIBUTES && (at & FILE_ATTRIBUTE_DIRECTORY)) return fail(iosb, 0xC00000BAu); /* IS_A_DIR */
         f = CreateFileA(p, GENERIC_READ | GENERIC_WRITE, FILE_SHARE_READ | FILE_SHARE_WRITE | FILE_SHARE_DELETE, NULL,
-                        how[disp], FILE_ATTRIBUTE_NORMAL, NULL);
-        if (f == INVALID_HANDLE_VALUE) return fail(iosb, status(GetLastError()));
+                        xbp_state_loading ? OPEN_EXISTING : how[disp], FILE_ATTRIBUTE_NORMAL, NULL);
+        u32 result = f == INVALID_HANDLE_VALUE ? status(GetLastError()) : 0;
+        xbp_state_event(&result, sizeof result);
+        if (result) {
+            if (f != INVALID_HANDLE_VALUE) CloseHandle(f);
+            return fail(iosb, result);
+        }
         if (at == INVALID_FILE_ATTRIBUTES) info = 2u, s_creates++;
         else if (disp == 0u || disp == 4u || disp == 5u) info = 3u;
-        s_file[slot] = f;
+        if (f == INVALID_HANDLE_VALUE) s_mask[slot][0] = '#'; /* renamed temp file */
+        else s_file[slot] = f;
     }
+    writer[slot] = s_file[slot] && !scratch(full) && (access & (GENERIC_WRITE | GENERIC_ALL | DELETE | 6u));
+    if (s_mask[slot][0] == '#') writer[slot] = 1; /* must close before returning to play */
+    if (writer[slot] || info != 1u) { ++rw_disk_generation; rw_barrier(); }
     h = xbp_obj_new(XBP_OBJ_HFILE, 0);
-    xbp_obj(h)->a = slot, xbp_obj(h)->b = !full[sizeof k_prefix], xbp_obj(h)->c = 0, xbp_obj(h)->d = f == INVALID_HANDLE_VALUE;
+    xbp_obj(h)->a = slot, xbp_obj(h)->b = !full[sizeof k_prefix], xbp_obj(h)->c = 0, xbp_obj(h)->d = s_mask[slot][0] == '*';
     strcpy_s(xbp_obj(h)->name, sizeof xbp_obj(h)->name, full);
     wr32(ph, h);
     if (iosb) wr32(iosb, 0), wr32(iosb + 4u, info);
@@ -106,9 +184,10 @@ void xbp_hdd_close(XbpObj *o)
 {
     u32 s = o->a < SLOTS ? o->a : 0;
     char p[MAX_PATH + 64];
+    writer[s] = 0, find_index[s] = 0;
     if (s_file[s]) CloseHandle(s_file[s]);
     if (s_find[s] && s_find[s] != INVALID_HANDLE_VALUE) FindClose(s_find[s]);
-    if (s_delete[s]) {
+    if (s_delete[s] && !xbp_state_loading) {
         host(o->name, p, sizeof p);
         if (o->d) RemoveDirectoryA(p);
         else DeleteFileA(p);
@@ -131,15 +210,30 @@ u32 xbp_hdd_rw(XbCpu *c, XbpObj *o, int write)
     LARGE_INTEGER li;
     DWORD got = 0;
     u8 *mem = xbp_ram(buf, len);
-    if (!f) return fail(iosb, 0xC0000010u);
+    if (!f && (!xbp_state_loading || o->d)) return fail(iosb, 0xC0000010u);
     if (!mem && len) xbp_stop("fault", "a hard disk transfer outside guest RAM", buf);
     li.QuadPart = (LONGLONG)off;
-    SetFilePointerEx(f, li, NULL, FILE_BEGIN);
-    if (!(write ? WriteFile(f, mem, len, &got, NULL) : ReadFile(f, mem, len, &got, NULL))) return fail(iosb, status(GetLastError()));
-    if (!write && o->b && got < len) memset(mem + got, 0, len - got), got = len; /* a raw partition: zeros */
+    /* During reconstruction observe the original result, including short
+     * reads. Never rewrite the current profile or scratch cache. */
+    u32 result = 0;
+    if (!xbp_state_loading) {
+        if (write && !protect_write(o, f, li, len)) result = 0xC0000022u;
+        else if (!SetFilePointerEx(f, li, NULL, FILE_BEGIN) ||
+                 !(write ? WriteFile(f, mem, len, &got, NULL) : ReadFile(f, mem, len, &got, NULL)))
+            result = status(GetLastError());
+        if (!write && o->b && got < len && !result) memset(mem + got, 0, len - got), got = len;
+    }
+    xbp_state_event(&result, sizeof result);
+    if (result) return fail(iosb, result);
+    xbp_state_event(&got, sizeof got);
+    if (got > len) return fail(iosb, 0xC000000Du);
+    if (!write && got) xbp_state_event(mem, got);
     if (!write && !got && len) return fail(iosb, 0xC0000011u); /* END_OF_FILE */
+    if (strstr(o->name, "\\UDATA\\") && GetEnvironmentVariableA("XBP_TRACE_SAVES", NULL, 0))
+        port_log("save: %s %s at %llu, %lu bytes\n", write ? "write" : "read", o->name,
+                 (unsigned long long)off, (unsigned long)got);
     o->c = (u32)(off + got);
-    if (write) s_writes++, s_written += got;
+    if (write && !xbp_state_loading) s_writes++, s_written += got;
     if (KARG(1)) xbp_event_signal(KARG(1));
     wr32(iosb, 0), wr32(iosb + 4u, got);
     xbp_apc_io(c, iosb);
@@ -148,8 +242,12 @@ u32 xbp_hdd_rw(XbCpu *c, XbpObj *o, int write)
 
 static void times(u32 at, const FILETIME *t3)
 {
+    /* A restored cache entry gets new NTFS timestamps. Keep this host
+     * metadata out of fixed-clock directory listings and guest stacks. */
+    const u64 epoch = 125911584000000000ull;
+    const FILETIME fixed = {(DWORD)epoch, (DWORD)(epoch >> 32)};
     for (u32 i = 0; i < 4u; i++) {
-        const FILETIME *t = &t3[i < 3u ? i : 2u];
+        const FILETIME *t = xbp_deterministic_clock ? &fixed : &t3[i < 3u ? i : 2u];
         wr32(at + 8u * i, t->dwLowDateTime), wr32(at + 8u * i + 4u, t->dwHighDateTime);
     }
 }
@@ -170,7 +268,10 @@ u32 xbp_hdd_full_info(const char *full, u32 info)
     WIN32_FILE_ATTRIBUTE_DATA d;
     char p[MAX_PATH + 64];
     host(full, p, sizeof p);
-    if (!GetFileAttributesExA(p, GetFileExInfoStandard, &d)) return status(GetLastError());
+    u32 result = GetFileAttributesExA(p, GetFileExInfoStandard, &d) ? 0 : status(GetLastError());
+    xbp_state_event(&result, sizeof result);
+    if (result) return result;
+    xbp_state_event(&d, sizeof d);
     full_info(info, &d);
     return 0;
 }
@@ -184,7 +285,10 @@ u32 xbp_hdd_query(XbCpu *c, XbpObj *o)
     u64 size, alloc;
     FILETIME t3[3];
     host(o->name, p, sizeof p);
-    if (!GetFileAttributesExA(p, GetFileExInfoStandard, &d)) return fail(iosb, status(GetLastError()));
+    u32 result = GetFileAttributesExA(p, GetFileExInfoStandard, &d) ? 0 : status(GetLastError());
+    xbp_state_event(&result, sizeof result);
+    if (result) return fail(iosb, result);
+    xbp_state_event(&d, sizeof d);
     size = (u64)d.nFileSizeLow | (u64)d.nFileSizeHigh << 32, alloc = (size + 0x3FFFu) & ~0x3FFFull;
     t3[0] = d.ftCreationTime, t3[1] = d.ftLastAccessTime, t3[2] = d.ftLastWriteTime;
     for (u32 i = 0; i < len && i < 64u; i += 4u) wr32(info + i, 0);
@@ -222,8 +326,10 @@ u32 xbp_hdd_rename(XbpObj *o, const char *dest, u32 iosb, int replace)
     if (p[-1] == '\\') return fail(iosb, 0xC0000033u);
     host(o->name, src_path, sizeof src_path);
     host(dest, dst_path, sizeof dst_path);
-    if (!MoveFileExA(src_path, dst_path, replace ? MOVEFILE_REPLACE_EXISTING : 0))
+    if (!xbp_state_loading && !MoveFileExA(src_path, dst_path, replace ? MOVEFILE_REPLACE_EXISTING : 0))
         return fail(iosb, status(GetLastError()));
+    ++rw_disk_generation;
+    rw_barrier();
     strcpy_s(o->name, sizeof o->name, dest);
     return fail(iosb, 0);
 }
@@ -234,9 +340,10 @@ u32 xbp_hdd_set(XbCpu *c, XbpObj *o)
     HANDLE f = s_file[o->a % SLOTS];
     u32 info = KARG(2), cls = KARG(4);
     LARGE_INTEGER li;
+    if (cls == 13u || cls == 20u) { ++rw_disk_generation; rw_barrier(); }
     if (cls == 13u) s_delete[o->a % SLOTS] = (u8)rd8(info);
     else if (cls == 14u) o->c = rd32(info);
-    else if (cls == 20u && f) {
+    else if (cls == 20u && f && !xbp_state_loading) {
         li.QuadPart = (LONGLONG)((u64)rd32(info) | (u64)rd32(info + 4u) << 32);
         if (!SetFilePointerEx(f, li, NULL, FILE_BEGIN) || !SetEndOfFile(f)) return fail(KARG(1), status(GetLastError()));
     } else if (cls != 19u) port_log("hdd: set information class %u ignored (%s)\n", cls, o->name);
@@ -244,40 +351,7 @@ u32 xbp_hdd_set(XbCpu *c, XbpObj *o)
     return 0;
 }
 
-/* NtQueryDirectoryFile(h, event, apc, ctx, iosb, info, length, class, mask, restart): one FILE_DIRECTORY_INFORMATION
- * (class 1; the name in single bytes) per call. */
-u32 xbp_hdd_list(XbCpu *c, XbpObj *o)
-{
-    u32 s = o->a % SLOTS, iosb = KARG(4), info = KARG(5), len = KARG(6), first = 0;
-    WIN32_FIND_DATAA fd;
-    char p[MAX_PATH + 64], m[64];
-    if (KARG(8) && xbp_astr(KARG(8), m, sizeof m) > 0) strcpy_s(s_mask[s], sizeof s_mask[0], m);
-    if (KARG(9) && s_find[s] && s_find[s] != INVALID_HANDLE_VALUE) FindClose(s_find[s]), s_find[s] = NULL;
-    if (!s_find[s]) {
-        char base[MAX_PATH + 64];
-        host(o->name, base, sizeof base);
-        sprintf_s(p, sizeof p, "%s\\%s", base, s_mask[s][0] ? s_mask[s] : "*");
-        s_find[s] = FindFirstFileA(p, &fd), first = 1;
-        if (s_find[s] == INVALID_HANDLE_VALUE) return fail(iosb, 0xC000000Fu); /* NO_SUCH_FILE */
-    } else if (s_find[s] == INVALID_HANDLE_VALUE || !FindNextFileA(s_find[s], &fd)) {
-        return fail(iosb, 0x80000006u); /* NO_MORE_FILES */
-    }
-    while (!strcmp(fd.cFileName, ".") || !strcmp(fd.cFileName, "..")) {
-        if (!FindNextFileA(s_find[s], &fd)) return fail(iosb, first ? 0xC000000Fu : 0x80000006u);
-    }
-    u32 nl = (u32)strlen(fd.cFileName);
-    if (len < 64u + nl) return fail(iosb, 0x80000005u); /* BUFFER_OVERFLOW */
-    for (u32 i = 0; i < 64u; i += 4u) wr32(info + i, 0);
-    FILETIME t3[3] = {fd.ftCreationTime, fd.ftLastAccessTime, fd.ftLastWriteTime};
-    times(info + 8u, t3);
-    u64 size = (u64)fd.nFileSizeLow | (u64)fd.nFileSizeHigh << 32;
-    wr32(info + 40u, (u32)size), wr32(info + 44u, (u32)(size >> 32));
-    wr32(info + 48u, (u32)((size + 0x3FFFu) & ~0x3FFFull)), wr32(info + 52u, (u32)(((size + 0x3FFFu) & ~0x3FFFull) >> 32));
-    wr32(info + 56u, fd.dwFileAttributes & FILE_ATTRIBUTE_DIRECTORY ? 0x10u : 0x80u), wr32(info + 60u, nl);
-    for (u32 i = 0; i < nl; i++) wr8(info + 64u + i, (u8)fd.cFileName[i]);
-    wr32(iosb, 0), wr32(iosb + 4u, 64u + nl);
-    return 0;
-}
+#include "xbp_hdd_list.h"
 
 /* NtQueryVolumeInformationFile class 3, FILE_FS_SIZE_INFORMATION: 16 KB clusters (32 sectors of 512), 4 GB of
  * which 3 GB is free: fixed, so a run's answers never depend on the host disk. */

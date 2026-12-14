@@ -63,7 +63,7 @@ extern const char scene_root[]; /* the folder the file paths are relative to (ab
 
 int scene_dump_option(const char *arg, const char *value); /* 0 if not ours */
 char *scene_replay_command(const char *rec, const char *rdir, u32 frame, u32 stop); /* malloc'd: replays rec to stop */
-void scene_dump_request(void); /* the host's button or key: dumps after the next presented frame */
+void scene_dump_request(void); /* the host's button or key: immediate in a paused window or room */
 void scene_dump_poll(u32 frame); /* the console's frame, after each presented frame */
 
 #endif

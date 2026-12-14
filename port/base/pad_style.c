@@ -73,6 +73,7 @@ int pad_style_option(const char *arg, const char *value)
 
 int pad_style(void) { return g_forced >= 0 ? g_forced : g_style; }
 int pad_art_on(void) { return g_art; }
+int pad_keyboard_last(void) { return g_used_known && !g_used; }
 int pad_art_style(void) { return g_art ? pad_style() : 0; }
 u32 pad_style_serial(void) { return g_serial; }
 

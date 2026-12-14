@@ -14,6 +14,7 @@ These are the rules nothing else enforces, each a scan of the tracked files:
   kill    no kill by image name (taskkill /IM, pkill, killall, Stop-Process -Name): stop only a PID you started
   index   every tools/, tools/AutoOnboard/ and core/ .py says what it does in a docstring; one new since the rule
           names "Nearest existing: <tool> - <why it doesn't fit>"; docs/TOOLS.md's tool list is the generated one
+  map     docs/CODEBASE_MAP.md must match tracked sources (tools/gen_codebase_map.py --check)
   selfcheck  every step of every console resolves the kit's own imports and scripts, imports written inside functions too
           (tools/AutoOnboard/onboard_selfcheck.py); a third-party package this machine lacks is only printed, not refused
   landing the commits being merged (merge base..HEAD) keep AGENTS.md's proof rules: a kit host-C change carries an
@@ -238,6 +239,18 @@ def check_index(root, files):
     return out
 
 
+def check_map(root, files):
+    command = [sys.executable, str(root / "tools/gen_codebase_map.py"), "--check"]
+    try:
+        result = subprocess.run(command, cwd=root, capture_output=True, timeout=60)
+    except (OSError, subprocess.TimeoutExpired) as exc:
+        return [("map", "docs/CODEBASE_MAP.md", f"check failed ({type(exc).__name__})", 1)]
+    if result.returncode:
+        error = result.stderr.decode("utf-8", "replace").strip().splitlines()
+        return [("map", "docs/CODEBASE_MAP.md", error[-1][:200] if error else "check failed", 1)]
+    return []
+
+
 def check_selfcheck(root, files):
     """The tree's own `autoonboard.py --console all --selfcheck`: a kit module, kit script or stage file a step needs that is missing or
     does not parse is a finding (2026-12-07: the boot stage alone failed minutes in on `import gdrom`)."""
@@ -258,7 +271,7 @@ def check_selfcheck(root, files):
     return out
 
 
-CHECKS = (check_size, check_game, check_drift, check_x360, check_path, check_kill, check_index, check_selfcheck)
+CHECKS = (check_size, check_game, check_drift, check_x360, check_path, check_kill, check_index, check_map, check_selfcheck)
 
 
 def landing(root, ref):

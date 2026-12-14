@@ -14,6 +14,7 @@
 #include <mutex>
 #include <vector>
 #include "host.h"
+#include "controls.hpp"
 #include "host_internal.hpp"
 #include "present.h"
 
@@ -170,7 +171,7 @@ void mouse_event(const SDL_Event &e)
     switch (e.type) {
     case SDL_EVENT_MOUSE_BUTTON_DOWN:
     case SDL_EVENT_MOUSE_BUTTON_UP: { // the mouse is player 1's, by the keyboard and mouse layout (input_kbm.c)
-        int which = e.button.button == SDL_BUTTON_LEFT ? 0 : e.button.button == SDL_BUTTON_MIDDLE ? 1 : e.button.button == SDL_BUTTON_RIGHT ? 2 : -1;
+        int which = static_cast<int>(e.button.button) - 1;
         input_kbm_mouse_button(which, e.type == SDL_EVENT_MOUSE_BUTTON_DOWN);
         host::mouse_capture_sync(); // a middle drag (the look) keeps the pointer
         break;
@@ -185,7 +186,7 @@ void mouse_event(const SDL_Event &e)
         part += e.wheel.direction == SDL_MOUSEWHEEL_FLIPPED ? -e.wheel.y : e.wheel.y;
         int notches = static_cast<int>(part);
         part -= static_cast<float>(notches);
-        if (notches) input_kbm_mouse_wheel(notches);
+        if (notches && !controls::wheel(notches)) input_kbm_mouse_wheel(notches);
         break;
     }
     default: break;

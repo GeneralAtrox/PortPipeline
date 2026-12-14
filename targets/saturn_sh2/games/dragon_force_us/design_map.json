@@ -1,0 +1,240 @@
+{
+  "format": "saturn_sh2",
+  "game_id": "T-12703H",
+  "version": "V1.000",
+  "region": "USA",
+  "endian": "big",
+  "overlay": "GAME/DF.BIN",
+  "load_address": "0x06010000",
+  "sha256": "af8b22f9fa3d957ceb0ed648f8db3f1f48e947787601b2d40f3f6ed70e5c21b4",
+  "scope": "Highland opening, Wein versus Rock only. Each value describes the observed battle setup. Valid ranges and campaign persistence remain untested.",
+  "method": "After READY initializes the handoff, change one low byte of a u16 for one blank. DF.BIN initializes separate live values. Compare identical input, no write, neutral write and five isolated treatments.",
+  "source_type": "u16",
+  "write_at_vblank": 9030,
+  "write_address": "source + 1",
+  "consumer_type": "u16",
+  "observations": [
+    9300,
+    9500,
+    9700
+  ],
+  "hud_vblank": 9300,
+  "control_rgb_sha256": "09193514ab765451fba5814d7272d2729661b1db2b94491f77d910b34560dc91",
+  "pixel_format": "320x240 RGB, row major. Difference rectangles exclude the right and bottom endpoints.",
+  "balance": [
+    {
+      "key": "wein_hp",
+      "label": "Player general starting HP",
+      "source": "0x0020f242",
+      "before": 100,
+      "after": 50,
+      "consumers": [
+        "0x06077de4"
+      ],
+      "observed_before": [
+        100
+      ],
+      "observed_after": [
+        50
+      ],
+      "meaning": "Right HP bar. The battle copies the word at 0601247a and stores it at 0601247e.",
+      "hud_rgb_sha256": "5003240ee87faf08423cedfca46c514c48d7115aaed432d746842a95db510b1e",
+      "diff_xyxy": [
+        199,
+        28,
+        237,
+        35
+      ]
+    },
+    {
+      "key": "rock_hp",
+      "label": "Enemy general starting HP",
+      "source": "0x0020f262",
+      "before": 94,
+      "after": 47,
+      "consumers": [
+        "0x06077e00"
+      ],
+      "observed_before": [
+        94
+      ],
+      "observed_after": [
+        47
+      ],
+      "meaning": "Left HP bar. The battle copies the word at 06012482 and stores it at 06012486.",
+      "hud_rgb_sha256": "43abfc8b69c77160b9834eee0e91802375451b8270f76d5dfc67e9c3705f6a91",
+      "diff_xyxy": [
+        83,
+        28,
+        121,
+        35
+      ]
+    },
+    {
+      "key": "wein_army",
+      "label": "Player starting soldiers",
+      "source": "0x0020f248",
+      "before": 30,
+      "after": 15,
+      "consumers": [
+        "0x0607a64c"
+      ],
+      "observed_before": [
+        30
+      ],
+      "observed_after": [
+        15
+      ],
+      "meaning": "Right troop counter and formation. Load and store at 06012442 and 06012444.",
+      "hud_rgb_sha256": "f5599df767bfd4c578c480547dfff7cef66c2d1f7538300731eb1a1f4a0a8fb7",
+      "diff_xyxy": [
+        48,
+        40,
+        278,
+        156
+      ]
+    },
+    {
+      "key": "rock_army",
+      "label": "Enemy starting soldiers",
+      "source": "0x0020f268",
+      "before": 10,
+      "after": 20,
+      "consumers": [
+        "0x0607a64e"
+      ],
+      "observed_before": [
+        10
+      ],
+      "observed_after": [
+        20
+      ],
+      "meaning": "Left troop counter and formation. Load and store at 06012450 and 06012452.",
+      "hud_rgb_sha256": "ddfe82822ea329c730f42632d2090b5ff447eed3c13c616d16774eb31f530fdc",
+      "diff_xyxy": [
+        17,
+        40,
+        78,
+        156
+      ]
+    },
+    {
+      "key": "wein_lead",
+      "label": "Player leadership",
+      "source": "0x0020f246",
+      "before": 130,
+      "after": 65,
+      "consumers": [
+        "0x060795d4",
+        "0x060795d6"
+      ],
+      "observed_before": [
+        76,
+        76
+      ],
+      "observed_after": [
+        38,
+        38
+      ],
+      "meaning": "Attack thresholds against general and soldiers. Opposing thresholds remain 56 and 56. No direct HUD field.",
+      "hud_rgb_sha256": "09193514ab765451fba5814d7272d2729661b1db2b94491f77d910b34560dc91",
+      "diff_xyxy": null
+    }
+  ],
+  "replay": {
+    "image_sha256": "3219d23b9da56551fdc59c0314ea072dd124ed4f9d76863261f2db89373c3d17",
+    "recording": "boot-to-battle.ptrec",
+    "recording_sha256": "bcfeb6bb6965fe9e31c719c53b734465dd40aff734d3cbeb3ca54a1a6d036166",
+    "seed": "saturn_backup.bin",
+    "seed_sha256": "d4da166bb5ea8047f123f2259f8043f666b6267db678d051a13bb8f4f7e3d482",
+    "timing": "Every arm reads pad 669 at blank 1186, one blank earlier than recorded. All 2 MiB of work RAM matched across arms at 9030.",
+    "flags": "--headless --audio on --live-input off --record off --present tick --fixed-clock 1 --size 320x240 --cd-fast-loads on --quick-dialogue on --fast-loading-screens on --addons off --bands 2 --fallback on --no-dialog --dump-frames 9030,9031,9150,9200,9300,9500,9700 --dump-ram on --stop-at 9701 --seconds 550",
+    "files": "Use --image, --disc and --replay with the US inputs. Use a fresh --data-directory, --save copy, --log port.log and --dump-dir per case. Keep the logs and dumps in the case folder.",
+    "cases": "control has no write. placebo uses --poke-ram 20f249=30@9030:9030. Each balance key names a separate folder. Use --poke-ram HEX=DEC@9030:9030 with the low-byte address and the after value.",
+    "static": "All seven arms report zero interpreted instructions, stubs and faults. The standard fallback setting enables dispatch to compiled overlay blocks."
+  },
+  "proof": "Run python validate.py PATH_TO_DF.BIN SETUP_RUNS and optionally --combat COMBAT_RUNS. Each parent contains folders named control, placebo and one for each balance key. Screens and RAM describe native runs.",
+  "combat": {
+    "scope": "One follow-up order sequence. The different outcomes do not establish a win rate or damage formula.",
+    "build": "Merge battle_entries.txt into the usual entry list for GAME/DF.BIN at 06010000 before running overlay_blocks.py and rebuilding the port.",
+    "flags": "Use the setup recipe with --stop-at 13001, append 13000 to --dump-frames and add --replay-until 9370 --input C@9750+6,C@9870+6,C@9990+6,C@10110+6,C@10230+6,C@10350+6,C@10470+6,C@10590+6,C@10710+6,C@10830+6,C@10950+6,C@11070+6,C@11190+6,C@11310+6,C@11430+6,C@11550+6,C@11670+6,C@11790+6,C@11910+6,C@12030+6,C@12150+6",
+    "fields": [
+      "Wein HP",
+      "Rock HP",
+      "Wein soldiers",
+      "Rock soldiers"
+    ],
+    "addresses": [
+      "06077de4",
+      "06077e00",
+      "0607a64c",
+      "0607a64e"
+    ],
+    "vblank": 13000,
+    "cases": {
+      "control": {
+        "values": [
+          100,
+          78,
+          19,
+          0
+        ],
+        "rgb_sha256": "3d9bed22dbd3e85cf27fe22e9ad3568ed07d7b9e0486e78ae6a09f5292ad4479"
+      },
+      "placebo": {
+        "values": [
+          100,
+          78,
+          19,
+          0
+        ],
+        "rgb_sha256": "3d9bed22dbd3e85cf27fe22e9ad3568ed07d7b9e0486e78ae6a09f5292ad4479"
+      },
+      "wein_hp": {
+        "values": [
+          50,
+          78,
+          19,
+          0
+        ],
+        "rgb_sha256": "7af429804b0b78b34e5bd6e08554a40fec438a62f2fbd8826dfb0e5d3c50d34f"
+      },
+      "rock_hp": {
+        "values": [
+          100,
+          31,
+          19,
+          0
+        ],
+        "rgb_sha256": "06e0284340b37f0d38f6b728e21ca8e301b821c22625317b40bd5e45de962e3a"
+      },
+      "wein_army": {
+        "values": [
+          93,
+          78,
+          6,
+          1
+        ],
+        "rgb_sha256": "d2f1b7b09870d200e5974505334415ea1c5129ad245fbcd7e1afa771e63bebf5"
+      },
+      "rock_army": {
+        "values": [
+          100,
+          78,
+          19,
+          1
+        ],
+        "rgb_sha256": "5726517341aa4381f07d02596e882aee0d7657e4aed3c81ddc46ddeef892082f"
+      },
+      "wein_lead": {
+        "values": [
+          93,
+          86,
+          19,
+          1
+        ],
+        "rgb_sha256": "a133e3c444b8de3ab5ab50e3f95be35c29181f3295a89236b58a19125697c611"
+      }
+    }
+  }
+}

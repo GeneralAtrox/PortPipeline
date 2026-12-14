@@ -10,11 +10,12 @@
 #include <windows.h>
 #include "base.h"
 #include "host.h"
+#include "frame_diag.h"
 
 // The game's thread is the window's: while it waits it answers messages sent to the window, since a present on the other
 // thread can wait for those. It says it is waiting, so the other thread, which draws frame after frame, cannot keep it out.
 static CRITICAL_SECTION g_gfx_cs;
-static volatile LONG g_gfx_mt, g_gfx_wanted, g_gfx_waits, g_gfx_takes; static LONGLONG g_gfx_wait_us; /* the game's thread's waits and takes (gfx_lock_report) */
+static volatile LONG g_gfx_mt, g_gfx_wanted, g_gfx_waits, g_gfx_takes; static volatile LONGLONG g_gfx_wait_us; /* the game's thread's waits and takes (gfx_lock_report) */
 static __declspec(thread) int g_gfx_present_thread, g_gfx_depth; /* depth: this thread's takes still held (a nested one waits for nothing) */
 
 extern "C" void gfx_lock_on(void)
@@ -42,11 +43,20 @@ extern "C" void gfx_lock(void)
         } while (!TryEnterCriticalSection(&g_gfx_cs));
         QueryPerformanceCounter(&b);
         QueryPerformanceFrequency(&f);
-        g_gfx_waits++, g_gfx_wait_us += (b.QuadPart - a.QuadPart) * 1000000 / f.QuadPart;
+        InterlockedIncrement(&g_gfx_waits);
+        InterlockedAdd64(&g_gfx_wait_us, (b.QuadPart - a.QuadPart) * 1000000 / f.QuadPart);
         if ((b.QuadPart - a.QuadPart) * 10 >= f.QuadPart)
             port_log("gfx: the game's thread waited %lld ms for the device context\n", (b.QuadPart - a.QuadPart) * 1000 / f.QuadPart);
     }
     InterlockedDecrement(&g_gfx_wanted);
+}
+
+extern "C" int gfx_try_lock(void)
+{
+    if (!g_gfx_mt) return 1;
+    if (!TryEnterCriticalSection(&g_gfx_cs)) return 0;
+    if (!g_gfx_present_thread) g_gfx_depth++;
+    return 1;
 }
 
 extern "C" void gfx_unlock(void)
@@ -93,3 +103,21 @@ extern "C" void gfx_batch(int on)
     if (pump) gfx_pump();
 }
 extern "C" int gfx_batch_pump_later(void) { return g_batch ? (g_batch_pump = 1) : 0; }
+
+// Game thread samples the cumulative clock at most once per 100 ms.
+extern "C" void gfx_lock_snapshot(LockSnapshot *p)
+{
+    struct Sample { u64 ms, us; };
+    static Sample ring[51];
+    static unsigned next, count;
+    u64 now = GetTickCount64();
+    p->takes = (u32)g_gfx_takes, p->waits = (u32)g_gfx_waits, p->us = (u64)g_gfx_wait_us;
+    if (!count || now - ring[(next+50)%51].ms >= 100) {
+        ring[next] = {now, p->us};
+        next = (next+1)%51;
+        if (count < 51) count++;
+    }
+    while (count > 1 && now - ring[(next+51-count)%51].ms > 5000) count--;
+    Sample start = ring[(next+51-count)%51];
+    p->pct = now > start.ms ? (double)(p->us-start.us) / (10.0 * (double)(now-start.ms)) : 0;
+}

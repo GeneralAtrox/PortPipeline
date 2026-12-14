@@ -194,6 +194,7 @@ static int restore_surface(const Update *u, ID3D11Texture2D *target)
     ID3D11Texture2D_GetDesc(target, &d);
     d.BindFlags = 0;
     if (FAILED(ID3D11Device_CreateTexture2D(g_gfx.dev, &d, &init, &src))) return 0;
+    gx_submit_boundary();
     ID3D11DeviceContext_CopyResource(g_gfx.ctx, (ID3D11Resource *)target, (ID3D11Resource *)src);
     ID3D11Texture2D_Release(src);
     return 1;

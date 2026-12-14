@@ -83,6 +83,8 @@ class Scene:
         words += [(b[0] >> 10 & 15) + 1, b[0xF3]]
         if b[0xF1] >> 21:
             words += b[0xEE:0xF3]
+            if b[0xE8] & 1024:
+                words += b[0xE8:0xEE]
         result = 0xCBF29CE484222325
         for word in words + self.xf:
             result = ((result ^ word) * 0x100000001B3) & ((1 << 64) - 1)
@@ -151,7 +153,7 @@ class Scene:
                     depth=dict(enable=bool(z & 1), write=bool(z & 16), func=CMP[z >> 1 & 7], bias=0),
                     alpha_test=dict(enable=a >> 16 != 63, func=f"{CMP[a >> 16 & 7]}:{a >> 8 & 255}:{CMP[a >> 19 & 7]}:{a >> 22 & 3}",
                                     ref=a & 255),
-                    cull=("none", "back", "front")[b[0] >> 14 & 3], prog_hash=self.program_hash(),
+                    cull=("none", "back", "front")[b[0] >> 14 & 3], prog_hash=self.program_hash(), gx_fog_bp=b[0xE8:0xF3],
                     textures=[self.texture[1]] if self.texture else [], bbox_px=[x, y, x + w, y + h], nan_inf=0)
         if culled(b[0], vertices[:3]):
             return
@@ -165,8 +167,9 @@ class Scene:
             textures = [self.sample_texture(rect, zpos)]
         shaded = tev(b, ras, textures, self.colors, self.constants)
         projection = struct.unpack(">2f", struct.pack(">2I", *self.xf[0x1024:0x1026]))
-        z = z24(1 + projection[0] * zpos + projection[1])
-        shaded = np.broadcast_to(fog(shaded, b, z), (h, w, 4))
+        clip_w = 1 if self.xf[0x1026] else -zpos
+        z = z24(1 + (projection[0] * zpos + projection[1]) / clip_w)
+        shaded = np.broadcast_to(fog(shaded, b, z, np.arange(x, x + w), viewport[2] / 2), (h, w, 4))
         visible = np.broadcast_to(alpha_visible(shaded[..., 3], a), (h, w))
         left, top = max(x, scissor[0]), max(y, scissor[1])
         right, bottom = min(x + w, scissor[2], W), min(y + h, scissor[3], EFB_H)
@@ -306,11 +309,17 @@ def _fog(scene):
     scene.b(0xEE, floats(.5)[0] >> 12)
     scene.b(0xF1, floats(.125)[0] >> 12 | 1 << 20 | 2 << 21)
     scene.draw((33, 201, 110, 255), (0, 0, 320, H), zpos=.25)
+    # Asymmetric range table and an off-centre origin exercise both halves of every pair.
+    scene.b(0xE8, 1024 | (342 + 344))
+    for i in range(5):
+        scene.b(0xE9 + i, (45 + 12 * i) << 12 | (51 + 12 * i))
     scene.b(0xEE, floats(.1875)[0] >> 12)
     scene.b(0xEF, 0xC00000)
     scene.b(0xF0, 1)
     scene.b(0xF1, floats(.125)[0] >> 12 | 5 << 21)
-    scene.draw((210, 130, 55, 190), (320, 0, 320, H), zpos=-.25)
+    # A non-unit clip W catches range lookups in clip space instead of EFB pixels.
+    scene.x(0x1020, *floats(8, 0, 8, 0, 0, -5), 0)
+    scene.draw((210, 130, 55, 190), (320, 0, 320, H), zpos=-8)
 
 
 def make_scene(name):

@@ -19,6 +19,7 @@ const int port_noverlays_none = 0;
 #pragma comment(linker, "/alternatename:_port_overlays=_port_overlays_none")
 #pragma comment(linker, "/alternatename:_port_noverlays=_port_noverlays_none")
 
+#include "dc_rewind_region.h"
 static u32 g_active[MAX_GROUPS]; /* index + 1 of each group's active unit; 0: none yet */
 static struct {
     u32 group, base, unit; /* a slot base's active unit (index + 1) */

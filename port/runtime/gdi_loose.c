@@ -111,12 +111,20 @@ static void loose_scan(PortDisc *d, const char *host, u32 dir_lba, u32 dir_size,
     _findclose(h);
 }
 
+/* A game can require an active owner for its disc overlay, including
+ * an explicit --loose-dir. Other games retain their existing defaults. */
+#include "port_addon.h"
+const char dc_loose_default[] = "";
+extern const char dc_loose_owner[];
+#pragma comment(linker, "/alternatename:_dc_loose_owner=_dc_loose_default")
+
 void disc_loose_start(const char *image)
 {
     const char *arg = host_arg("--loose-dir");
     u32 lba, size;
     struct __finddata64_t fd;
     intptr_t h;
+    if (*dc_loose_owner && !port_addon_enabled(dc_loose_owner)) return;
     if (arg && arg[0]) {
         strcpy_s(g_loose_root, sizeof g_loose_root, arg);
     } else {

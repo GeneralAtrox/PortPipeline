@@ -5,11 +5,13 @@
  *
  * Nearest existing: targets/gamecube_ppc/runtime/tc_rt.c's hardware lines (the judge logs a store and faults a read);
  * a run needs answers. */
+#include "gc_rewind_internal.h"
 #include <windows.h>
 #include <intrin.h>
 #include <string.h>
 #include "gc.h"
 #include "base.h"
+#pragma intrinsic(_byteswap_ushort, _byteswap_ulong)
 
 static u8 s_regs[0x10000];
 static volatile LONG s_reads[0x4000], s_writes[0x4000];
@@ -83,6 +85,7 @@ static void pi_write(u32 off, u32 v, int size)
 u32 gc_mmio_read(u32 off, int size)
 {
     u32 v;
+    if (off < 0x1000u || (off & 0xFC00u) == 0x3000u) gc_wgp_sync();
     note(off, 0);
     switch (off & 0xFC00u) {
     case 0x0000u: case 0x0400u: case 0x0800u: case 0x0C00u: return cp_read(off, size);
@@ -103,6 +106,7 @@ void gc_mmio_write(u32 off, u32 v, int size)
         gc_wgp_write(v, size);
         return;
     }
+    if (off < 0x1000u || (off & 0xFC00u) == 0x3000u) gc_wgp_sync();
     note(off, 1);
     switch (off & 0xFC00u) {
     case 0x0000u:
@@ -161,4 +165,9 @@ void gc_hw_report(void)
     }
     port_log("%s\n", line);
     gc_dev_report();
+}
+
+void gc_state_hw(GcState *s)
+{
+    GC_FIELD(s_regs);
 }

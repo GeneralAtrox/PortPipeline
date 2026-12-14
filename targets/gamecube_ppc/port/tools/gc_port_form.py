@@ -6,8 +6,8 @@ addresses. In a real run each call needs its own frame, so the literals of the s
 rewritten relative to the function's entry stack pointer `tc_spe`, which the thunk takes from the kit's running stack
 pointer `gc_sp` and lowers by the function's own frame (its prologue's stwu r1,-N(r1)) while the body runs. Its callees
 therefore start on the frame the original's r1 points at, and their stw r0,4(r1) lands in the caller's link slot as on
-the console. An indexed stack address the judge form folded to `i - 0x7e80XXXXu` (2^32 minus a stack address) is rebased
-the same way (STACK_NEG). This is the kit's side until the translator has a port form of its own (the Xbox 360 one's Facts.port).
+the console. STACK_NEG handles both signs of a folded stack address. Subtracting its two's complement forms an
+indexed pointer, while adding it computes the distance from the buffer start to that pointer.
 
 The time base: the judge form reads mftb as a constant, so a wait on it never ends. A function whose body is one of the
 SDK's time-base shapes is not translated but given a host role (time_role): its 64-bit read, its 32-bit read, or a
@@ -19,19 +19,98 @@ GameCube port form reads the register-named parameters from the C definition the
 from __future__ import annotations
 
 import re
+from bisect import bisect_right
+from dataclasses import replace
 
 ENTRY_SP = 0x817FE000          # targets/gamecube_ppc/target.json abi.entry_sp: the judge form's stack pointer at entry
 STACK_LO, STACK_HI = 0x817F0000, 0x81800000
 STACK_LIT = re.compile(r"\b0x(817f[0-9a-f]{4})u\b", re.I)
-STACK_NEG = re.compile(r"- ?0x(7e8[01][0-9a-f]{4})u\b", re.I)  # an indexed stack address folded: i + 0x817fdf38 is i - 0x7e8020c8
+STACK_NEG = re.compile(r"([+-]) ?0x(7e8[01][0-9a-f]{4})u\b", re.I)
 DEF = re.compile(r"^(u32|s32|u64|f64|f32|void) (fn_[0-9a-f]{8})\(([^)]*)\)(?=\s*\{)", re.M)
 REL_LIT = re.compile(r"(?<!case )\b0x(81[89a-f][0-9a-f]{5})u\b", re.I)
 REL_NEG = re.compile(r"- ?0x(7e[0-8][0-9a-f]{5})u\b", re.I)
+REL_WIDE = re.compile(r"(?<!case )(- ?)?\b0x([0-9a-f]{8})u\b", re.I)
 REL_SWITCH = re.compile(r"\bswitch\s*\(\s*(g_|sw_)\s*\)")
 
 
 def _w(dol, a):
     return dol.u32(a) if dol.has(a, 4) else 0
+
+
+def joined_return(ws, addr, src):
+    """Recover a function split at interior labels by the REL body scan.
+
+    A forward b, bc or fallthrough can be translated as a tail call even
+    when the destination is catalogued separately. Require a single frame
+    with matching LR save/restore and stack pop. Keep the label callable.
+    """
+    dol, body = ws.dol, ws.bodies[addr]
+    if not body or body[0][0] != addr or _w(dol, addr) != 0x7c0802a6:
+        return src
+    lo, hi = body[0]
+    for target in call_targets(src):
+        if not hi <= target < lo + 0x4000:
+            continue
+        if target != hi and not any((_w(dol, pc) & 0xfc00ffff) == (0x40000000 | (target - pc))
+                                    or _w(dol, pc) == (0x48000000 | (target - pc))
+                                    for pc in range(lo, hi, 4)):
+            continue
+        size = frame_size(dol, body)
+        if not size or not any(_w(dol, pc) == 0x90010004 for pc in range(lo + 4, min(hi, lo + 32), 4)):
+            continue
+        for pc in range(lo + 4, lo + 0x4000, 4):
+            word = _w(dol, pc)
+            if word in (0, 0x7c0802a6):  # gap or new mflr r0
+                break
+            if word != 0x4e800020:
+                continue
+            if pc < target or any(a < lo or b > pc + 4 for a, b in body):
+                break
+            if (_w(dol, pc - 8), _w(dol, pc - 4)) != (0x38210000 + size, 0x7c0803a6):
+                break
+            if not any(_w(dol, pc - d) == 0x80010004 + size for d in range(12, 88, 4)):
+                break
+            from ppctranslate.translate import translate_function
+            return translate_function(dol, addr, ws.signature(addr), replace(ws.facts, stack_lo=ENTRY_SP), [(lo, pc + 4)])[0]
+    return src
+
+
+def stack_arguments(ws, addr, src, readers, size):
+    """Re-lift outgoing stack arguments hidden from the judge by register-only mock calls."""
+    if size and any(t in readers for t in call_targets(src)):
+        for lo, hi in ws.bodies[addr]:
+            for pc in range(lo, hi, 4):
+                op = _w(ws.dol, pc)
+                if op >> 26 in (36, 38, 44, 52, 54) and op >> 16 & 31 == 1 and 8 <= op & 0xffff < size:
+                    from ppctranslate.translate import translate_function
+                    return translate_function(ws.dol, addr, ws.signature(addr), replace(ws.facts, stack_lo=ENTRY_SP), ws.body(addr))[0]
+    return src
+
+
+def paired_return(ws, addr, src):
+    """Re-lift leaf r3:r4 returns before the generic r3 signature discards the low word."""
+    def move(word, dst):
+        return (word & 0xfc1f07ff) == (0x7c000378 | dst << 16) and (word >> 21 & 31) == (word >> 11 & 31)
+
+    body = ws.bodies[addr]
+    if len(body) != 1 or "tc_call" in src:
+        return src
+    lo, hi = body[0]
+    if hi - lo < 12 or _w(ws.dol, hi - 4) != 0x4e800020:
+        return src
+    a, b = _w(ws.dol, hi - 12), _w(ws.dol, hi - 8)
+    if not (move(a, 4) and move(b, 3)):
+        # Small aggregates can instead end in lwz r3,k(r1) / lwz r4,k+4(r1) / addi r1,r1,N.
+        size, offset = b & 0xffff, (a & 0xffff) - 4
+        if not (hi - lo >= 20 and 8 <= offset <= size - 8 and size < 0x8000 and
+                _w(ws.dol, lo) == (0x94210000 | (-size & 0xffff)) and b == 0x38210000 + size and
+                _w(ws.dol, hi - 16) == 0x80610000 + offset and a == 0x80810004 + offset):
+            return src
+    from ppctranslate.translate import translate_function
+    sig = ws.signature(addr)
+    sig.generic, sig.ret = False, "u64"
+    sig.text = f"u64 {sig.name}(" + ", ".join(f"{t} {n}" for n, t, *_ in sig.params) + ")"
+    return translate_function(ws.dol, addr, sig, ws.facts, ws.body(addr))[0]
 
 
 def frame_size(dol, body):
@@ -143,6 +222,11 @@ def os_role(dol, body):
 BACK_CHAIN = re.compile(r"wr32\(\(tc_spe - 0x([0-9a-f]+)u\), \(tc_spe \+ 0x0u\)\)")
 WRAPPED = ("ctx_save",)  # roles that run their translated body too
 SPIN = re.compile(r"^([ \t]*)(?:do \{\n\1\} while \((.*\brd(?:8|16|32)\(.*)\);|while \((.*\brd(?:8|16|32)\(.*)\) \{\n\1\})$", re.M)
+# Low-priority calibration threads can count iterations while waiting for a different shared word.
+# These loops also need a scheduling point, even though they write the counter on every iteration.
+COUNT_SPIN = re.compile(
+    r"^([ \t]*)while \(rd32\((0x[0-9a-f]+u)\) (?:==|!=) \d+u\) \{\n"
+    r"\1    (r\d+) = rd32\((0x[0-9a-f]+u)\);\n\1    wr32\(\4, \3 \+ 1u\);\n(?=\1\}$)", re.M)
 
 
 U64_HELPERS = ("div2u", "div2i", "mod2u", "mod2i", "shl2i", "shr2u", "shr2i")
@@ -185,33 +269,63 @@ def _function_span(src, name):
 
 
 def _rebase(m):
-    v = int(m.group(1), 16)
+    v = int(m[1], 16) if m.re is STACK_LIT else (1 << 32) - int(m[2], 16)
     if not STACK_LO <= v < STACK_HI:
         return m.group(0)
     d = v - ENTRY_SP
-    return f"(tc_spe + 0x{d:x}u)" if d >= 0 else f"(tc_spe - 0x{-d:x}u)"
+    pointer = f"(tc_spe + 0x{d:x}u)" if d >= 0 else f"(tc_spe - 0x{-d:x}u)"
+    if m.re is STACK_LIT:
+        return pointer
+    return ("+ " if m[1] == "-" else "- ") + pointer
 
 
-def _rebase_neg(m):
-    v = (1 << 32) - int(m.group(1), 16)
-    if not STACK_LO <= v < STACK_HI:
-        return m.group(0)
-    d = v - ENTRY_SP
-    return f"+ (tc_spe + 0x{d:x}u)" if d >= 0 else f"+ (tc_spe - 0x{-d:x}u)"
+REL_INDEX = re.compile(r"^([ \t]*)(r\d+) = (r\d+) \+ gc_rel_addr\(0x([0-9a-f]+)u\);$", re.M)
+
+
+def _rel_index(body, sections):
+    """An indexed addis can land outside its section before a negative D-form displacement.
+
+    Resolve the effective address when every use of that temporary up to a
+    return at the same depth has the same negative displacement. Moving the offset
+    outside the lookup preserves the original arithmetic and index.
+    """
+    def fold(m):
+        indent, reg, index, digits = m.groups()
+        tail = body[m.end():]
+        limit = re.search(rf"^(?:{indent}return\b|{indent[:-4]}\}})", tail, re.M)
+        if not limit or not limit[0].endswith("return"):
+            return m[0]
+        uses = tail[:tail.find(";", limit.end())]
+        offsets = re.findall(rf"\b{reg}\b(?: - 0x([0-9a-f]+)u)?", uses)
+        if not offsets or not offsets[0] or len(set(offsets)) != 1:
+            return m[0]
+        addr, disp = int(digits, 16), int(offsets[0], 16)
+        base = addr - disp
+        i = bisect_right(sections, (base, 1 << 32)) - 1
+        if disp > 0x8000 or i < 0 or not base < sections[i][1] <= addr:
+            return m[0]
+        return f"{indent}{reg} = {index} + gc_rel_addr(0x{base:08x}u) + 0x{disp:x}u;"
+
+    return REL_INDEX.sub(fold, body)
 
 
 def _rebase_rel(body, sections):
-    def live(m, negative=False):
-        address = int(m.group(1), 16)
+    def live(m, negative=False, digits=1):
+        address = int(m.group(digits), 16)
         if negative:
             address = (1 << 32) - address
         # An isolated lis value may still need its low half. The memory adapter resolves the completed address.
-        if not any(lo <= address < hi and (address & 0xffff or address == lo) for lo, hi in sections):
+        i = bisect_right(sections, (address, 1 << 32)) - 1
+        if i < 0 or address >= sections[i][1] or (not address & 0xffff and address != sections[i][0]):
             return m.group(0)
         prefix = "+ " if negative else ""
         return f"{prefix}gc_rel_addr(0x{address:08x}u)"
 
-    body = REL_NEG.sub(lambda m: live(m, True), REL_LIT.sub(live, body))
+    if sections[0][0] < 0x80000000:
+        body = REL_WIDE.sub(lambda m: live(m, bool(m.group(1)), 2), body)
+        body = _rel_index(body, sections)
+    else:
+        body = REL_NEG.sub(lambda m: live(m, True), REL_LIT.sub(live, body))
     return REL_SWITCH.sub(r"switch (gc_rel_entry(\1))", body)
 
 
@@ -226,14 +340,15 @@ def port_form(src, addr, frame, rel_sections=(), align=0):
         return None, "no definition line of the expected form"
     span = _function_span(src, name)
     head, body, tail = src[:span[0]], src[span[0]:span[1]], src[span[1]:]
-    if "state_->r1" in head:
+    if re.search(r"\bstate_->r1\b", head):
         head = re.sub(r"\btc_call(f?)\(", r"gc_call\1_sp(state_->r1, ", head)
     ret, params = m.group(1), m.group(3)
-    rebased = STACK_NEG.sub(_rebase_neg, STACK_LIT.sub(_rebase, body))
+    rebased = STACK_NEG.sub(_rebase, STACK_LIT.sub(_rebase, body))
     chain = BACK_CHAIN.search(rebased)  # stwu r1,-N(r1) as the translator wrote it: the frame the body really makes
     if chain:
         frame = int(chain.group(1), 16)
     rebased = SPIN.sub(lambda m: f"{m.group(1)}while ({m.group(2) or m.group(3)}) {{\n{m.group(1)}    gc_spin();\n{m.group(1)}}}", rebased)
+    rebased = COUNT_SPIN.sub(lambda m: m[0] + (f"{m[1]}    gc_spin();\n" if m[2] != m[4] else ""), rebased)
     plist = [] if params.strip() in ("", "void") else [p.strip() for p in params.split(",")]
     newp = ", ".join(["u32 tc_spe"] + plist)
     rebased = rebased.replace(f"{ret} {name}({params})", f"static {ret} {name}({newp})", 1)

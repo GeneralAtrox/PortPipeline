@@ -9,6 +9,8 @@
 #endif
 #include <windows.h>
 #include <bcrypt.h>
+#include <compressapi.h>
+#pragma comment(lib, "cabinet.lib")
 #include "save_state.h"
 #pragma comment(lib, "bcrypt.lib")
 
@@ -27,7 +29,7 @@ typedef struct {
 } Block;
 struct SaveStateIn {
     u8 *data;
-    u32 size, n;
+    u32 size, n, packed;
     Block *b;
     char note[192]; /* loads, but made by another build of this game */
 };
@@ -125,7 +127,7 @@ u32 save_state_this_build(void)
     return mark;
 }
 
-int save_state_encode(int slot, u8 **data, u32 *size)
+static int encode(int slot, u8 **data, u32 *size, int disk)
 {
     SaveStateOut o = {0};
     u8 hash[32];
@@ -142,13 +144,15 @@ int save_state_encode(int slot, u8 **data, u32 *size)
         return 0;
     }
     put32_at(o.p + HDR - 8, o.blocks);
-    if (!sha256(o.p, o.n, hash) || !raw(&o, hash, 32)) {
+    if (disk && (!sha256(o.p, o.n, hash) || !raw(&o, hash, 32))) {
         free(o.p);
         return 0;
     }
     *data = o.p, *size = o.n;
     return 1;
 }
+
+int save_state_encode(int slot, u8 **data, u32 *size) { return encode(slot, data, size, 1); }
 
 /* ---- reading: whole, checked, before anything is applied ---- */
 static int same_field(const u8 *f, const char *want, u32 width)
@@ -179,22 +183,19 @@ const char *save_state_why_plain(const char *why)
     return why;
 }
 
-SaveStateIn *save_state_decode(const u8 *data, u32 size, const char **why)
+static SaveStateIn *blocks(const u8 *data, u32 size, u8 *owned, const char **why)
 {
-    u8 hash[32];
-    const char *dummy, *head;
-    if (!why) why = &dummy;
-    if (size < HDR + TRAILER) return *why = "too short to be a state", NULL;
-    if (!sha256(data, size - TRAILER, hash) || memcmp(hash, data + size - TRAILER, 32)) return *why = "damaged (its hash differs)", NULL;
-    if ((head = save_state_header_why(data, size)) != NULL) return *why = head, NULL;
-    u32 want = get32(data + HDR - 8), n = 0, at = HDR, end = size - TRAILER;
-    if (want > 4096) return *why = "damaged (block count)", NULL;
+    u32 want = get32(data + HDR - 8), n = 0, at = HDR, end = size;
+    if (want > 4096) return free(owned), *why = "damaged (block count)", NULL;
     SaveStateIn *in = (SaveStateIn *)calloc(1, sizeof *in);
-    if (!in || (in->data = (u8 *)malloc(size)) == NULL || (in->b = (Block *)calloc(want ? want : 1, sizeof(Block))) == NULL) {
+    if (in) in->data = owned ? owned : (u8 *)malloc(size);
+    else free(owned);
+    if (!in || !in->data || (in->b = (Block *)calloc(want ? want : 1, sizeof(Block))) == NULL) {
         save_state_free(in);
         return *why = "out of memory", NULL;
     }
-    memcpy(in->data, data, size), in->size = size;
+    if (!owned) memcpy(in->data, data, size);
+    in->size = size;
     while (at < end) {
         if (n == want || end - at < TAG + 8) break;
         Block *b = &in->b[n];
@@ -224,6 +225,59 @@ SaveStateIn *save_state_decode(const u8 *data, u32 size, const char **why)
     return in;
 }
 
+/* Private snapshots stay in-process. Transfer ownership of the provider's
+ * buffer to the block index. Disk loads always take the checked path below. */
+SaveStateIn *save_state_snapshot(size_t *bytes)
+{
+    u8 *data;
+    u32 size;
+    const char *why;
+    if (!encode(0, &data, &size, 0)) return NULL;
+    /* The writer doubles its capacity. Do not keep that slack for a minute. */
+    u8 *exact = realloc(data, size);
+    if (!exact) { free(data); return NULL; }
+    SaveStateIn *in = blocks(exact, size, exact, &why);
+    if (in) *bytes = sizeof *in + size + (in->n ? in->n : 1) * sizeof(Block);
+    return in;
+}
+
+/* Only gameplay history trades CPU time for space. Rollback, manual
+ * saves and disk formats retain random access to their block index. */
+SaveStateIn *save_state_rewind_snapshot(size_t *bytes)
+{
+    SaveStateIn *in = save_state_snapshot(bytes);
+    COMPRESSOR_HANDLE codec;
+    if (!in || in->size < 4096 || !CreateCompressor(COMPRESS_ALGORITHM_XPRESS, NULL, &codec)) return in;
+    SIZE_T n;
+    u8 *out = malloc(in->size);
+    if (out && Compress(codec, in->data, in->size, out, in->size, &n) && n < in->size) {
+        u8 *exact = realloc(out, n);
+        if (exact) {
+            free(in->b);
+            free(in->data);
+            in->b = NULL;
+            in->data = exact;
+            in->packed = (u32)n;
+            *bytes = sizeof *in + n;
+            out = NULL;
+        }
+    }
+    free(out);
+    CloseCompressor(codec);
+    return in;
+}
+
+SaveStateIn *save_state_decode(const u8 *data, u32 size, const char **why)
+{
+    u8 hash[32];
+    const char *dummy, *head;
+    if (!why) why = &dummy;
+    if (size < HDR + TRAILER) return *why = "too short to be a state", NULL;
+    if (!sha256(data, size - TRAILER, hash) || memcmp(hash, data + size - TRAILER, 32)) return *why = "damaged (its hash differs)", NULL;
+    if ((head = save_state_header_why(data, size)) != NULL) return *why = head, NULL;
+    return blocks(data, size - TRAILER, NULL, why);
+}
+
 void save_state_free(SaveStateIn *in)
 {
     if (!in) return;
@@ -241,6 +295,22 @@ const u8 *save_state_find(const SaveStateIn *in, const char *tag, u32 version, u
     return NULL;
 }
 
-int save_state_apply(const SaveStateIn *in) { return g_p && g_p->load && g_p->load(in); }
+int save_state_apply(const SaveStateIn *in)
+{
+    if (!g_p || !g_p->load || !in) return 0;
+    if (!in->packed) return g_p->load(in);
+    DECOMPRESSOR_HANDLE codec;
+    if (!CreateDecompressor(COMPRESS_ALGORITHM_XPRESS, NULL, &codec)) return 0;
+    SIZE_T n;
+    u8 *data = malloc(in->size);
+    int ok = data && Decompress(codec, in->data, in->packed, data, in->size, &n) && n == in->size;
+    CloseDecompressor(codec);
+    if (!ok) { free(data); return 0; }
+    const char *why;
+    SaveStateIn *expanded = blocks(data, in->size, data, &why);
+    ok = expanded && g_p->load(expanded);
+    save_state_free(expanded);
+    return ok;
+}
 u32 save_state_vblank(const SaveStateIn *in) { return get32(in->data + HDR - 20); }
 const char *save_state_note(const SaveStateIn *in) { return in && in->note[0] ? in->note : NULL; }

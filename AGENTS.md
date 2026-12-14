@@ -1,15 +1,35 @@
-# AGENTS.md: how DecompPipeline works
+# AGENTS.md: how PortPipeline works
 
 The reference for agents (and people) working in this repository. Rules every session follows: [CLAUDE.md](CLAUDE.md)
 (the file name is historical: the rules apply to every agent and person; no redundant work; heavy jobs through
 `tools/jobreg.py`).
+
+For milestones, game releases and current priorities, see [docs/PROJECT_STATUS.md](docs/PROJECT_STATUS.md).
+Start with [docs/CODEBASE_MAP.md](docs/CODEBASE_MAP.md) and locate definitions with
+`py -3.12 tools/gen_codebase_map.py --find <name>`. Before committing, stage new source files, run
+`py -3.12 tools/gen_codebase_map.py` and include the updated map. Both modes of `merge_check.py` refuse a stale map.
+**For local PDBs, symbol maps, prototypes and external decompilations, see [docs/REFERENCE_ASSETS.md](docs/REFERENCE_ASSETS.md).**
+For original-console captures, see [docs/REFERENCE_EMULATORS.md](docs/REFERENCE_EMULATORS.md)
+for local emulator paths, renderer settings and commands to score PNG frames and PCM audio.
+
+## Installed-Game Sync Rule
+
+After changing `targets/<console>/`, commit the source, rebuild and reinstall every affected local game
+and update its adjacent `build_stamp.json`. Run `py -3.12 tools/sync_installed_games.py --sync --console <console>`
+for stale builds. After changing `port/base/`, run `py -3.12 tools/sync_installed_games.py --sync`
+across consoles or explicitly list the stale games in the handoff. Respect active installs and the job registry.
+
+Run `py -3.12 tools/sync_installed_games.py --check` to verify. UNSTAMPED means provenance is unknown.
+Rebuild these with their game-specific recipe and use `--stamp-current --game <id>` only after verifying the
+installed bytes came from the current inputs. Report any remaining stale, unstamped or blocked builds.
+Use `--register` to refresh Phangrade's machine-local registrations when install paths change.
 
 ## What it is
 
 Behaviour-checked function decompilation. Each function gets one answer from a machine judge: **PASS** or **FAIL**.
 Each CPU's translator writes the first C for every function (docs/TRANSLATOR_STAGE.md); a PASS needs no agent. A
 FAIL goes to a locked-down agent session, or with no agent program to a job folder any agent or person can take
-(docs/HAIKU_WORKFLOW.md, "Any agent"). Either way only that function's C is taken, and the verdict is the judge's. `port/` builds the judged C as a native program (port/README.md); the nativiser generates a
+(docs/archive/HAIKU_WORKFLOW.md, "Any agent"). Either way only that function's C is taken, and the verdict is the judge's. `port/` builds the judged C as a native program (port/README.md); the nativiser generates a
 faster codebase beside the raw C and what is still expensive is rewritten natively, cherry-picked (docs/NATIVISER.md).
 A readable stage turns matched C into named, typed C (docs/READABLE_STAGE.md) on demand: for a function picked for
 rewrite, or one someone must debug or change. It is not a required stage (the user, 2026-11-24).
@@ -24,7 +44,7 @@ platform is a **target** under `targets/` with its own README: `dreamcast_sh4`, 
 |-----|----------------|
 | docs/NEW_GAME.md | Disc to native port, translator first |
 | docs/TRANSLATOR_STAGE.md | The translators, the backlog tool, how a translated PASS is recorded |
-| docs/HAIKU_WORKFLOW.md | What an agent attempt receives, may run and costs |
+| docs/archive/HAIKU_WORKFLOW.md | What an agent attempt receives, may run and costs |
 | docs/PROOF_GATES.md, docs/CALL_COVERAGE.md | Coverage gate, mutation check, call-site coverage |
 | docs/READABLE_STAGE.md | The readable stage: argument placement, lean sandbox, drafts, sync, library, headers |
 | docs/TOOLS.md | Every operator tool, `decomp.py audit`, the regression suite |
@@ -33,7 +53,7 @@ platform is a **target** under `targets/` with its own README: `dreamcast_sh4`, 
 | docs/DEFINITION_OF_DONE.md | When a game counts as done |
 | docs/PERF_TOOLKIT.md | `port/tools/perf.py`: benchmark a port build against the fps bar (60 now, 144 later aim), see where its frame time goes by layer and function, and get the ranked list of what to swap. Use it before any performance work. `perf.py segment` names the cause of every late frame in one stretch (a save state or replay) |
 | docs/OPTIMISATION_PLAYBOOK.md | What worked and what did not in a week of performance work, in terms any project can use: the method, each technique with its before and after numbers, the dead ends, the measurements that misled, and LLM-agent review with its hit rates |
-| docs/PERFORMANCE_CHECKLIST.md | The performance studies: 45 fundamentals per pipeline step, each ticked only on a measurement or a stated reason, with the dated studies, sweeps, landed fixes and GPT reviews it links (`docs/PERFORMANCE_CHECKLIST_*.md`, `docs/PERFORMANCE_GPT_*.md`) |
+| docs/archive/PERFORMANCE_CHECKLIST.md | The performance studies: 45 fundamentals per pipeline step, each ticked only on a measurement or a stated reason, with the dated studies, sweeps, landed fixes and GPT reviews it links (`docs/archive/PERFORMANCE_CHECKLIST_*.md`, `docs/archive/PERFORMANCE_GPT_*.md`) |
 | docs/LESSONS.md | What wasted time or gave wrong answers before, and what DP does about it now; the waste gate's findings table |
 | port/README.md | The port kit's modules and what a game turns on in its game.json. On a playtest report, read the run's log first (port/README.md "Game log"): do not ask the player what they did; if the log cannot answer, fix the log |
 
@@ -71,7 +91,7 @@ a failure (core/locations).
 | `targets/dreamcast_sh4/ghidra_scripts/TcCalls.java`, `runtime_rd` `rd_set_self` | Batch 28. A mocked call whose target is outside guest RAM and no constant of the body (a random word read from the inputs) is an invalid vector: the oracle repairs the word holding it into a fresh chunk pointer (NULL stays a valid target). The readable thunk names the function under test (`rd_set_self`), and a stored, passed or returned host address of it is reported as its guest address |
 | `core/asm_pool.py`, `TcProvenance.java` | Batch 29. The Haiku sandbox's asm.txt gets the first words a literal-pool `mova` points at (hex, and the f32 reading of a plain number; the packet itself stays as prepared). In the oracle's rescue pass a store outside RAM stops the run at the store (TcOracle.storeFaults) and the input its base came from (a mocked return, or a load the vector can set outside the own frame) is repaired. TcCatalog: a hardware base OR-ed with an offset is still an address (`or` kept like `add`) |
 | `core/call_coverage.py`, `TcReach.java`, `TcCfg.java`, `TcRepair.java`, `tools/call_coverage.py` | Call-site coverage (docs/CALL_COVERAGE.md). The oracle's reach pass (target.json `reach_calls`) adds vectors that reach call sites no first-pass vector reached, by mutating the inputs read just before the branch toward each; a site it cannot reach gets the reason in oracle_summary.json `reach`. The report, the final audit's `calls` check, the doctor's figure and the ledger's `unreached_calls` use it; `tools/call_coverage.py reach` re-prepares old harnesses |
-| `docs/HAIKU_WORKFLOW.md` | What a Haiku attempt receives, may run and costs; the knobs; how to measure |
+| `docs/archive/HAIKU_WORKFLOW.md` | What a Haiku attempt receives, may run and costs; the knobs; how to measure |
 | `core/proof.py`, `mutation.py`, `mutation_ops.py`, `tools/coverage_gate.py`, `tools/mutation_check.py`, `tools/proof_backlog.py` | Proof gates (docs/PROOF_GATES.md). Coverage gate (config `coverage_gate`): a matched function whose original's blocks the valid vectors reach too little of (default under 90 %, or more than one unreached from 3 blocks up) is `matched_low_coverage`: not a FAIL, not skipped, not verified (ledger row `proof`, the server's counts, the doctor's figure, the final audit's `proof` check, which FAILs while the gate enforces: the default, for a new game; an existing game is report-only until its backlog is clear; oracle_summary.json `blocks_unhit`, written by TcPrepare, names the unreached blocks). Mutation check (config `mutation_check`, report-only by default): seeded mutants of the matched C judged on the same harness; survivors outside unread TcArgs slots and stack stores flag `weak_harness` |
 | `core/orch.py`, `job.py`, `brief.py` | Worker pool and queue; one function start to finish; agent brief |
 | `core/translate_stage.py`, `tools/translate_backlog.py`, `targets/<name>/translate.py` | Translator first (docs/TRANSLATOR_STAGE.md): the target's own translator (target.json `translator`; the translator itself in `targets/<name>/translator/`, or the folder config.local.json `translators` names) writes each function's raw C before any agent; the unchanged judge decides it; a PASS is a match with ledger `source: translated` and no agent tokens, a FAIL seeds agent attempt 1. The backlog tool runs it over existing harnesses, never Ghidra |
@@ -164,7 +184,7 @@ pipeline, numpy, Pillow and zstandard for the port kit).
 python decomp.py --project path/to/workspace serve   # UI at http://127.0.0.1:<port>
 ```
 
-- **Start workers** (count box, default `workers` in DecompPipeline/config.json, cap `max_workers`): each worker takes one
+- **Start workers** (count box, default `workers` in the root `config.json`, cap `max_workers`): each worker takes one
   function at a time from a shared queue. Every function is judged alone (callees are mocked), so workers never
   wait on each other. Ghidra locks a project while it is open, so up to `ghidra_parallel` preparations run at
   once in slots: slot 0 is the master project (the only one that saves Matched/Failed bookmarks), slots 1..
@@ -199,8 +219,8 @@ Shared limits for the whole pool:
   Only the `claude` preset's transcript text is scanned for rate-limit and sign-in words; another program's is not.
 
 Any agent program: config `agent_runner` (`"claude"` or `"none"`) or `agent_command` (any command line: the prompt on
-stdin, cwd = the sandbox). None is needed: see docs/HAIKU_WORKFLOW.md, "Any agent".
-Dry runs without tokens: set `TCD_AGENT_COMMAND` to `["{python}", "{root}/tools/fake_agent.py"]` ({root} = DecompPipeline/)
+stdin, cwd = the sandbox). None is needed: see docs/archive/HAIKU_WORKFLOW.md, "Any agent".
+Dry runs without tokens: set `TCD_AGENT_COMMAND` to `["{python}", "{root}/tools/fake_agent.py"]` (`{root}` is the PortPipeline checkout root)
 (`TC_FAKE_MODE` = `reference`, `stub` or `tamper`; `TC_FAKE_DELAY`, `TC_FAKE_COST`, `TC_FAKE_RATELIMIT=1` simulate time, cost and one 429).
 
 No agent program is required. When one is set or found (order: `agent_command`, `agent_runner`, then `claude` on PATH), it
@@ -211,7 +231,7 @@ Readable attempts run on `readable_model` (`refine.py run --model` overrides it;
 `readable_effort` (null: `effort`; `refine.py run --effort` overrides it for one run; a raw.c
 over `readable_large_bytes`, 4096, uses `readable_effort_large`, medium, and TASK.md says how to work through it) and stop
 past `readable_output_cap` output tokens (40000). `agent_system_prompt: "lean"` replaces the CLI's system prompt
-with a short constant one (`"cli"` keeps it). Sessions load no CLAUDE.md and no memory. See docs/HAIKU_WORKFLOW.md.
+with a short constant one (`"cli"` keeps it). Sessions load no CLAUDE.md and no memory. See docs/archive/HAIKU_WORKFLOW.md.
 
 ## What "byte matched" means here
 

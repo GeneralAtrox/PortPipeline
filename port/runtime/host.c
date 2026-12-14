@@ -15,10 +15,14 @@
 #include "work_count.h"
 #include "path_utf8.h"
 
+const char *host_online_locked(void); /* host_online.cpp */
 #define VBLANK_TASKS 8
+#include "dc_net.h"
+#include "dc_rewind_region.h"
 static u32 g_vblanks;
 static int g_in_tasks; /* inside the blank's hook and tasks: the console's vertical blank interrupt handler */
 static PortVblankFn g_vblank_fn;
+static void (*g_irq_return)(void);
 static void *g_vblank_arg;
 static struct {
     PortVblankFn fn;
@@ -42,6 +46,8 @@ void port_set_vblank_hook(PortVblankFn fn, void *arg)
     g_vblank_arg = arg;
 }
 
+void port_set_irq_return(void (*fn)(void)) { g_irq_return = fn; }
+
 /* Waits for the next 1/60 s boundary of the host clock (a 60 Hz display's vertical blank) and counts it; with
  * --fixed-clock it moves the virtual clock there instead. Window events are handled here too, so the window stays
  * responsive in loops that wait without rendering. extra: in-between frames are drawn while it waits. */
@@ -50,13 +56,14 @@ static void wait_vblank(int extra)
     u64 pt;
     extra |= port_extra_pending(); /* a frame held at a flip: its in-between frames are drawn in this wait */
     if (extra && port_extra_thread_go()) extra = 0; /* or by their own thread, from now on (--present-thread) */
-    gfx_pump();
+    if (!dc_net_silent()) gfx_pump();
     play_stats_wait(1);
     pt = prof_begin(PROF_WAIT);
     if (host_fixed_clock()) {
         if (extra) port_extra_idle(0);
         host_virt_to_tick();
     } else {
+        port_speed();
         pace_next_tick(PORT_VBLANK_HZ, extra ? port_extra_idle : NULL);
     }
     prof_end(pt);
@@ -67,6 +74,7 @@ static void wait_vblank(int extra)
     work_count_tick(g_vblanks);
     if (host_fixed_clock() && host_fast_until() && g_vblanks >= host_fast_until()) {
         host_clear_fixed();
+        if (!host_online_locked()) port_speed_allow(1);
         port_log("host: real time from vertical blank %u (--fast-until)\n", g_vblanks);
         play_stats_restart();
     }
@@ -82,6 +90,9 @@ static void wait_vblank(int extra)
     for (u32 i = 0; i < VBLANK_TASKS && g_vblank_tasks[i].fn; i++) g_vblank_tasks[i].fn(g_vblank_tasks[i].arg);
     g_in_tasks--;
     prof_frame();
+    /* A scheduler can park this fiber until a later interrupt. Finish the
+     * blank first so the next thread can take a checkpoint and mix audio. */
+    if (!g_in_tasks && g_irq_return) g_irq_return();
 }
 
 void port_wait_vblank(void) { wait_vblank(0); }
@@ -176,7 +187,7 @@ int port_clock_nap(u32 polls)
     phase = host_tick_phase(1);
     left = (u64)(65536u - phase) * 1000000u / (65536u * PORT_VBLANK_HZ);
     if (phase >= 65536u || left < 1100u) return 0;
-    left -= 1000u;
+    left = (left - 1000u) / port_speed_rate();
     pt = prof_begin(PROF_WAIT);
     play_stats_idle(1); /* the play summary leaves the sleep out of the tick's work too */
     pace_nap_until(host_ticks(1000000u) + (left < CLOCK_NAP_US ? left : CLOCK_NAP_US), 0);

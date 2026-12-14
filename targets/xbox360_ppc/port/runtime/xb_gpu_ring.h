@@ -10,6 +10,7 @@ static volatile LONG s_const_epoch[2];   /* XB_CONST_DIRTY: writes of s_const (x
 #define RING_BYTES (4u << 20)
 static ID3D11Buffer *s_ring;
 static ID3D11DeviceContext1 *s_ctx1;
+static UINT s_cb_count[2];
 static UINT s_ring_at = RING_BYTES, s_cb_first[2], s_kit_first;
 static int s_ring_discard = 1, s_kit_have;
 static u32 s_kit_last[XB_KIT_CB_WORDS];   /* XB_SET_FILTER: the kit's registers last sent */
@@ -71,7 +72,9 @@ static void bind_cb(int sf, int ps, unsigned slot, ID3D11Buffer *b, UINT first, 
 {
     ID3D11Buffer **cb = ps ? s_sf.pcb : s_sf.vcb;
     UINT *fc = ps ? s_sf.pfirst : s_sf.vfirst;
-    if (sf && cb[slot] == b && fc[slot] == first) return;
+    UINT *count = ps ? s_sf.pcount : s_sf.vcount;
+    if (sf && cb[slot] == b && fc[slot] == first && count[slot] == num) return;
+    count[slot] = num;
     if (num && ps) ID3D11DeviceContext1_PSSetConstantBuffers1(s_ctx1, slot, 1, &b, &first, &num);
     else if (num) ID3D11DeviceContext1_VSSetConstantBuffers1(s_ctx1, slot, 1, &b, &first, &num);
     else if (ps) ID3D11DeviceContext_PSSetConstantBuffers(s_ctx, slot, 1, &b);

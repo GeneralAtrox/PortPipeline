@@ -1,0 +1,53 @@
+{
+  "game": "dynamitecop",
+  "title": "Dynamite Cop",
+  "console": "dreamcast",
+  "net": true,
+  "scenes": [
+    {
+      "id": "title",
+      "frame": 720,
+      "fast": true,
+      "world": false,
+      "input": "START@350+8,A@500+8,START@650+8,A@800+8,START@950+8,A@1100+8,START@1250+8,A@1400+8,A@1550+8,A@1700+8,A@1850+8,A@2000+8,START@2150+8,A@2300+8,A@2450+8,A@2600+8,A@2750+8,START@2850+8,RIGHT@2990+260,LEFT@3350+130,RIGHT@3630+180",
+      "vblank": 1020
+    },
+    {
+      "id": "menu",
+      "frame": 1560,
+      "fast": false,
+      "world": false,
+      "input": "START@350+8,A@500+8,START@650+8,A@800+8,START@950+8,A@1100+8,START@1250+8,A@1400+8,A@1550+8,A@1700+8,A@1850+8,A@2000+8,START@2150+8,A@2300+8,A@2450+8,A@2600+8,A@2750+8,START@2850+8,RIGHT@2990+260,LEFT@3350+130,RIGHT@3630+180",
+      "vblank": 2410
+    },
+    {
+      "id": "level_1",
+      "frame": 3120,
+      "fast": false,
+      "world": true,
+      "input": "START@350+8,A@500+8,START@650+8,A@800+8,START@950+8,A@1100+8,START@1250+8,A@1400+8,A@1550+8,A@1700+8,A@1850+8,A@2000+8,START@2150+8,A@2300+8,A@2450+8,A@2600+8,A@2750+8,START@2850+8,RIGHT@2990+260,LEFT@3350+130,RIGHT@3630+180",
+      "stems": [
+        "music",
+        "sfx",
+        "voices"
+      ],
+      "vblank": 3970
+    },
+    {
+      "id": "arena",
+      "frame": 4080,
+      "fast": false,
+      "world": true,
+      "input": "START@350+8,A@500+8,START@650+8,A@800+8,START@950+8,A@1100+8,START@1250+8,A@1400+8,A@1550+8,A@1700+8,A@1850+8,A@2000+8,START@2150+8,A@2300+8,A@2450+8,A@2600+8,A@2750+8,START@2850+8,RIGHT@2990+260,LEFT@3350+130,RIGHT@3630+180",
+      "vblank": 4930
+    },
+    {
+      "id": "cutscene",
+      "frame": 2460,
+      "fast": false,
+      "world": false,
+      "input": "START@350+8,A@500+8,START@650+8,A@800+8,START@950+8,A@1100+8,START@1250+8,A@1400+8,A@1550+8,A@1700+8,A@1850+8,A@2000+8,START@2150+8,A@2300+8,A@2450+8,A@2600+8,A@2750+8,START@2850+8,RIGHT@2990+260,LEFT@3350+130,RIGHT@3630+180",
+      "vblank": 3310
+    }
+  ]
+}

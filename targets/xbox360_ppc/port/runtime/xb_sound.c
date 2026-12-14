@@ -9,6 +9,7 @@
 #include <string.h>
 #include "xb.h"
 #include "xb_xma_dll.h"
+#include "xb_audio_stems.h"
 
 enum { RATE = XB_SOUND_RATE, MAX_BANKS = 8, MAX_CUES = 64, MAX_NOTES = 32, MAX_CATEGORIES = 16 };
 enum { TAG_PCM = 0, TAG_XMA = 1, INFINITE_LOOP = 0xFF, NOTE_CUE_STOP = 3 };
@@ -224,6 +225,13 @@ int xb_sound_play(int sound_bank, u32 index, int owned)
     c->category = rd8(sound + 1) << 8 | rd8(sound + 2);
     c->sound_bank = sound_bank;
     c->wave_bank = wb;
+    if (audio_stems_active()) {
+        const char *name = (unsigned)c->category < s_cats ? s_cat_name[c->category] : "";
+        float bus = xb_audio.effects;
+        if (!_strnicmp(name, "Music", 5) || !_strnicmp(name, "BGM", 3)) bus = xb_audio.music;
+        else if (!_strnicmp(name, "Voice", 5) || !_strnicmp(name, "Dialog", 6)) bus = xb_audio.voices;
+        gain *= bus * (c->tag == TAG_PCM ? xb_audio.pcm : xb_audio.xma);
+    }
     c->gain = gain;
     c->pos = 0.0;
     if (c->tag == TAG_XMA) s_stream[i] = xb_xma_open(s_stream[i], (const u8 *)tc_base + c->data, rd32(m + 12), c->rate);

@@ -1,30 +1,4 @@
-/* While a game the game's own online screens started (sat_lobby.c, --net-menu on) runs: the game hosted in the background,
- * what the screen says about it, and the ways out of it. Online play itself is sat_net.c's lockstep.
- *
- *   Hosting   HOST GAME starts the game again as a host that plays on alone (--net on --net-menu on; no wait for a
- *             player): every menu is the player's as before and a player can join at any time. A joiner replays the
- *             host's frames from boot as fast as it can (sat_net.c), then is the game's player 2 (its second pad) from the
- *             frame the host takes it in. At the menus that is at once (VS MODE opens); a fight already running goes on
- *             as it was, so a joiner plays from the next fight. The hub's line under its items reads STOP HOSTING on the
- *             host's copy (the game again on its own, the joiner told) and HOSTED GAME on the joiner's (the host's
- *             cursor moves on both; there it does nothing). Under the hub two lines (game.json netplay "show" status) say
- *             HOSTING and the open spaces (the game's one against one has two seats, less the players in) and the address
- *             to give out; on the joiner's copy PLAYER 2 and the host's address.
- *   Notices   PLAYER 2 JOINED and PLAYER 2 LEFT (JOINED AS PLAYER 2 on the joiner's copy) for 5 s, in the status line and,
- *             in a fight, on a line of their own (show "notice"). A host that turned away a player with another version
- *             of the game says so in its status line only (the joiner's copy writes the same cells then: its own words).
- *   Leaving   This player holding the buttons of game.json netplay "leave" (A+B+C+START in Robo Pit, the game's own soft
- *             reset, for 1 s) anywhere, a fight too, or the host's STOP HOSTING: the other copy is told (np_leave) and this
- *             one goes back to its own game's menu saying YOU LEFT THE GAME (HOSTING STOPPED). The hub is the host's pad's
- *             on both copies, so player 2's way out is the buttons. A joiner told the host left goes back the same way (THE HOST LEFT THE GAME); a host told player 2
- *             left keeps hosting (PLAYER 2 LEFT). The game's own reset runs on both copies alike (the pads are shared).
- *
- * Both copies write the same text cells at the same frames (the words may differ): the text map is not in the RAM hash,
- * but the emulated machine's writes are counted, so the two copies stay in step. Joins and leaves come from the frames'
- * pads as the host decided them, the same on both.
- *
- * Nearest existing: sat_lobby.c (the screens before a match, which this continues) and sat_menus.c's text (the game's
- * small type written into its map, which sat_menu_line extends to any palette). */
+/* The hub shows room status. The shared overlay owns live leave and join. */
 #include <stdio.h>
 #include <string.h>
 #define SAT_NET_INTERNAL
@@ -34,9 +8,9 @@
 #include "sat_net.h"
 #include "game_log.h"
 #include "host.h"
+#include "netplay_ui.h"
 
-#ifdef SAT_NETPLAY
-enum { NOTICE = 300, SEATS = 2 }; /* frames a notice shows; the game's one against one */
+enum { NOTICE = 300 }; /* frames a notice shows; the game's one against one */
 enum { N_NONE, N_JOINED, N_LEFT, N_REFUSED };
 static char g_addr[64];
 static int g_port2, g_notice, g_drawn;
@@ -64,6 +38,7 @@ static void say(int what, u32 f)
 void sat_online_frame(u32 f, int port2)
 {
     g_frame = f;
+    if (sat_net_players() > 2) return;
     if (port2 != g_port2) g_port2 = port2, say(port2 ? N_JOINED : N_LEFT, f);
 }
 
@@ -80,18 +55,21 @@ static const u32 V[] = SAT_NET_SHOW; /* the fight's frame call; status x, y, wid
 void sat_online_hub(u32 x, u32 y, int on)
 {
     char a[40], b[40];
+    if (!sat_net.s || sat_net_silent()) return;
     const char *n = sat_net.host && g_frame < g_refused ? "REFUSED ANOTHER VERSION" : notice();
-    int open = SEATS - 1 - g_port2;
+    u32 mask = sat_net.host ? np_players_in(sat_net.s) : 1u;
+    int open = sat_net_players();
+    while (mask) open--, mask &= mask - 1;
     if (!on) {
         sat_menu_line(V[1], V[2], "", V[3], ~0u), sat_menu_line(V[1], V[2] + 1u, "", V[3], ~0u);
         return;
     }
-    sat_menu_line(x, y, sat_net.host ? "STOP HOSTING" : "HOSTED GAME", 12, ~0u);
+    sat_menu_line(x, y, sat_net.live ? "ROOM STATUS" : sat_net.host ? "STOP HOSTING" : "HOSTED GAME", 12, ~0u);
     if (sat_net.host) {
         snprintf(a, sizeof a, "HOSTING  %d OPEN SPACE%s", open, open == 1 ? "" : "S");
         snprintf(b, sizeof b, "ADDRESS %s", g_addr);
     } else {
-        snprintf(a, sizeof a, "ONLINE AS PLAYER 2");
+        snprintf(a, sizeof a, "ONLINE AS PLAYER %d", np_slot(sat_net.s)+1);
         snprintf(b, sizeof b, "HOST %s", g_addr);
     }
     sat_menu_line(V[1], V[2], n ? n : a, V[3], ~0u), sat_menu_line(V[1], V[2] + 1u, b, V[3], ~0u);
@@ -137,6 +115,7 @@ void sat_online_watch(u32 f, u32 pad)
 /* the hub's line under its items was chosen (sat_menus.c): STOP HOSTING on the host's copy */
 void sat_online_choose(void)
 {
+    if (sat_net.live) { if (sat_net.host && !sat_net_silent()) np_ui_request(0); return; }
     if (!sat_net.host) {
         game_log_line("online: HOSTED GAME: the host's line; nothing on player 2's copy");
         return;
@@ -146,7 +125,3 @@ void sat_online_choose(void)
 
 /* sat_lobby.c, the host's copy: a caller with another version of the game was turned away (its status line says so) */
 void sat_online_refused(void) { say(N_REFUSED, g_frame); }
-#endif
-#ifndef SAT_NETPLAY
-const char *sat_online_addr(void) { return ""; }
-#endif

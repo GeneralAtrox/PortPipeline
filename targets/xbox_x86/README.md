@@ -1,6 +1,6 @@
 # Original Xbox (x86-32) target
 
-DecompPipeline's original Xbox target. Design, measurements, staged plan and the work order:
+PortPipeline's original Xbox target. Design, measurements, staged plan and the work order:
 `docs/XBOX_X86_TARGET.md`. The first title is ATV3 Lawless (a prototype with its linker map).
 
 ## Status
@@ -50,3 +50,87 @@ py -3.12 tools/jobreg.py run --why "xbox_x86 slice answer key" -- py -3.12 targe
 ```
 
 Game files are the user's: the XBE is read and decoded, never run, and no workspace is committed.
+
+## Player audio
+
+Run `xbp_run --list-audio-stems` for the JSON schema. Use repeated options such as
+`--audio-stem music=0.5 --audio-stem dsound_fx=mute`. Play runs remember these as
+`audio.stem.<id>=<gain or mute>` in settings.txt. Gains range from 0 to 2 and multiply
+before the stereo limiter. Unity bypasses adjustment. Explicit `--addons off` bypasses
+all stems and leaves saved levels alone. Headless runs ignore settings and allow explicit
+gains for silent `--audio-pcm` captures (signed little-endian stereo, 48 kHz, 16 bits).
+
+DirectSound has no song or dialogue labels. The basic Music, Voices and Sound effects
+buses are estimates. Looped buffers count as streaming audio from the first partial
+write. A full-buffer prefill can therefore play as a clip until the first refill.
+Stereo streams, including movie mixes, go to Music. Mono streams and mono one-shots
+at 24 kHz or below lasting at least one second go to Voices. Positional sounds always
+go to Sound effects, along with the remaining clips. Master affects everything.
+
+The advanced controls follow playback directly. `dsound_stream` covers streaming buffers.
+Other clips use `dsound_3d` for positional audio or `dsound_2d` otherwise.
+`dsound_fx` additionally controls non-looping sound effects. A mute leaves cursor
+movement and playback completion intact. The separate packet completion stub still
+produces no audio.
+
+## Phantom Crash (Europe v4) Author's Selection
+
+`--list-addons` shows the switches. Use `--addon pc_custom_chips=on` to
+enable one or `--addons off` to suppress all of them. The switches below
+use the translated Xbox game. They never start the legacy desktop executable.
+
+Create the optional local packs with Python 3.12 from this directory.
+`GAME` is the Phantom Crash integration containing the legacy data and
+`DATA` is the play data folder (normally `data` beside the executable).
+
+```
+py -3.12 port/addons/pc_slai_content/build.py GAME DATA/mods/slai
+```
+
+The converter uses the integration's added CHIPs and, when installed, the
+user's converted SLES-52940 tables in `artifacts/slai/assets/tables`.
+The runtime accepts only the pinned converter outputs. No game art or table
+payload belongs in Git.
+
+- `pc_custom_chips` rotates the three cats and seven specialists through
+  slot nine in Wild Machines. The other eight slots remain available.
+  IDs 0–9 are absent from the retail shop and robot tables. One personality
+  per family and existing Xbox portraits fit the fixed UI. Tortoise and
+  Meerkat omit the numeral in the eight-glyph inventory name.
+- `pc_slai_content` uses one representative of each of the 48 offered CHIP
+  families in IDs 11–58. This replaces those records for all users of the
+  table, including opponents. The 100-day stock schedule rotates through
+  seven cities by day, showing nine offers or eight with custom CHIPs.
+  The Xbox help code at 26de3 indexes 96 preallocated objects directly.
+  The port cannot safely append arbitrary PS2 IDs to that array.
+- Optional training textures still work independently. Put both
+  `choco_tex.bin` and `choco_night_tex.bin` in `DATA/mods/slai`. The Xbox
+  file lengths and first 384 bytes must match retail. A partial pair or an
+  invalid installed pack stops loading. The original arena slots, models,
+  collision and spawns stay in use.
+- `pc_supply_boxes` uses the three rolls made by the carrier at 66b91 for
+  250,000, 500,000 and 1,000,000 NY drops. They use the top Xbox money
+  crate and award the difference after the ordinary pickup. Money bans
+  and the game's result calculations still apply.
+- `pc_full_refunds` pays the full current list price on resale and credits
+  lost tuning value toward zero. The Xbox inventory lacks the legacy
+  engine's purchase ledger, so it cannot distinguish discounted purchases.
+- `pc_skip_talk` holds the guest's talk skip through dialogue pages.
+  `pc_money` refills NY at the town status display.
+
+These six options are off by default. Changing the combination or content
+selects a separate HDD in `DATA/profiles/<digest>` before boot capture.
+The texture-only combination retains its original v1 profile. No retail
+saves are imported. Check runs disable add-ons. Use `--no-window --live-input off`
+for silent play.
+
+Normal play also offers `pc_mouse_aim` (Alt releases capture),
+`pc_shop_stats` (the module help ticker on selection change), `pc_no_blur`,
+`pc_no_tint` and `pc_no_distortion`. These follow native add-on defaults
+and can be switched off individually. Shinjuku distortion belongs to the
+depth-blur pass.
+
+The desktop campaign, PS2 geometry and physics, online simulation, local
+co-op and extra render passes have no equivalent data loader here. Raising
+the rumble limit alone would overwrite guest data. The retail code caps
+the roster at six at 4537b and initializes six 0x84-byte slots at 45670.

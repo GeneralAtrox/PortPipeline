@@ -61,6 +61,9 @@ struct Gba {
     GbaVideoLine capture;
     GbaAudioSample audio;
     void *capture_user, *audio_user;
+    int skip_video;
+    uint64_t (*ppu_clock)(void); /* real host counter, only enabled for perf tracing */
+    uint64_t ppu_ticks;
 };
 
 static inline uint16_t gba_le16(const uint8_t *p)
@@ -106,6 +109,7 @@ void gba_write32(Gba *g, uint32_t addr, uint32_t value);
 uint16_t gba_io_read(Gba *g, unsigned reg);
 void gba_io_write(Gba *g, unsigned reg, unsigned value, unsigned mask);
 void gba_step(Gba *g, unsigned cycles);
+void gba_step_slice(Gba *g, unsigned cycles); /* through at most one LCD or timer event */
 unsigned gba_next_event(const Gba *g);
 void gba_keys(Gba *g, unsigned pressed);
 void gba_raise_irq(Gba *g, unsigned flags);

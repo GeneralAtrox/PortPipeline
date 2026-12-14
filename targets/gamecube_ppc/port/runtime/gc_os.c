@@ -6,15 +6,34 @@
  * and the hardware it waits on answers at once here.
  *
  * Nearest existing: targets/gamecube_ppc/runtime/tc_reset.h (the judge's MEM1 reset: an image and zeros, no boot block). */
+#include "gc_rewind_internal.h"
 #include <windows.h>
 #include "gc.h"
 #include "base.h"
 
 static LARGE_INTEGER s_freq, s_t0;
+static s64 s_elapsed;
 static PortSpeedClock s_clock;
 static volatile LONG s_role_calls[GC_ROLE_COUNT];
+static u64 s_fixed_bias;
+
+void gc_timebase_advance(u64 ticks)
+{
+    if (gc_rewind_test_clock || host_fixed_clock()) s_fixed_bias += ticks;
+    else s_clock.ahead += (s64)ticks; /* max speed skips only idle time to the next IRQ */
+}
 
 u64 gc_timebase(void)
+{
+    /* Replay checks advance with guest work. A polling loop can progress even if it does not call another function. */
+    if (gc_rewind_test_clock || host_fixed_clock()) {
+        s_fixed_bias += 16u;
+        return gc_call_count() * 2u + s_fixed_bias;
+    }
+    return gc_state_time(gc_state_busy() ? 0 : gc_wall_time());
+}
+
+u64 gc_wall_time(void)
 {
     LARGE_INTEGER t;
     u64 d;
@@ -25,7 +44,10 @@ u64 gc_timebase(void)
     QueryPerformanceCounter(&t);
     d = (u64)(t.QuadPart - s_t0.QuadPart);
     d = d / (u64)s_freq.QuadPart * GC_TB_HZ + d % (u64)s_freq.QuadPart * GC_TB_HZ / (u64)s_freq.QuadPart;
-    return (u64)port_speed_clock(&s_clock, (s64)d, port_speed());
+    /* Max advances straight to the next IRQ in gc_spin. Multiplying busy
+     * time as well makes slow 3D draws schedule extra VI and DSP work. */
+    u32 speed = port_speed();
+    return (u64)port_speed_clock(&s_clock, (s64)d, speed);
 }
 
 /* The OS globals at 0x80000000 (Dolphin OS's BootInfo and the block after it), as a retail console's IPL and apploader
@@ -115,4 +137,30 @@ void gc_dev_report(void)
     gc_si_report();
     gc_exi_report();
     gc_dsp_report();
+}
+
+void gc_clock_exclude(s64 ticks) { s_t0.QuadPart += ticks; }
+
+void gc_clock_resume(u64 tb)
+{
+    QueryPerformanceFrequency(&s_freq);
+    QueryPerformanceCounter(&s_t0);
+    memset(&s_clock, 0, sizeof s_clock);
+    s_clock.ahead = (s64)tb;
+}
+
+void gc_state_os(GcState *s)
+{
+    LARGE_INTEGER now;
+    QueryPerformanceCounter(&now);
+    if (!s->load) s_elapsed = now.QuadPart - s_t0.QuadPart;
+    GC_FIELD(s_clock); GC_FIELD(s_fixed_bias); GC_FIELD(s_elapsed);
+}
+
+/* Exclude the time spent copying a checkpoint and the discarded future. */
+void gc_clock_reanchor(void)
+{
+    LARGE_INTEGER now;
+    QueryPerformanceCounter(&now);
+    s_t0.QuadPart = now.QuadPart - s_elapsed;
 }

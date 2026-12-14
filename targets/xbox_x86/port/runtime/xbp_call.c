@@ -9,6 +9,11 @@
 #include <stdlib.h>
 #include <string.h>
 #include "xbp.h"
+#include "xbp_direct_call.h"
+#include "xbp_hook.h"
+#if defined(XBP_LOAD_SURFACE) && XBP_LOAD_SURFACE
+#include "xbp_d3dx_upload.h"
+#endif
 #include "base.h"
 
 XbCpu xbp_cpu;
@@ -19,24 +24,34 @@ static u64 s_calls, s_ticks;
 static u32 s_stack0[STACK_N], *s_stack = s_stack0, s_depth;
 #define RING_N 64u
 static u32 s_ring[RING_N], s_ring_at;
+static u32 s_tr_lo, s_tr_hi, s_tr_n;
 
 int xbp_call_init(void)
 {
+    char v[64] = {0};
+    if (GetEnvironmentVariableA("XBP_TRACE_CALLS", v, sizeof v)) sscanf_s(v, "%x-%x", &s_tr_lo, &s_tr_hi);
     for (u32 i = 1; i < xbp_fn_count; i++)
         if (xbp_fn_table[i - 1].addr >= xbp_fn_table[i].addr) return 0;
     s_touched = (u8 *)calloc(xbp_fn_count ? xbp_fn_count : 1u, 1);
     return s_touched != NULL;
 }
 
-static const XbpFn *find(u32 t)
+const XbpFn *xbp_find_fn(u32 t)
 {
-    u32 lo = 0, hi = xbp_fn_count;
+    /* The dispatch table is immutable. Always compare the full guest PC
+     * before reusing an entry, including after an indirect call collision. */
+    static const XbpFn *cache[8192];
+    u32 lo = 0, hi = xbp_fn_count, slot = (t ^ (t >> 13)) & 8191u;
+    const XbpFn *hit = cache[slot];
+    if (hit && hit->addr == t) return hit;
     while (lo < hi) {
         u32 mid = (lo + hi) / 2u;
         if (xbp_fn_table[mid].addr < t) lo = mid + 1u;
         else hi = mid;
     }
-    return lo < xbp_fn_count && xbp_fn_table[lo].addr == t ? &xbp_fn_table[lo] : NULL;
+    if (lo >= xbp_fn_count || xbp_fn_table[lo].addr != t) return NULL;
+    cache[slot] = &xbp_fn_table[lo];
+    return cache[slot];
 }
 
 static int kernel_target(XbCpu *c, u32 t)
@@ -48,21 +63,13 @@ static int kernel_target(XbCpu *c, u32 t)
 }
 
 /* XBP_TRACE_CALLS=lo-hi (hex) logs each call into [lo, hi): depth, its first three stack arguments, eax on return */
-static u32 s_tr_lo = 1, s_tr_hi, s_tr_n;
-
-static int traced(u32 t)
+static __forceinline int traced(u32 t)
 {
-    if (s_tr_lo == 1) {
-        char v[64] = {0};
-        s_tr_lo = 0;
-        if (GetEnvironmentVariableA("XBP_TRACE_CALLS", v, sizeof v)) sscanf_s(v, "%x-%x", &s_tr_lo, &s_tr_hi);
-    }
-    return t >= s_tr_lo && t < s_tr_hi && s_tr_n < 20000u;
+    return t < s_tr_hi && t >= s_tr_lo && s_tr_n < 20000u;
 }
 
-static void run(XbCpu *c, const XbpFn *f, u32 t)
+static __forceinline int call_enter(XbCpu *c, u32 i, u32 t)
 {
-    u32 i = (u32)(f - xbp_fn_table);
     int tr = traced(t);
     if (tr) s_tr_n++, port_log("call %*s%08x (%08x %08x %08x) ecx %08x\n", (int)(s_depth % 40u), "", t, rd32(c->esp + 4u),
                               rd32(c->esp + 8u), rd32(c->esp + 12u), c->ecx);
@@ -71,6 +78,32 @@ static void run(XbCpu *c, const XbpFn *f, u32 t)
     s_ring[s_ring_at++ % RING_N] = t;
     if (s_depth < STACK_N) s_stack[s_depth] = t;
     if (++s_depth > 20000u) xbp_stop("deep_recursion", "the call depth passed 20000", t);
+    if (xbp_hook_count && xbp_fn_hooked[i]) {
+        xbp_hook_invoke(c, i);
+        tr |= XBP_ENTER_HANDLED;
+    }
+#if defined(XBP_LOAD_SURFACE) && XBP_LOAD_SURFACE
+    else if (t == XBP_LOAD_SURFACE && !xbp_legacy_video() && xbp_upload_a8(c)) tr |= XBP_ENTER_HANDLED;
+#endif
+    return tr;
+}
+
+static __forceinline void call_leave(const XbCpu *c, u32 t, int tr)
+{
+    s_depth--;
+    if (tr & XBP_ENTER_TRACE) port_log("ret  %*s%08x -> %08x\n", (int)(s_depth % 40u), "", t, c->eax);
+}
+
+int xbp_call_enter(XbCpu *c, u32 i, u32 t) { return call_enter(c, i, t); }
+void xbp_call_leave(const XbCpu *c, u32 t, int tr) { call_leave(c, t, tr); }
+
+static void run(XbCpu *c, const XbpFn *f, u32 t)
+{
+    int tr = call_enter(c, (u32)(f - xbp_fn_table), t);
+    if (tr & XBP_ENTER_HANDLED) {
+        call_leave(c, t, tr);
+        return;
+    }
     if (f->role == XBP_ROLE_KERNEL_JMP) {
         if (!kernel_target(c, XBP_KSEG | f->purge)) xbp_stop("kernel", f->name, f->purge);
     } else if (f->role == XBP_ROLE_LIBC) {
@@ -78,13 +111,12 @@ static void run(XbCpu *c, const XbpFn *f, u32 t)
     } else if (f->role && f->role != XBP_ROLE_REFUSED && xbp_role_cut(f->role)) xbp_role(f, c);
     else if (f->fn) f->fn(c);
     else xbp_stop("untranslated", f->name ? f->name : "the translator refused this function", t);
-    s_depth--;
-    if (tr) port_log("ret  %*s%08x -> %08x\n", (int)(s_depth % 40u), "", t, c->eax);
+    call_leave(c, t, tr);
 }
 
 void xb_call(XbCpu *c, u32 target)
 {
-    const XbpFn *f = find(target);
+    const XbpFn *f = xbp_find_fn(target);
     if (!f) {
         if (kernel_target(c, target)) return;
         xbp_stop("missing_function", "a call target the tables lack", target);
@@ -94,7 +126,7 @@ void xb_call(XbCpu *c, u32 target)
 
 void xb_calli(XbCpu *c, u32 target, u32 site)
 {
-    const XbpFn *f = find(target);
+    const XbpFn *f = xbp_find_fn(target);
     if (!f) {
         if (kernel_target(c, target)) return;
         port_log("indirect call or jump at %08x\n", site);
@@ -111,12 +143,22 @@ void xb_calli(XbCpu *c, u32 target, u32 site)
 void xb_tick(XbCpu *c, u32 esp)
 {
     if ((++s_ticks & 0x3FFFu) == 0) {
+        if (xbp_deterministic_clock) *host_virt_ptr() += VIRT_HZ / 10000u; /* progress while the guest polls */
         xbp_disc_io_poll();
         if (c->irq_disabled) return;
         xbp_interrupts(c, esp);
         if ((s_ticks & 0x3FFFFu) == 0) xbp_thread_slice();
         else xbp_thread_preempt();
     }
+}
+
+/* A translated, side-effect-free RAM polling loop has already taken its
+ * back edge. The next guest writer can only run at the interrupt check.
+ * Do not skip that check, any scheduler decisions, or any virtual time. */
+void xbp_poll_tick(XbCpu *c, u32 esp, u32 addr, u32 limit)
+{
+    if (xbp_low_ram(addr, 4) && xbp_low_ram(limit, 4)) s_ticks |= 0x3fffull;
+    xb_tick(c, esp);
 }
 
 void xb_divide_fault(XbCpu *c, u32 addr)
@@ -188,4 +230,12 @@ void xbp_call_report(void)
                                       xbp_fn_table[i].name ? xbp_fn_table[i].name : "");
         fclose(f);
     }
+}
+
+#include "xbp_rewind_internal.h"
+void xbp_net_calls(RwState *s) { RW(s_ticks); }
+
+void rw_call(RwState *s)
+{
+    RW(xbp_cpu); RW(s_ticks); RW(s_ring); RW(s_ring_at);
 }

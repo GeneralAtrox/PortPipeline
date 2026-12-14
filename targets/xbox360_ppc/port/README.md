@@ -58,10 +58,106 @@ its licence, notices and source.
 
 The kit is x64, because of the 4 GB reserve, and is the base's one x64 user; `gen_xbox.py` builds `port/base/` into `xbox_run` with vcpkg's
 x64 SDL3 beside the output. Each Swap presents into the base's frame target and ends at `xb_tick_end`. Not there yet: a launcher
-path (`console_check_image` refuses, `base/install.c` looks for a disc image), real sound through the base's device, and a world that
-widens (Fit window and the other shapes show the game's 16:9 picture inside the frame, never stretched).
+path (`console_check_image` refuses, `base/install.c` looks for a disc image), and support for launching directly from a retail disc.
 
 ## Settings of a test run
+
+### Audio mixer
+
+Use `xbox_run.exe --headless --list-audio-stems` for the JSON mixer schema.
+Set one or more levels with `--audio-stem music=0.6 --audio-stem xaudio_surround=mute`.
+Gains run from 0 to 2. Play runs save explicit changes as
+`audio.stem.music=0.6` in `settings.txt`. The command line overrides the file.
+Headless and fixed-clock runs ignore saved settings. `--addons off` bypasses
+all gains and leaves the file alone.
+
+Master controls both the speaker downmix and cue output. For XACT cues,
+Music, Sound effects and Voices follow the category names, with unmatched
+cues going to Sound effects. Games using their own mixer submit six speaker
+feeds without cue names. For these games Music adjusts stereo XMA sources,
+Sound effects adjusts mono XMA sources and Voices adjusts the centre feed.
+These are approximations. Stereo effects, off-centre dialogue and other
+sounds in the centre feed can follow a different slider than expected.
+
+Advanced controls select compressed sources (`xaudio_xma`), uncompressed
+XACT cues (`xaudio_pcm`) and the front, centre or rear speaker feeds
+(`xaudio_front`, `xaudio_center`, `xaudio_surround`). A control only affects
+games that supply that source or feed. The game owns its internal effects
+and submixes. `XB_WAV` captures the result before device volume.
+
+### Display add-ons
+
+Run `xbox_run.exe --headless --list-addons` to see the registered names. With
+`--addons off`, the legacy 16:9 scene and automatic target sizing take precedence
+over all display overrides. Headless and fixed-clock checks also disable defaults.
+An explicit display option in a check requests that feature for testing.
+Use `--addon x360_aspect=off` or `--addon x360_resolution=off` to disable just one.
+
+| Switch | Values | Effect |
+|---|---|---|
+| `--internal-res` | auto, 1x, 2x, 3x, 4x, WxH | Render targets independent of the window. 1x is 1280x720. Both dimensions must be 1–8192. |
+| `--aspect` | auto, 16:9, 16:10, 21:9, 32:9, 4:3, W:H | Fit the window or choose a frame shape. Preserve vertical field of view in perspective draws and centre the HUD at its original proportions. |
+| `--size` | WxH | Output window or headless canvas. Use 3360x1440 for a 21:9 frame at 1440 lines. |
+
+In Display, choose Internal resolution or Scene aspect and restart. The equivalent
+settings.txt lines are `internal-res=2560x1440` and `aspect=21:9`. The registry
+also saves `addon.x360_resolution=on` and `addon.x360_aspect=on`. Resource sizes are
+fixed at first device creation. Very large sizes depend on GPU memory.
+
+Projection is a host-side heuristic based on viewport, depth, perspective constants
+and resolved textures. It cannot undo guest CPU culling. An unusual sky, overlay
+or full-screen effect may need a title-specific rule. Guest addresses, tile layouts,
+texture headers and the one-pixel CPU readback stay in guest units.
+
+### Catalog and link checks
+
+When the analysis project has additional starts, set `XB_CATALOG_PROJECT` to its
+project directory for `gen_xbox.py translate --all`. The image SHA-256 must match.
+Only normal function addresses are added. The port workspace still supplies the
+function bodies and calling conventions. Existing sources and replacement ranges
+are skipped. Check `state.json` for refusals and rebuild with `--nativise off`.
+
+Run `python tools/xb_catalog.py --project PROJECT --image IMAGE --tables OUT/gen/tables.c --map OUT/xbox_run.map --report OUT/catalog-link.json`
+from this kit directory. A missing start or table/map disagreement exits nonzero.
+Use the files from one build. The report records SHA-256 digests and counts absent
+starts in half-open replacement ranges separately. A linked entry still needs a
+behavioral check, especially when its generated source reports uncarried inputs.
+
+The port keeps explicit FPSCR reads and writes in guest thread state. Regenerate
+older translations that report uncarried FPSCR with `translate --again fpscr`.
+A clean translation also picks up setters whose previous dead stores disappeared
+from generated C. Floating arithmetic still uses the existing rounding and
+exception model. Run `python ../translator/tools/test_fpscr.py` for transfer checks.
+
+### Private saves and add-ons
+
+Unpack the outer archive first. Run `python ../tools/stfs.py PACKAGE stage TITLE_ID_HEX PRIVATE_DIR`
+for each package, preserving its console file name. Staging accepts saves and
+marketplace content for that title, checks the header digest and file blocks,
+and refuses to overwrite an existing package. Multi-level writable hash tables
+are unsupported. Staging does not verify signatures or grant licenses.
+
+Give each headless replay a writable copy of that directory in `XB_SAVE_DIR`.
+`XB_SAMPLE=30` logs enumerated content types, mount names and actual file reads.
+The current license mask is a fixed local value. Offline achievement requests
+are logged locally without changing a profile or contacting a service.
+
+### Optional build passes
+
+`gen_xbox.py build --nativise off` is the reference and the default. Generate the
+usual `gen/fn_*.c` sources first. The build compiles any selected rewrites from
+`out/nativised/`, leaving those generated sources available for comparison.
+Use `--nativise direct_call,stack_local` to enable the two C passes, or select one
+pass by name. The setting also applies to `bringup`. Give `run` the same setting
+used to build its executable.
+
+| Pass | Effect |
+|---|---|
+| `direct_call` | Resolves literal calls to translated functions to a slot in the generated dispatch table. The runtime still uses the slot's current thunk and records the normal call state. |
+| `stack_local` | Uses a local host pointer for constant offsets from the incoming stack pointer when they share its address mapping. All loads and stores still access guest memory. |
+| `vertex_upload` | Reuses a transient vertex ring slice when the upload bytes match and filters unchanged vertex texture and sampler bindings. |
+
+`--nativise on` selects all three.
 
 ### Full Auto Gauntlet gate
 
@@ -85,6 +181,7 @@ for Game Monitor. The scripted route and screenshot fingerprints are for the Eng
 |---|---|
 | `XB_GAME_DIR` | the extracted package, `game:` (`tools/stfs.py` extracts it; the XEX key stays out of the repo) |
 | `XB_SAVE_DIR` | where saved content goes, default `save` beside the executable. A new folder tests the path a first run takes |
+| `XB_NETPLAY=1` | enable the [XNet and XSession bridge](NETPLAY.md) before title startup. Offline launches keep the existing local profile |
 | `XB_INPUT` | `gen_xbox.py` passes it as the base's `--input` script (`port/base/input.c`), by frame. Without it the pad is idle; a test run reads no real input |
 | `XB_DUMP`, `XB_DUMP_EVERY`, `XB_DUMP_STAGES` | write the shown frame, and the textures each draw uses (at the frames `XB_DUMP_STAGES` lists, commas between), as BMP files |
 | `XB_PROF` | every N microseconds each guest thread's instruction pointer, written to `<log>.prof` at the end for reading against `xbox_run.map` (`runtime/xb_prof.c`): where real-clock time goes |

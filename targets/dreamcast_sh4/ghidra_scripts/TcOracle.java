@@ -378,7 +378,12 @@ public abstract class TcOracle extends TcInputs {
                     return res;
                 }
             }
-            TcExit.collect(this, emu, res); TcStrict.exit(res, emu); res.misaligned = bank.misaligned; res.misWrite = bank.misWrite;  // exit_frame (TcStrict); TcAlign
+            // Log the bytes stored in the P4 address array. The empty-tag read
+            // rule is for guest loads, including loads after these stores.
+            bank.collecting = true;
+            TcExit.collect(this, emu, res);
+            bank.collecting = false;
+            TcStrict.exit(res, emu); res.misaligned = bank.misaligned; res.misWrite = bank.misWrite;  // exit_frame (TcStrict); TcAlign
             return res;
         } catch (Exception e) {
             res.reason = "exception: " + e;

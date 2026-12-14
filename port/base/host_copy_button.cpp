@@ -1,8 +1,8 @@
 // The menu bar's "Copy agent prompt" icon, after Phantom Crash's desktop_copy_button and Lodoss's
 // desktop_copy_context_button (MIT, the user's own): an owner-drawn item (two sheets) at the end of the bar, with a
 // tooltip ("Copy agent prompt (F9)") while the pointer is on it. A click asks for a scene dump
-// (runtime/scene_dump.c) after the next frame; nothing pops up. The Help menu's "Copy agent prompt" entry
-// (host_menu.cpp) is the same command, and F9 (host_window.cpp) does it in full screen too, where the bar is hidden.
+// (scene_dump.c) even when guest frames are paused. The same shortcut (F9 by default)
+// also works in full screen while the title bar is hidden.
 #include <windows.h>
 #include <commctrl.h>
 #include "game_log.h"
@@ -80,7 +80,7 @@ namespace host {
 void copy_button_attach(void *hwnd_ptr, void *bar)
 {
     HWND hwnd = static_cast<HWND>(hwnd_ptr);
-    if (!AppendMenuW(static_cast<HMENU>(bar), MF_OWNERDRAW, kCopy, nullptr)) {
+    if (!bar_on() && !AppendMenuW(static_cast<HMENU>(bar), MF_OWNERDRAW, kCopy, nullptr)) {
         port_log("host: no copy button on the menu bar\n");
         return;
     }
@@ -93,7 +93,7 @@ void copy_button_attach(void *hwnd_ptr, void *bar)
     g_tool.cbSize = sizeof g_tool;
     g_tool.uFlags = TTF_TRACK | TTF_ABSOLUTE;
     g_tool.hwnd = hwnd;
-    g_tool.lpszText = const_cast<wchar_t *>(L"Copy agent prompt (F9)");
+    g_tool.lpszText = const_cast<wchar_t *>(L"Copy Agent Prompt");
     SendMessageW(g_tip, TTM_ADDTOOLW, 0, reinterpret_cast<LPARAM>(&g_tool));
 }
 

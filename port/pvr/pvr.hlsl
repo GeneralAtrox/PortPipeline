@@ -13,6 +13,7 @@ cbuffer Frame : register(b0)
     float punch_ref;     // PT_ALPHA_REF / 255
     float shadow_alpha;  // 1 - FPU_SHAD_SCALE's intensity / 256 (cheap shadow)
     float4 fog_color;    // FOG_COL_RAM
+    float4 fog_vertex, clamp_min, clamp_max;
     uint4 fog_table[32]; // FOG_TABLE: 128 entries, (this density << 8) | the next one's
     float4 wide;         // x, y: 1 / port_widescreen(), 1 / port_tallscreen(): the screen's share of the frame's width, height
 };
@@ -110,7 +111,8 @@ float4 shade(PSIn i, Batch b)
     uint fog = (b.tsp >> 22) & 3u;
     if (!(b.tsp & TSP_USE_ALPHA))
         col.a = 1.0;
-    c = col;
+    c = fog == 3u ? float4(fog_color.rgb, fog_lookup(i.invw)) : col;
+    col = c;
     if (b.flags & BF_TEXTURE) {
         float4 t = tex.Sample(smp, i.uv);
         uint instr = (b.tsp >> 6) & 3u;
@@ -127,12 +129,11 @@ float4 shade(PSIn i, Batch b)
         if (b.flags & BF_OFFSET)
             c.rgb += i.off.rgb;
     }
+    if (b.tsp & (1u << 21)) c = clamp(c, clamp_min, clamp_max);
     if (fog == 0u)
         c.rgb = lerp(c.rgb, fog_color.rgb, fog_lookup(i.invw));
-    else if (fog == 1u)
-        c.rgb = lerp(c.rgb, fog_color.rgb, i.off.a);
-    else if (fog == 3u)
-        c = float4(fog_color.rgb, fog_lookup(i.invw));
+    else if (fog == 1u && (b.flags & BF_OFFSET))
+        c.rgb = lerp(c.rgb, fog_vertex.rgb, i.off.a);
     return saturate(c);
 }
 

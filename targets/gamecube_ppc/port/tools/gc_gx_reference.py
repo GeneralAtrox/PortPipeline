@@ -243,7 +243,7 @@ def texgen(source, matrix, *, stq=False, abc1=False, post=None, normalize=False)
     return coord
 
 
-def fog(rgba, bp, depth24):
+def fog(rgba, bp, depth24, x=None, half_width=None):
     """Apply BP fog parameters A, B magnitude, B shift, C/projection, and RGB."""
     a_word, b, shift, control, color = bp[0xEE:0xF3]
     mode = control >> 21
@@ -259,6 +259,13 @@ def fog(rgba, bp, depth24):
     else:
         with np.errstate(divide="ignore", invalid="ignore"):
             ze = np.divide(a * 0xFFFFFF, b - (depth24 >> (shift & 31)))
+    if bp[0xE8] & 1024:
+        # Dolphin Software Tev.cpp and BPMemory.h use K/256 multiplied by four.
+        table = [(word >> shift & 4095) / 64 for word in bp[0xE9:0xEE] for shift in (12, 0)]
+        dx = (x - ((bp[0xE8] & 1023) - 342)) / half_width
+        k = np.interp(9 - 9 * abs(dx), np.arange(10), table)
+        ze = ze * np.divide(np.hypot(dx, k), k, out=np.ones_like(k), where=k > 0)
+        rgba = np.broadcast_to(rgba, np.broadcast_shapes(rgba.shape, (*k.shape, 4)))
     f = np.clip(np.nan_to_num(ze - c), 0, 1)
     if mode in (6, 7):
         f = 1 - f

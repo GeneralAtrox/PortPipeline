@@ -2,11 +2,11 @@
 no -benchmark process runs there and 4 GB are free, `autoonboard.py --here` in the remote project (its heavy steps under the remote
 tools/jobreg.py and tools/bounded.py), one bounded wait, and one line back: the remote verdict files (the log's last lines only).
 
-The remote DecompPipeline checkout: --remote-dp, else machines.local.json "onboard_remote_dp" {host: path}; neither is a hard error.
+The remote PortPipeline checkout: --remote-dp, else machines.local.json "onboard_remote_dp" {host: path}; neither is a hard error.
 ONBOARD_SSH (a JSON list) replaces the whole remote command ["ssh", host, "py -3.12 -I -"] (tests). ONBOARD_SCP (a JSON list) replaces
 ["scp", "-q"]; the destination is then a plain path, not host:path (tests). With ONBOARD_SSH set and ONBOARD_SCP not, sync() does nothing.
 
-sync() runs before the run call: the remote DecompPipeline checkout is brought to the local commit (a git bundle over scp, because
+sync() runs before the run call: the remote PortPipeline checkout is brought to the local commit (a git bundle over scp, because
 the build boxes have no GitHub credentials), the disc image files (.cue/.gdi and the tracks they name) are copied to the remote
 project root when missing or of another size, and for a boot a lean local workspace the remote lacks goes once (onboard_seed_sync).
 Files land only under the remote project and beside the remote checkout.
@@ -56,7 +56,7 @@ proj, dp = pathlib.Path(P["project"]), pathlib.Path(P["dp"])
 ENTRY = next((e for e in (dp / "tools" / "AutoOnboard" / "autoonboard.py", dp / "tools" / "autoonboard.py") if e.is_file()), None)
 if ENTRY is None:  # an older build box has only tools/AutoOnboard/autoonboard.py (the whole tool then); a newer one both (a forwarder)
     out({"error": f"no tools/AutoOnboard/autoonboard.py in {dp} on {P['host']}", "missing": [f"{dp}/tools/AutoOnboard/autoonboard.py"],
-         "supply": "a DecompPipeline checkout there with this branch (git fetch the private remote)"})
+         "supply": "a PortPipeline checkout there with this branch (git fetch the private remote)"})
 pids = busy()
 if pids:
     out({"error": f"a -benchmark process runs on {P['host']} (pid {', '.join(pids[:5])}): heavy jobs wait",
@@ -105,7 +105,7 @@ def remote_dp(host, given, tool):
     except (OSError, ValueError):
         got = {}
     if not isinstance(got, dict) or not got.get(host):
-        raise LookupError(f"where DecompPipeline is on {host}: pass --remote-dp DIR, or set \"onboard_remote_dp\": "
+        raise LookupError(f"where PortPipeline is on {host}: pass --remote-dp DIR, or set \"onboard_remote_dp\": "
                           f"{{\"{host}\": \"D:/Projects/...\"}} in {pathlib.Path(tool) / 'machines.local.json'}")
     return got[host]
 
@@ -343,7 +343,7 @@ def _local_git(dp, *a):
 
 
 def sync(host, local_dp, remote_dp_dir, local_project, remote_project, disc, suffixes, seconds=1800, refs=(), game_src=None, pin=None, seed=False):
-    """Bring the remote DecompPipeline to the local commit and the disc files to the remote project root.
+    """Bring the remote PortPipeline to the local commit and the disc files to the remote project root.
     refs: local symbol-set files (the symbols stage's folders here) that go to the remote project's reference/, which
     the symbols stage reads first: the build box has no Integrations console folder (Saturn Bomberman's were
     copied there by hand).
@@ -395,13 +395,13 @@ def sync(host, local_dp, remote_dp_dir, local_project, remote_project, disc, suf
         finally:
             local_bundle.unlink(missing_ok=True)
         if err:
-            return fail(f"DecompPipeline bundle to {host}: {err}", ["the bundle on the build box"], "scp working")
+            return fail(f"PortPipeline bundle to {host}: {err}", ["the bundle on the build box"], "scp working")
         up = _ssh(host, UPDATE, {"dp": dp, "bundle": rbundle, "ref": ref, "sha": sha, "clone": chk["head"] is None},
                   "ONBOARD-SYNC ", 1000)
         if "_fail" in up or "error" in up:
             return fail(f"updating {dp} on {host}: {up.get('_fail') or up['error']}", [f"{dp} at {sha[:12]}"],
                         "fix that checkout by hand once, or pass --no-sync")
-        notes.append(f"DecompPipeline on {host}: {str(chk['head'] or 'none')[:12]} -> {sha[:12]} "
+        notes.append(f"PortPipeline on {host}: {str(chk['head'] or 'none')[:12]} -> {sha[:12]} "
                      f"({'new commits only' if since else 'whole history'}, {mb:.1f} MB, {time.monotonic() - t_up:.0f} s)")
     disc_s = None  # seconds the disc copy took (None: nothing needed copying)
     need = [f for f in files if chk["sizes"].get(f.name) != f.stat().st_size]

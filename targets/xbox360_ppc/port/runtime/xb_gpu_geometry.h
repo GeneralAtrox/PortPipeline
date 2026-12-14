@@ -9,11 +9,21 @@ typedef struct {
 typedef struct {
     ID3D11Buffer *buffer;
     UINT offset;
-    int release;
+    int release, reused;
 } GeometrySpan;
 
 static GeometryRing s_vertex_ring = {0, 16u << 20, 0, D3D11_BIND_VERTEX_BUFFER};
 static GeometryRing s_index_ring = {0, 2u << 20, 0, D3D11_BIND_INDEX_BUFFER};
+
+#ifdef XB_VERTEX_UPLOAD
+/* Small repeated transient draws can use an earlier slice of the vertex ring.
+ * Keep an exact CPU copy, and invalidate every slice when D3D renames the ring. */
+#define GEOMETRY_REUSE_BYTES 4096u
+static struct {
+    UINT size, offset;
+    unsigned char bytes[GEOMETRY_REUSE_BYTES];
+} s_vertex_upload;
+#endif
 
 static int geometry_put(GeometryRing *ring, const void *data, UINT size, GeometrySpan *span)
 {
@@ -28,9 +38,29 @@ static int geometry_put(GeometryRing *ring, const void *data, UINT size, Geometr
         desc.CPUAccessFlags = D3D11_CPU_ACCESS_WRITE;
         if (FAILED(ID3D11Device_CreateBuffer(s_dev, &desc, 0, &ring->buffer))) return 0;
     }
+#ifdef XB_VERTEX_UPLOAD
+    const int vertex = ring == &s_vertex_ring;
+    if (vertex && size == s_vertex_upload.size && !memcmp(s_vertex_upload.bytes, data, size)) {
+        span->buffer = ring->buffer;
+        span->offset = s_vertex_upload.offset;
+        span->reused = 1;
+        return 1;
+    }
+#endif
     if (size > ring->capacity - at) at = 0;
     if (FAILED(ID3D11DeviceContext_Map(s_ctx, (ID3D11Resource *)ring->buffer, 0,
                at ? D3D11_MAP_WRITE_NO_OVERWRITE : D3D11_MAP_WRITE_DISCARD, 0, &map))) return 0;
+#ifdef XB_VERTEX_UPLOAD
+    if (vertex) {
+        if (!at) s_vertex_upload.size = 0;
+        if (size <= sizeof s_vertex_upload.bytes) {
+            memcpy(s_vertex_upload.bytes, data, size);
+            data = s_vertex_upload.bytes;
+            s_vertex_upload.size = size;
+            s_vertex_upload.offset = at;
+        }
+    }
+#endif
     memcpy((unsigned char *)map.pData + at, data, size);
     ID3D11DeviceContext_Unmap(s_ctx, (ID3D11Resource *)ring->buffer, 0);
     ring->used = (at + size + 15u) & ~15u;
@@ -135,6 +165,8 @@ static GeometrySpan draw_vertex_geometry(HostShader *vs, unsigned nattr, unsigne
             xb_stop("d3d_draw", "input layout does not match the vertex shader", s_vs_addr);
         vs->layout_n = nattr;
     }
-    if (!keep || !*keep) s_up_verts += nrows;
-    return geometry_upload(&s_vertex_ring, vdata, nattr * 16u * nrows, keep);
+    int upload = !keep || !*keep;
+    GeometrySpan span = geometry_upload(&s_vertex_ring, vdata, nattr * 16u * nrows, keep);
+    if (upload && !span.reused) s_up_verts += nrows;
+    return span;
 }

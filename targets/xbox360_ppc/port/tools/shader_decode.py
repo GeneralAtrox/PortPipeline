@@ -42,7 +42,7 @@ def find_containers(data, base):
     container at once, `X` bytes (header word 2). The block info at header word 6 starts with two sizes: the bytes of
     constants the compiler embedded in front of the program, then the program itself (X is their sum)."""
     out = []
-    for m in re.finditer(rb"\x10\x2a[\x0e\x11][\x00\x01\x40\x41]", data):   # 102a0e0x too: XDK 2417 (Full Auto's movie shaders, 82008178..)
+    for m in re.finditer(rb"\x10\x2a(?:[\x0e\x11][\x00\x01\x40\x41]|\x11\x11)", data):   # 102a0e0x too: XDK 2417 (Full Auto's movie shaders, 82008178..)
         c = container_at(data, m.start(), m.start() + base, 0x800)
         if c:
             out.append(c)
@@ -50,7 +50,7 @@ def find_containers(data, base):
 
 
 def container_at(data, o, addr, limit=0x10000):
-    if len(data) - o < 0x30 or not re.match(rb"\x10\x2a[\x0e\x11][\x00\x01\x40\x41]", data[o:o + 4]):
+    if len(data) - o < 0x30 or not re.match(rb"\x10\x2a(?:[\x0e\x11][\x00\x01\x40\x41]|\x11\x11)", data[o:o + 4]):
         return None
     size, x = struct.unpack(">II", data[o + 4:o + 12])
     if not (0x30 <= size <= limit and 0 < x <= limit) or o + size + x > len(data):
@@ -58,34 +58,41 @@ def container_at(data, o, addr, limit=0x10000):
     info = struct.unpack(">II", (data[o + struct.unpack(">I", data[o + 24:o + 28])[0]:][:8] + bytes(8))[:8])
     pre, prog = info if info[0] + info[1] == x else (0, x)
     blk = data[o + size:o + size + x]
-    return {"addr": addr, "kind": "vs" if data[o + 3] & 1 else "ps", "size": size, "container": data[o:o + size],
-            "prefix": blk[:pre] or old_literals(data[o:o + size]), "ucode": blk[pre:pre + prog - prog % 12], "ucode_addr": addr + size + pre}
+    container = data[o:o + size]
+    prefix, registers = (blk[:pre], ()) if pre else old_literals(container)
+    return {"addr": addr, "kind": "vs" if container[3] & 1 else "ps", "size": size, "container": container,
+            "prefix": prefix, "literal_indices": registers, "ucode": blk[pre:pre + prog - prog % 12], "ucode_addr": addr + size + pre}
 
 
 def old_literals(container):
-    """XDK 2417 (magic 102a0e0x) keeps the embedded constants in the container, not in front of the microcode: header word 3 points
-    to {0, record count, 0, 0, bytes, 0} and the records follow, each a word T RRR NNNN (T 1 vertex, 2 pixel; NNNN floats; RRR the
-    register, 0x2f0 being c255) and its floats. Full Auto: 696 of its 864 containers, the movie's vertex shader f7279b61 reading
-    c255 = (-2, 2, -1, 1); read as zeros, its quads fell on one point and the movie and title drew nothing. As the later prefix, the
-    records end at c255: the floats in order, or nothing when a record does not fit that"""
+    """XDK 2099/2417 store float constants as device byte offsets and word counts.
+    The count at +4 misses low registers (including Kameo's luminance weights
+    at pixel c0). The byte span at +16 covers both low and high records,
+    starting eight bytes before the first record. Preserve gaps between runs.
+    """
     if container[:3] != b"\x10\x2a\x0e" or len(container) < 0x18:
-        return b""
-    w3 = struct.unpack(">I", container[12:16])[0]
-    if not w3 or w3 + 0x18 > len(container):
-        return b""
-    n, at, out = struct.unpack(">I", container[w3 + 4:w3 + 8])[0], w3 + 0x18, b""
-    for _ in range(n):
-        if at + 4 > len(container):
-            return b""
-        h = struct.unpack(">I", container[at:at + 4])[0]
-        cnt, reg = h & 0xFFFF, (h >> 16) & 0xFFF
-        if cnt % 4 or at + 4 + 4 * cnt > len(container):
-            return b""
-        out += container[at + 4:at + 4 + 4 * cnt]
-        at += 4 + 4 * cnt
-    if n and (reg + 16 * (cnt // 4 - 1)) & 0xFFF != 0x2F0:
-        return b""   # not ending at c255: left out, as before
-    return out
+        return b"", ()
+    table = struct.unpack_from(">I", container, 12)[0]
+    if not table or table + 24 > len(container):
+        return b"", ()
+    at = table + 24
+    end = table + 16 + struct.unpack_from(">I", container, table + 16)[0]
+    if end > len(container):
+        return b"", ()
+    base = 0x300 if container[3] & 1 else 0x1300
+    out, registers = bytearray(), []
+    while at < end:
+        if at + 4 > end:
+            return b"", ()
+        offset, words = struct.unpack_from(">HH", container, at)
+        at += 4
+        if offset % 16 or words % 4 or offset < base or offset + 4 * words > base + 4096 or at + 4 * words > end:
+            return b"", ()
+        first = (offset - base) // 16
+        registers.extend(range(first, first + words // 4))
+        out.extend(container[at:at + 4 * words])
+        at += 4 * words
+    return bytes(out), tuple(registers)
 
 
 def old_fetch_semantics(c, offsets):
@@ -133,8 +140,7 @@ def old_fetch_grid(c, steps, literals):
         return 0, 0
 
     def literal(reg, component):
-        at = reg + len(literals) - 256
-        return literals[at][component] if at >= 0 else 0.0
+        return literals[reg][component] if reg in literals else 0.0
 
     offset = literal(bits(a[2], 8, 8), (1 + bits(a[1], 10, 2)) & 3)
     reciprocal = literal(bits(b[2], 0, 8), (3 + bits(b[1], 6, 2)) & 3)
@@ -177,7 +183,7 @@ def pack_blobs(root, raw=False):
             if f.endswith(".gz") or raw:
                 with (gzip.open if f.endswith(".gz") else open)(os.path.join(dp, f), "rb") as stream:   # closed: -W error clean
                     data = stream.read()
-                for m in re.finditer(rb"\x10\x2a[\x0e\x11][\x00\x01\x40\x41]", data):
+                for m in re.finditer(rb"\x10\x2a(?:[\x0e\x11][\x00\x01\x40\x41]|\x11\x11)", data):
                     c = container_at(data, m.start(), 0)
                     if c:
                         blob = data[m.start():m.start() + c["size"] + struct.unpack(">I", data[m.start() + 8:m.start() + 12])[0]]

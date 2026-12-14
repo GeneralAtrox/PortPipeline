@@ -155,6 +155,32 @@ def unhanded(blocks, need_of):
     return out
 
 
+def fpscr_abi(blocks):
+    """Keep explicit FPSCR updates visible across port calls, including indirect calls.
+    Write through on each update so a caller never restores a stale value at return.
+    Unused reloads go away in the ordinary dead assignment pass.
+    """
+    from .expr import Call, u
+    from .ir import Assign, Store
+
+    def load():
+        return Assign("fpscr", Call("tc_ldfpscr", [u(0)], "u32", load=True))
+
+    def transfers(stmts):
+        for s in stmts:
+            yield s
+            if isinstance(s, Assign) and s.dst == "fpscr":
+                yield Store("tc_stfpscr", u(0), Var("fpscr", "u32"))
+            elif isinstance(s, CallS):
+                yield load()
+
+    for b in blocks:
+        b.stmts = list(transfers(b.stmts))
+        if isinstance(b.term, Switch):
+            b.term.default = list(transfers(b.term.default))
+    blocks[0].stmts.insert(0, load())
+
+
 def hand_over(blocks, own, need_of, params=()):
     """Port form: the general and floating registers a function reads before it sets them (other than its parameters)
     live in the thread's tc_gr / tc_fr. It loads its own at entry (own: uncarried's names), and before a call to a
@@ -166,6 +192,8 @@ def hand_over(blocks, own, need_of, params=()):
     from . import emit
     from .expr import Call, Const, u
     from .ir import Assign, Store
+    if "fpscr" in own or any(isinstance(s, Assign) and s.dst == "fpscr" for s in all_stmts(blocks)):
+        fpscr_abi(blocks)
     emit.HELPERS.update(GR_HELPERS)
     emit.ORDER += [h for h in GR_HELPERS if h not in emit.ORDER]   # emitted only when in ORDER
     rf = re.compile(r"[rf]\d+")

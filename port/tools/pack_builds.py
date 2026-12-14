@@ -4,7 +4,7 @@
 
 A pack that mixes a game's own art with the disc's textures can't be committed (the disc's part is the player's), so
 the game keeps its sources and a builder, and build.py runs the builder after a successful compile:
-    python TOOL --disc DISC --kit-tools DecompPipeline/port/tools --out <build folder>/packs/NAME
+    python TOOL --disc DISC --kit-tools PortPipeline/port/tools --out <build folder>/packs/NAME
 DISC is the disc image build.py was given (--disc, else game.json disc): a .cue, .gdi or the data track itself; the
 tool finds its track. It runs only when its stamp changed: every file under inputs (path, size, content), the tool,
 this kit's texture_pack.py, and the disc's path and size. The tool writes into a fresh folder, which replaces the old

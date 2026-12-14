@@ -3,7 +3,7 @@
 // quantized load/store and estimate instructions; fp_mode the FPSCR moves; sys_ops cache, MSR, SPR (other than
 // LR/CTR/XER), sync and trap instructions; hw_refs the references into the hardware registers (0xcc000000..).
 // "fpscr_loads" is kept (empty) for the tools that read it.
-//@category DecompPipeline
+//@category PortPipeline
 import ghidra.app.script.GhidraScript;
 import ghidra.program.model.address.*;
 import ghidra.program.model.block.*;

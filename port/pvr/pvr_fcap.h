@@ -20,7 +20,7 @@ int pvr_capture_draw(const PvrScene *s, const PvrBatch *b, int textured, int aut
 void pvr_capture_texture(char *out, size_t cap, const PvrBatch *b);
 int pvr_capture_present(void);
 
-/* DCTA v1, little endian. After this header, each pass has two flags, five byte lengths,
+/* DCTA v2, little endian. After this header, each pass has two flags, five byte lengths,
  * then the five original TA streams in list order. No host pointers are serialized. */
 typedef struct PvrPackHeader {
     char magic[4];
@@ -29,7 +29,8 @@ typedef struct PvrPackHeader {
     u32 palette_format, palette[1024];
 } PvrPackHeader;
 
-_Static_assert(sizeof(PvrState) == 344 && sizeof(PvrPackHeader) == 4460, "DCTA v1 layout");
+#define DCTA_V1_SIZE 4460u
+_Static_assert(offsetof(PvrState, fog_vertex) == 344 && sizeof(PvrPackHeader) == 4472, "DCTA v2 layout");
 
 int pvr_gpu_pack_write(const char *dir, const PvrPass *passes, u32 count);
 int pvr_gpu_pack_sha256(const u8 *data, u32 size, char hex[65]);

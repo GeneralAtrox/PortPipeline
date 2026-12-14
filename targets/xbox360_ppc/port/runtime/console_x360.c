@@ -10,10 +10,12 @@
 #include <string.h>
 #include "xb.h"
 #include "console.h"
+#include "xb_display.h"
 #include "game_log.h"
 #include "host.h"
 #include "scene_json.h"
 #include "scene_dump.h"
+#include "scene_host.h"
 #include "present.h"
 
 #include "xb_game.h"
@@ -23,7 +25,7 @@
 /* No fixed-clock replay yet. The fixed clock moves a microsecond on every look at the time base from any guest thread, and Too Human runs some thirty
  * guest threads on host threads. In a dump's replay on it, the render thread's loader started the movie player 39 times in frame 2 until guest
  * memory ran out (likely its time-outs passing at once; not proven). A dump replays on the real clock instead and says so */
-const PortConsole port_console = {"xbox360", "Xbox 360", XB_GAME_NAME, "xbox360 kit 1", 1280u, 720u, 60u, PORT_CONSOLE_FCAP, 2u,
+const PortConsole port_console = {"xbox360", "Xbox 360", XB_GAME_NAME, "xbox360 kit 1", 1280u, 720u, 60u, PORT_CONSOLE_FCAP | PORT_CONSOLE_SPEED, 2u,
                                   "its guest threads run on the host's threads, so the fixed clock does not give the same run (on it the movie player "
                                   "started over and over in frame 2 until guest memory ran out)"};
 
@@ -59,7 +61,22 @@ void console_replay_args(struct Json *j, int after)
     if (after) return;
     scene_carry(j, "--image", 1);
     scene_carry(j, "--entry", 0);
-    scene_carry(j, "--game-dir", 1);
+    /* Match xb_file.c's mount precedence. The launcher sets XB_GAME_DIR
+     * only in its own process tree. A pasted replay runs outside it. */
+    const char *dir = getenv("XB_GAME_DIR");
+    if (!dir) dir = host_arg("--game-dir");
+    if (dir && *dir) {
+        char full[1024];
+        scene_full_path(dir, full, sizeof full);
+        size_t n = strlen(full);
+        json_f(j, " --game-dir \"%s%s\"", full, n && full[n - 1] == '\\' ? "\\" : "");
+    }
+    if (xb_display.aspect) {
+        if (host_arg("--aspect")) scene_carry(j, "--aspect", 0);
+        else json_put(j, " --aspect auto");
+    }
+    if (xb_display.multiple) json_f(j, " --internal-res %ux", xb_display.multiple);
+    else if (xb_display.width) json_f(j, " --internal-res %ux%u", xb_display.width, xb_display.height);
 }
 
 int console_capture_bmp(const char *path) { return xb_gpu_capture(path); }
@@ -103,11 +120,10 @@ int console_lockstep_time(HostTime *t)
     return 0;
 }
 
-/* ---- the menu bar: no console-only entries ---- */
+/* ---- Display choices use the shared menu and settings file ---- */
 const PortMenuItem *console_menu_extra(unsigned *count)
 {
-    *count = 0;
-    return NULL;
+    return xb_display_menu(count);
 }
 
 /* ---- input: the XInput pad the game reads, sampled once a frame on the thread that pumps the window (the game's own polling
@@ -273,8 +289,7 @@ int console_check_image(const char *image)
     return port_install_fail(5, "%s: the Xbox 360 kit has no launcher path yet", image);
 }
 
-/* ---- the presenter's hooks: xb_gpu.c draws into g_gfx's frame target. A play run's frame fills the window, with the game's own
- * 16:9 picture inside it, never stretched (the world does not widen yet) ---- */
+/* ---- the presenter's hooks: xb_gpu.c draws into g_gfx's frame target. The display add-on selects the scene shape. ---- */
 int console_present_option(const char *arg, const char *value)
 {
     (void)arg;

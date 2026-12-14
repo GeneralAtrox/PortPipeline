@@ -80,6 +80,9 @@ static XbHostTex *fetch_volume(unsigned i, u32 f0, u32 f1, u32 f2, u32 f3, u32 f
     size_t bytes;
     u32 *rgba;
     XbHostTex *t;
+    /* 8_8_8_8_AS_16_16_16_16 stores four bytes. Renegade Ops uses it for
+     * the tiled 32-cubed colour correction table in its composite pass. */
+    if (fmt == 50u) { fmt = 6u; bpb = 4u; bw = 1u; }
     if (!bpb || (size_t)w * h * d > (1u << 24)) {
         if (said_no++ < 4) port_log("d3d texture in fetch slot %u: 3D format %u, %ux%ux%u has no case (%08x %08x %08x %08x)\n", i, fmt, w, h, d, f0, f1, f2, f3);
         return 0;

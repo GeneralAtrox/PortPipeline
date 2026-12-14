@@ -9,12 +9,17 @@
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
-#include "gc_gx_dev.h"
+#include "gc_gx_fcap.h"
 #include "base.h"
 #include "frame_capture.h"
+#include "path_utf8.h"
 
 #define MAX_SHOTS 64u
 static u32 s_want[MAX_SHOTS], s_nwant;
+static const char *s_hash_path;
+static FILE *s_hash_file;
+
+void gx_hash_option(const char *path) { s_hash_path = path; }
 
 int gx_shot_option(const char *list)
 {
@@ -54,7 +59,20 @@ static u8 *read_frame(u32 *w, u32 *h)
     return out;
 }
 
-void gx_shot_frame(u32 frame)
+static void write_frame_hash(u32 frame)
+{
+    u32 w, h;
+    char hex[65];
+    u8 *pixels = read_frame(&w, &h);
+    int ok = pixels && gx_sha256(pixels, w * h * 4u, hex);
+    free(pixels);
+    if (!s_hash_file && fopen_s(&s_hash_file, s_hash_path, "wb")) ok = 0;
+    if (!ok || fprintf(s_hash_file, "frame_%06u.png %ux%u %s\n", frame, w, h, hex) < 0 || fflush(s_hash_file))
+        gc_stop("frame_hash", "cannot write replay pixel hash", frame);
+    port_log("gfx: frame %u dumped hash\n", frame);
+}
+
+static void shot(u32 frame, int intermediate)
 {
     char dir[600], path[700];
     const char *log = port_log_path(), *slash;
@@ -63,14 +81,15 @@ void gx_shot_frame(u32 frame)
     u8 *px;
     size_t n;
     int want = 0;
+    if (!intermediate && s_hash_path) write_frame_hash(frame);
     for (u32 i = 0; i < s_nwant; i++) want |= s_want[i] == frame;
     if (!want) return;
-    slash = strrchr(log, '\\');
-    if (!slash) slash = strrchr(log, '/');
-    n = slash ? (size_t)(slash - log) : 0;
-    sprintf_s(dir, sizeof dir, "%.*s%sshots", (int)n, log, n ? "\\" : "");
-    CreateDirectoryA(dir, NULL);
-    sprintf_s(path, sizeof path, "%s\\frame_%04u.png", dir, frame);
+    const char *back = strrchr(log, '\\'), *forward = strrchr(log, '/');
+    slash = forward && (!back || forward > back) ? forward : back;
+    n = slash ? (size_t)(slash - log) + 1u : 0;
+    sprintf_s(dir, sizeof dir, "%.*sshots", (int)n, log);
+    port_create_directory(dir, NULL);
+    sprintf_s(path, sizeof path, "%s\\frame_%04u%s.png", dir, frame, intermediate ? "_mid" : "");
     if ((px = read_frame(&w, &h)) == NULL) {
         port_log("shot frame %u: the frame could not be read\n", frame);
         return;
@@ -86,6 +105,9 @@ void gx_shot_frame(u32 frame)
              (unsigned)(sum[0] / (w * h)), (unsigned)(sum[1] / (w * h)), (unsigned)(sum[2] / (w * h)));
     free(px);
 }
+
+void gx_shot_frame(u32 frame) { shot(frame, 0); }
+void gx_shot_between(u32 frame) { shot(frame, 1); }
 
 int gx_capture_bmp(const char *path)
 {
@@ -117,3 +139,15 @@ int gx_capture_bmp(const char *path)
     free(px);
     return 1;
 }
+
+#ifndef GC_GPU_REPLAY
+int gx_rewind_image(char hex[65], const char *path)
+{
+    u32 w, h;
+    u8 *rgba = read_frame(&w, &h);
+    int ok = rgba && gx_sha256(rgba, w * h * 4u, hex);
+    if (ok && path) ok = fcap_write_png(path, w, h, rgba, w * 4u);
+    free(rgba);
+    return ok;
+}
+#endif

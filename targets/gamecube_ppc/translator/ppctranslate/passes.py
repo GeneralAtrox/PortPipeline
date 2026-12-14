@@ -1,6 +1,6 @@
 """Dataflow passes over the translator's blocks (ir.py), from the lifted form (every register a C local, every
 instruction its statements) to C a reader can follow. Each pass keeps the function's observable behaviour in
-DecompPipeline's model: its return value, its writes to guest memory outside the stack window, and the target and
+PortPipeline's model: its return value, its writes to guest memory outside the stack window, and the target and
 argument registers of each call, in order.
 
   propagate  global constant and copy propagation (and constant stack slots: a load from a stack address another
@@ -10,7 +10,7 @@ argument registers of each call, in order.
   calls      tc_call or tc_callf, from whether r3 or f1 is read after the call
   substitute a value used once, in the same block, moves into its use (never across a store, call or load hazard)
 
-The entry state is DecompPipeline's: every register 0 but the parameters and the fixed ones the entry block sets.
+The entry state is PortPipeline's: every register 0 but the parameters and the fixed ones the entry block sets.
 """
 from __future__ import annotations
 

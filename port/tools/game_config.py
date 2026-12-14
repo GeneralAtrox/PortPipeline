@@ -17,7 +17,7 @@ import media_table  # noqa: E402 (game.json media: the clip table, port_media.c)
 import pack_builds as _pack_builds  # noqa: E402 (game.json pack_builds, vram_init)
 from contract_doc import GAME_KEYS, SATURN_KEYS  # noqa: E402,F401 (each kit's game.json keys with their meanings)
 
-KIT = pathlib.Path(__file__).resolve().parents[1]  # DecompPipeline/port
+KIT = pathlib.Path(__file__).resolve().parents[1]  # PortPipeline/port
 PIPELINE = KIT.parent
 SDK_DIR = KIT / "sdk"
 ADDR = re.compile(r"[0-9a-f]{8}")
@@ -371,7 +371,7 @@ def commit(folder):
 def port_version(cfg):
     """The build's identity (port.exe --version, installation.json "version"): the game id, the game's and the kit's
     commits and the date of the build."""
-    return f"{cfg['id']} {commit(cfg['dir'])} DecompPipeline {commit(KIT)} {time.strftime('%Y-%m-%d')}"
+    return f"{cfg['id']} {commit(cfg['dir'])} PortPipeline {commit(KIT)} {time.strftime('%Y-%m-%d')}"
 
 
 def port_entry_c(cfg):

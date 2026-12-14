@@ -19,4 +19,4 @@ keep Xenia's notice, given in full in the file's header.
     Copyright (c) Ben Vanik and Xenia project contributors. All rights reserved. BSD-3-Clause.
 
 The COGBox-derived code is a bring-up layer (emulated hardware), off by default behind `XB_COGBOX_7E3=1`, with the render target's own exponent bias on by default (`XB_COGBOX_RT_BIAS=0` turns it off), and listed in
-DecompPipeline's `docs/RUNTIME_TARGET.md` emulated-layers table.
+PortPipeline's `docs/RUNTIME_TARGET.md` emulated-layers table.

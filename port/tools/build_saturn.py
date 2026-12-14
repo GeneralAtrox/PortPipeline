@@ -44,7 +44,7 @@ def sdl3(exe, triplet="x86-windows"):
     if not (root / "lib" / "SDL3.lib").is_file():
         vcpkg = game_config.vcpkg_root()
         if not vcpkg:
-            sys.exit("no vcpkg for SDL3 (the port base needs it): set VCPKG_ROOT, or \"vcpkg\" in DecompPipeline/config.local.json")
+            sys.exit("no vcpkg for SDL3 (the port base needs it): set VCPKG_ROOT, or \"vcpkg\" in PortPipeline/config.local.json")
         r = subprocess.run([str(vcpkg / "vcpkg.exe"), "install", "--triplet", triplet, "--x-manifest-root=" + str(HERE.parent),
                             "--x-install-root=" + str(exe.parent / "vcpkg_installed")], timeout=1500)
         if r.returncode:

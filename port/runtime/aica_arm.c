@@ -40,6 +40,7 @@ extern const Arm7Native arm7_driver_native; /* game.json aica_arm_native: tools/
 #define INT_SAMPLE 0x400u
 #define INT_MASK 0x7ffu
 
+#include "dc_rewind_region.h"
 static Arm7 g_arm;
 static int g_running;           /* the ARM is out of reset */
 static u32 g_sci_pending, g_mci_pending;

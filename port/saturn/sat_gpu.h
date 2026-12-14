@@ -30,18 +30,20 @@ int sat_v1g_on(void);                          /* wanted, a device, and the game
 int sat_v1g_draw(u8 *guest_fb, u8 *wide_fb);   /* sat_vdp1.c: 1 if the list was drawn on the GPU (not on the CPU) */
 extern int sat_v1g_listing;                    /* the list being walked is recorded for the GPU (sat_vdp1.c) */
 extern int sat_v1g_replay;                     /* capture replay reads packed native pixels and one field */
-static __inline int sat_replay_v1_bytes(void) { return sat_v1g_replay && (sat_v1_reg[1] & 1u); }
-static __inline int sat_replay_v1_interlace(void) { return sat_v1g_replay && (sat_v1_reg[3] & 8u); }
+/* One output row per scanline of the current field. Live high resolution
+ * uses the same packed framebuffer and field addressing as a capture. */
+static __inline int sat_replay_v1_bytes(void) { return (sat_v1_reg[1] & (sat_v1g_replay ? 1u : 7u)) == 1u; }
+static __inline int sat_replay_v1_interlace(void) { return (sat_v1_reg[3] & 8u) != 0; }
 static __inline int sat_replay_v1_parity(void) { return (sat_v1_reg[3] >> 2) & 1u; }
 static __inline u32 sat_replay_v2_line(u32 y)
 {
-    return sat_v1g_replay && (sat_v2_reg[1] & 0xc0u) == 0xc0u ? 2u * y + (u32)sat_replay_v1_parity() : y;
+    return (sat_v2_reg[1] & 0xc0u) == 0xc0u ? 2u * y + (u32)sat_replay_v1_parity() : y;
 }
 static __inline u32 sat_replay_v1_width(void) { return sat_replay_v1_bytes() ? 1024u : 512u; }
 static __inline u32 sat_replay_v1_height(void) { return sat_replay_v1_interlace() ? 512u : 256u; }
 static __inline u32 sat_replay_sprite_word(const u8 *fb, u32 w, u32 x, u32 y)
 {
-    if (sat_replay_v1_bytes()) return fb[y * 1024u + (w > 512u ? x : x * 2u)];
+    if (sat_replay_v1_bytes()) return x < w && y < 256u ? fb[y * 1024u + (w > 512u ? x : x * 2u)] : 0u;
     u32 o = (y << 10) + (w > 512u ? x : x * 2u);
     o &= ~1u;
     return (u32)fb[o] << 8 | fb[o + 1u];
@@ -63,6 +65,7 @@ void sat_v1g_begin(void);                      /* the list's state at its top (e
 void sat_v1g_cmd(u32 cmd, u32 ctrl);           /* one command, recorded */
 void sat_v1g_erase(const u8 *guest_fb, u32 data, u32 x0, u32 y0, u32 x1, u32 y1); /* sat_wide.c, with the CPU's erase */
 void sat_v1g_fb_touched(int write);            /* sat_vdp.c: the game read or wrote a VDP1 framebuffer */
+void sat_v1g_state(int loading);               /* sync guest pixels on save, invalidate cached targets on load */
 void sat_v1g_save(const u8 *guest_fb);         /* sat_wide.c: an in-between frame draws into this framebuffer */
 void sat_v1g_restore(const u8 *guest_fb);
 ID3D11ShaderResourceView *sat_v1g_shown(const u8 *guest_fb, int *ox); /* its GPU target, NULL if the CPU drew it */

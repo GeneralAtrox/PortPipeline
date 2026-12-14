@@ -73,6 +73,12 @@ def lift(ins):
     if mn == "fcomi":  # the manual names ZF PF CF only: OF SF AF are treated as undefined and keep their value
         return ("{ u32 r = xb_fcomi(c, %du, %du); zf = (r >> 6) & 1u; pf = (r >> 2) & 1u; cf = r & 1u; }%s"
                 % (o[1], ops[2], POP if ops[1] else "")), (0, ZF | PF | CF, OF | SF | AF, 0)
+    if mn == "fcmov":
+        test, reads = _l.cond(ops[1])
+        # FXCH checks both tags. Restore the source from the new ST0 if
+        # taken, otherwise undo the exchange. No rounding or stack growth.
+        return ("{ xb_fxch(c, %du); if (%s) xb_fstst(c, %du); else xb_fxch(c, %du); }"
+                % (o[1], test, o[1], o[1])), (0, 0, 0, reads)
     if mn == "fxch":
         return "xb_fxch(c, %du);" % o[1], NONE
     if mn == "ffree":

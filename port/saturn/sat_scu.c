@@ -94,6 +94,8 @@ static void dma_run(int lv)
     sat_scu_raise(lv == 0 ? 11u : lv == 1 ? 10u : 9u);
 }
 
+#include "sat_scu_dsp.h"
+
 static u32 scu_read(u32 p, u32 size)
 {
     u32 o = p - SCU_LO, v;
@@ -102,7 +104,7 @@ static u32 scu_read(u32 p, u32 size)
     if (o == 0xa0u) return g_ims;
     if (o == 0xc8u) return 4u; /* SCU version */
     if (o == 0x7cu) return 0u; /* DMA status: idle */
-    if (o == 0x80u) return 0u; /* DSP program control: idle */
+    if (o >= 0x80u && o <= 0x8cu) return dsp_read(o);
     v = g_reg[(o >> 2) & 63u];
     return v;
 }
@@ -113,8 +115,8 @@ static void scu_write(u32 p, u32 size, u32 value)
     if (size == 1u) value <<= 8u * (3u - ((p - SCU_LO) & 3u));
     else if (size == 2u) value <<= 8u * (2u - ((p - SCU_LO) & 2u));
     if (o >= 0x80u && o <= 0x8cu) {
-        static u32 n;
-        if (n++ < 40u) port_log("scu: DSP port %02x written %08x\n", o, value);
+        dsp_write(o, value);
+        return;
     }
     if (o == 0xa0u) { g_ims = value; return; }
     if (o == 0xa4u) { g_ist &= value; return; } /* a 0 bit clears */
@@ -129,6 +131,7 @@ static void scu_write(u32 p, u32 size, u32 value)
 
 void sat_scu_init(void)
 {
+    memset(&dsp, 0, sizeof dsp);
     memset(g_reg, 0, sizeof g_reg);
     g_reg[T0C] = 0x3ffu; /* Reset value unspecified, start outside the scanline range. */
     g_timer0_count = 0;
@@ -139,3 +142,20 @@ void sat_scu_init(void)
 
 void sat_scu_dev_state(SatSt *io) { sat_st(io, g_reg, sizeof g_reg), sat_st(io, &g_ist, 4), sat_st(io, &g_ims, 4); }
 void sat_scu_timer0_state(SatSt *io) { sat_st(io, &g_timer0_count, 4); }
+
+/* Separate optional block so states predating DSP execution still load. */
+void sat_scu_dsp_state(SatSt *io)
+{
+    if (!io) {
+        memset(&dsp, 0, sizeof dsp);
+        return;
+    }
+    sat_st(io, &dsp, sizeof dsp);
+    if (sat_st_loading(io)) {
+        dsp.pc &= 255u;
+        dsp.host &= 255u;
+        dsp.top &= 255u;
+        dsp.lop &= 4095u;
+        for (u32 i = 0; i < 4; i++) dsp.ct[i] &= 63u;
+    }
+}

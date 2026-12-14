@@ -8,192 +8,96 @@
 #include <stdlib.h>
 #include <string.h>
 #include "xb.h"
+#include "xb_net.h"
 #include "xb_game.h"
 #include "xb_wait_stats.h"   /* XB_WAIT_STATS=1: each thread's waits by the thread it waited on */
 
 #define KRNL(imp) (xb_lib_name[(imp)->lib][1] == 'b')
 #define KRNL_LIB(imp) (KRNL(imp) ? 1u : 0u)
 
-/* A guest critical section's host one, made on first use under a lock: two threads entering one the game never initialised (a
- * static, or one RtlInitializeCriticalSectionAndSpinCount set up) could each make it and both be inside */
-typedef struct { volatile LONG made; CRITICAL_SECTION cs; } HostCs;
-
-static CRITICAL_SECTION *cs_of(u32 guest)
+/* Measure finite guest waits against the same counter as mftb, including
+ * transitions while a long wait is blocked. Keep polls and infinite waits
+ * native. Signal exactly once, even when a timeout takes several slices. */
+static DWORD guest_wait(HANDLE signal, DWORD n, const HANDLE *objects, BOOL all, DWORD ms)
 {
-    static SRWLOCK lock = SRWLOCK_INIT;
-    HostCs *h = (HostCs *)xb_host_object(guest, sizeof *h);
-    if (h->made) return &h->cs;
-    AcquireSRWLockExclusive(&lock);
-    if (!h->made) { InitializeCriticalSection(&h->cs); h->made = 1; }
-    ReleaseSRWLockExclusive(&lock);
-    return &h->cs;
-}
-
-/* The critical section each waiting thread is held at, for the watchdog's dump (xb_cs_waits_dump): which thread owns it */
-static struct { DWORD tid; u32 guest; } s_cs_wait[64];
-static LONG s_cs_wait_n;
-static __declspec(thread) int s_cs_slot = -1;
-
-static u32 *cs_wait_slot(void)
-{
-    if (s_cs_slot < 0) {
-        LONG n = InterlockedIncrement(&s_cs_wait_n) - 1;
-        if (n >= 64) return NULL;
-        s_cs_wait[n].tid = GetCurrentThreadId();
-        s_cs_slot = (int)n;
+    LARGE_INTEGER f = {0};
+    s64 due = 0;
+    DWORD slice = ms;
+    if (ms && ms != INFINITE && (ms > 16 || port_speed_rate() > 1u)) {
+        QueryPerformanceFrequency(&f);
+        due = port_speed_counter() + ms * f.QuadPart / 1000;
     }
-    return &s_cs_wait[s_cs_slot].guest;
-}
-
-void xb_cs_waits_dump(void)
-{
-    LONG i, n = s_cs_wait_n < 64 ? s_cs_wait_n : 64;
-    for (i = 0; i < n; i++) {
-        u32 g = s_cs_wait[i].guest;
-        CRITICAL_SECTION *c;
-        if (!g) continue;
-        c = cs_of(g);
-        port_log("guest thread %lu waits for critical section %08x: owner host thread %lu, entered %ld times\n", s_cs_wait[i].tid, g,
-                 (DWORD)(UINT_PTR)c->OwningThread, c->RecursionCount);
+    for (;;) {
+        if (due) {
+            s64 left = due - port_speed_counter(), hz = f.QuadPart * port_speed_rate();
+            slice = left <= 0 ? 0 : left >= hz * 16 / 1000 ? 16 : (DWORD)((left * 1000 + hz - 1) / hz);
+        }
+        DWORD got;
+        if (!objects) Sleep(slice), got = WAIT_TIMEOUT; /* not the tick: guest KeDelayExecutionThread */
+        else if (signal) got = SignalObjectAndWait(signal, *objects, slice, FALSE);
+        else if (n == 1) got = WaitForSingleObject(*objects, slice);
+        else got = WaitForMultipleObjects(n, objects, all, slice);
+        if (got != WAIT_TIMEOUT || !due || !slice || port_speed_counter() >= due) return got;
+        signal = NULL;
     }
 }
 
-/* A kernel handle the game holds: a token, with the host handle in this table. */
-#define HANDLE_BASE 0x7FFE2000u
-static HANDLE s_handles[1024];
-static LONG s_handle_n;
+#include "xb_imports_sync.h"
 
-static u32 handle_new(HANDLE h)
+/* Relative kernel timers follow the same virtual counter as timed waits. Rebase
+ * only pending deadlines on a speed transition. Absolute FILETIME and already
+ * expired one-shots belong to the host. No callback or wait under the handle lock. */
+static s64 timer_now(void)
 {
-    LONG n = InterlockedIncrement(&s_handle_n) - 1;
-    if (n >= 1024) xb_stop("out_of_memory", "kernel handles", (u32)n);
-    s_handles[n] = h;
-    return HANDLE_BASE + 4u * (u32)n;
+    LARGE_INTEGER f;
+    QueryPerformanceFrequency(&f);
+    s64 t = port_speed_counter();
+    return t / f.QuadPart * 10000000 + t % f.QuadPart * 10000000 / f.QuadPart;
 }
 
-u32 xb_token_new(void) { return handle_new(NULL); }
-
-static HANDLE host_handle(u32 guest)
+static BOOL timer_arm(HANDLE h, s64 relative, LONG period)
 {
-    u32 n = (guest - HANDLE_BASE) >> 2;
-    if (guest < HANDLE_BASE || n >= (u32)s_handle_n) xb_stop("bad_handle", "a kernel handle the port did not give", guest);
-    return s_handles[n];
+    LARGE_INTEGER due;
+    LONG rate = (LONG)port_speed_rate();
+    due.QuadPart = relative / rate;
+    if (!due.QuadPart) due.QuadPart = -1;
+    if (period > 0) period = 1 + (period - 1) / rate;
+    return SetWaitableTimer(h, &due, period, NULL, NULL, FALSE);
 }
 
-/* Set on the host thread that runs the console's vertical blank interrupt. A callback there can fire before the game has made what it signals: Too
- * Human installs 829a4a88 (829a4aa0) before the event at [[833332e0] +0x4c] +0x954, and the first blanks find 0x30303030. The kernel answers that
- * with STATUS_INVALID_HANDLE and the callback ignores it, so on this thread only a handle the port did not give is that answer, logged once */
-static __declspec(thread) int s_interrupt;
-
-static int handle_given(u32 guest)
+static BOOL timer_change(u32 token, LARGE_INTEGER *due, LONG period)
 {
-    u32 n = (guest - HANDLE_BASE) >> 2;
-    if (guest >= HANDLE_BASE && n < (u32)s_handle_n) return 1;
-    if (!s_interrupt) return 1;     /* host_handle stops on it */
-    {
-        static volatile long logged;
-        if (!InterlockedExchange(&logged, 1)) port_log("vblank callback: handle %08x the port did not give, answered STATUS_INVALID_HANDLE as the kernel does\n", guest);
+    HANDLE h = host_handle(token);
+    u32 i = (token - HANDLE_BASE) / 4u;
+    BOOL ok = FALSE;
+    AcquireSRWLockExclusive(&s_handle_lock);
+    if (h && h == s_handles[i]) {
+        s64 now = timer_now();
+        int relative = due && due->QuadPart < 0 && due->QuadPart >= now - INT64_MAX;
+        if (!due) ok = CancelWaitableTimer(h);
+        else if (relative) ok = timer_arm(h, due->QuadPart, period);
+        else ok = SetWaitableTimer(h, due, period, NULL, NULL, FALSE);
+        if (ok) {
+            s_timer[i].next = relative ? now - due->QuadPart : 0;
+            s_timer[i].period = period;
+        }
     }
-    return 0;
+    ReleaseSRWLockExclusive(&s_handle_lock);
+    return ok;
 }
 
-void xb_token_set_event(u32 token) { HANDLE e = host_handle(token); ws_signal(e); SetEvent(e); }
-
-/* NtSuspendThread. The console stops the thread where it is; a host SuspendThread could stop it inside the CRT's heap or the log's lock,
- * which every other thread then waits on for ever. So the count is the kit's own and a suspended thread stops at its next guest call
- * (xb_call.c), outside any host lock. A thread made suspended by ExCreateThread is still started with the host's ResumeThread */
-typedef struct { DWORD tid; volatile LONG count; HANDLE wake; } XbSuspend;
-static XbSuspend s_suspend[64];
-static SRWLOCK s_suspend_lock = SRWLOCK_INIT;
-volatile long xb_suspends;   /* threads whose count is above 0: xb_call.c looks only while there are some */
-
-static XbSuspend *suspend_of(DWORD tid, int make)
+void xb_timer_rate_changed(void)
 {
-    XbSuspend *s = NULL;
-    unsigned i;
-    AcquireSRWLockExclusive(&s_suspend_lock);
-    for (i = 0; i < 64 && !s; i++)
-        if (s_suspend[i].tid == tid) s = &s_suspend[i];
-    for (i = 0; i < 64 && !s && make; i++)
-        if (!s_suspend[i].tid) s = &s_suspend[i], s->tid = tid, s->wake = CreateEventW(NULL, TRUE, TRUE, NULL);
-    ReleaseSRWLockExclusive(&s_suspend_lock);
-    if (!s && make) xb_stop("out_of_memory", "more than 64 threads suspended", tid);
-    return s;
-}
-
-void xb_thread_safe_point(void)
-{
-    XbSuspend *s = suspend_of(GetCurrentThreadId(), 0);
-    while (s && s->count > 0) WaitForSingleObject(s->wake, INFINITE);   /* a suspended guest thread: until NtResumeThread */
-}
-
-/* 1 when NtSuspendThread holds the calling thread */
-static int thread_held(void)
-{
-    XbSuspend *s = suspend_of(GetCurrentThreadId(), 0);
-    return s && s->count > 0;
-}
-
-static u32 thread_suspend(HANDLE h)
-{
-    XbSuspend *s = suspend_of(GetThreadId(h), 1);
-    LONG prev;
-    ResetEvent(s->wake);
-    prev = InterlockedIncrement(&s->count) - 1;
-    if (!prev) InterlockedIncrement(&xb_suspends);
-    if (s->tid == GetCurrentThreadId()) xb_thread_safe_point();
-    return (u32)prev;
-}
-
-/* The previous count, and 1, when the thread was suspended by thread_suspend; 0 when it was not (made suspended, or not at all) */
-static int thread_resume(HANDLE h, u32 *prev)
-{
-    XbSuspend *s = suspend_of(GetThreadId(h), 0);
-    LONG c;
-    if (!s || s->count <= 0) return 0;
-    c = InterlockedDecrement(&s->count);
-    *prev = (u32)c + 1;
-    if (!c) {
-        InterlockedDecrement(&xb_suspends);
-        SetEvent(s->wake);
+    AcquireSRWLockExclusive(&s_handle_lock);
+    s64 now = timer_now();
+    for (u32 i = 0; i < (u32)s_handle_n; ++i) {
+        if (!s_timer[i].next) continue;
+        s64 left = s_timer[i].next - now, period = (s64)s_timer[i].period * 10000;
+        if (left <= 0 && !period) continue;
+        if (left <= 0 && period > 0) left = period + left % period;
+        if (left > 0) timer_arm(s_handles[i], -left, s_timer[i].period);
     }
-    return 1;
-}
-
-/* A kernel event the game set up in place: on first use the host event takes its type (byte +0: 0 stays set until reset, 1 releases one
- * waiter) and its state (word +4) from the guest structure. Any other kind of waitable object stops. */
-typedef struct { HANDLE h; } HostEvent;
-
-static HANDLE kevent_of(u32 guest)
-{
-    static SRWLOCK lock = SRWLOCK_INIT;
-    HostEvent *e = (HostEvent *)xb_host_object(guest, sizeof *e);
-    if (e->h) return e->h;
-    AcquireSRWLockExclusive(&lock);
-    if (!e->h) {
-        u32 type = rd8(guest);
-        if (type == 5) e->h = CreateSemaphoreA(NULL, (LONG)rd32(guest + 4), (LONG)rd32(guest + 16), NULL);   /* KSEMAPHORE: the count, then at +16 the limit */
-        else if (type > 1) xb_stop("wait_object", "a waitable object that is neither an event nor a semaphore", type);
-        else e->h = CreateEventA(NULL, type == 0, rd32(guest + 4) != 0, NULL);
-    }
-    ReleaseSRWLockExclusive(&lock);
-    return e->h;
-}
-
-/* A wait with the kernel's timeout: a pointer to 100 ns units, negative for a time from now; no pointer is for ever. */
-static u32 wait_host(HANDLE h, u32 timeout_p)
-{
-    DWORD ms = INFINITE;
-    if (timeout_p) {
-        s64 t = (s64)rd64(timeout_p);
-        ms = t >= 0 ? 0 : (DWORD)((-t + 9999) / 10000);
-    }
-    {
-        LONG64 t0 = ws_start();
-        DWORD r = WaitForSingleObject(h, ms);
-        if (r != WAIT_TIMEOUT) ws_waited(t0, h, 0);
-        return r == WAIT_TIMEOUT ? 0x102u : 0u;
-    }
+    ReleaseSRWLockExclusive(&s_handle_lock);
 }
 
 /* A guest thread's processor block (r13) with the fields the game reads: +0x100 the thread block, whose +0x14c is the thread id. */
@@ -252,6 +156,7 @@ static u32 object_handle(u32 obj)
 static void thread_ended(u32 pcr, u32 status)
 {
     u32 kt = pcr ? rd32(pcr + 0x100u) : 0;
+    suspend_thread_exit();
     if (!kt) return;
     wr32(kt + 0x140u, status);
     MemoryBarrier();
@@ -278,48 +183,106 @@ static DWORD WINAPI guest_thread(LPVOID p)
 }
 
 /* The console's audio output: one client, whose routine is called on the real clock for each frame (256 samples at 48 kHz) and which submits
- * the frame, which goes to the sound output (xb_sound_driver_frame). The log also counts the frames and keeps the loudest sample. */
+ * the frame, which goes to the sound output (xb_sound_driver_frame). The driver logs the peaks before and after mixing. */
 #define AUDIO_DRIVER 0x41550000u
-static u32 s_audio_routine, s_audio_context;
-static volatile LONG s_audio_frames;
-static float s_audio_peak;
-
-static void audio_frame(u32 samples)
+/* Keep one clock, guest stack and processor block across engine restarts.
+ * The guest may free the callback context as soon as unregister returns. */
+static SRWLOCK s_audio_lock = SRWLOCK_INIT;
+static CONDITION_VARIABLE s_audio_changed = CONDITION_VARIABLE_INIT;
+static u32 s_audio_routine, s_audio_context, s_audio_generation;
+static DWORD s_audio_thread;
+static int s_audio_busy;
+/* A host timer tick can be longer than a whole accelerated blank. Never
+ * spin with a guest event outstanding or mix several frames under one lock. */
+static void clock_wait(s64 due, s64 freq)
 {
-    unsigned i;
-    for (i = 0; i < 6 * 256; i++) {
-        u32 w = rd32(samples + 4 * i);
-        float v;
-        memcpy(&v, &w, 4);
-        if (v < 0) v = -v;
-        if (v == v && v > s_audio_peak) s_audio_peak = v;
+    for (;;) {
+        s64 left = due - port_speed_counter();
+        if (left <= 0) return;
+        u32 rate = port_speed_rate();
+        if (rate == 1u) Sleep(1); /* not the tick: independent audio and VBlank interrupt threads */
+        else {
+            s64 us = left * 1000000 / (freq * rate);
+            pace_sleep_us(us > 1000 ? 1000u : us > 0 ? (u64)us : 1u);
+        }
     }
-    xb_sound_driver_frame(samples);
-    if (!(InterlockedIncrement(&s_audio_frames) % 1875)) port_log("audio %ld frames, loudest sample %.3f\n", s_audio_frames, s_audio_peak);
 }
 
 static DWORD WINAPI audio_clock(LPVOID p)
 {
-    LARGE_INTEGER f, now, next;
+    LARGE_INTEGER f, next = {0};
+    u32 generation = 0;
     TcArgs a;
     (void)p;
     xb_databp_thread();
     tc_r13 = new_processor_block(GetCurrentThreadId());
     memset(&a, 0, sizeof a);
     a.sp[0] = xb_alloc(0x40000u) + 0x40000u - 0x100u;
-    wr32(a.sp[0] + 0x80u, s_audio_context);   /* the routine takes the address of a word that holds the context (82282ad8 reads it first) */
     QueryPerformanceFrequency(&f);
-    QueryPerformanceCounter(&next);
     for (;;) {
+        AcquireSRWLockExclusive(&s_audio_lock);
+        while (!s_audio_routine)
+            SleepConditionVariableSRW(&s_audio_changed, &s_audio_lock, INFINITE, 0);
+        u32 routine = s_audio_routine;
+        if (generation != s_audio_generation) {
+            generation = s_audio_generation;
+            wr32(a.sp[0] + 0x80u, s_audio_context);   /* 82282ad8 takes the address of the context word */
+            next.QuadPart = port_speed_counter();
+        }
+        s_audio_busy = 1;
+        ReleaseSRWLockExclusive(&s_audio_lock);
         a.r[0] = a.sp[0] + 0x80u;
-        (void)tc_call(s_audio_routine, &a);
+        (void)tc_call(routine, &a);
+        AcquireSRWLockExclusive(&s_audio_lock);
+        s_audio_busy = 0;
+        if (!s_audio_routine) WakeAllConditionVariable(&s_audio_changed);
+        ReleaseSRWLockExclusive(&s_audio_lock);
         next.QuadPart += f.QuadPart * 256 / 48000;
-        for (QueryPerformanceCounter(&now); now.QuadPart < next.QuadPart; QueryPerformanceCounter(&now)) Sleep(1); /* not the tick: the game's audio routine's own clock, on its own thread */
+        clock_wait(next.QuadPart, f.QuadPart); /* not the tick: the game's audio routine's own clock, on its own thread */
     }
 }
 
+static u32 audio_register(u32 client, u32 out)
+{
+    if (!client || !out || !rd32(client)) return 0x80070057u;
+    AcquireSRWLockExclusive(&s_audio_lock);
+    if (s_audio_routine || s_audio_busy) {
+        ReleaseSRWLockExclusive(&s_audio_lock);
+        return 0x800700AAu;
+    }
+    if (!s_audio_thread) {
+        HANDLE h = CreateThread(NULL, 16u << 20, audio_clock, NULL, STACK_SIZE_PARAM_IS_A_RESERVATION, &s_audio_thread);
+        if (!h) xb_stop("import_failed", "XAudio driver thread", GetLastError());
+        CloseHandle(h);
+    }
+    s_audio_routine = rd32(client);
+    s_audio_context = rd32(client + 4);
+    ++s_audio_generation;
+    wr32(out, AUDIO_DRIVER);
+    port_log("import XAudioRegisterRenderDriverClient routine %08x context %08x\n", s_audio_routine, s_audio_context);
+    WakeConditionVariable(&s_audio_changed);
+    ReleaseSRWLockExclusive(&s_audio_lock);
+    return 0;
+}
+
+static u32 audio_unregister(u32 driver)
+{
+    AcquireSRWLockExclusive(&s_audio_lock);
+    if (driver != AUDIO_DRIVER || !s_audio_routine) {
+        ReleaseSRWLockExclusive(&s_audio_lock);
+        return 0x80070057u;
+    }
+    u32 generation = s_audio_generation;
+    s_audio_routine = 0;
+    while (s_audio_busy && generation == s_audio_generation && GetCurrentThreadId() != s_audio_thread)
+        SleepConditionVariableSRW(&s_audio_changed, &s_audio_lock, INFINITE, 0);
+    port_log("import XAudioUnregisterRenderDriverClient driver %08x\n", driver);
+    ReleaseSRWLockExclusive(&s_audio_lock);
+    return 0;
+}
+
 #ifdef XB_VBLANK_CALLBACK
-/* The console's vertical blank, 60 times a second on the real clock, on its own guest thread as the kernel's interrupt would run it. The host
+/* The console's vertical blank, 60 times a second on the guest clock, on its own guest thread as the kernel's interrupt would run it. The host
  * does what Too Human's library handler 8274f528 (device) does: count the blank (device +0x40a4) and call the game's callback, the word at
  * device + XB_VBLANK_CALLBACK, with {blanks, swaps (+0x40b8), flags 0}. Its swap queue (+0x413c) stays empty: the host presents at Swap.
  * Too Human's main thread waits on an event the callback sets whenever a frame took less than a 60th of a second */
@@ -327,7 +290,7 @@ static u32 s_vblank_device;
 
 static DWORD WINAPI vblank_clock(LPVOID p)
 {
-    LARGE_INTEGER f, now, next;
+    LARGE_INTEGER f, next;
     TcArgs a;
     u32 dev = s_vblank_device, cb, data;
     (void)p;
@@ -338,10 +301,10 @@ static DWORD WINAPI vblank_clock(LPVOID p)
     a.sp[0] = xb_alloc(0x40000u) + 0x40000u - 0x100u;
     data = a.sp[0] + 0x50u;
     QueryPerformanceFrequency(&f);
-    QueryPerformanceCounter(&next);
+    next.QuadPart = port_speed_counter();
     for (;;) {
         next.QuadPart += f.QuadPart / 60;
-        for (QueryPerformanceCounter(&now); now.QuadPart < next.QuadPart; QueryPerformanceCounter(&now)) Sleep(1); /* not the tick: the console's display clock */
+        clock_wait(next.QuadPart, f.QuadPart); /* not the tick: the console's display clock */
         wr32(dev + 0x40a4u, rd32(dev + 0x40a4u) + 1u);
         xb_gpu_callbacks_run(&a);   /* InsertCallback's callbacks since the last blank (XB_GPU_CB_DEFER), here as the GPU's interrupt would run them */
         if (!(cb = rd32(dev + XB_VBLANK_CALLBACK))) continue;
@@ -377,15 +340,46 @@ static int no_effect(const XbImp *imp, u64 *r3)
     return 1;
 }
 
+#ifdef XB_GUEST_MODULES
+#include "xb_modules.h"
+#endif
 #include "xb_imports_krnl.h"
 #include "xb_format.h"
 #include "xb_imports_krnl2.h"
 #include "xb_imports_xam.h"
 #include "xb_imports_more.h"
 
+void *xb_net_event(u32 token)
+{
+    return token >= HANDLE_BASE && !(token & 3) && (token-HANDLE_BASE)/4 < (u32)s_handle_n
+        ? host_handle(token) : NULL;
+}
+u32 xb_net_token(void *event) { return handle_new(event); }
+u32 xb_net_close(u32 token) { return handle_close(token); }
+void xb_net_notify(u32 id, u32 value) { note_post(id, value); }
+void xb_net_task(u32 callback, u32 message, u32 output)
+{
+    TcArgs a = {0};
+    u64 result;
+    a.r[0] = output;
+    a.r[4] = callback;
+    a.r[5] = message;
+    ex_create_thread(&a, &result);
+}
+
+#ifdef XB_COMMAND_LISTENER
+#include "xb_offline.h"
+#endif
 int xb_import_call(const XbImp *imp, const TcArgs *a, u64 *r3, f64 *f1)
 {
     (void)f1;
+#ifdef XB_GUEST_MODULES
+    if (KRNL(imp) && module_import(imp->ord, a, r3)) return 1;
+#endif
+    if (!KRNL(imp) && xb_net_import(imp->ord, a, r3)) return 1;
+#ifdef XB_COMMAND_LISTENER
+    if (!KRNL(imp) && offline_import(imp, a, r3, f1)) return 1;
+#endif
     if (KRNL(imp) && xb_file_import(imp->ord, a, r3)) return 1;
     if (!KRNL(imp) && xb_content_import(imp->ord, a, r3)) return 1;
     return KRNL(imp) ? krnl_call(imp, a, r3, f1) || krnl2_call(imp, a, r3) || krnl3_call(imp, a, r3) : xam_call(imp, a, r3, f1) || xam2_call(imp, a, r3);

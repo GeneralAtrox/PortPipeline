@@ -7,8 +7,8 @@
 // `jsr`, looping until the call cap (660 of 768 vectors), or left r8..r14 unknown (TcLive "?").
 //
 // The rule, for every function G in the game ranges that is not a catalog_overrides "entry":
-//  1. only jumps reach G (onlyJumps: `jmp` or a branch, no call, no data pointer), from other functions: the jumps'
-//     functions, and the function of the instruction before G when it falls through into G, reach G;
+//  1. only jumps reach G (onlyJumps: `jmp` or a branch, no call, literals only for resolved jumps). Count
+//     fall-through and, for a shared return, branches into its interior when finding the frame's owner;
 //  2. G is reached with the frame live: no jump to G gave back stack first (tailCall: a pop or `add #+n,r15` in the
 //     jump's block or delay slot, PS2 8c0aff20 `lds.l @r15+,pr` / `bra 0x8c0af1e8`), and a G a jump reaches opens no
 //     frame of its own (PS2 8c052972 pushes r14 and PR: one of frameless dispatcher 8c052876's tail-called handlers);
@@ -29,7 +29,7 @@
 // Script args: 0 output file (one line per removed entry: entry, the function it joined, the jumps); 1 the game
 // ranges, "lo-hi,lo-hi" in hex; 2 (optional) the catalog_overrides file. Runs on the master after TcOrphans, before
 // TcPrune, TcSwitch and TcCont (core/ghidra.py). Idempotent: a joined entry is no function, so a re-run finds nothing.
-//@category DecompPipeline
+//@category PortPipeline
 import ghidra.app.cmd.function.CreateFunctionCmd;
 import ghidra.app.script.GhidraScript;
 import ghidra.program.model.address.*;
@@ -111,9 +111,40 @@ public class TcJumpIn extends GhidraScript {
         return in.toString().toLowerCase().replaceFirst("^_", "");
     }
 
-    /** Every reference to g is a jump (`jmp`, `bra`, `bt`, `bf`), typed a call or not: no call, data pointer. */
+    /** A literal pool word can itself have a DATA reference to the jump destination. Accept it only when
+     *  every use loads that word directly into a jump register and the resolved jump reaches g. */
+    boolean jumpLiteral(Address word, Address g) {
+        Listing listing = currentProgram.getListing();
+        if (listing.getInstructionAt(word) != null || (word.getOffset() & 3) != 0) return false;
+        boolean seen = false;
+        for (Reference load : currentProgram.getReferenceManager().getReferencesTo(word)) {
+            Instruction p = listing.getInstructionAt(load.getFromAddress());
+            if (p == null || !load.getReferenceType().isRead() || !p.getMnemonicString().equalsIgnoreCase("mov.l")
+                    || p.isInDelaySlot() || p.getRegister(1) == null) return false;
+            Object reg = p.getRegister(1);
+            boolean hit = false;
+            for (int i = 0; i < 6; i++) {
+                p = listing.getInstructionAt(p.getMaxAddress().next());
+                if (p == null) return false;
+                if (isJmp(p)) {
+                    if (!Arrays.asList(p.getInputObjects()).contains(reg)) return false;
+                    for (Reference flow : p.getReferencesFrom())
+                        if (flow.getReferenceType().isFlow() && g.equals(flow.getToAddress())) hit = true;
+                    break;
+                }
+                if (ends(p) || Arrays.asList(p.getInputObjects()).contains(reg)
+                        || Arrays.asList(p.getResultObjects()).contains(reg)) return false;
+            }
+            if (!hit) return false;
+            seen = true;
+        }
+        return seen;
+    }
+
+    /** Every reference to g is a jump, typed a call or not, or a literal used exclusively by such jumps. */
     boolean onlyJumps(Address g) {
         for (Reference r : currentProgram.getReferenceManager().getReferencesTo(g)) {
+            if (r.getReferenceType() == RefType.DATA && jumpLiteral(r.getFromAddress(), g)) continue;
             Instruction in = currentProgram.getListing().getInstructionAt(r.getFromAddress());
             if (!r.getReferenceType().isFlow() || in == null || !isJump(in)) return false;
         }
@@ -224,11 +255,25 @@ public class TcJumpIn extends GhidraScript {
             Set<Function> fs = new LinkedHashSet<>();
             boolean jumped = false, tail = false;
             for (Reference r : rm.getReferencesTo(x)) {
+                if (!r.getReferenceType().isFlow()) continue;
                 fs.add(fm.getFunctionContaining(r.getFromAddress()));
                 jumped = true;
                 tail |= tailCall(listing, listing.getInstructionAt(r.getFromAddress()));
             }
             if (tail || (jumped && !pushes(listing, x).isEmpty())) continue;  // a function of its own (rule 2)
+            // A shared epilogue may be owned by the last case of a dispatch loop. Branches into its middle
+            // also bring a live frame. Include them when checking for a unique owner, even across a cycle.
+            if (jumped && TcTail.popsForeignPr(currentProgram, g)) {
+                for (Instruction in : listing.getInstructions(g.getBody(), true)) {
+                    if (in.getAddress().equals(x)) continue;
+                    for (Reference r : rm.getReferencesTo(in.getAddress())) {
+                        if (!r.getReferenceType().isFlow() || g.getBody().contains(r.getFromAddress())) continue;
+                        Instruction j = listing.getInstructionAt(r.getFromAddress());
+                        if (j == null || !isJump(j) || tailCall(listing, j)) fs.add(null);
+                        else fs.add(fm.getFunctionContaining(r.getFromAddress()));
+                    }
+                }
+            }
             Instruction before = listing.getInstructionBefore(x);  // a delay slot's branch decides (8c944836 `bra`)
             Instruction owner = before != null && before.isInDelaySlot() ? before.getPrevious() : before;
             if (owner != null && owner.getFlowType().hasFallthrough() && x.equals(before.getMaxAddress().next()))
@@ -271,6 +316,7 @@ public class TcJumpIn extends GhidraScript {
     String plain(Listing listing, ReferenceManager rm, Address x) {
         StringBuilder js = new StringBuilder();
         for (Reference r : rm.getReferencesTo(x)) {
+            if (!r.getReferenceType().isFlow()) continue;
             Instruction in = listing.getInstructionAt(r.getFromAddress());
             boolean jmp = isJmp(in) && r.getReferenceType() != RefType.COMPUTED_JUMP;
             if (!jmp && in.getFlowOverride() == FlowOverride.NONE) continue;

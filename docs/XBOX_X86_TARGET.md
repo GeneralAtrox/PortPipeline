@@ -4,7 +4,7 @@ Target folder: `targets/xbox_x86`. Status 2026-12-05 (fourth session): integer, 
 SSE1 and x87 code translates and is judged through the kit's own prepare, check, ledger and summary commands; the
 console is onboarded by `tools/AutoOnboard` (disc to summary, no Ghidra needed) and is a row of the Game Monitor's
 server queue; XDK library functions are named from the kits' own `.lib` files. MMX and the transcendental x87
-instructions are not built. Four games have been run whole (section 11); `docs/XBOX_X86_QUEUE.md` is the queue and Linux state.
+instructions are not built. Four games have been run whole (section 11).
 Everything here is decided from measurements. Where a fact is not measured yet, it says so.
 
 Sources: the census of five retail games (`.work/xboxcensus/CENSUS.md`), the library measurements
@@ -60,7 +60,7 @@ Three sources, in order of trust. Each start records its source.
 | Source | Gives | State |
 |---|---|---|
 | Linker map (and PDB) | every start, name, `lib:object` origin | built (`mapfile.py`); PDB sizes not read yet |
-| Kit library fingerprints (`tools/libmatch.py`) | XDK library names without a map | built, in the symbols stage (`docs/XBOX_X86_QUEUE.md`); names only, starts still come from the map or the census |
+| Kit library fingerprints (`tools/libmatch.py`) | XDK library names without a map | built, in the symbols stage; names only, starts still come from the map or the census |
 | Census passes (`tools/census_starts.py`) | starts of unnamed code | built, the onboarding census when no map binds |
 
 Map binding checks, built in: the map's timestamp equals the XBE's linked-image timestamp; the map's entry is the
@@ -68,7 +68,7 @@ XBE's entry; every function's address offset from the map's `Rva+Base` is one co
 not name: XBE names are cut to 8 characters (ATV3 has four `BINKYUY2`).
 
 How split errors are avoided (Dreamcast's were bodies guessed from where bytes end; see `docs/NEW_GAME.md`,
-`docs/HANDOVER_CHECK.md`, `core/mid_entries.py`):
+`core/mid_entries.py`):
 
 - A body is the instructions reached from the entry by direct jumps. It is never "bytes up to the next start".
 - The next known start is only an upper limit. A walk that crosses it is a blocker (`runs out of its body`, 4 on
@@ -217,7 +217,7 @@ translate and judge 0.05 s (300-function sample, this laptop).
 
 The Ghidra answer key: target.json `xb_ghidra_key` "auto" and a machine with `ghidra_home` run `tools/answer_key.py`
 once per prepare batch over the non-x87 functions; the harness then holds `expected_ghidra.txt`. Without Ghidra the
-references are xbref alone, and oracle_summary.json says so. Shown on laptop2 through the queue (`docs/XBOX_X86_QUEUE.md`).
+references are xbref alone, and oracle_summary.json says so. Shown on laptop2 through the queue.
 
 Plants through `tools/mutation_check.py --planted` (list from `tools/xb_plants.py`), 300-function ATV3 sample, caught
 of holding: comiss-nan 14/18, jl-as-jle 17/24, lea-scale 31/48, movss-upper 48/50, movsx 2/3, sar-as-shr 1/2, x87
@@ -374,5 +374,5 @@ Main laptop, xbref alone, through the onboarding translate stage; kit scope is t
 
 ## 12. Onboarding, library names, the queue and Linux
 
-In `docs/XBOX_X86_QUEUE.md`: the onboarding stages, XDK library names against three maps, the queue stand-in proofs
-and the Linux cross-compile. The first-server steps are in `docs/XBOX_LINUX_CHECKLIST.md`.
+See the [first-server checklist](XBOX_LINUX_CHECKLIST.md) for disc extraction, the census,
+symbol matching and a Raw C sample on Linux.

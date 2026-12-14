@@ -4,28 +4,34 @@
  *
  * Nearest existing: targets/xbox360_ppc/port/runtime/xb_call.c (the same job for the Xbox 360 kit, with guest threads,
  * imports and C++ exceptions); this one has one guest thread and no imports. */
+#include "gc_rewind_internal.h"
 #include <windows.h>
 #include <stdlib.h>
 #include <string.h>
 #include "gc.h"
+#include "gc_direct_call.h"
+#include "gc_hook.h"
 #include "base.h"
 
 u32 gc_sp;
 f64 gc_rf1;
 f64 gc_rf2;
 static u32 s_lo, s_words;
-static const GcFn **s_slot;
+static u32 *s_slot; /* one-based function indices, zero for an absent entry */
 static u32 s_last_r3, s_last_r4;
 static f64 s_last_f1, s_last_f2;
 static u8 *s_touched;
 static u32 s_ntouched;
-static volatile LONG64 s_calls;
+/* The guest runs on one host thread, including interrupts and OS fibers.
+ * The watchdog only samples these aligned counters. Keep the increments
+ * single-writer, without a locked read-modify-write at every guest call. */
+static volatile u64 s_calls;
 #define STACK_N 512u
 static u32 s_stack[STACK_N];
 static volatile LONG s_depth;
 #define RING_N 64u
 static u32 s_ring[RING_N];
-static volatile LONG s_ring_at;
+static volatile u32 s_ring_at;
 /* GC_CALL_WATCH=ADDR[,ADDR..] (hex, up to 8): each call logs its frame, r3..r6, f1..f3 and its result, up to
  * GC_CALL_WATCH_N times (200); GC_CALL_WATCH_DUMP=N also logs N words at r3 after the call (a matrix it filled;
  * *N: at the word r3 points to);
@@ -82,37 +88,42 @@ int gc_call_init(void)
     if (!gc_fn_count || hi < lo) return 0;
     s_lo = lo;
     s_words = (hi - lo) / 4u + 1u;
-    s_slot = (const GcFn **)calloc(s_words, sizeof *s_slot);
+    s_slot = (u32 *)calloc(s_words, sizeof *s_slot);
     s_touched = (u8 *)calloc(gc_fn_count, 1);
-    if (!s_slot || !s_touched) return 0;
+    gc_fn_hooked = (u8 *)calloc(gc_fn_count, 1);
+    if (!gc_fn_hooked || !s_slot || !s_touched) return 0;
     watch_init();
-    for (unsigned i = 0; i < gc_fn_count; i++) s_slot[(gc_fn_table[i].addr - lo) / 4u] = &gc_fn_table[i];
+    for (unsigned i = 0; i < gc_fn_count; i++) s_slot[(gc_fn_table[i].addr - lo) / 4u] = i + 1u;
     return 1;
 }
 
-static const GcFn *find(u32 t)
+static u32 find(u32 t)
 {
     u32 k;
     if (t - 0xC0000000u < GC_MEM1_SIZE) t -= 0x40000000u; /* the uncached view of the same code */
     k = (t - s_lo) / 4u;
-    return (t & 3u) == 0 && t >= s_lo && k < s_words ? s_slot[k] : NULL;
+    return (t & 3u) == 0 && t >= s_lo && k < s_words ? s_slot[k] : 0u;
 }
 
-static void call(u32 target, const TcArgs *a, GcRet *o)
+static __forceinline int call_enter(u32 index, u32 target, const TcArgs *a, GcRet *o)
 {
-    const GcFn *f = find(target);
-    if (!f && gc_rel_section_count) f = find(gc_rel_entry(target));
     LONG d;
+    u64 calls;
+    u32 at = s_ring_at + 1u;
     int w = s_ncw && watched(target);
-    s_ring[(u32)InterlockedIncrement(&s_ring_at) % RING_N] = target;
-    if (!f) gc_stop("missing_function", "a call target the tables lack", target);
-    if ((u64)InterlockedIncrement64(&s_calls) % 512u == 0 || gc_irq_ready) gc_irq_poll(); /* a call is where an interrupt is taken */
-    if (!s_touched[f - gc_fn_table]) {
-        s_touched[f - gc_fn_table] = 1;
+    s_ring[at % RING_N] = target;
+    s_ring_at = at;
+    if (index == UINT32_MAX) gc_stop("missing_function", "a call target the tables lack", target);
+    calls = s_calls + 1u;
+    s_calls = calls;
+    if (calls % 512u == 0 || gc_irq_ready) gc_irq_poll(); /* a call is where an interrupt is taken */
+    if (!s_touched[index]) {
+        s_touched[index] = 1;
         s_ntouched++;
     }
-    d = InterlockedIncrement(&s_depth);
+    d = s_depth + 1;
     if ((u32)d <= STACK_N) s_stack[d - 1] = target;
+    s_depth = d;
     if (d > 20000) gc_stop("deep_recursion", "the call depth passed 20000", target);
     o->kind = 0;
     /* r3, r4 and f1 as the callee found them: what a caller reads after a callee that leaves them (a void one, or
@@ -121,15 +132,67 @@ static void call(u32 target, const TcArgs *a, GcRet *o)
     if (w) watch_log(target, a, NULL);
     gc_rf2 = a->f[1]; /* f2 as the callee found it, unless the body hands back its own (tc_xrf(2u, f2)) */
     gc_in_r12 = a->r12[0]; /* read by the callee at entry (tc_inr(12u)) before any call of its own */
-    if (f->role) gc_role(f, a, o);
-    else f->fn(a, o);
+    if (gc_hook_count && gc_fn_hooked[index]) w |= gc_hook_enter(index, target, a, o);
+    return w;
+}
+
+/* Require the entire recent call history to repeat a short period. */
+int gc_call_repeating(void)
+{
+    u32 at = s_ring_at;
+    for (u32 period = 1; period <= 8; period++) {
+        u32 i = period;
+        while (i < RING_N && s_ring[(at - i) % RING_N] == s_ring[(at - i + period) % RING_N]) i++;
+        if (i == RING_N) return 1;
+    }
+    return 0;
+}
+
+u32 gc_caller(void)
+{
+    LONG d = s_depth;
+    return d >= 2 && (u32)d <= STACK_N ? s_stack[d - 2] : 0;
+}
+
+static __forceinline void call_leave(u32 target, const TcArgs *a, const GcRet *o, int w)
+{
     s_last_f2 = gc_rf2;
-    if (w) watch_log(target, a, o);
-    InterlockedDecrement(&s_depth);
+    if (w & 1) watch_log(target, a, o);
+    --s_depth;
     if (o->kind == 1) s_last_r3 = o->r3;
     else if (o->kind == 2) s_last_f1 = o->f1;
     else if (o->kind == 3) s_last_r3 = o->r3, s_last_r4 = o->r4;
     else if (o->kind == 4) s_last_r3 = o->r3, s_last_f1 = o->f1;
+}
+
+static __forceinline void call(u32 target, const TcArgs *a, GcRet *o)
+{
+    u32 slot = find(target);
+    if (!slot && gc_rel_section_count) slot = find(gc_rel_entry(target));
+    int w = call_enter(slot - 1u, target, a, o); /* zero wraps to the missing-function sentinel */
+    const GcFn *f = &gc_fn_table[slot - 1u];
+    if (!(w & GC_ENTER_HANDLED)) {
+        if (f->role) gc_role(f, a, o);
+        else f->fn(a, o);
+    }
+    call_leave(target, a, o, w);
+}
+
+int gc_direct_enter(u32 index, u32 target, const TcArgs *a, GcRet *o)
+{
+    return call_enter(index, target, a, o);
+}
+
+u32 gc_direct_return_r3(u32 target, const TcArgs *a, const GcRet *o, int watched_call)
+{
+    call_leave(target, a, o, watched_call);
+    return s_last_r3;
+}
+
+f64 gc_direct_return_f1(u32 target, const TcArgs *a, const GcRet *o, int watched_call)
+{
+    call_leave(target, a, o, watched_call);
+    return s_last_f1;
 }
 
 u32 gc_in_r12;
@@ -158,14 +221,15 @@ u64 gc_call_count(void) { return (u64)s_calls; }
 
 void gc_trace_dump(void)
 {
-    LONG d = s_depth, at = s_ring_at;
+    LONG d = s_depth;
+    u32 at = s_ring_at;
     char line[1024];
     int n = 0;
     n += sprintf_s(line + n, sizeof line - n, "call stack (%ld deep, innermost last):", d);
     for (LONG i = d > 24 ? d - 24 : 0; i < d && i < (LONG)STACK_N && n < 900; i++) n += sprintf_s(line + n, sizeof line - n, " %08x", s_stack[i]);
     port_log("%s\n", line);
     n = sprintf_s(line, sizeof line, "last calls (oldest first):");
-    for (u32 i = 0; i < 32u && n < 900; i++) n += sprintf_s(line + n, sizeof line - n, " %08x", s_ring[(u32)(at - 31 + (LONG)i) % RING_N]);
+    for (u32 i = 0; i < 32u && n < 900; i++) n += sprintf_s(line + n, sizeof line - n, " %08x", s_ring[(at - 31u + i) % RING_N]);
     port_log("%s\n", line);
 }
 
@@ -183,4 +247,11 @@ void gc_call_report(void)
             if (s_touched[i]) fprintf(f, "%08x%s\n", gc_fn_table[i].addr, gc_fn_table[i].fn ? "" : " role");
         fclose(f);
     }
+}
+
+void gc_state_call(GcState *s)
+{
+    GC_FIELD(gc_sp); GC_FIELD(gc_rf1); GC_FIELD(gc_rf2); GC_FIELD(gc_in_r12); GC_FIELD(s_last_r3);
+    GC_FIELD(s_last_r4); GC_FIELD(s_last_f1); GC_FIELD(s_last_f2); GC_FIELD(s_calls); GC_FIELD(s_depth);
+    GC_FIELD(s_stack); GC_FIELD(s_ring); GC_FIELD(s_ring_at);
 }

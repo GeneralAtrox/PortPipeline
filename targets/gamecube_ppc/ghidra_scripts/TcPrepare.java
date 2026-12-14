@@ -11,7 +11,7 @@
 // LOCKED: the watcher agent may not change this file (it may only change the project's TcInputs.java and hints).
 // The oracle (TcOracle) runs the ORIGINAL machine code in Ghidra's p-code emulator; calls leaving the function are
 // not executed: the target and argument registers are recorded and scripted values are returned in r3 and f1.
-//@category DecompPipeline
+//@category PortPipeline
 import ghidra.app.decompiler.*;
 import ghidra.program.model.address.*;
 import ghidra.program.model.block.*;

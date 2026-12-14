@@ -10,7 +10,7 @@ names, each variable's value and each command's output, plus the arguments. A ru
 leaves no stamp. build.py --gen-stamp skips gen_port.py when unchanged() holds; every 20th skip, every --run and every run
 with DP_GEN_STAMP_CHECK=1 runs it anyway and confirm() stops the build if it wrote any file (the stamp is then deleted).
 
-Nearest existing: docs/launcher_backup/launch.py gen_stamp - stamps commits (game, rows, kit) and flags, which is right for
+Nearest existing: the legacy launcher gen_stamp - stamps commits (game, rows, kit) and flags, which is right for
 the launcher's clean mirror and wrong for an agent's working tree, where files change without a commit; core/paths.read_json
 reads and parses a file on every call (gen_port.py and tx_port.py read each harness meta.json up to five times a run).
 """

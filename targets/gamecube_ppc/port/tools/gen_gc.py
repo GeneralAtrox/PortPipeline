@@ -7,7 +7,7 @@ usage: py -3.12 gen_gc.py translate --ws WORKSPACE --out DIR [--jobs N]   (every
        py -3.12 gen_gc.py run       --ws WORKSPACE --out DIR --game-dir PORT_DIR --iso DISC [--seconds S] [--shot-frames N,N]
        py -3.12 gen_gc.py bringup   (all four, the same options)
 
-PORT_DIR is the game's port folder (outside DecompPipeline): game.json {"id", "name", "libraries": {"musyx": [lo, hi]},
+PORT_DIR is the game's port folder (outside PortPipeline): game.json {"id", "name", "libraries": {"musyx": [lo, hi]},
 "musyx": "cut" | "run"} - what the kit knows of one game by address. Output (DIR): tx/ (the translator's C and its rows),
 gen/fn_ADDR.c (port form + thunk gx_ADDR), gen/tables.c, obj/, gc_run.exe, run.log (+ .stop, .touched), port.json.
 Roles: a function whose body is one of the SDK's time-base shapes (gc_port_form.time_role) and every entry into the cut
@@ -18,6 +18,7 @@ the Xenon translator's port form and Direct3D library boundaries; this one drive
 form needs gc_port_form's rewrite) over a DOL and reuses translator/tools/compile_all.py's bounded worker pool.
 """
 import argparse
+from bisect import bisect_right
 import json
 import os
 import pathlib
@@ -47,19 +48,36 @@ def _own_project():
 
 _own_project()
 import gc_port_form as pf  # noqa: E402
+import gc_nativise  # noqa: E402
 
 BASE = REPO / "port" / "base"
 RUNTIME = KIT / "runtime"
-KIT_RUNTIME = ["gc_mem.c", "gc_call.c", "gc_rel.c", "gc_irq.c", "gc_thread.c", "gc_hw.c", "gc_vi.c", "gc_dvd.c", "gc_exi.c", "gc_si.c", "gc_dsp.c", "gc_dsp_zelda.c", "gc_ai.c",
-               "gc_musyx_dsp.c", "gc_os.c",
+KIT_RUNTIME = ["gc_state.c", "gc_rewind.c", "gc_rewind_gpu.c", "gc_rewind_proof.c",
+               "gc_mem.c", "gc_call.c", "gc_hook.c", "gc_gx_display.c", "gc_rel.c", "gc_irq.c", "gc_thread.c", "gc_hw.c", "gc_vi.c", "gc_dvd.c", "gc_exi.c", "gc_card.c", "gc_si.c", "gc_dsp.c", "gc_dsp_zelda.c",
+               "gc_dsp_zelda_mix.c", "gc_ai.c",
+               "gc_musyx_dsp.c", "gc_musyx_stems.c", "gc_os.c",
                "gc_gx_fifo.c", "gc_gx_state.c", "gc_gx_vtx.c", "gc_gx_xf.c", "gc_gx_tex.c", "gc_gx_texcache.c", "gc_gx_tev.c",
-               "gc_gx_d3d.c", "gc_gx_efb.c", "gc_gx_fcap.c", "gc_gx_pack.c", "gc_gx_logic.c", "gc_gx_shot.c", "gc_gx_trace.c", "gc_snd.c", "gc_main.c", "console_gc.c"]
+               "gc_gx_d3d.c", "gc_gx_submit.c", "gc_gx_efb.c", "gc_gx_fcap.c", "gc_gx_pack.c", "gc_gx_logic.c", "gc_gx_shot.c", "gc_gx_trace.c",
+               "gc_snd.c", "gc_display_options.c", "gc_display_prompt.c", "gc_main.c", "console_gc.c"]
 SHARED_RUNTIME = [GC / "runtime" / "tc_ppc.c"]
 BASE_LIBS = ["user32.lib", "gdi32.lib", "winmm.lib", "kernel32.lib", "shell32.lib", "advapi32.lib", "ole32.lib", "d3d11.lib",
              "dxgi.lib", "dxguid.lib", "comctl32.lib", "bcrypt.lib", "dbghelp.lib", "ws2_32.lib", "d3dcompiler.lib"]
 CXX_FLAGS = ["/std:c++20", "/EHsc", "/permissive-", "/utf-8", "/DNOMINMAX", "/DWIN32_LEAN_AND_MEAN"]
 ROLE_IDS = {"tb64": 1, "tb32": 2, "tb_spin": 3, "musyx": 4, **{h: 5 for h in pf.U64_HELPERS}, "irq_off": 6, "irq_on": 7,
             "irq_restore": 8, "ctx_save": 9, "ctx_load": 10, "mtdec": 11, "mfdec": 12}
+
+
+def merge_main_bodies(bodies, main_path, dol):
+    """Preserve known DOL bodies and add entries exposed by REL analysis, including alternate entry points."""
+    from gc_callbacks import string_seeds
+    known = main_path.read_text(encoding="utf-8").splitlines()
+    # Older main-DOL overlays can include speculative pointers alongside the original catalogue.
+    extra = {int(line.split()[0], 16) for line in known if line.strip()} - bodies.keys()
+    strings = string_seeds(dol, extra)
+    known = [line for line in known if line.strip() and int(line.split()[0], 16) not in strings]
+    entries = {int(line.split()[0], 16) for line in known if line.strip()}
+    added = [f"{a:08x} {lo:08x} {hi:08x}" for a, ranges in bodies.items() if a not in entries for lo, hi in ranges]
+    return "\n".join(known + added) + "\n"
 
 
 class Kit:
@@ -74,6 +92,8 @@ class Kit:
         # Harness signatures can hide live registers at an indirect call. Native calls use the executable's ABI.
         self.ws = workspace.Workspace(self.wsdir, generic_signatures=True)
         self.gj = json.loads((self.game / "game.json").read_text(encoding="utf-8")) if self.game else {}
+        self.variant = a.variant
+        self.nativise = getattr(a, "nativise", None)
         manifest = self.wsdir / "disc" / "link.json"
         self.rels = json.loads(manifest.read_text(encoding="utf-8"))["modules"] if manifest.is_file() else []
 
@@ -83,7 +103,7 @@ class Kit:
         pointer (gc_callbacks.py). state/pointer_bodies.txt holds what was added, under its version line."""
         from ppctranslate import workspace
         import gc_callbacks
-        dst, mark_v = self.out / "ws", "# gc_callbacks v7: follow the switch dispatch past its bounds check\n"
+        dst, mark_v = self.out / "ws", "# gc_callbacks v10: exclude unreferenced inline strings\n"
         mark = dst / "state" / "pointer_bodies.txt"
         stale = not mark.exists() or not mark.read_text(encoding="utf-8").startswith(mark_v)
         for rel in ("project.json", "disc", "oracle", "state/function_bodies.txt", "state/catalog.json", "state/code_ranges.txt",
@@ -97,10 +117,22 @@ class Kit:
                 shutil.copy2(s, d)
         if stale:
             ws = workspace.Workspace(dst)
+            main = dst / "disc" / "port_main_bodies.txt"
+            main_text = [(a, a + len(data)) for a, data, is_text in ws.dol.sections
+                         if is_text and 0x80000000 <= a < 0x81800000]
+
+            def rel_entry(addr):
+                return not any(lo <= addr < hi for lo, hi in main_text)
+
+            if main.is_file():
+                body_path = dst / "state" / "function_bodies.txt"
+                body_path.write_text(merge_main_bodies(ws.bodies, main, ws.dol), encoding="utf-8")
+                ws = workspace.Workspace(dst)
             cases = gc_callbacks.switch_bodies(ws.dol, ws.bodies)
             known = {a: ws.bodies.get(a, []) + cases.get(a, []) for a in set(ws.bodies) | set(cases)}
             extra = gc_callbacks.pointer_bodies(ws.dol, known)
-            lines = [f"{a:08x} {lo:08x} {hi:08x}" for d in (cases, extra) for a, rs in sorted(d.items()) for lo, hi in rs]
+            lines = [f"{a:08x} {lo:08x} {hi:08x}" for d in (cases, extra) for a, rs in sorted(d.items())
+                     if not main.exists() or rel_entry(a) for lo, hi in rs]
             text = "".join(ln + "\n" for ln in lines)
             mark.write_text(mark_v + text, encoding="utf-8")
             with (dst / "state" / "function_bodies.txt").open("a", encoding="utf-8") as f:
@@ -151,7 +183,8 @@ class Kit:
             if not r or r["status"] not in ("ok", "lint"):
                 refused[f"{a:08x}"] = (r or {}).get("why") or (r or {}).get("status", "no row")
                 continue
-            srcs[a] = (self.tx / "c" / f"{a:08x}.c").read_text(encoding="utf-8")
+            src = (self.tx / "c" / f"{a:08x}.c").read_text(encoding="utf-8")
+            srcs[a] = pf.paired_return(self.ws, a, src)
         if cut:
             lo, hi = lib["musyx"]
             for a, s in srcs.items():
@@ -159,15 +192,31 @@ class Kit:
                     for t in pf.call_targets(s):
                         if lo <= t < hi and t not in roles:
                             roles[t] = ("musyx", 0)
-        rel_sections = [(int(s["addr"], 16), int(s["addr"], 16) + s["size"]) for m in self.rels for s in m["sections"]]
+        rel_sections = sorted((int(s["addr"], 16), int(s["addr"], 16) + s["size"]) for m in self.rels for s in m["sections"])
+        rel_text = sorted((int(s["addr"], 16), int(s["addr"], 16) + s["size"])
+                          for m in self.rels for s in m["sections"] if s["exec"])
+        incoming = re.compile(r"\brd(?:8|16|32|64|f32|f64)\(0x817fe0(?:0[89a-f]|[1-9a-f][0-9a-f])u\)")
+        readers = {a for a, src in srcs.items() if incoming.search(src)}
         for a, s in srcs.items():
-            sections = rel_sections if any(lo <= a < hi for lo, hi in rel_sections) else ()
-            text, why = pf.port_form(s, a, pf.frame_size(dol, self.ws.bodies[a]), sections,
-                                     pf.stack_align(dol, self.ws.bodies[a]))
+            slot = bisect_right(rel_text, (a, 1 << 32)) - 1
+            sections = rel_sections if slot >= 0 and a < rel_text[slot][1] else ()
+            size = pf.frame_size(dol, self.ws.bodies[a])
+            s = pf.stack_arguments(self.ws, a, s, readers, size)
+            if sections:
+                s = pf.joined_return(self.ws, a, s)
+            text, why = pf.port_form(s, a, size, sections, pf.stack_align(dol, self.ws.bodies[a]))
             if why:
                 refused[f"{a:08x}"] = f"port form: {why}"
+                srcs[a] = None
                 continue
             fns.append(a)
+            srcs[a] = text
+        # The table index and static target come from the same ordered list. The generic call path owns roles and RELs.
+        direct = {a: i for i, a in enumerate(fns) if a not in roles and 0x80000000 <= a < 0x81800000}
+        for a in fns:
+            text = srcs.pop(a)
+            if self.nativise:
+                text = gc_nativise.apply(text, self.nativise, direct)
             dst = self.gen / f"fn_{a:08x}.c"
             if not dst.exists() or dst.read_text(encoding="utf-8") != text:
                 dst.write_text(text, encoding="utf-8")
@@ -177,8 +226,14 @@ class Kit:
                 p.unlink()
         sp = pf.stack_top(dol, ent) or 0
         self.write_tables(fns, roles, ent, sp, lib)
+        data_only = [m["name"] for m in self.rels if not any(s["exec"] and s["size"] for s in m["sections"])]
+        print(f"linked RELs: {len(self.rels)} total, {len(self.rels) - len(data_only)} with code, "
+              f"{len(data_only)} data-only", flush=True)
+        for name in data_only:
+            print(f"  data-only REL: {name}")
         info = {"functions": len(self.ws.bodies), "port_form": len(fns), "roles": {f"{a:08x}": r for a, (r, _) in roles.items()},
-                "refused": refused, "entry": f"{ent:08x}", "stack_top": f"{sp:08x}", "musyx": "cut" if cut else "run"}
+                "refused": refused, "entry": f"{ent:08x}", "stack_top": f"{sp:08x}", "musyx": "cut" if cut else "run",
+                "nativise": self.nativise or []}
         (self.out / "port.json").write_text(json.dumps(info, indent=1), encoding="utf-8")
         print(f"port form: {len(fns)} functions, {len(roles)} host roles, {len(refused)} refused; entry {ent:08x}, "
               f"stack top {sp:08x}, MusyX {info['musyx']}", flush=True)
@@ -195,9 +250,14 @@ class Kit:
         rest = [(a, r, n) for a, (r, n) in sorted(roles.items()) if a not in have]
         out += [f"    {{0x{a:08x}u, 0, {ROLE_IDS[r]}, {n}u}}," for a, r, n in rest] or ["    {0, 0, 0, 0}"]
         out += ["};", f"const unsigned gc_fn_count = {len(fns) + len(rest)};", ""]
-        rels = [f'    {{{m["module_id"]}u, {s["index"]}u, 0x{s["addr"]}u, {s["size"]}u, {int(s["exec"])}u}},'
-                for m in self.rels for s in m["sections"]]
-        out += ["const GcRelSection gc_rel_sections[] = {", *(rels or ["    {0, 0, 0, 0, 0}"]), "};",
+        rels = []
+        for m in self.rels:
+            vi, vs = m.get("discriminator", (0, 0))
+            rels += [(int(s["addr"], 16), m["module_id"], s["index"], s["size"], int(s["exec"]), vi, vs)
+                     for s in m["sections"]]
+        section_rows = [f"    {{{mod}u, {idx}u, 0x{addr:08x}u, {size}u, {code}u, {vi}u, {vs}u}},"
+                        for addr, mod, idx, size, code, vi, vs in sorted(rels)]
+        out += ["const GcRelSection gc_rel_sections[] = {", *(section_rows or ["    {0}"]), "};",
                 f"const unsigned gc_rel_section_count = {len(rels)};", ""]
         mlo, mhi = lib.get("musyx", (0, 0))
         out += [f'const char gc_game_id[] = "{self.gj.get("id", "")}";', f'const char gc_game_name[] = "{self.gj.get("name", "GameCube")}";',
@@ -212,68 +272,11 @@ class Kit:
 
     # ------------------------------------------------------------------------------------------ build
     def build(self):
-        from core import check as core_check, paths
-        sys.path.insert(0, str(REPO / "port" / "tools"))
-        import build_saturn
-        cfg = paths.config()
-        env = core_check.msvc_env(cfg)
-        cl = shutil.which("cl.exe", path=next((v for k, v in env.items() if k.upper() == "PATH"), ""))
-        if not cl:
-            sys.exit("cl.exe not found in the Visual Studio environment")
-        exe = self.out / "gc_run.exe"
-        sdl = build_saturn.sdl3(exe, "x64-windows")
-        base = sorted(BASE.glob("*.c")) + sorted(BASE.glob("*.cpp")) + sorted(BASE.glob("third_party/*.cpp"))
-        import scene_map  # the base's scene-dump tables, from the game folder's scene_dump.json (empty without one)
-        text, sm = scene_map.scene_map_c({"dir": self.game}, "", "", header=""), self.gen / "scene_map.c"
-        if not sm.exists() or sm.read_text(encoding="utf-8") != text:  # rewritten only when changed
-            sm.write_text(text, encoding="utf-8")
-        gen_c = sorted(self.gen.glob("*.c"))
-        kit_sources = [RUNTIME / n for n in KIT_RUNTIME]
-        kit_c = kit_sources + SHARED_RUNTIME
-        incs = [RUNTIME, GC / "runtime", BASE, sdl / "include"]
-        flags = ["/nologo", "/c", "/O1", "/fp:strict", "/MP", "/DTC_GC_PORT", *(f"/I{i}" for i in incs),
-                 f"/Fo{self.obj}\\"]
-        newest_h = max(p.stat().st_mtime for p in list(RUNTIME.glob("*.h")) + [GC / "runtime" / "tc_rt.h"])
-        newest_bh = max(p.stat().st_mtime for p in BASE.glob("*.h*"))
-        stale = []
-        for s in kit_c + base + gen_c:
-            o = self.obj / (s.stem + ".obj")
-            ot = o.stat().st_mtime if o.exists() else 0
-            if ot < max(s.stat().st_mtime, newest_h, newest_bh if s in base or s in kit_c else 0):
-                stale.append(s)
-        t0, warns = time.time(), 0
-        kit_stale = [s for s in stale if s in kit_sources]
-        other_stale = [s for s in stale if s not in kit_sources]
-        batches = [(["/W4", "/WX", "/DWIN32_LEAN_AND_MEAN"], kit_stale)] if kit_stale else []
-        batches.extend((["/W3", *CXX_FLAGS], other_stale[at:at + 1500]) for at in range(0, len(other_stale), 1500))
-        compiled = 0
-        for extra_flags, sources in batches:
-            rsp = self.out / "cl.rsp"
-            rsp.write_text(subprocess.list2cmdline(flags + extra_flags + list(map(str, sources))), encoding="utf-8")
-            rc, log, reason = paths.run_bounded([cl, f"@{rsp}"], 2400, cwd=self.out, env=env)
-            warns += len(re.findall(r"warning C\d+", log))
-            (self.out / "build.log").open("a", encoding="utf-8").write(log)
-            if rc != 0 or reason:
-                errs = [ln for ln in log.splitlines() if re.search(r"error C\d+|fatal error", ln)]
-                sys.exit("compile failed: " + (reason or "") + "\n" + "\n".join(errs[:25] or log.splitlines()[-20:]))
-            compiled += len(sources)
-            print(f"  compiled {compiled}/{len(stale)} ({time.time() - t0:.0f} s)", flush=True)
-        t1 = time.time()
-        objs = [self.obj / (s.stem + ".obj") for s in gen_c + kit_c + base]
-        rsp = self.out / "link.rsp"
-        rsp.write_text(subprocess.list2cmdline(["/nologo", f"/Fe{exe}", *map(str, objs), *BASE_LIBS, str(sdl / "lib" / "SDL3.lib")]),
-                       encoding="utf-8")
-        rc, log, reason = paths.run_bounded([cl, f"@{rsp}", "/link", f"/MAP:{self.out / 'gc_run.map'}", "/STACK:268435456"], 1200,
-                                            cwd=self.out, env=env)
-        (self.out / "link.log").write_text(log, encoding="utf-8")
-        if rc != 0 or reason:
-            sys.exit("link failed: " + (reason or "") + "\n" + "\n".join([ln for ln in log.splitlines() if "error" in ln][:25]))
-        shutil.copy2(sdl / "bin" / "SDL3.dll", self.out / "SDL3.dll")
-        print(f"built {exe.name}: {len(stale)} sources compiled in {t1 - t0:.0f} s ({warns} warnings), linked {len(objs)} objects "
-              f"in {time.time() - t1:.0f} s", flush=True)
+        import gc_build
+        gc_build.build(self, BASE, RUNTIME, GC, REPO, KIT_RUNTIME, SHARED_RUNTIME, CXX_FLAGS, BASE_LIBS)
 
     # ------------------------------------------------------------------------------------------ run
-    def run(self, iso, seconds, shots=None, script=None):
+    def run(self, iso, seconds, shots=None, script=None, card=None):
         from core import paths
         log = self.out / "run.log"
         for p in (log, pathlib.Path(str(log) + ".stop")):
@@ -281,7 +284,7 @@ class Kit:
         t0 = time.time()
         rc, out, reason = paths.run_bounded([str(self.out / "gc_run.exe"), "--headless", "--size", "640x480", "--iso", str(iso),
                                              "--log", str(log), "--seconds", str(seconds)] + (["--shot-frames", shots] if shots else []) +
-                                            (["--input", script] if script else []),
+                                            (["--input", script] if script else []) + (["--card", card] if card else []),
                                             seconds + 60, cwd=self.out)
         txt = log.read_text(encoding="utf-8", errors="replace") if log.exists() else out
         keep = [ln for ln in txt.splitlines() if ln.startswith(("STOP", "EXIT", "touched", "calls", "hw ", "gx ", "musyx", "dvd",
@@ -299,19 +302,26 @@ def main():
     ap.add_argument("--game-dir")
     ap.add_argument("--iso")
     ap.add_argument("--jobs", type=int, default=8)
+    ap.add_argument("--nativise", type=gc_nativise.parse, metavar="off|PASS[,PASS]",
+                    help="opt-in port-form passes: inline_mem,direct_call (default for port and bringup: off)")
     ap.add_argument("--seconds", type=int, default=15)
     ap.add_argument("--shot-frames", help="frames (XFB copies, from 1) to save as OUT/shots/frame_NNNN.png, e.g. 60,120,240")
     ap.add_argument("--input", help="the base's pad script for the run: [Pn.]NAME@FRAME[+N],... (e.g. START@1400+6)")
+    ap.add_argument("--card", help="Slot A raw image or comma-separated GCI paths")
+    mode = ap.add_mutually_exclusive_group()
+    for flag in ("asan", "checked"):
+        mode.add_argument("--" + flag, dest="variant", action="store_const", const=flag)
     a = ap.parse_args()
     k = Kit(a)
     if a.cmd in ("translate", "bringup"):
         k.translate(a.jobs)
-    if a.cmd in ("port", "bringup"):
+    rebuild = a.cmd in ("build", "run") and a.nativise is not None
+    if a.cmd in ("port", "bringup") or rebuild:
         k.port()
-    if a.cmd in ("build", "bringup"):
+    if a.cmd in ("build", "bringup") or rebuild:
         k.build()
     if a.cmd in ("run", "bringup"):
-        k.run(a.iso, a.seconds, a.shot_frames, a.input)
+        k.run(a.iso, a.seconds, a.shot_frames, a.input, a.card)
 
 
 if __name__ == "__main__":

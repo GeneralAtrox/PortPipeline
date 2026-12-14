@@ -39,7 +39,7 @@ typedef void (*NetCarrier)(void *ctx, const uint8_t *packet, int len);
 
 typedef struct {
     uint32_t sent, received, retransmits, duplicates, bad, dropped_dgrams;
-    uint32_t rtt_ms;             /* smoothed round trip, 0 until measured */
+    uint32_t rtt_ms, jitter_ms;             /* smoothed round trip, 0 until measured */
     uint32_t refused;            /* a host's callers turned away for another version (it goes on listening) */
 } NetStats;
 

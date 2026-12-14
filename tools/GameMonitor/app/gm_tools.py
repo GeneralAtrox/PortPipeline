@@ -21,7 +21,7 @@ TOOLS = [
     ("launcher", "Launcher check", "starts the game through the launcher and looks for a crash", "tools/launcher_check.ps1", [2, 5]),
     ("nativiser", "Nativiser report", "lists where a game spends its time and what could be made faster", "port/tools/nativiser.py", [3]),
     ("replay", "Replay compare", "plays the old and the new build on a recording and compares the pictures", "port/tools/replay_compare.py", [5]),
-    ("golive", "Go live", "puts a new build on the live line", "docs/launcher_backup/live/live_push.py", [5]),
+    ("golive", "Go live", "puts a new build on the live line", "tools/GameMonitor/live/live_push.py", [5]),
     ("jobreg", "Job registry", "refuses a repeat of a heavy job that already ran or failed", "tools/jobreg.py", [0, 1]),
     ("bounded", "Time limit", "ends a command that runs too long", "tools/bounded.py", [0, 1]),
     ("release", "Release", "signs a game and publishes it", str(gm_release.SCRIPT), [7])]

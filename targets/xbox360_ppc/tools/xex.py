@@ -1,6 +1,6 @@
 """Xbox 360 executables (XEX2): the header, decryption, decompression and the loaded PE image.
 
-DecompPipeline's own reader, written from the published XEX2 layout (REFERENCES.md); no third-party code. What it
+PortPipeline's own reader, written from the published XEX2 layout (REFERENCES.md); no third-party code. What it
 gives the rest of the target:
 - the image exactly as the console maps it at its load address (0x82000000 for a title): encrypted payloads are
   decrypted (AES-128-CBC with the title's file key, itself decrypted with the retail or the development key) and

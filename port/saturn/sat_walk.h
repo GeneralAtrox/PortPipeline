@@ -28,4 +28,19 @@ static __inline void walk_next(Walk *w)
     w->at += w->sign * up;
 }
 
+/* VDP1 scaled sprites sample the centre of each reduced dot. When
+ * expanding, walk between the two endpoint texels, rounding nearest
+ * with an exact tie going to the earlier texel. */
+static __inline void walk_texture(Walk *w, int size, int dots, int scaled)
+{
+    if (!scaled) walk_start(w, 0, size, dots);
+    else if (dots > size && size > 0) {
+        walk_start(w, 0, size - 1, dots - 1);
+        w->left = (dots - 2) / 2;
+    } else {
+        walk_start(w, size / 2 / dots, size, dots);
+        w->left = size / 2 % dots;
+    }
+}
+
 #endif

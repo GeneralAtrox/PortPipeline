@@ -1,7 +1,7 @@
 // Writes a JSON catalog of every function with difficulty features (script arg 0 = output path; arg 1 = instruction
 // ranges; optional arg 2 = function body ranges).
 // Also lists every "lds rN,FPSCR" whose value comes from a literal-pool constant.
-//@category DecompPipeline
+//@category PortPipeline
 import ghidra.app.script.GhidraScript;
 import ghidra.program.model.address.*;
 import ghidra.program.model.block.*;

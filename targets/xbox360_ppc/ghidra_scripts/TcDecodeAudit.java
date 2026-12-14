@@ -5,7 +5,7 @@
 // Output, one line per word of each body: "addr<TAB>word<TAB>mnemonic", the mnemonic "??" where Ghidra decoded no
 // instruction (a gap inside the body), lower case, as Ghidra prints it (simplified forms included: li, mr, slwi). A
 // vector word TcSetup replaced by a stand-in is listed with its original word and "tcvmx:<mnemonic>" (TcVmx's reading).
-//@category DecompPipeline
+//@category PortPipeline
 import ghidra.app.script.GhidraScript;
 import ghidra.program.model.address.*;
 import ghidra.program.model.listing.*;

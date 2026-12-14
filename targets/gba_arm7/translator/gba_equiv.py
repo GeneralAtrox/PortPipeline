@@ -26,17 +26,22 @@ sys.path.insert(0, str(ROOT))
 import gba_equiv_progs as progs  # noqa: E402
 from gba_ref_interp import Interp, SENTINEL  # noqa: E402
 from gba_translate import translate  # noqa: E402
+from gba_nativise import parse_passes  # noqa: E402
 
 SP0 = 0x03007F00
 HARNESS = r"""#define _CRT_SECURE_NO_WARNINGS
 #include "gba_cpu.h"
+#include "gba_inline_mem.h"
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
 
 static uint8_t *rom;
 static uint32_t rom_len;
-static uint8_t ewram[0x40000], iwram[0x8000];
+Gba gba_machine;
+unsigned gba_bus_pending, gba_bus_until_event = UINT32_MAX;
+#define ewram (gba_machine.ewram)
+#define iwram (gba_machine.iwram)
 
 static uint8_t *at(uint32_t a, uint32_t n, int write)
 {
@@ -94,11 +99,14 @@ int main(int argc, char **argv)
     fseek(f, 0, SEEK_SET);
     rom = malloc(rom_len);
     if (!rom || fread(rom, 1, rom_len, f) != rom_len) return 2;
+    gba_machine.rom = rom;
+    gba_machine.rom_size = rom_len;
     while (fscanf(cs, "%x", &entry) == 1) {
         gba_cpu_t cpu;
         memset(&cpu, 0, sizeof cpu);
         memset(ewram, 0, sizeof ewram);
         memset(iwram, 0, sizeof iwram);
+        gba_bus_pending = 0;
         for (k = 0; k < 13; k++) { if (fscanf(cs, "%x", &v) != 1) return 2; cpu.r[k] = v; }
         if (fscanf(cs, "%x", &flags) != 1) return 2;
         cpu.n = flags >> 3 & 1u; cpu.z = flags >> 2 & 1u; cpu.c = flags >> 1 & 1u; cpu.v = flags & 1u;
@@ -138,16 +146,17 @@ def build(work, src):
     (work / "gen.c").write_text(src, encoding="utf-8")
     (work / "harness.c").write_text(HARNESS, encoding="utf-8")
     pin = "".join(" " + a for a in toolcfg.vcvars_args(cfg))
+    runtime = HERE.parent / "port" / "runtime"
     cmd = (f'cmd /d /s /c ""{bat}"{pin} >nul 2>&1 && cl /nologo /std:c11 /W4 /WX /O2 /I"{HERE / "rt"}" '
-           f'harness.c gen.c /Fe:eq.exe"')
+           f'/I"{runtime}" harness.c gen.c /Fe:eq.exe"')
     env = dict(os.environ, TEMP=str(work), TMP=str(work))
     r = subprocess.run(cmd, cwd=work, capture_output=True, text=True, errors="replace", timeout=600, env=env)
     return r.returncode == 0 and (work / "eq.exe").is_file(), r.stdout[-3000:]
 
 
-def check_seed(work, seed, ncases):
+def check_seed(work, seed, ncases, nativise=frozenset()):
     rom, entries = progs.build(seed)
-    (src,), summary = translate(rom, [(e & ~1, bool(e & 1)) for _, e in entries])
+    (src,), summary = translate(rom, [(e & ~1, bool(e & 1)) for _, e in entries], nativise=nativise)
     ok, log = build(work, src)
     if not ok:
         return False, ["seed %d: MSVC /W4 /WX build failed:" % seed, log], summary, 0
@@ -172,13 +181,18 @@ def main(argv=None):
     ap.add_argument("--seeds", type=int, nargs="*", default=[1, 2, 3])
     ap.add_argument("--cases", type=int, default=8)
     ap.add_argument("--keep", action="store_true")
+    ap.add_argument("--nativise", default="off", help="the translator's nativiser pass selection")
     a = ap.parse_args(argv)
+    try:
+        passes = parse_passes(a.nativise)
+    except ValueError as exc:
+        ap.error("--nativise: " + str(exc))
     work = ROOT / ".work" / "tmp" / ("gba_equiv-%d" % os.getpid())
     work.mkdir(parents=True, exist_ok=True)
     total, fails = 0, 0
     try:
         for seed in a.seeds:
-            ok, notes, summary, n = check_seed(work, seed, a.cases)
+            ok, notes, summary, n = check_seed(work, seed, a.cases, passes)
             total += n
             fails += not ok
             print("seed %d: %s, %d runs; %d functions (%d Thumb), %d instructions, %d jump tables"

@@ -53,7 +53,7 @@ static int game_speed_offered(void);
 static const PortOption k_options[] = {
     {"game-speed", "Game", "Game &speed (100% is normal)", PORT_MENU_CHOICE, k_pct_labels, k_pct_words, PCTS, PCT_NORMAL,
      PCT_NORMAL, 0u, game_speed_offered},
-    {"fast-forward", "Game", "Fast &forward speed (hold Tab or its button)", PORT_MENU_CHOICE, k_labels, k_words,
+    {"fast-forward", "Game", "Fast &forward speed", PORT_MENU_CHOICE, k_labels, k_words,
      PORT_SPEED_CHOICES, 1u, 1u, 0u, offered},
     {"fast-forward-toggle", "Game", "Fast forward: &toggle (one press on, the next off)", PORT_MENU_CHECK, NULL, NULL, 0u, 0u, 0u,
      0u, offered},
@@ -62,7 +62,61 @@ const PortOptions port_speed_options = {k_options, 3u}; /* the base's own (game_
 static int g_ix_choice = -1, g_ix_toggle = -1, g_was_toggle, g_allowed;
 static volatile LONG g_key, g_pad, g_latched, g_gen;
 static u32 g_test_from, g_test_n;
-static int g_on;
+static volatile LONG g_on;
+static volatile LONG g_rate = 1;
+static SRWLOCK g_time_lock = SRWLOCK_INIT;
+static s64 g_anchor, g_ahead;
+
+/* Rebase once on the tick thread. A worker samples the counter inside the lock so a
+ * concurrent change cannot charge an old sample at the new rate or move time back.
+ * Never hold this lock across a guest call, device operation, log or wait. */
+static void publish(u32 rate)
+{
+    LARGE_INTEGER t;
+    if (rate == PORT_SPEED_FREE) rate = 16u;
+    if ((u32)g_rate == rate) return;
+    AcquireSRWLockExclusive(&g_time_lock);
+    QueryPerformanceCounter(&t);
+    g_ahead += (t.QuadPart - g_anchor) * (g_rate - 1);
+    g_anchor = t.QuadPart;
+    InterlockedExchange(&g_rate, (LONG)rate);
+    ReleaseSRWLockExclusive(&g_time_lock);
+}
+
+u32 port_speed_rate(void) { return (u32)g_rate; }
+
+static s64 counter(int offset_only)
+{
+    LARGE_INTEGER t;
+    AcquireSRWLockShared(&g_time_lock);
+    QueryPerformanceCounter(&t);
+    t.QuadPart = (offset_only ? 0 : t.QuadPart) + g_ahead + (t.QuadPart - g_anchor) * (g_rate - 1);
+    ReleaseSRWLockShared(&g_time_lock);
+    return t.QuadPart;
+}
+
+s64 port_speed_counter(void) { return counter(0); }
+
+u64 port_speed_offset_100ns(void)
+{
+    LARGE_INTEGER f;
+    s64 d = counter(1);
+    if (!d) return 0;
+    QueryPerformanceFrequency(&f);
+    return (u64)(d / f.QuadPart * 10000000 + d % f.QuadPart * 10000000 / f.QuadPart);
+}
+
+int port_speed_skip_present(void)
+{
+    static s64 last; /* protected by the presenter's graphics lock */
+    LARGE_INTEGER now, freq;
+    if (g_rate == 1) { last = 0; return 0; }
+    QueryPerformanceCounter(&now);
+    QueryPerformanceFrequency(&freq);
+    if (last && (now.QuadPart - last) * 60 < freq.QuadPart) return 1;
+    last = now.QuadPart;
+    return 0;
+}
 static u32 g_on_vb;
 static u64 g_on_us;
 static const char *g_why = "";
@@ -142,8 +196,13 @@ u32 port_game_speed_paced(void)
 void port_speed_allow(int on)
 {
     g_refused = !on;
+    if (!on && g_on) {
+        publish(1u);
+        g_on = g_latched = 0;
+        InterlockedIncrement(&g_gen);
+    }
     g_allowed = on && (port_console.flags & PORT_CONSOLE_SPEED) && !host_fixed_clock() && !session_replaying();
-    port_log("speed: fast forward %s (%s, Tab or %s held%s)\n", g_allowed ? "offered" : "not offered in this run",
+    port_log("speed: fast forward %s (%s, shortcut or %s held%s)\n", g_allowed ? "offered" : "not offered in this run",
              k_words[choice()], port_speed_button(), toggled() ? ", toggled" : "");
 }
 
@@ -165,7 +224,7 @@ static void press(volatile LONG *flag, int down, const char *why)
     if (toggled() && down && !was) g_latched = !g_latched;
 }
 
-void port_speed_key(int down) { press(&g_key, down, "Tab"); }
+void port_speed_key(int down) { press(&g_key, down, "shortcut"); }
 
 void port_speed_pads(const HostPad *pad, u32 n)
 {
@@ -185,9 +244,27 @@ static void changed(int on, u32 vb)
         game_log_line("speed: fast forward on (%s, %s)", k_words[choice()], g_test_n ? "--fast-forward-test" : g_why);
     } else {
         double ms = (double)(us - g_on_us) / 1000.0, rate = ms > 0 ? (vb - g_on_vb) * 1000.0 / ms : 0;
-        port_log("speed: fast forward off at vertical blank %u: %u vertical blanks in %.0f ms, %.1f a second (%.2f times the game's %u)\n",
-                 vb, vb - g_on_vb, ms, rate, rate / (port_console.tick_hz ? port_console.tick_hz : 60u), port_console.tick_hz);
+        port_log("speed: fast forward off at tick %u: %u ticks in %.0f ms, %.1f ticks/s\n", vb, vb - g_on_vb, ms, rate);
         game_log_line("speed: fast forward off (%u vertical blanks in %.0f ms)", vb - g_on_vb, ms);
+    }
+}
+
+/* Compare the test interval with normal play on each side, excluding startup.
+ * Some consoles count swaps rather than physical retraces, e.g. a 30 FPS title. */
+static void measure(u32 vb)
+{
+    static u64 start;
+    static u32 from;
+    static int measuring;
+    u32 span = g_test_from / 2u, end = g_test_from + g_test_n;
+    if (!span || vb == from) return;
+    if (vb == g_test_from - span || vb == end) {
+        from = vb, measuring = 1;
+        start = host_ticks(1000000u);
+    } else if (measuring && vb - from == span) {
+        u64 us = host_ticks(1000000u) - start;
+        port_log("speed: normal %u..%u: %.2f ticks/s\n", from, vb, us ? span * 1e6 / (double)us : 0.0);
+        measuring = 0;
     }
 }
 
@@ -199,10 +276,12 @@ u32 port_speed(void)
     static unsigned shown = 1u;
     if (!g_allowed) return 1u;
     vb = port_vblank_count();
+    if (g_test_n) measure(vb);
     t = toggled(), c = choice();
     if (c != shown) shown = c, InterlockedIncrement(&g_gen); /* the title bar's label */
     on = t ? g_latched != 0 : (g_key || g_pad);
     if (g_test_n && vb >= g_test_from && vb - g_test_from < g_test_n) on = 1;
+    publish(on ? k_speeds[c] : 1u);
     if (on != g_on) changed(on, vb);
     return on ? k_speeds[c] : 1u;
 }

@@ -17,6 +17,7 @@ The workspace's own body list comes from Ghidra's prepare, which the kit does no
 from __future__ import annotations
 
 import bisect
+import re
 import struct
 
 from ppctranslate.decode import decode
@@ -115,6 +116,30 @@ def switch_bodies(dol, bodies):
     return out
 
 
+def string_seeds(dol, candidates):
+    """A text section can hold a string after a return. Exclude only speculative entries,
+    never the boot entry, a direct branch destination or a decodable first instruction."""
+    strings = set()
+    for a in candidates:
+        if a == dol.entry or not dol.has(a - 4, 8) or dol.u32(a - 4) != BLR:
+            continue
+        base, data, text = dol.find(a)
+        if text and decode(dol.u32(a)).op == "illegal" and re.match(rb"[ -~]{16,255}\x00", data[a-base:a-base+256]):
+            strings.add(a)
+    if strings:
+        for base, data, text in dol.sections:
+            if not text:
+                continue
+            for i, (word,) in enumerate(struct.iter_unpack(">I", data[:len(data) & ~3])):
+                if word >> 26 in (16, 18):
+                    strings.discard(decode(word, base + 4 * i).target)
+                    if not strings:
+                        return strings
+    for a in sorted(strings):
+        print(f"pointer discovery: {a:08x} is inline string data after blr, no inbound direct branches")
+    return strings
+
+
 def pointer_bodies(dol, bodies):
     """{addr: [(lo, hi)]} for each function named only by pointer, outside the known bodies (with switch_bodies' cases
     counted as known)."""
@@ -127,6 +152,9 @@ def pointer_bodies(dol, bodies):
 
     cands = sorted(a for a in _refs(dol) if a % 4 == 0 and dol.is_text(a) and not covered(a) and a not in bodies)
     starts = sorted(set(los) | set(cands))
+    # Keep the string as a boundary so a preceding callback cannot absorb its bytes.
+    strings = string_seeds(dol, cands)
+    cands = [a for a in cands if a not in strings]
     out = {}
     for a in cands:
         k = bisect.bisect_right(starts, a)

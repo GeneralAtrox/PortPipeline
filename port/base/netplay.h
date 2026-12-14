@@ -6,11 +6,11 @@
  * - a room: one host and up to players-1 joiners (the game says how many seats it has), a joiner taking the lowest free
  *   seat; two copies whose content digests differ never connect; a full room turns a caller away;
  * - lockstep: each tick's inputs, one opaque record of input_size bytes per player, decided by the host and the same on
- *   every copy; no copy runs a tick before it has that tick's record. Input delay in ticks hides the round trip;
- * - late joining: a joiner gets every tick decided so far and replays from tick 1, then plays from the tick it caught up;
+ *   every copy; clients may predict up to eight ticks with synchronous RAM snapshots. Input delay in ticks hides the round trip;
+ * - late joining: a portable snapshot, or replay from tick 1 for legacy adapters;
  * - setup: the host's game-changing settings, an opaque blob the game writes, reach each joiner before its first tick;
  * - desync detection: every hash_every ticks each copy hashes its state (the game's hash), the host compares every copy
- *   with its own, and a difference stops every copy;
+ *   with its own, and repairs differences at confirmed boundaries when a snapshot provider is available;
  * - leaving: a player who leaves (or is lost) empties its seat from the next tick on; the host leaving ends the match;
  * - the transport: UDP by default (np_udp.c over net_link.c: reliable-ordered and unreliable channels), behind
  *   NpTransport, where a relay could go later; a planted bad network (loss, lag, jitter) for tests.
@@ -27,9 +27,13 @@
 #ifndef NETPLAY_H
 #define NETPLAY_H
 #include <stdint.h>
+#include <stddef.h>
 #include "net_link.h"
 
-#define NP_VERSION 1             /* the framework's protocol: folded into the digest, so two versions never connect */
+#ifdef __cplusplus
+extern "C" {
+#endif
+#define NP_VERSION 2             /* the framework's protocol: folded into the digest, so two versions never connect */
 #define NP_MAX_PLAYERS 8
 #define NP_MAX_INPUT 64          /* bytes of one player's input for one tick */
 
@@ -59,6 +63,24 @@ typedef struct NpEvent {
     uint32_t tick;
 } NpEvent;
 
+/* Called on the game thread. Only opt in to synchronous RAM state.
+ * Local rewind and save providers are never selected implicitly. Custom tokens never cross the wire.
+ * step_silent advances one tick without presenting or committing audio/saves. */
+typedef struct NpRollbackOps {
+    void *(*capture)(void *ctx, uint32_t tick, size_t *bytes);
+    int (*restore)(void *ctx, void *token);
+    void (*release)(void *ctx, void *token);
+    void (*step_silent)(void *ctx, const NpTick *tick);
+    void (*predict)(void *ctx, int seat, const uint8_t *prev, uint8_t *out);
+    /* Optional portable snapshot pair. pack allocates with malloc. */
+    int (*pack)(void *ctx, uint8_t **data, uint32_t *size);
+    int (*unpack)(void *ctx, const uint8_t *data, uint32_t size);
+    /* Explicitly certify the registered SaveStateProvider as synchronous,
+     * complete portable RAM. Custom callbacks take precedence. */
+    int portable_ram;
+} NpRollbackOps;
+
+struct PortAddonNetOps;
 /* The adapter: what a console kit or a native game gives the framework. Everything after input_size may be NULL. */
 typedef struct NpGame {
     void *ctx;
@@ -69,6 +91,9 @@ typedef struct NpGame {
     void (*idle)(void *ctx, NpWaitFor what, uint32_t waited_ms); /* while a tick waits: the window, a picture; ~2 ms */
     void (*event)(void *ctx, const NpEvent *ev); /* lock held: keep it short */
     void (*log)(void *ctx, const char *line);    /* the framework's lines for the game log */
+    NpRollbackOps rollback;
+    const struct PortAddonNetOps *addon;
+    void (*confirmed)(void *ctx, const NpTick *tick); /* record each authoritative tick once */
 } NpGame;
 
 /* How a session ended (np_tick NP_STOP, np_join NP_STOP) */
@@ -79,7 +104,9 @@ typedef enum {
     NP_END_HOST_LOST,            /* joiner: the host's link was lost */
     NP_END_REFUSED,              /* joiner: the host runs another version of the game */
     NP_END_FULL,                 /* joiner: every seat is taken */
-    NP_END_NO_HOST               /* joiner: nobody answered */
+    NP_END_NO_HOST,              /* joiner: nobody answered */
+    NP_END_STATE,                /* provider could not restore a validated checkpoint */
+    NP_END_BARRIER
 } NpEnd;
 
 enum { NP_GO = 0, NP_WAIT = 1, NP_STOP = 2 };
@@ -100,6 +127,10 @@ typedef struct NpTransport {
     void (*stop)(void *self);                   /* lock not held: closed and freed */
     uint32_t (*turned_away)(void *self);        /* lock held: callers refused for another version */
     uint32_t (*lost)(void *self);               /* the test network's dropped packets */
+    void (*blackout)(void *self, uint32_t duration); /* optional test impairment */
+    double (*wake_us)(void *self); /* optional mean worker wake time */
+    int (*join_code)(void *self, char *code, int capacity);
+    int (*punch)(void *self, const char *code);
 } NpTransport;
 
 /* What the transport calls with its lock held: a message (return 0: no room now, offer it again later) and a peer's
@@ -119,10 +150,17 @@ typedef struct NpConfig {
     /* The transport: NULL, UDP (np_udp_transport). Fills *t; 0 on success */
     int (*open)(NpTransport *t, const struct NpConfig *c, const uint8_t digest[NET_DIGEST], NpOnMessage on_msg,
                 NpOnPeer on_peer, void *ctx, void (*log)(void *, const char *), void *log_ctx);
+    uint8_t code_digest[NET_DIGEST], mod_digest[NET_DIGEST]; /* SHA-256 from adapter when available */
+    int pred_max;                /* 0 auto, negative off, up to 8 */
+    int advertise;               /* host answers LAN queries on port + 1 */
+    int internet;                /* opt in to router mapping and public discovery */
+    const char *stun_servers;    /* comma-separated host:port, NULL defaults, "" disables */
 } NpConfig;
 
 /* A session: hosting on cfg->port, or joining cfg->join. NULL when the network did not start (logged) */
 NpSession *np_start(const NpGame *game, const NpConfig *cfg);
+NpSession *np_current(void); /* session on this game thread */
+int np_silent(void);
 int np_is_host(const NpSession *s);
 int np_slot(const NpSession *s); /* this copy's seat: 0 the host; a joiner's once np_join said NP_GO */
 
@@ -132,10 +170,26 @@ void np_set_setup(NpSession *s, const void *blob, uint32_t len);
  * setup has come: np_setup gives it), NP_STOP (np_end says why). Gives up after give_up_ms */
 int np_join(NpSession *s, uint32_t give_up_ms);
 const uint8_t *np_setup(const NpSession *s, uint32_t *len);
+void np_test_blackout(NpSession *s, uint32_t ms);
+/* 0 unavailable, 1 LAN only, 2 public endpoint discovered. */
+int np_join_code(NpSession *, char *code, int capacity);
+int np_punch(NpSession *, const char *guest_code);
+void np_service(NpSession *s); /* game-thread room pump without guest advancement */
 void np_wait(NpSession *s, uint32_t ms); /* lock not held: until something arrives from another copy, or ms (an idle's wait) */
 uint32_t np_host_ticks(const NpSession *s); /* joiner: the ticks the host had decided when it joined (what it replays) */
 int np_delay(const NpSession *s);
 int np_hash_every(const NpSession *s);
+
+/* First tick to request after np_join. Legacy replay starts at 1. */
+uint32_t np_first_tick(const NpSession *s);
+const char *np_diagnostic(const NpSession *s);
+int np_confirm(NpSession *s); /* drain predictions before loading or ending, NP_GO or NP_STOP */
+int np_barrier(NpSession *s, uint32_t tag, uint64_t state_hash, uint32_t timeout_ms);
+typedef struct NpTelemetry {
+    uint32_t peers, rtt_ms, jitter_ms, loss_pct, delay_ticks, pred_window, rollbacks, resyncs;
+    const char *mode;
+} NpTelemetry;
+void np_telemetry(NpSession *s, NpTelemetry *out);
 
 /* One tick: this copy's input for it (input_size bytes; taken delay ticks ahead), then waits (NpGame.idle) until
  * tick's record is decided and fills *out. NP_GO, or NP_STOP (np_end). Ticks are 1, 2, 3... with none skipped */
@@ -156,10 +210,12 @@ typedef struct NpSummary {
     uint32_t checks_matched, waits, turned_away, lost;
     double wait_ms, wait_max_ms;
     NetStats link;               /* a joiner's link to the host; the host's, every player's added (rtt: the largest) */
+    double wake_us;
 } NpSummary;
 void np_summary(NpSession *s, NpSummary *out);
 uint64_t np_waited_us(const NpSession *s); /* the time np_tick has spent waiting, all told */
 uint32_t np_turned_away(NpSession *s);     /* host: callers turned away so far */
+uint32_t np_room_players(NpSession *s);    /* room occupancy, including the local player */
 uint32_t np_players_in(NpSession *s);      /* host: the present mask the next tick starts from */
 
 /* The digest a session puts on its links: the game's, with the framework's version folded in */
@@ -172,4 +228,7 @@ int np_udp_transport(NpTransport *t, const NpConfig *c, const uint8_t digest[NET
  * starts a match). The transport is filled as by np_udp_transport; peer 0's state says how it went */
 int np_knock(NpTransport *t, const char *join, int port, const uint8_t game_digest[NET_DIGEST], void (*log)(void *, const char *), void *log_ctx);
 int np_udp_address(char *out, int cap); /* this computer's LAN address (the default route's), 0 if none */
+#ifdef __cplusplus
+}
+#endif
 #endif

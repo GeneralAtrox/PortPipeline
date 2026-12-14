@@ -21,12 +21,9 @@ const PortMenuItem *sat_logos_menu(void); /* sat_logos.c */
 #include "scene_dump.h"
 #include "present_cpu.h"
 #include "sat_gpu.h"
+#include "sat_display.h"
 
-#if defined(SAT_NETPLAY) && !defined(SAT_NET_IN_GAME)
 #define SAT_CONSOLE_FLAGS (PORT_CONSOLE_FPSCAP | PORT_CONSOLE_ONLINE | PORT_CONSOLE_SPEED | PORT_CONSOLE_FCAP) /* online play (sat_net.c): the Online menu */
-#else
-#define SAT_CONSOLE_FLAGS (PORT_CONSOLE_FPSCAP | PORT_CONSOLE_SPEED | PORT_CONSOLE_FCAP) /* fast forward: sat_sys.c's clock; a scene dump's frame draw by draw (sat_fcap.c) */
-#endif
 const PortConsole port_console = {"saturn", "Saturn", SAT_GAME_NAME, "saturn kit 1", 320u, 224u, SAT_FRAME_HZ, SAT_CONSOLE_FLAGS};
 
 /* ---- run state ---- */
@@ -133,9 +130,11 @@ void console_watch(u32 word, u32 tick)
 
 int console_poke(u32 addr, u8 value)
 {
-    (void)addr;
-    (void)value;
-    return 0;
+    /* Only work RAM and its uncached alias. Never route a test poke to an I/O register. */
+    u32 a = addr & ~0x20000000u;
+    if (a - SAT_WRAM_L_BASE >= SAT_WRAM_SIZE && a - SAT_WRAM_H_BASE >= SAT_WRAM_SIZE) return 0;
+    wr8(a, value);
+    return 1;
 }
 
 /* ---- the answer-key emulator: none for the Saturn ---- */
@@ -193,8 +192,14 @@ const PortOptions port_console_options = {k_options, 1u};
 
 const PortMenuItem *console_menu_extra(unsigned *count)
 {
-    static PortMenuItem menu[9];
+    static PortMenuItem menu[12];
     unsigned n = 0;
+    sat_display_menu(menu, &n);
+    if (SAT_G(addon_defaults)) { /* the registry owns the legacy switches */
+        if (sat_v1g_wanted()) menu[n++] = k_menu[4];
+        *count = n;
+        return menu;
+    }
     menu[n++] = k_menu[0];
     menu[n++] = k_menu[1];
     if (sat_v1g_wanted()) menu[n++] = k_menu[4]; /* --vdp1 gpu (sat_v1g.c) */
@@ -224,9 +229,9 @@ int console_present_option(const char *arg, const char *value)
 void console_present_over(void *back_buffer) { (void)back_buffer; }
 void console_present_release(void) {}
 #ifdef SAT_WIDESCREEN
-int console_widens(void) { return 1; }
+int console_widens(void) { return sat_display.enabled; }
 #else
-int console_widens(void) { return sat_game_wide_set(); } /* the game's own code picks its wide pictures (sat_hooks.h wide) */
+int console_widens(void) { return sat_display.enabled && sat_game_wide_set(); } /* the game's own code picks its wide pictures (sat_hooks.h wide) */
 #endif
 int extra_interp(void) { return sat_inb_live(); }
 void extra_set_fps(unsigned fps) { cpu_present_set_fps(fps); } /* the menu's cap: the showing thread's rate */

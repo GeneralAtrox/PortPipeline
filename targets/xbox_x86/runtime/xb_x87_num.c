@@ -5,6 +5,9 @@
 #include "xb_rt.h"
 #include "xb_x87.h"
 #include <string.h>
+#if defined(_MSC_VER) && defined(_M_X64)
+#include <intrin.h>
+#endif
 
 typedef struct Raw { /* kind 0 zero, 1 finite (hi bit 63 set, its exponent e), 2 infinity, 3 invalid, 4 zero divide */
     u32 kind, s, st;
@@ -70,7 +73,16 @@ XbFit xbn_fit(u32 s, s32 e, u64 hi, u64 lo, u32 st, u32 p, u32 rc, s32 emin, s32
     return f;
 }
 
-u32 xbn_top_bit(u64 q) { u32 t = 63; while (!(q >> t)) t--; return t; }
+u32 xbn_top_bit(u64 q)
+{
+#if defined(_MSC_VER) && defined(_M_X64)
+    unsigned long bit;
+    _BitScanReverse64(&bit, q); /* all callers exclude zero */
+    return bit;
+#else
+    u32 t = 63; while (!(q >> t)) t--; return t;
+#endif
+}
 
 static XbF80 enc_ext(u32 s, XbFit f)
 {
@@ -108,11 +120,15 @@ XbNum xbn_unpack(XbCpu *c, XbF80 v)
 
 static void mul64(u64 a, u64 b, u64 *hi, u64 *lo)
 {
+#if defined(_MSC_VER) && defined(_M_X64)
+    *lo = _umul128(a, b, hi);
+#else
     u64 a0 = (u32)a, a1 = a >> 32, b0 = (u32)b, b1 = b >> 32;
     u64 p00 = a0 * b0, p01 = a0 * b1, p10 = a1 * b0, p11 = a1 * b1;
     u64 mid = (p00 >> 32) + (u32)p01 + (u32)p10;
     *lo = (mid << 32) | (u32)p00;
     *hi = p11 + (p01 >> 32) + (p10 >> 32) + (mid >> 32);
+#endif
 }
 
 static Raw k_add(XbNum a, XbNum b, u32 rc)
@@ -165,13 +181,22 @@ static Raw k_div(XbNum a, XbNum b)
 {
     Raw r;
     u64 rem = a.m;
+#if !defined(_MSC_VER) || !defined(_M_X64)
     u32 carry = 0, i;
+#endif
     memset(&r, 0, sizeof(r));
     r.s = a.s ^ b.s;
     if (a.k == XK_INF) { r.kind = b.k == XK_INF ? 3u : 2u; return r; }
     if (b.k == XK_INF) return r;
     if (b.k == XK_ZERO) { r.kind = a.k == XK_ZERO ? 3u : 4u; return r; }
     if (a.k == XK_ZERO) return r;
+#if defined(_MSC_VER) && defined(_M_X64)
+    /* The high dividend a.m/2 is below b.m, so both divisions fit.
+       Form exactly the same 127 fractional bits and sticky remainder. */
+    r.hi = _udiv128(a.m >> 1, a.m << 63, b.m, &rem);
+    r.lo = _udiv128(rem, 0, b.m, &rem);
+    r.kind = 1; r.st = rem != 0; r.e = a.e - b.e;
+#else
     for (i = 0; i < 128; i++) { /* one quotient bit a step: the first is the integer part of m_a / m_b */
         u32 bit = carry || rem >= b.m;
         if (bit) rem -= b.m;
@@ -181,6 +206,7 @@ static Raw k_div(XbNum a, XbNum b)
         rem <<= 1;
     }
     r.kind = 1; r.st = carry || rem != 0; r.e = a.e - b.e;
+#endif
     if (!(r.hi >> 63)) { r.hi = (r.hi << 1) | (r.lo >> 63); r.lo <<= 1; r.e--; }
     return r;
 }
@@ -195,6 +221,21 @@ static XbRes finish(XbCpu *c, Raw r, u32 den, u32 p)
         x.fl = r.kind == 3 ? XF_IE : XF_ZE;
         x.v = QNAN;
         if (r.kind == 4) { x.v.se = (r.s << 15) | 0x7fffu; x.v.sig = (u64)1 << 63; }
+        return x;
+    }
+    /* Normal, nearest-even results need only a guard and a sticky bit.
+       Keep the general fit for directed rounding and exponent boundaries. */
+    if (r.kind == 1 && r.e >= -16382 && r.e < 16383 && !xbn_rc(c)) {
+        u64 unit = (u64)1 << (64 - p);
+        u64 lost = r.hi & (unit - 1);
+        u64 sig = r.hi ^ lost;
+        u32 guard = p == 64 ? (u32)(r.lo >> 63) : (u32)(lost >= (unit >> 1));
+        u32 sticky = p == 64 ? (r.lo << 1) != 0 : (lost & ((unit >> 1) - 1)) != 0 || r.lo != 0;
+        if (lost || r.lo || r.st) x.fl |= XF_PE;
+        x.up = guard && (sticky || r.st || (sig & unit));
+        if (x.up && !(sig += unit)) { sig = (u64)1 << 63; r.e++; }
+        x.v.sig = sig;
+        x.v.se = (r.s << 15) | (u32)(r.e + 16383);
         return x;
     }
     if (r.kind == 1) {
@@ -231,7 +272,14 @@ static XbRes nan2(XbCpu *c, XbF80 ra, XbF80 rb, XbNum a, XbNum b)
 /* op: XB_FADD, XB_FSUB, XB_FMUL, XB_FDIV: a op b. */
 XbRes xbn_arith(XbCpu *c, u32 op, XbF80 ra, XbF80 rb, u32 den)
 {
-    XbNum a = xbn_unpack(c, ra), b = xbn_unpack(c, rb);
+    XbNum a, b;
+    if ((ra.sig & rb.sig) >> 63 && (ra.se & 0x7fffu) - 1u < 0x7ffeu && (rb.se & 0x7fffu) - 1u < 0x7ffeu) {
+        a = (XbNum){XK_FIN, ra.se >> 15, 0, (s32)(ra.se & 0x7fffu) - 16383, ra.sig};
+        b = (XbNum){XK_FIN, rb.se >> 15, 0, (s32)(rb.se & 0x7fffu) - 16383, rb.sig};
+    } else {
+        a = xbn_unpack(c, ra);
+        b = xbn_unpack(c, rb);
+    }
     den |= a.den | b.den;
     if (a.k >= XK_QNAN || b.k >= XK_QNAN) {
 #ifndef XBP_PORT

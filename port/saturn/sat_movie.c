@@ -26,8 +26,10 @@
 #include "sat_disc.h"
 #include "sat_cd.h"
 #include "sat_game.h"
+#include "sat_net.h"
 #include "cinepak.h"
 #include "audio_out.h"
+#include "sat_stems.h"
 #include "game_log.h"
 #include "session.h"
 enum { CK_MOVIE = 4 }; /* the recording's stream of the movie player's blanks (base/session_events.c, CLOCK) */
@@ -173,6 +175,7 @@ static void audio_push(Movie *m, u32 until)
                 const u8 *s = d + ((m->ch > 1 ? c : 0) * frames + i) * bps;
                 m->pcm[2 * i + c] = (s16)(bps == 2 ? s[0] << 8 | s[1] : (s8)s[0] * 256);
             }
+        sat_stems_movie(m->pcm, frames);
         if (g_out) audio_out_put(g_out, m->pcm, frames * 4u);
         m->pushed += frames;
     }
@@ -182,7 +185,7 @@ static double wall(void)
 {
     LARGE_INTEGER f, t;
     QueryPerformanceFrequency(&f);
-    QueryPerformanceCounter(&t);
+    t.QuadPart = port_speed_counter();
     return (double)t.QuadPart / (double)f.QuadPart;
 }
 
@@ -192,6 +195,7 @@ static void blank(void)
 {
     sat_perf_vblank(); /* the play summary's tick: the player's work since the last blank, its waits left out */
     sat_vblank_counted();
+    port_speed(); /* movie blanks bypass the SH-2 clock poll */
     sat_frame_limit_check();
     game_log_poll(sat_vblank_count());
     g_there = sat_pad_data(g_pad);
@@ -242,6 +246,7 @@ static int cmp_d(const void *a, const void *b) { double x = *(const double *)a, 
 
 int sat_movie_play(const TcArgs *a, u32 *ret)
 {
+    if (sat_net_on()) return 0;
     char name[64];
     Movie m;
     Cinepak *cp;

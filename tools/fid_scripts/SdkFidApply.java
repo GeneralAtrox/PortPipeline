@@ -7,7 +7,7 @@
 // The databases are opened directly (reflection on the package-private FidFile/FidQueryService constructors), so
 // nothing is added to the user's Ghidra FID preferences.
 // Prints FIDAPPLY <tag> functions=<n> hashed=<h> matched=<m>
-//@category DecompPipeline
+//@category PortPipeline
 import ghidra.app.script.GhidraScript;
 import ghidra.feature.fid.db.*;
 import ghidra.feature.fid.service.*;

@@ -93,7 +93,7 @@ def main(argv=None):
     mode.add_argument("--here", action="store_true", help="run headlessly on this build machine (default)")
     mode.add_argument("--host", help="SSH nickname of the build machine")
     ap.add_argument("--remote-project", help="project folder on the build machine")
-    ap.add_argument("--remote-dp", help="DecompPipeline checkout on the build machine")
+    ap.add_argument("--remote-dp", help="PortPipeline checkout on the build machine")
     ap.add_argument("--no-sync", action="store_true", help="use the build machine's checkout and disc as they are")
     ap.add_argument("--max-passes", type=positive_int, default=DEFAULT_PASSES, help="maximum boot attempts")
     ap.add_argument("--max-translate-passes", type=positive_int, default=DEFAULT_TRANSLATE_PASSES,

@@ -9,7 +9,9 @@
   "c_sha256": "93327b01d270895f"
  },
  "060398cc": {
-  "c_sha256": "baca383bf4201e63"
+  "import_c_sha256": "baca383bf4201e63",
+  "revision": "478cc08b2a6932211a287cbaefac223cac615472",
+  "c_sha256": "256ece9763962eb8"
  },
  "0603aa48": {
   "c_sha256": "89bcca0e811508e0"

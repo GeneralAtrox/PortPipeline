@@ -63,6 +63,21 @@ void xb_ftrans(XbCpu *c, u32 which)
         }
         break;
     default:                                                                    /* fptan fsincos fsin fcos */
+        /* The range check applies to finite arguments. FSINCOS returns two
+           quiet NaNs on NaN or masked infinity, preserving the stack effect
+           expected by the two following stores. Keep the extended payload. */
+        if (which == 0xFB && (c->st[c->ftop].se & 0x7fffu) == 0x7fffu) {
+            XbF80 v = c->st[c->ftop];
+            if (!(v.sig & (1ull << 62))) {
+                c->fsw |= XF_IE;
+                if ((v.sig << 1) == 0) v.se = 0xffffu;
+                v.sig |= 1ull << 62;
+            }
+            cc(c, 0, XF_C2 | XF_C1);
+            c->st[c->ftop] = v;
+            xb_fpush(c, v);
+            break;
+        }
         if (!(fabs(x) < 9.2233720368547758e18)) {
             cc(c, XF_C2, 0);                                                    /* out of range: unchanged */
             break;

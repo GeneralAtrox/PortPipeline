@@ -181,6 +181,7 @@ static void rtt_sample(NetLink *l, uint32_t r)
         if (!l->srtt) l->srtt = 1;
     }
     l->stats.rtt_ms = l->srtt;
+    l->stats.jitter_ms = l->rttvar;
 }
 
 static uint32_t rto_of(const NetLink *l)

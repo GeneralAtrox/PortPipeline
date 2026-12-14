@@ -1,4 +1,4 @@
-/* DecompPipeline Dreamcast SH-4 runtime: the FPU registers (fr0..fr15, the back bank xf0..xf15 = XMTRX, the FPSCR
+/* PortPipeline Dreamcast SH-4 runtime: the FPU registers (fr0..fr15, the back bank xf0..xf15 = XMTRX, the FPSCR
  * mode bits FR, SZ and PR) and the helpers that use them. tc_rt.c logs and reports them through tc_rt_internal.h.
  *
  * A function that switches FPU modes (meta fpu_state, vectors.txt line Q) has the whole FPU as state: fr0..fr15 are

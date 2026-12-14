@@ -9,6 +9,8 @@
 #include "sat_vdp.h"
 #include "sat_gpu.h"
 #include "sat_part.h"
+#include "sat_net.h"
+#include "sat_screen.h"
 
 u8 sat_v1_vram[0x80000], sat_v1_fb[2][0x40000], sat_v2_vram[0x80000], sat_v2_cram[0x1000];
 u8 sat_v1_reg[0x20], sat_v2_reg[0x200];
@@ -223,14 +225,24 @@ void sat_vdp_report(void)
 /* the frame boundary: the vertical blank starts */
 void sat_vblank_in(void)
 {
+    sat_net_vblank();
     sat_time_trace_vb(); /* --time-trace (sat_call.c) */
     g_vblank_flag = 1;
     sat_perf_vblank();
     sat_sample();
     sat_vblank_counted();
     sat_pad_tick(); /* the pads read for a game that asks this blank (sat_input.c) */
-    sat_frame_limit_check();
-    sat_present();
+    if (!sat_net_silent()) {
+        sat_frame_limit_check();
+        sat_present();
+    } else if (sat_screen_on()) {
+        /* The native lobby waits for the composited board. Advance its
+         * capture and portrait hooks without posting a frame. */
+        const u32 *pic = sat_frame;
+        u32 w = sat_frame_w, h = sat_frame_h;
+        sat_compose();
+        sat_screen_make(&pic, &w, &h);
+    }
     v1_frame_change();
     sat_cd_frame();
     sat_part_frame();

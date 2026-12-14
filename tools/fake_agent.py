@@ -1,6 +1,6 @@
 """Stand-in for an agent program so the orchestrator can be tested end to end without spending tokens.
 
-Enable with config.json:  "agent_command": ["{python}", "{root}/tools/fake_agent.py"]  ({root} = DecompPipeline/)
+Enable with config.json:  "agent_command": ["{python}", "{root}/tools/fake_agent.py"]  ({root} is the PortPipeline checkout root)
 Runs in the sandbox (cwd = <project>/sandbox/<addr>), reads the prompt on stdin, prints stream-json events.
 
 TC_FAKE_MODE (environment):

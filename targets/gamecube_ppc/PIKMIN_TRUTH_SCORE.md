@@ -1,6 +1,6 @@
 # Pikmin truth run (GPIE01 rev 1): scorecard
 
-This run measured DecompPipeline's GameCube route on the whole of Pikmin's main.dol, scored against the public
+This run measured PortPipeline's GameCube route on the whole of Pikmin's main.dol, scored against the public
 matching decomp. The key was read only by `tools/gc_truth.py` and a scoring script outside the repository, after DP's
 output existed. Nothing from it (code, names, types) went into DP, its catalog, a prompt or a translator. This file
 holds numbers only. Per-function lists stay outside the repository, in the projects folder's `GameCube\Pikmin\.work\score\`.

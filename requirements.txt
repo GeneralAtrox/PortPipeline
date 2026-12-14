@@ -1,4 +1,4 @@
-# The Python packages DecompPipeline needs: python -m pip install -r requirements.txt
+# The Python packages PortPipeline needs: python -m pip install -r requirements.txt
 # Tested with Python 3.12 and the version after each name.
 
 # The pipeline (core/, tools/)
@@ -7,6 +7,7 @@ psutil     # 7.2.2: the Ghidra broker's process and RAM readings (core/ghidra_br
 pycparser  # 3.00: core/stack_overread
 
 # The port kit (port/tools: frames, emu_capture, ram_delta, reference)
+scipy      # audio_oracle and qa_sweep
 numpy      # 2.4.6
 Pillow     # 12.2.0: older tools only; new ones use port/tools/dpimg.py (docs/IMGTOOL.md)
 zstandard  # 0.25.0

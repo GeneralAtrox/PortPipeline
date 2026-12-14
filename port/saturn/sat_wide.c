@@ -45,6 +45,7 @@
 #include "present.h"
 #include "present_cpu.h"
 #include "sat_gpu.h"
+#include "sat_display.h"
 
 enum { WS = 1024, ROWS = 256, WBYTES = WS * ROWS * 2, OX_MAX = 256 };
 
@@ -75,6 +76,7 @@ void sat_wide_frame(void)
     u32 sw = (hres & 2u ? 640u : 320u) + ((hres & 1u) ? (hres & 2u ? 64u : 32u) : 0u);
     f32 k = g_gfx.frame ? port_widescreen() : g_gfx.aspect_set && g_gfx.aspect > 0.0f ? g_gfx.aspect * 0.75f : 1.0f;
     int ox = 0;
+    if (!sat_display.enabled) k = 1.0f;
     if (k > 1.0f && sw <= 352u) {
         u32 ww = ((u32)ceilf((f32)sw * k) + 1u) & ~1u;
         sat_wide_want = (int)(ww - sw) / 2 > OX_MAX ? OX_MAX : (int)(ww - sw) / 2;
@@ -84,7 +86,7 @@ void sat_wide_frame(void)
 #if SAT_WIDESCREEN == 2
     if (!(sat_v2_reg[0x21] & 0x10u)) k = 1.0f; /* "rbg0": a picture without RBG0 (BGON bit 4) is a 2D screen: its own width */
 #endif
-    if (sat_game_wide_set() && !SAT_G(wide)()) k = 1.0f; /* the game's own choice: a screen with no more art keeps its width */
+    if (k > 1.0f && sat_game_wide_set() && !SAT_G(wide)()) k = 1.0f; /* the game's own choice: a screen with no more art keeps its width */
     if (k > 1.0f && sw <= 352u) {
         u32 ww = ((u32)ceilf((f32)sw * k) + 1u) & ~1u;
         ox = (int)(ww - sw) / 2;
@@ -183,7 +185,9 @@ void sat_wide_post(const u32 *px, u32 w, u32 h, u32 vb)
             break;
         }
     sat_text_post(px); /* its clearer text (sat_text.c), drawn over it */
-    if (!sat_v2g_post(px == sat_frame, w, h, vb, sw)) cpu_present_post_wide(px, w, h, vb, sw); /* a GPU picture (sat_v2g.c) */
+    if (!sat_v2g_post(px == sat_frame, w, h, vb, sw) &&
+        !(sat_display.resolution && sat_display_post(px, NULL, w, h, sw, vb)))
+        cpu_present_post_wide(px, w, h, vb, sw);
 }
 
 /* sat_video.c, after each blank's picture: a lit one composed at another width than the last lit one is logged */

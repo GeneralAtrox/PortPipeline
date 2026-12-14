@@ -21,7 +21,7 @@
 // Script args: 0 output file (one line per created function: entry, round, reason); 1 (optional) the
 // catalog_overrides file TcOverride reads. Runs on the master after TcOverride, before TcPrune, TcSwitch and every
 // TcCatalog (core/ghidra.py).
-//@category DecompPipeline
+//@category PortPipeline
 import ghidra.app.cmd.function.CreateFunctionCmd;
 import ghidra.app.script.GhidraScript;
 import ghidra.program.model.address.*;

@@ -229,7 +229,11 @@ static void draw_line(Gba *g)
         g->affine[b][1] = gba_sign28((uint32_t)(g->affine[b][1] + (int16_t)gba_le16(r + 6)));
     }
     if (g->capture) g->capture(g->capture_user, &line, g->line);
-    gba_ppu_line(&line, g->line, g->rgba[g->line], 0);
+    if (!g->skip_video) {
+        uint64_t start = g->ppu_clock ? g->ppu_clock() : 0;
+        gba_ppu_line(&line, g->line, g->rgba[g->line], 0);
+        if (g->ppu_clock) g->ppu_ticks += g->ppu_clock() - start;
+    }
 }
 
 static void lcd_event(Gba *g)
@@ -259,15 +263,20 @@ static void lcd_event(Gba *g)
     }
 }
 
+void gba_step_slice(Gba *g, unsigned cycles)
+{
+    gba_apu_step(g, cycles);
+    timers_step(g, cycles);
+    g->dot += cycles;
+    lcd_event(g);
+}
+
 void gba_step(Gba *g, unsigned cycles)
 {
     while (cycles) {
         unsigned n = gba_next_event(g);
         if (n > cycles) n = cycles;
-        gba_apu_step(g, n);
-        timers_step(g, n);
-        g->dot += n;
-        lcd_event(g);
+        gba_step_slice(g, n);
         cycles -= n;
     }
 }

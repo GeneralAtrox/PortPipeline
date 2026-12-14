@@ -5,7 +5,7 @@ Written 2026-11-12 for Too Human (branch `x360-th-eh`). Parts (a) and (b) are im
 ## What Too Human uses (measured from the retail image, names from the 2007 PDBs)
 
 Counted by scanning `.text` for `b`/`bl` to each address, and `.pdata` for the exception flag; the scan script is
-`C:\Projects\Xbox360\TooHuman\.work\tx1112c\scan\measure.py` (not committed). "Run" means listed in `run.log.touched` of the
+`<WORKSPACE>/Integrations/Xbox360/TooHuman/.work/tx1112c/scan/measure.py` (not committed). "Run" means listed in `run.log.touched` of the
 user's 2026-11-09 play (217 s, 1,534 frames, 44,535 functions touched).
 
 | What | Sites | Who calls it | Run on 2026-11-09 |

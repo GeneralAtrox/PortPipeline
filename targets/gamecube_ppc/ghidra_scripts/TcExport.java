@@ -2,7 +2,7 @@
 // in the packet format (TcPrepare.asmText). No oracle, no harness, read-only.
 //
 // Script args: 0 output folder, 1.. function addresses (hex)
-//@category DecompPipeline
+//@category PortPipeline
 import ghidra.app.decompiler.*;
 import ghidra.program.model.listing.*;
 import java.nio.file.*;

@@ -2,6 +2,10 @@
  * frame's movie, capture and per-frame services, the screen hold, and the base's hooks for the VMU panels. */
 #include <string.h>
 #include "gfx.h"
+#include "port_addon.h"
+#include "dc_addons.h"
+#include "dc_net.h"
+#include "host.h"
 #include "platform.h"
 #include "pvr.h"
 #include "scene_dump.h"
@@ -34,6 +38,7 @@ void gfx_frame_done(void)
 {
     u64 pt;
     if (!g_gfx.dev) return;
+    if (dc_net_silent()) { g_gfx.frames++; return; }
     pt = prof_begin(PROF_DONE);
     gfx_lock();
     gfx_movie_draw();
@@ -41,6 +46,7 @@ void gfx_frame_done(void)
     gfx_capture_frame(g_gfx.frames);
     gfx_unlock();
     port_extra_thread_counted(); /* the game's thread is done with the device for this frame */
+    port_menu_pick_poll(g_gfx.frames);
     game_log_poll(g_gfx.frames);
     scene_dump_poll(g_gfx.frames);
     g_gfx.frames++;
@@ -68,10 +74,21 @@ void gfx_present(void)
 
 __declspec(noinline) void gfx_show(void) /* not inlined: its return address is its caller, gfx_present's is apart */
 {
+    if (dc_net_silent()) return;
     u64 pt = prof_begin(PROF_PRESENT);
     g_play_by[0] = _ReturnAddress();
     gfx_lock();
     gfx_movie_check_shown(); /* --movie-check on */
+    /* Window changes can block unsynchronised DXGI presents too. Use
+     * the base retry path even for a game with no interpolation thread. */
+    static int configured;
+    if (!configured && !host_fixed_clock()) {
+        gfx_present_nowait(gfx_present_nowait_wanted() ? 2 : 0);
+        configured = 1;
+    }
+    /* The previous attempt consumed a display slot. Retire it before
+     * asking for another when no presentation thread owns retries. */
+    if (!port_extra_thread_on() && gfx_present_pending()) gfx_present_retry();
     present_show();
     port_extra_thread_shown(); /* --present-thread with the game's own draw function: it may be shown again */
     play_stats_shown();        /* under the lock: that thread shows frames too */
@@ -96,8 +113,9 @@ void console_present_over(void *back_buffer) { gfx_vmu_draw(back_buffer); }
 
 void console_present_release(void)
 {
+    dc_display_release();
     gfx_vmu_release();
     gfx_movie_release();
 }
 
-int console_widens(void) { return PORT_WIDESCREEN; }
+int console_widens(void) { return port_addon_enabled("dc_display"); }

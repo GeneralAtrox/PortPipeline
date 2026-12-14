@@ -81,6 +81,9 @@ int install(int argc, char **argv, const char *data)
 
 } // namespace
 
+static bool headless;
+extern "C" int host_headless(void) { return headless; }
+
 int main(int, char **)
 {
     // Paths are UTF-8 (port/CONTRACT.md "Paths"): the command line is taken wide and handed on as UTF-8, and the C
@@ -89,6 +92,7 @@ int main(int, char **)
     const bool utf8_crt = std::setlocale(LC_CTYPE, ".UTF8") != nullptr;
     int argc = 0;
     char **argv = port_utf8_argv(&argc);
+    headless = has_flag(argc, argv, "--headless");
     if (!utf8_crt)
         port_log_early("paths: this C library has no UTF-8 locale; a path outside the ANSI code page may not open\n");
 #if defined(__SANITIZE_ADDRESS__)
@@ -109,7 +113,7 @@ int main(int, char **)
     }
     if (has_flag(argc, argv, "--stopped-screen")) return host::stopped_screen_main(); // host_stopped.cpp started it
     bool installing = has_flag(argc, argv, "--setup-only") || has_flag(argc, argv, "--verify-assets");
-    bool scripted = (fixed && std::strcmp(fixed, "0") != 0) || has_flag(argc, argv, "--headless") || installing;
+    bool scripted = (fixed && std::strcmp(fixed, "0") != 0) || headless || installing;
     // --no-window is a play run (settings, defaults, game log, log rotation) that opens nothing: not scripted
     std::vector<std::string> args{argc > 0 ? argv[0] : "port.exe"};
     host::resume_wait(); // Help > Resume before the last crash started this run: the one that did ends first

@@ -8,7 +8,7 @@
  *   A rate: the pixels moved since the last read, times the sensitivity, are the deflection, eased with the last read's,
  *   so a steady hand gives a steady stick and a still mouse brings it back to the middle within a few reads. It is
  *   added to the stick keys' (input_kbm.c input_kbm_read) before the pad is recorded, so a replay needs no settings.
- *   Settings (Input > Keyboard and mouse, kept apart from the game's save; they come back as --kbm-mouse-* options):
+ *   Settings (Controls > Mouse, kept apart from the game's save; they come back as --kbm-mouse-* options):
  *   kbm-mouse-steer on|off (on: it does nothing until a game asks), kbm-mouse-sensitivity 1..10 (5),
  *   kbm-mouse-invert on|off (off).
  * Off until the game asks, so a game that never does is unchanged. */
@@ -27,11 +27,17 @@
 #define SENS_MAX 10
 #define SENS_DEFAULT 5
 
-static const char *const k_options[] = {"--kbm-mouse-steer", "--kbm-mouse-sensitivity", "--kbm-mouse-invert"};
-static int g_want, g_setting = 1, g_sens = SENS_DEFAULT, g_invert;
+static const char *const k_options[KBM_OPTIONS] = {
+    "--kbm-mouse-steer", "--kbm-mouse-sensitivity", "--kbm-mouse-invert",
+    "--kbm-mouse-invert-x", "--kbm-mouse-look", "--kbm-mouse-capture"
+};
+#define DEFAULTS {1, SENS_DEFAULT, 0, 0, 1, 1}
+static const int defaults[KBM_OPTIONS] = DEFAULTS;
+static int settings[KBM_OPTIONS] = DEFAULTS;
+static int g_want;
 static float g_acc[2], g_steer[2]; /* pixels since the last read; the deflection, -127..127 */
 
-int kbm_steer_active(void) { return g_want && g_setting && kbm_window_ok() && !kbm_pointer_on(); } /* a menu up: the pointer free */
+int kbm_steer_active(void) { return g_want && settings[KBM_STEER_ON] && kbm_window_ok() && !kbm_pointer_on(); } /* a menu up: the pointer free */
 
 static void centre(void) { g_acc[0] = g_acc[1] = g_steer[0] = g_steer[1] = 0.0f; }
 
@@ -53,11 +59,11 @@ void kbm_steer_motion(float dx, float dy)
 
 void kbm_steer_read(int *x, int *y)
 {
-    float gain = 127.0f / STEER_PIXELS_FULL * (float)g_sens / (float)SENS_DEFAULT;
+    float gain = 127.0f / STEER_PIXELS_FULL * (float)settings[KBM_STEER_SENSITIVITY] / (float)SENS_DEFAULT;
     int out[2];
     if (!kbm_steer_active()) centre(); /* let go at once: the game, the setting, the focus or the menu */
     for (int a = 0; a < 2; a++) {
-        float move = g_acc[a] * gain * ((a && g_invert) ? -1.0f : 1.0f), s;
+        float move = g_acc[a] * gain * (settings[a ? KBM_STEER_INVERT : KBM_INVERT_X] ? -1.0f : 1.0f), s;
         move = move > 127.0f ? 127.0f : move < -127.0f ? -127.0f : move;
         s = g_steer[a] * STEER_KEEP + move * (1.0f - STEER_KEEP);
         if (g_acc[a] == 0.0f && s < STEER_SNAP && s > -STEER_SNAP) s = 0.0f;
@@ -68,25 +74,23 @@ void kbm_steer_read(int *x, int *y)
     *x = out[0], *y = out[1];
 }
 
-/* ---- the settings: Input > Keyboard and mouse, and --kbm-mouse-steer|sensitivity|invert ---- */
-int input_kbm_steer_get(int which)
-{
-    return which == KBM_STEER_ON ? g_setting : which == KBM_STEER_SENSITIVITY ? g_sens : which == KBM_STEER_INVERT ? g_invert : 0;
-}
+int input_kbm_steer_get(int which) { return (unsigned)which < KBM_OPTIONS ? settings[which] : 0; }
+int input_kbm_steer_default(int which) { return (unsigned)which < KBM_OPTIONS ? defaults[which] : 0; }
 
 void input_kbm_steer_set(int which, int value)
 {
-    if (which == KBM_STEER_ON) g_setting = value != 0;
-    else if (which == KBM_STEER_SENSITIVITY) g_sens = value < SENS_MIN ? SENS_MIN : value > SENS_MAX ? SENS_MAX : value;
-    else if (which == KBM_STEER_INVERT) g_invert = value != 0;
+    if ((unsigned)which >= KBM_OPTIONS) return;
+    settings[which] = which == KBM_STEER_SENSITIVITY ? (value < SENS_MIN ? SENS_MIN : value > SENS_MAX ? SENS_MAX : value)
+                                                    : value != 0;
+    centre();
 }
 
-const char *input_kbm_steer_key(int which) { return which >= 0 && which < 3 ? k_options[which] + 2 : ""; }
+const char *input_kbm_steer_key(int which) { return (unsigned)which < KBM_OPTIONS ? k_options[which] + 2 : ""; }
 
 int kbm_steer_option(const char *arg, const char *value)
 {
     int on = strcmp(value, "off") != 0 && strcmp(value, "0") != 0;
-    for (int w = 0; w < 3; w++)
+    for (int w = 0; w < KBM_OPTIONS; w++)
         if (kbm_same(arg, k_options[w])) {
             input_kbm_steer_set(w, w == KBM_STEER_SENSITIVITY ? atoi(value) : on);
             return 2;

@@ -3,6 +3,9 @@
 static ID3D11Buffer *s_mx_log, *s_mx_read;
 static ID3D11UnorderedAccessView *s_mx_uav;
 static unsigned s_mx_capacity, s_mx_first;
+#ifdef XB_SHADOW_PACK_VS
+#include "xb_gpu_shadow_pack.h"
+#endif
 static const u32 *s_mx_indices;
 static DrawSrv s_mx_index_srv;
 
@@ -93,6 +96,9 @@ static void memexport_draw(int sf, GeometrySpan ib, unsigned nverts, const u32 *
     }
     for (unsigned i = 0; i < count; ++i)
         wr32r(words[2 + 2 * i] | 0x20000000u, words[3 + 2 * i]);
+#ifdef XB_SHADOW_PACK_VS
+    if (s_vs_addr == XB_SHADOW_PACK_VS) shadow_export(words, count, nverts);
+#endif
     if (count && reported++ < 4)
         port_log("d3d memexport: shader %08x wrote %u guest words from %u vertices, first physical address %08x\n",
                  s_vs_addr, count, nverts, words[2]);

@@ -14,6 +14,9 @@ extern "C" {
 
 /* host_phangrade.cpp: Phangrade's game volume (PHANGRADE_SETTINGS), before the sound device opens */
 void host_phangrade_start(void);
+int host_headless(void); /* process-wide, including offscreen UI and scene dumps */
+enum { AUDIO_MENU = 1, AUDIO_OVERLAY = 2, AUDIO_PAUSE = 4, AUDIO_GAME_MENU = 8 };
+void audio_hold(int reason, int on); /* independent host mute reasons, ramped on the device thread */
 
 /* host_stopped.cpp: a console kit's port_exit (and a guest fault's handler) reports its end here, after its log lines and
  * before it ends the process. In an interactive windowed run an end the player did not ask for keeps the window open on
@@ -53,7 +56,7 @@ void host_window_title_extra(const char *extra);             /* the title bar's 
 const char *host_window_state(void); /* "full screen", "focused", "not focused", "covered" or "minimized" (for the log) */
 
 /* host_online.cpp: a console with online play (PORT_CONSOLE_ONLINE) says a match is on (hosting 1: this copy hosts) and what
- * the Online menu's first line shows; until the run ends the base's entries that would change the game for both players
+ * the Online panel shows; until the run ends the base's entries that would change the game for both players
  * are locked (the console's own through their available()). */
 void host_online_match(int hosting, const char *status);
 /* a console whose online play is in the game's own menus: the game again with --net value and the extra arguments
@@ -97,7 +100,7 @@ int input_key_code(const char *name);
 int input_kbm_option(const char *arg, const char *value); /* --kbm-SOURCE TARGETS, --kbm-inject; 0 if not ours */
 int input_kbm_injected(void);
 void input_kbm_read(const bool *keys, KbmPad *out); /* keys: SDL's keyboard state, or NULL for --kbm-inject */
-void input_kbm_mouse_button(int which, int down);   /* 0 left, 1 middle, 2 right */
+void input_kbm_mouse_button(int which, int down);   /* SDL order, zero based: left, middle, right, X1, X2 */
 void input_kbm_mouse_motion(float dx, float dy);
 void input_kbm_mouse_wheel(int notches);            /* up positive */
 void input_kbm_mouse_position(float x, float y);    /* the pointer in the game's 640x480 screen (the menu pointer) */
@@ -107,14 +110,18 @@ void input_kbm_menu_open(int open);                 /* the kit's menu is open: n
 int input_kbm_menu_is_open(void);                   /* a titlebar menu is open (native or the slim bar's) */
 int input_kbm_capture_wanted(void);                 /* the window keeps the pointer (relative mode): a middle drag, or
                                                        mouse steer on (base.h input_kbm_mouse_steer), focused, menu shut */
-enum { KBM_STEER_ON, KBM_STEER_SENSITIVITY, KBM_STEER_INVERT }; /* Input > Keyboard and mouse: mouse steer's settings */
+enum { KBM_STEER_ON, KBM_STEER_SENSITIVITY, KBM_STEER_INVERT, KBM_INVERT_X, KBM_LOOK, KBM_CAPTURE, KBM_OPTIONS };
+int input_kbm_steer_default(int which);
+int input_kbm_code(unsigned i); /* SDL scancode or a negative mouse source */
+void input_kbm_reset_device(int mouse);
 int input_kbm_steer_get(int which);
 void input_kbm_steer_set(int which, int value);     /* sensitivity 1..10 */
 const char *input_kbm_steer_key(int which);         /* its settings key: kbm-mouse-steer, -sensitivity, -invert */
-unsigned input_kbm_count(void);                     /* Input > Keyboard and mouse: the sources */
+unsigned input_kbm_count(void);                     /* Controls: the sources */
 const char *input_kbm_name(unsigned i);
 unsigned input_kbm_target_count(void);              /* target 0 is "none" */
 const char *input_kbm_target_name(unsigned t);
+const char *input_kbm_target_label(unsigned t);
 u32 input_kbm_get(unsigned i);                      /* bit t: target t */
 void input_kbm_toggle(unsigned i, unsigned t);
 void input_kbm_reset(void);                         /* back to the game's layout */
@@ -126,10 +133,14 @@ u32 autoload_buttons(u32 *own);                /* autoload.c: player 1's presses
 u32 input_bind_get(unsigned action);            /* the sources action takes now (bit s: source s) */
 void input_bind_toggle(unsigned action, unsigned source); /* a source on or off it; 0 ("none") clears it */
 const char *input_bind_text(unsigned action, char *buf, size_t cap); /* the settings file's words */
+void input_bind_reset(void);
+void input_binds_remap(HostPad pad[HOST_PADS]); /* physical devices only, before adding keyboard and mouse */
 void input_binds_apply(HostPad pad[HOST_PADS]); /* the assignments, before the pad is recorded */
 /* The base's own action beside the console's (Input > Controls > Fast forward, kept as bind-fast-forward, R3 until the
  * player chooses): input_bind_get/toggle/text take it as this number. held: one of its sources is held in this pad. */
 #define INPUT_BIND_SPEED 32u
+#define INPUT_BIND_REWIND 33u
+int host_text_active(void);
 int input_bind_held(unsigned action, const HostPad *pad);
 
 /* host_text.cpp: typing and pasting into a console's own text field (digits . : - Backspace Enter Esc; Ctrl+V, Shift+Insert) */
@@ -153,8 +164,11 @@ int input_kbm_game_captured(void);
 void input_kbm_game_release(void);          /* a menu, the focus lost (and Alt held in LOOK): the player has the mouse */
 void input_kbm_game_alt(int held);          /* the window's Alt, at each poll: held lets the look's mouse go (LOOK only) */
 
-/* scene_dump.c: "Copy agent prompt" (the menu bar's icon, Help menu, F9) after the next presented frame */
+/* Copy can run inside a modal loop with no upcoming guest frame. */
+int host_scene_paused(void);
 void scene_dump_request(void);
+void screenshot_request(void);
+void screenshot_poll(void);
 /* host_menu.cpp: --menu-pick FRAME:Menu>Label[>Choice] (repeatable, up to 8) picks a console's or the game's own menu
  * entry (console_menu_extra, game_menu_extra) at presented frame FRAME, as a click on it does, with or without a window:
  * a scripted walk of the game's menu. port_menu_pick_poll is called once per presented frame. */

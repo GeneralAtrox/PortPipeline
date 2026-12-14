@@ -33,7 +33,7 @@ for a function picked for rewrite, or one someone must debug or change, not for 
 ## One command: tools/AutoOnboard/autoonboard.py
 
 A new game starts with the onboarding tool (every future game is static decompilation first). Put the disc image in
-the game folder (`C:\Projects\Phangrade\Integrations\<Console>\<Game>`), then:
+the game folder (`<WORKSPACE>/Integrations/<Console>/<Game>`), then:
 
 ```
 py -3.12 tools/AutoOnboard/autoonboard.py --project <game folder> --console dreamcast --name "<Game>" --host laptop2 --remote-project <its folder there>
@@ -70,7 +70,7 @@ whose result this project lacks (a project made again), the stage runs it once m
 
 **Xbox 360** (`tools/AutoOnboard/onboard_x360.py`, `tools/AutoOnboard/onboard_symbols.py`): the disc is an `.iso` (XDVDFS: offset 0, XGD1,
 XGD2, XGD3) or a bare `.xex` in the game folder; title updates (delta patches) are refused (LZX and basic compression are expanded). A
-retail-encrypted XEX needs the console's retail key on the build box (`"xex_retail_key"` in DecompPipeline's
+retail-encrypted XEX needs the console's retail key on the build box (`"xex_retail_key"` in PortPipeline's
 `config.local.json`, or `DP_XEX_RETAIL_KEY`; only the user supplies it, and no stage prints or copies it). Without it
 the disc stage stops naming it, unless `--inputs <workspace>` names a workspace of the same title made where the key
 is: its four catalog inputs are copied once the XEX header (title ID, original PE name, load address, image size,
@@ -98,7 +98,7 @@ under 5 GB. Census is the Dreamcast's (`game_setup.py ghidra`) plus a REL check:
 catalogued function, is an error naming it. Symbols runs after the census, because the names are matched to its
 catalog: set folders (an ELF with a symbol table, or a CodeWarrior map with its `.dol`) in `<game>
 eference`,
-`"symbol_sets": {"gamecube": [...]}` or `Integrations\GameCube\PDBs`, facts from `docs/GAMECUBE_SYMBOL_SETS.json`,
+`"symbol_sets": {"gamecube": [...]}` or `Integrations\GameCube\PDBs`, facts from `docs/data/GAMECUBE_SYMBOL_SETS.json`,
 ranked by game ID, then the nearest SDK OS build; `gc_names.py --verify` matches with `pdb_names.pair()` and the same
 acceptance rule as the Xbox 360 (a "library" is the SDK, MSL, MetroTRK or known middleware). Gaps says there is no
 GameCube port kit and lists, from the game's code, the hardware register blocks it touches and the SDK and OS
@@ -320,7 +320,7 @@ port does not wait for it (step 8). Existing readable C stays.
 
 `python refine.py --project <workspace> run SYSTEM` rewrites each matched function as normal C (typed
 pointers, structs, named callees and globals), judged on the same harness. A machine draft goes first and is
-adopted when it passes and reads as named C. `docs/HAIKU_WORKFLOW.md` describes what an attempt sees and costs.
+adopted when it passes and reads as named C. `docs/archive/HAIKU_WORKFLOW.md` describes what an attempt sees and costs.
 Never hand-fix a readable file: fix the design or the pipeline and re-run.
 
 The round also writes the game's `docs/ENGINE.md` (in the game's folder): how its code and data are organised (systems, main loop, memory layout, file formats, quirks) and what the round learned, in one place, kept current by each later round.
@@ -331,7 +331,7 @@ The round also writes the game's `docs/ENGINE.md` (in the game's folder): how it
   `python tools/bounded.py 3500 python tools/regress.py --projects all --sample 15`.
 - `tests/patterns.json` lists the project keys (`tc`, ...); `tests/patterns.local.json` points each at a
   workspace on your machine (each rebuilt from your own disc). Add your game's key there, and its fixtures in the
-  workspace, never in DecompPipeline (they are game-derived C): `regress/fixtures.json`
+  workspace, never in PortPipeline (they are game-derived C): `regress/fixtures.json`
   `{"fixtures": [{id, pattern, addr, pass, fail}]}` plus the C files it names, a C file the checker must PASS and a
   one-change copy it must FAIL. The suite finds them through the workspace path.
 - `tools/final_audit.py` checks the whole workspace (oracle stamps, headers, readable files, call-site coverage)
@@ -339,7 +339,7 @@ The round also writes the game's `docs/ENGINE.md` (in the game's folder): how it
 
 ## 8. A port
 
-Once the raw C is judged, DecompPipeline's `port/` kit (port/README.md) builds your game as a 32-bit x86 Windows
+Once the raw C is judged, PortPipeline's `port/` kit (port/README.md) builds your game as a 32-bit x86 Windows
 program: it maps guest RAM at its Dreamcast addresses, loads the boot file from your own disc at run time,
 compiles the judged C (the translator's, and readable C where a function has it) at `/W4 /WX`, and stubs every SDK and engine function until a platform layer replaces it.
 The kit holds no game code; your game's repository holds a port folder with:

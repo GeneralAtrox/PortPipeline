@@ -8,6 +8,7 @@
  * evidence of these logs (which entry starts a sound, which sets volume, which streams).
  *
  * Nearest existing: targets/xbox360_ppc/port/runtime/xb_xact.c (the Xbox 360 kit's sound API at its calls). */
+#include "gc_rewind_internal.h"
 #include <string.h>
 #include "gc.h"
 #include "base.h"
@@ -74,4 +75,9 @@ void gc_snd_report(void)
     for (u32 i = 0; i < ENTRIES && at < 600; i++)
         if (s_seen[i].addr) at += sprintf_s(line + at, sizeof line - at, " %08x x%u", s_seen[i].addr, s_seen[i].calls);
     port_log("%s\n", line);
+}
+
+void gc_state_snd(GcState *s)
+{
+    GC_FIELD(s_voice);
 }

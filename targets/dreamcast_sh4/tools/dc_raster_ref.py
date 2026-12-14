@@ -2,7 +2,7 @@
 
 Nearest existing: port/pvr/tools/clx2_raster.py - the synthetic reference, point-sampled unmipped textures only and
 one Python loop per autosorted fragment (minutes on a real frame). Its edge, shading and blend rules are reused here;
-the texture fetch, mip choice and autosort resolve are wider. Rules: Dev.Box System Architecture §3.4 (TSP).
+the texture fetch, mip choice and autosort resolve are wider. Rules: Dev.Box System Architecture Â§3.4 (TSP).
 
 Mip offsets (bytes after the texture address, level of side 2**k): twiddled 16-bit 6 + 2 * (4**k - 1) / 3; VQ index
 bytes after the 2 KB code book 0 for 1x1, else 1 + (4**(k - 1) - 1) / 3. A level is chosen per pixel from the
@@ -156,6 +156,9 @@ def shade(pack, pcw, tsp, base, offset, tex, invw):
     color = base.copy()
     if not tsp & (1 << 20):
         color[:, 3] = 1
+    fog = (tsp >> 22) & 3
+    if fog == FOG_TABLE2:
+        color[:, :3], color[:, 3] = argb(pack.fog_color)[:3], fog_lookup(pack, invw)
     if tex is not None:
         alpha = np.ones_like(tex[:, 3]) if tsp & (1 << 19) else tex[:, 3]
         mode = (tsp >> 6) & 3
@@ -168,15 +171,13 @@ def shade(pack, pcw, tsp, base, offset, tex, invw):
             color[:, 3] = alpha if mode == 1 else color[:, 3] * alpha
         if pcw & PCW_OFFSET:
             color[:, :3] += offset[:, :3]
-    fog = (tsp >> 22) & 3
-    if fog in (FOG_TABLE, FOG_TABLE2) or (fog == FOG_VERTEX and pcw & PCW_OFFSET):
-        # DCTA v1 captures FOG_COL_RAM. WARP also uses it for vertex fog.
-        fog_rgb = argb(pack.fog_color)[:3]
+    if tsp & (1 << 21):
+        color = np.clip(color, argb(pack.clamp_min), argb(pack.clamp_max))
+    if fog == FOG_TABLE or (fog == FOG_VERTEX and pcw & PCW_OFFSET):
+        vertex_color = pack.fog_color if pack.fog_vertex is None else pack.fog_vertex
+        fog_rgb = argb(vertex_color if fog == FOG_VERTEX else pack.fog_color)[:3]
         coefficient = offset[:, 3] if fog == FOG_VERTEX else fog_lookup(pack, invw)
-        if fog == FOG_TABLE2:
-            color[:, :3], color[:, 3] = fog_rgb, coefficient
-        else:
-            color[:, :3] += (fog_rgb - color[:, :3]) * coefficient[:, None]
+        color[:, :3] += (fog_rgb - color[:, :3]) * coefficient[:, None]
     return np.clip(color, 0, 1)
 
 

@@ -67,7 +67,7 @@ LDEFS = """<?xml version="1.0" encoding="UTF-8"?>
             processorspec="SuperH4.pspec"
             manualindexfile="../manuals/superh4.idx"
             id="SuperH4:LE:32:tcfix">
-    <description>SuperH-4 little endian, FPSCR bank/size fixes (DecompPipeline)</description>
+    <description>SuperH-4 little endian, FPSCR bank/size fixes (PortPipeline)</description>
     <compiler name="default" spec="SuperH4_le.cspec" id="default"/>
   </language>
 </language_definitions>

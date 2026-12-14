@@ -27,7 +27,7 @@ Stages, in order: project, machine, disc, extract, census, symbols, boot, regist
 Machines: heavy stages (census, estimate, translate, boot) run only on a build box: --here there (refused on the
   machine machines.local.json "target_machine" names, the user's laptop), or from the main laptop --host laptop2 with
   the remote copy of the project (--remote-project): every stage after project then runs there in one ssh call
-  (tools/AutoOnboard/onboard_remote.py) and its verdicts are copied back here. Before that the remote DecompPipeline is brought to this commit
+  (tools/AutoOnboard/onboard_remote.py) and its verdicts are copied back here. Before that the remote PortPipeline is brought to this commit
   (git bundle over scp) and the disc files are copied to the remote project root if missing (--no-sync skips both).
   After an ok remote boot the build it proved (its verdict's "launch": folder, files, arguments) is copied into the
   same folder here (one scp) and Start Game.bat is rewritten to start it with those arguments.
@@ -234,7 +234,7 @@ def bring_build(ctx, a, v):
     launch = v.get("launch") or {}
     rel, files = launch.get("dir"), launch.get("files") or []
     if not rel or not files:
-        return 'the boot verdict names no proven build (no "launch": a build box with an older DecompPipeline?)'
+        return 'the boot verdict names no proven build (no "launch": a build box with an older PortPipeline?)'
     stage = state_dir(ctx.project) / "fetch"
     shutil.rmtree(stage, ignore_errors=True)
     try:
@@ -304,7 +304,7 @@ def remote_batch(ctx, a, names, verdicts):
     try:
         dp = onboard_remote.remote_dp(a.host, a.remote_dp, S.TOOL)
     except LookupError as e:
-        v = verdict(ctx, lead, "error", str(e), missing=["the remote DecompPipeline path"], supply=str(e))
+        v = verdict(ctx, lead, "error", str(e), missing=["the remote PortPipeline path"], supply=str(e))
         save(ctx.project, v)
         return False
     disc = a.disc
@@ -482,8 +482,8 @@ def main(argv=None):
     m.add_argument("--host")  # an ssh nickname: laptop2, magnus, or a machine added on the Game Monitor's Machines page
     ap.add_argument("--remote-project")
     ap.add_argument("--remote-dp")
-    ap.add_argument("--no-sync", action="store_true",  # with --host: leave the remote DecompPipeline and disc as they are
-                    help="skip copying DecompPipeline (git bundle) and the disc image to the build box")
+    ap.add_argument("--no-sync", action="store_true",  # with --host: leave the remote PortPipeline and disc as they are
+                    help="skip copying PortPipeline (git bundle) and the disc image to the build box")
     ap.add_argument("--seconds", type=int, default=2900)  # one wait under 50 minutes (the conversation cache)
     # the translate stage's retry pass for functions killed at the first limit: its limit, 0 = no retry pass in this run
     # (held until someone sees how many it covers: Saturn Bomberman's could take hours, 2026-11-16)

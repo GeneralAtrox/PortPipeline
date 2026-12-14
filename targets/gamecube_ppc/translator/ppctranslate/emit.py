@@ -1,4 +1,4 @@
-"""C text for a translated function: DecompPipeline's raw-C form (only `#include "tc_rt.h"`, the exported function
+"""C text for a translated function: PortPipeline's raw-C form (only `#include "tc_rt.h"`, the exported function
 and static helpers, no globals), clean under MSVC /W4 /WX.
 
 The blocks print in goto form (labels, `goto`, `if (c) goto`, a jump table as `{ u32 g_ = E; switch (g_) { case

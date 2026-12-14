@@ -9,8 +9,13 @@
 #include "scene_json.h"
 #include "scene_dump.h"
 #include "present.h"
+#include "gc_mod_config.h"
+#ifdef GC_LUA_MODS
+#include "lua_mods.h"
+void gc_lua_capture(void);
+#endif
 
-const PortConsole port_console = {"gamecube", "GameCube", "GameCube", "gamecube kit 0", 640u, 480u, 60u, PORT_CONSOLE_FCAP | PORT_CONSOLE_SPEED, 2u,
+const PortConsole port_console = {"gamecube", "GameCube", "GameCube", "gamecube kit 0", 640u, 480u, 60u, PORT_CONSOLE_FCAP | PORT_CONSOLE_SPEED | PORT_CONSOLE_STATE_REPLAY, 2u,
                                   "the kit has no fixed-clock replay yet"};
 const PortOptions port_console_options = {NULL, 0u};
 
@@ -32,11 +37,21 @@ const u8 *console_guest_ptr(u32 addr, u32 size)
     }
 }
 
-void console_scene_extra(struct Json *j) { json_f(j, ",\n    \"frame\": {\"number\": %u}", gc_frame_number()); }
+void console_scene_extra(struct Json *j)
+{
+    json_f(j, ",\n    \"frame\": {\"number\": %u}", gc_frame_number());
+#ifdef GC_LUA_MODS
+    /* F9 and the equivalent menu action share the base's scene request. Reload after capture. */
+    if (mod_profile()) gc_lua_capture();
+#endif
+}
 
 void console_replay_args(struct Json *j, int after)
 {
     if (!after) scene_carry(j, "--iso", 1);
+#ifdef GC_LUA_MODS
+    if (!after && mod_profile()) scene_carry(j, "--mod", 1);
+#endif
 }
 
 int console_capture_bmp(const char *path) { return gx_capture_bmp(path); }
@@ -75,12 +90,6 @@ int console_lockstep_time(HostTime *t)
     return 0;
 }
 
-const PortMenuItem *console_menu_extra(unsigned *count)
-{
-    *count = 0;
-    return NULL;
-}
-
 void console_pads_changed(void) {}
 
 /* The GameCube controller's buttons, each assignable (Input > Controls); the extra host buttons start unassigned */
@@ -108,7 +117,6 @@ int console_present_option(const char *arg, const char *value)
 }
 void console_present_over(void *back_buffer) { (void)back_buffer; }
 void console_present_release(void) {}
-int console_widens(void) { return 0; }
 void extra_set_interp(int on) { (void)on; }
 int extra_interp(void) { return 0; }
 void extra_set_fps(unsigned fps) { (void)fps; }

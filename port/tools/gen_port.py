@@ -3,7 +3,7 @@ dispatch table and the kit's per-game files.
 
     python port/tools/gen_port.py [--game DIR] [--out DIR] [--engine]
 --game: the folder with game.json (default: the current folder). Reads (never writes) the decomp workspace
-(game.json "decomp") and imports the DecompPipeline core read-only. Writes into --out (default <game>/build/gen):
+(game.json "decomp") and imports the PortPipeline core read-only. Writes into --out (default <game>/build/gen):
   include/game.h   every registry function and every unnamed function a readable file needs, as a prototype;
                    every named global as a fixed-address lvalue on its guest address (the image holds its data);
                    the guest C library's heap names (GUEST_CRT) mapped onto the kit's; include/fn_values.h last

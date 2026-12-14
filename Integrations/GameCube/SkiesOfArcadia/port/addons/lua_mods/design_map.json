@@ -1,0 +1,63 @@
+{
+  "format": "dol",
+  "game_id": "GEAE8P",
+  "endian": "big",
+  "sha256": "87c240acb746c5a09e95dd84021f78643eaa6721d8edc96ed87d3b6b3bcbae54",
+  "reference_sha256": "054f04256e4b920290ada3ef6ebeb8540f4f6e75ec5992d50aca9b6f7ee21714",
+  "balance": [
+    {"key": "encounters", "label": "Random Encounter Rate", "min": 25, "max": 200, "step": 5, "default": 100},
+    {"key": "xp", "label": "XP Multiplier", "min": 50, "max": 400, "step": 5, "default": 100},
+    {"key": "gold", "label": "Gold Multiplier", "min": 50, "max": 400, "step": 5, "default": 100},
+    {"key": "player", "label": "Player Damage Dealt", "min": 50, "max": 200, "step": 5, "default": 100},
+    {"key": "enemy", "label": "Enemy Damage Dealt", "min": 50, "max": 200, "step": 5, "default": 100},
+    {"key": "spirit", "label": "Spirit (SP) Gain", "min": 50, "max": 200, "step": 5, "default": 100}
+  ],
+  "tables": {
+    "field": {
+      "address": "0x80349008",
+      "fields": {
+        "chance": {"offset": 0, "type": "u32", "min": 1040187392, "max": 1065353216, "comment": "Binary32 multiplier on random battle probability, 0.125 to 1.0. Retail 0.5."}
+      }
+    }
+  },
+  "events": {
+    "damage": {
+      "address": "0x800108ec",
+      "phase": "post",
+      "bindings": {
+        "2": {"kind": "index", "address": "0x80309de4", "argument": 2, "count": 12}
+      },
+      "fields": {
+        "attacker": {"arg": 2, "type": "u8", "min": 0, "max": 11, "comment": "Party slots 0 to 3, enemies 4 to 11."},
+        "amount": {"result": true, "type": "s16", "min": -32768, "max": 9999, "write": true, "comment": "Damage after defence and element, before hit resolution."}
+      }
+    },
+    "victory": {
+      "address": "0x8006f4b0",
+      "phase": "pre",
+      "bindings": {
+        "0": {"kind": "base", "address": "0x80347338"},
+        "1": {"kind": "pointer", "address": "0x80347390"}
+      },
+      "fields": {
+        "phase": {"arg": 0, "offset": 0, "type": "u32", "min": 0, "max": 4294967295, "comment": "Phase 2 distributes the party rewards."},
+        "xp": {"arg": 1, "offset": 48, "type": "s32", "min": 0, "max": 2147483644, "write": true, "comment": "Experience pool before party division."},
+        "gold": {"arg": 1, "offset": 52, "type": "s32", "min": 0, "max": 99999999, "write": true, "comment": "Battle gold before wallet cap."}
+      }
+    },
+    "round_sp": {
+      "address": "0x8006ef48",
+      "phase": "post",
+      "bindings": {
+        "0": {"kind": "pointer", "address": "0x80347390"},
+        "1": {"kind": "previous", "address": "0x80347390", "offset": 8}
+      },
+      "fields": {
+        "before": {"arg": 1, "type": "u16", "min": 0, "max": 32767, "comment": "Spirit before turn recovery."},
+        "limit": {"arg": 0, "offset": 6, "type": "s16", "min": 0, "max": 32767, "comment": "Party spirit capacity."},
+        "current": {"arg": 0, "offset": 8, "type": "s16", "min": 0, "max": 32767, "write": true, "comment": "Current spirit after recovery."},
+        "available": {"arg": 0, "offset": 10, "type": "s16", "min": 0, "max": 32767, "write": true, "comment": "Spirit available to reserve for commands."}
+      }
+    }
+  }
+}

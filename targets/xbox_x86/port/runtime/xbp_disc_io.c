@@ -92,3 +92,9 @@ void xbp_disc_io_counts(u32 *reads, u64 *bytes)
     *reads = s_reads;
     *bytes = s_bytes;
 }
+
+#include "xbp_rewind_internal.h"
+void rw_disc(RwState *s)
+{
+    RW(s_pending_count); RW(s_pending_reads);
+}

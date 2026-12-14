@@ -7,7 +7,7 @@
  * the 8-bit formats come from the tables vtx_convert_fast fills (half_value's and fetch_components' own expressions), every other format by the same
  * expression as fetch_components, so every row is the same bytes (XB_VTX_CHECK=1 compares them with vtx_convert_old). 0: the draw has something the
  * plan does not cover (no fetch constant, an element not committed, a format with no case), and the caller uses vtx_convert_old, which logs or stops */
-#ifdef XB_D3D_HEADERS_2417
+#if defined(XB_D3D_HEADERS_2417) || defined(XB_GUEST_VERTEX_DECL)
 #pragma optimize("t", on)
 typedef struct { u32 src, fmt, t, base, step, off; u32 sel[4]; } V7Plan;   /* src: 0 absent, 1 stream 0 at p, 2 by vertex number, 3 quotient, 4 remainder,
                                                                              * 5 stream 0 where the gather would copy it from */

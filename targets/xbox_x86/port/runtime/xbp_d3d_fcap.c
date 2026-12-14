@@ -13,6 +13,7 @@
 #include <stdlib.h>
 #include <string.h>
 #include "xbp_d3d.h"
+#include "xbp_display.h"
 #include "present.h"
 #include "frame_capture.h"
 
@@ -88,8 +89,8 @@ void xbp_fcap_skip(const char *why, int expected)
 /* A call the kit does not model, or takes and does not apply (state the draws do not use yet) */
 void xbp_fcap_call(const char *name, int modelled)
 {
-    static const char *const kept[] = {"D3DDevice_SetScissors", "D3DDevice_SetRenderStateNotInline",
-                                       "D3DDevice_SetMaterial", "D3DDevice_SetLight", "D3DDevice_LightEnable", "D3DDevice_SetGammaRamp",
+    static const char *const kept[] = {"D3DDevice_SetScissors",
+                                       "D3DDevice_SetGammaRamp",
                                        "D3DDevice_SetFlickerFilter", "D3DDevice_SetSoftDisplayFilter", "D3DDevice_SetScreenSpaceOffset",
                                        NULL};
     if (!modelled) {
@@ -108,7 +109,7 @@ void xbp_fcap_clear(u32 flags, u32 argb, f32x z, u32 stencil)
 
 static int clampi(double v, int lo, int hi) { return v < lo ? lo : v > hi ? hi : (int)v; }
 
-/* Texture 0 as the draw samples it: its format code, shape, addressing and the sha256 of its level 0 */
+/* Texture 0 as the draw samples it: format, shape, addressing and hash of the uploaded chain. */
 static void texture_json(const void *srv, char *out, size_t cap)
 {
     XbpTexInfo t;
@@ -140,6 +141,10 @@ int xbp_fcap_draw(int topo, const XbpHv *v, u32 nv, u32 ni, int pre, const void 
     if (!g_fcap_on) return 1;
     xbp_target_size(&bw, &bh);
     for (u32 k = 0; k < 6u; k++) vp[k] = pre ? (k == 2u ? bw : k == 3u ? bh : k == 5u ? 1.0 : 0.0) : (double)g_xd.vp[k];
+    if (xbp_display.integer_centers) {
+        vp[0] += 0.5;
+        vp[1] += 0.5;
+    }
     for (u32 i = 0; i < nv; i++) {
         const XbpHv *p = &v[i];
         double x, y;

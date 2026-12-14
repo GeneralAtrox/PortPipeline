@@ -1,6 +1,6 @@
 """The PE image inside an Xbox 360 executable: its section table and its `.pdata` function table.
 
-DecompPipeline's own reader, written from the Microsoft PE/COFF specification (REFERENCES.md). The headers are little
+PortPipeline's own reader, written from the Microsoft PE/COFF specification (REFERENCES.md). The headers are little
 endian, as on every PE, though the code is big-endian PowerPC. Split from xex.py, which uses it on the loaded image.
 """
 import struct

@@ -7,7 +7,7 @@
 // The database is created and opened directly (reflection on the package-private FidDB/FidFile entry points), so
 // nothing is added to the user's Ghidra FID preferences.
 // Prints FIDLIB <folder> programs=<n> attempted=<a> added=<b> excluded=<c> <disposition>=<count>...
-//@category DecompPipeline
+//@category PortPipeline
 import ghidra.app.script.GhidraScript;
 import ghidra.feature.fid.db.*;
 import ghidra.feature.fid.service.*;

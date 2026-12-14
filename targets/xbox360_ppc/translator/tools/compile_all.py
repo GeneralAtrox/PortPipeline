@@ -1,5 +1,5 @@
 """Translate every function of the executable (DP's catalog_inputs.json) and compile each with MSVC exactly as
-DecompPipeline's Xbox 360 build does (/O1 /fp:strict /W4 /WX /TC against the target's tc_rt.h), after the Xbox 360
+PortPipeline's Xbox 360 build does (/O1 /fp:strict /W4 /WX /TC against the target's tc_rt.h), after the Xbox 360
 judge's lint (x360_lint.lint, which x360_check uses).
 No judge: this shows how much of the game the translator turns into C that DP accepts to build, and why the rest
 does not, grouped by cause.
@@ -23,7 +23,7 @@ import threading
 import time
 
 HERE = pathlib.Path(__file__).resolve().parents[1]
-DP = pathlib.Path(__file__).resolve().parents[4]  # the DecompPipeline checkout this translator is part of
+DP = pathlib.Path(__file__).resolve().parents[4]  # the PortPipeline checkout this translator is part of
 sys.path.insert(0, str(HERE))
 
 

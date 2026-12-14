@@ -6,7 +6,7 @@
 //    r2/r13-relative globals and the oracle starts every run with them
 //  - script argument @FILE (project.json "seed_entries", written by tools/gcrel.py for REL modules linked into the
 //    image): one hex address per line, each made an entry point and a function, so analysis starts there too
-//@category DecompPipeline
+//@category PortPipeline
 import ghidra.app.script.GhidraScript;
 import ghidra.program.model.address.*;
 import ghidra.program.model.lang.Register;

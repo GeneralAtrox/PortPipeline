@@ -14,6 +14,7 @@
 #include "scene_host.h"
 #include "scene_json.h"
 #include "session.h"
+#include "rewind.h"
 
 #define KEEP_CRASH 5 /* crash recordings kept */
 
@@ -51,7 +52,7 @@ static u32 resume_at(u32 end)
     return end > 2u * back ? end - back : end / 2u + 1u;
 }
 #define RESUME_TEXT \
-    "resume: in the next run, Help > Resume before the last crash; or this command line with --replay \"%s\" " \
+    "resume: in the next run, Settings > Game > Resume before the last crash; or this command line with --replay \"%s\" " \
     "--replay-until %u --fast-until %u --live-input on"
 
 /* The recording of this run, saved, and the commands that replay it to the last frame before the end. */
@@ -98,6 +99,9 @@ static void crash_save(void)
 
 void game_log_end(const char *how, int code, int save)
 {
+    /* Normal port_exit paths use ExitProcess, bypassing CRT cleanup. A
+     * fault or watchdog may interrupt a capture on another thread. */
+    if (code == 0) rewind_shutdown();
     if (!gl_on || InterlockedExchange(&gl_ended, 1)) return;
     char codes[48];
     if (code == CODE_UNKNOWN) sprintf_s(codes, sizeof codes, "exit code not known here");
@@ -196,6 +200,7 @@ void game_log_start(void)
 {
     char buf[700];
     int argc = 0;
+    atexit(rewind_shutdown); /* main return or exit(), including runs without logging */
     char *const *argv = host_args(&argc);
     if (!gl_on) return;
     gl_t0 = GetTickCount64();

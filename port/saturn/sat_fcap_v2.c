@@ -68,7 +68,6 @@ void sat_fcap_v2(u32 ww, u32 h)
         if (R2(0x22) & 0x1fu) skip("ALL", "mosaic is not composed yet");
         if (R2(0xe8) & 0x3fu) skip("LNCL", "the line colour screen is not composed yet");
         if (R2(0xe2) & 0x13fu) skip("ALL", "shadow (SDCTL) is not composed yet");
-        if (!sat_v1g_replay && ((tvmd >> 6) & 3u) == 3u) skip("ALL", "double-density interlace is not composed yet");
     }
     for (u32 y = 0; y < h; y++)
         for (u32 x = 0; x < ww; x++) {

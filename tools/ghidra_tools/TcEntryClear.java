@@ -9,7 +9,7 @@
 // script, so changing it would move every Dreamcast and Saturn harness stamp.
 //
 // Script args: 0 input file, one hex address per line. Prints one line per address it changed.
-//@category DecompPipeline
+//@category PortPipeline
 import ghidra.app.script.GhidraScript;
 import ghidra.program.model.address.Address;
 import ghidra.program.model.data.Undefined;

@@ -3,7 +3,7 @@
 usage: python tools/dashboard.py [--projects-dir DIR] [--board FILE] [--out FILE] [--no-open] [--no-refresh]
        python tools/dashboard.py add|remove FOLDER     (agents: put a game folder on this machine's page, or take it off)
        python tools/dashboard.py list
-  Dashboard.bat (DecompPipeline's root) runs the first form and opens the page in the default browser.
+  Dashboard.bat (PortPipeline's root) runs the first form and opens the page in the default browser.
 
 The page shows only the projects an agent added (docs/DASHBOARD.md): the game an agent sets up, and an existing game
 only when the user asks for it. Nothing is searched for. `add` lists the game folder's workspaces (project.json +

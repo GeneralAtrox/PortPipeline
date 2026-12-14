@@ -17,9 +17,7 @@
  *   hub's box is two lines taller while the hub runs; its cursor goes on past the last item to them (DOWN, the game's
  *   cursor sound) and back (UP: the game's own move); the two lines are written after the hub's draw. A, C or START on one
  *   of them is taken from the game's newly pressed buttons before the hub reads them (the hub would run its debug entry or
- *   nothing) and the screen runs instead (sat_lobby.c). In a game those screens started (both copies, the host's choice
- *   sent to the joiner so the two hubs stay alike) the box is one line taller instead, for STOP HOSTING (sat_online.c, which
- *   also writes the hosted game's status under the hub and its notices in a fight).
+ *   nothing) and the screen runs instead (sat_lobby.c). A live room replaces the two entries with ROOM STATUS.
  *
  * Each is on by default in an unscripted play run; off in checks, scripted and --det runs unless asked for. Read at start
  * and kept in the recording as a session note when on (the choices themselves are pad reads, so a replay makes the same
@@ -57,7 +55,7 @@ static int start_note(const char *note, int want, int play_run, int in_match)
     if (session_note_replayed(note, &on, 1)) on = on != 0;
     else if (session_replaying()) on = 0;
     else on = (u8)(want < 0 ? play_run && !input_scripted() : want);
-    if (on && sat_net_on() && !in_match) on = 0; /* a match: two players, one against one, the kit's entries are not offered */
+    if (on && sat_net_on() && !in_match) on = 0;
     if (on) session_save_read(note, &on, 1, 1);
     return on;
 }
@@ -197,27 +195,36 @@ static int choose(u32 hub_row, const u32 box[3], const char *const *lines, int n
 
 static int fight_enter(u32 fn, const TcArgs **a, TcArgs *tmp, u32 *ret)
 {
-    static const char *const k_fight[] = {"1 VS 1", "2 VS 2"};
-    int c;
+    const char *lines[6] = {"1 VS 1", "2 VS 2"};
+    u32 box[3] = {F.box[0], F.box[1], F.box[2]};
+    int c, n = 2;
+    if (!g_fight) return 0;
     sat_game_ladder_enter(fn, *a, g_team_wait);
     if (fn == M.hub) sat_game_team_done(); /* a 2 VS 2 is over: the next fight is the game's own again */
     if (fn != F.select || !g_fight || (*a)->s[0] != F.mode || g_team_wait) return 0;
     g_asked++;
-    game_log_line("menus: FIGHT asks 1 VS 1 or 2 VS 2 (vertical blank %u)", sat_vblank_count());
-    c = choose(F.cursor, F.box, k_fight, 2, g_last);
+    if (SAT_G(fight_label)) {
+        for (n = 1; n < 6 && (lines[n] = SAT_G(fight_label)(n)) != NULL; ++n) {
+            u32 width = (u32)strlen(lines[n]) + 1u;
+            if (width > box[2] && width <= 24u) box[2] = width;
+        }
+    }
+    if (n == 1) return 0;
+    if (n > 2 && box[1] >= (u32)n) box[1] -= (u32)n - 2u;
+    c = choose(F.cursor, box, lines, n, g_last >= 0 && g_last < n ? g_last : 0);
     if (c < 0) {
         game_log_line("menus: FIGHT: back to the hub");
         *ret = 0; /* as when the robot select is left with B: the hub plays its cancel sound and stays */
         return 1;
     }
     g_last = c;
-    game_log_line("menus: FIGHT: %s", k_fight[c]);
+    game_log_line("menus: FIGHT: %s", lines[c]);
 #ifdef SAT_MENUS_LADDER
     (void)tmp;
 #ifdef SAT_TLOBBY
-    if (c == 1) { /* the TEAM FIGHT lobby and fight selection in place of the game's robot select (sat_tlobby.c) */
-        *ret = (u32)sat_game_tlobby_run();
-        if (*ret) g_two++, sat_game_team_once(), sat_game_ladder_arm(), game_log_line("menus: 2 VS 2: the ladder's fight, two against two, for this fight");
+    if (c > 0) { /* the TEAM FIGHT lobby and fight selection in place of the game's robot select (sat_tlobby.c) */
+        *ret = (u32)sat_game_tlobby_run(c);
+        if (*ret) g_two++, sat_game_team_once(), sat_game_ladder_arm(), game_log_line("menus: ladder fight %s", lines[c]);
         return 1;
     }
 #endif
@@ -235,6 +242,7 @@ static u32 fight_leave(u32 fn, const TcArgs *a, u32 r)
 #else
     const u32 mode = F.team_mode;
 #endif
+    if (!g_fight) return r;
     sat_game_ladder_leave(fn, a, g_team_wait);
     if (fn != F.select || !g_team_wait || a->s[0] != mode) return r;
     g_team_wait = 0, fight_title(1);
@@ -250,8 +258,12 @@ static u32 fight_leave(u32 fn, const TcArgs *a, u32 r)
     }
     return r;
 }
-static int fight_start(int play_run) { return g_fight = start_note("*fight-choice", g_fight_want, play_run, 0); }
-static void fight_end(void) { if (g_fight) port_log("menus: FIGHT asked %u times, 2 VS 2 fought %u times\n", g_asked, g_two); }
+static int fight_start(int play_run) { return g_fight = start_note("*fight-choice", g_fight_want, play_run, SAT_G(fight_label) || sat_net_players() >= 3); }
+static void fight_end(void)
+{
+    const char *name = SAT_G(fight_label) && SAT_G(fight_label)(2) ? "team battles" : "2 VS 2";
+    if (g_fight) port_log("menus: FIGHT asked %u times, %s fought %u times\n", g_asked, name, g_two);
+}
 #else
 static int fight_start(int play_run) { (void)play_run, (void)g_fight_want; return 0; }
 static int fight_enter(u32 fn, const TcArgs **a, TcArgs *tmp, u32 *ret) { (void)fn, (void)a, (void)tmp, (void)ret; return 0; }
@@ -287,11 +299,14 @@ static void online_leave(u32 fn)
     }
     if (!g_in_hub) return;
     if (fn == M.draw) {
-        if (sat_net_on()) sat_online_hub(O.x, O.y + O.rows, 1);
+        if (sat_net_on()) {
+            sat_online_hub(O.x, O.y + O.rows, 1);
+            if (g_extra == 2) text(O.x, O.y + O.rows + 1u, "         ", 9);
+        }
         else text(O.x, O.y + O.rows, "JOIN GAME", 9), text(O.x, O.y + O.rows + 1u, "HOST GAME", 9);
     } else if (fn == O.move) { /* the game's move stops at its last item: on to the kit's lines, with its sound */
         cur = p16(g_cur_at);
-        if ((edges() & DOWN) && cur == g_cur_before && cur + 1u >= O.rows && cur + 1u < O.rows + g_extra) wr16(g_cur_at, (u16)(cur + 1u)), sat_menu_sound();
+        if ((edges() & DOWN) && cur == g_cur_before && cur + 1u >= O.rows && cur + 1u < O.rows + (sat_net_on() ? 1u : g_extra)) wr16(g_cur_at, (u16)(cur + 1u)), sat_menu_sound();
         g_pass = 1;
     } else if (fn == M.frame && g_pass) { /* the hub's frame step: its newly pressed buttons are read next */
         g_pass = 0;
@@ -326,7 +341,7 @@ void sat_menus_start(int play_run)
 {
     int fight = fight_start(play_run), online = online_start(play_run);
     sat_menus_on = fight || online;
-    port_log("menus: %s; %s\n", fight ? "FIGHT asks 1 VS 1 or 2 VS 2 (the game's own box)" : "FIGHT is the game's own (1 VS 1)",
+    port_log("menus: %s; %s\n", fight ? "FIGHT offers team modes" : "FIGHT is the game's own (1 VS 1)",
              online ? "JOIN GAME and HOST GAME in the hub" : "no online entries in the hub");
 }
 
@@ -335,7 +350,7 @@ void sat_menus_start(int play_run)
 int sat_menus_enter(u32 fn, const TcArgs **a, TcArgs *tmp, u32 *ret)
 {
     if (g_busy || sat_cpu_id() != 0) return 0;
-    online_enter(fn, *a);
+    if (online_is()) online_enter(fn, *a);
     return fight_enter(fn, a, tmp, ret);
 }
 
@@ -343,7 +358,7 @@ int sat_menus_enter(u32 fn, const TcArgs **a, TcArgs *tmp, u32 *ret)
 u32 sat_menus_leave(u32 fn, const TcArgs *a, u32 r)
 {
     if (g_busy || sat_cpu_id() != 0) return r;
-    online_leave(fn);
+    if (online_is()) online_leave(fn);
     return fight_leave(fn, a, r);
 }
 #else
@@ -352,6 +367,24 @@ u32 sat_menu_cell(char ch, u32 slot) { (void)ch, (void)slot; return 0; }
 u32 sat_menu_map(void) { return 0; }
 u32 sat_menus_leave(u32 fn, const TcArgs *a, u32 r) { (void)fn, (void)a; return r; }
 #endif
+
+void sat_menus_state(SatSt *io)
+{
+    (void)io;
+#if defined(SAT_MENUS) && defined(SAT_MENUS_FIGHT) && defined(SAT_TEAM_FIGHT)
+    if (sat_st_loading(io)) g_busy = g_team_wait = 0;
+    if (g_fight) sat_st(io, &g_last, sizeof g_last);
+#endif
+#if defined(SAT_MENUS) && defined(SAT_MENUS_ONLINE) && defined(SAT_NETPLAY)
+    if (g_online) {
+        sat_st(io, &g_in_hub, sizeof g_in_hub);
+        sat_st(io, &g_pass, sizeof g_pass);
+        sat_st(io, &g_hub_h, sizeof g_hub_h);
+        sat_st(io, &g_cur_at, sizeof g_cur_at);
+        sat_st(io, &g_cur_before, sizeof g_cur_before);
+    }
+#endif
+}
 
 void sat_menus_end(void) { fight_end(), online_end(); }
 int sat_menus_online(void) { return online_is(); }

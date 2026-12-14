@@ -6,7 +6,7 @@ A lookup table of 319 GameCube development symbol sets (link maps, ELF files wit
 
 **The numbers.** 319 sets. SDK build strings read in 223 of them; 90 more carry only the "Dolphin OS $Revision" string of an older SDK; 79 sets have text or binary map files; 308 have function names (from a map or an ELF symbol table); 304 have function names together with the code they name (an ELF, or a map with a matching .dol/.elf/.rel); 124 have DWARF. Every one of the 223 sets with SDK strings reports the SDK code `0x2301`, so the code does not separate builds: **the library build dates do**.
 
-Also published, one row per set with the same fields: `GAMECUBE_SYMBOL_SETS.csv` and `GAMECUBE_SYMBOL_SETS.json` (stable field names; the JSON also holds every SDK library's build date and the middleware evidence).
+Also published, one row per set with the same fields: [GAMECUBE_SYMBOL_SETS.csv](data/GAMECUBE_SYMBOL_SETS.csv) and [GAMECUBE_SYMBOL_SETS.json](data/GAMECUBE_SYMBOL_SETS.json) (stable field names; the JSON also holds every SDK library's build date and the middleware evidence).
 
 ## How to use it
 
@@ -450,7 +450,7 @@ Your `main.dol` says `OS ... release build: Sep 5 2002 05:32:39 (0x2301)` and `D
 ## Our ports
 
 <!-- ports -->
-Retail builds of the games we port (paths are under `C:/Projects/Phangrade`). **Source** names where each fact was read: a project's own docs, or a header or string read of the game's executable on our disk. "n.r." means not recorded anywhere we looked; no value is guessed. Nothing here is copied from a disc: only version numbers, build dates and library names.
+Retail builds of the games we port (paths are under `<WORKSPACE>`). **Source** names where each fact was read: a project's own docs, or a header or string read of the game's executable on our disk. "n.r." means not recorded anywhere we looked; no value is guessed. Nothing here is copied from a disc: only version numbers, build dates and library names.
 
 | Game | Retail build | SDK build | Compiler | Middleware | Source |
 |---|---|---|---|---|---|

@@ -47,9 +47,84 @@ Defender kills such processes as Trojan:Win32/Commando.A!ml.
 | `param_unread.py --project DIR [targets|@FILE] [--json FILE] [--write]` | Readable parameters never read while the original reads their storage (core/param_unread.py, docs/PROOF_GATES.md section 7; TC 8c0117f4's 12 discarded camera arguments, which the judge passed). Readable side: a parameter named only in `(void)name;`. Original side: its register or stack word reaches a use in the asm (moves, spills and arithmetic followed; callee records say which arguments a call reads). Static, seconds. project.json `param_unread.waive` takes a hit by hand. Writes state/param_unread/ with `--write`; requeues nothing. Exit 1 on hits. |
 | `data_funcs.py --project DIR [--ghidra-project DIR] [--no-ghidra] [--json FILE]`, `--add @FILE` | Code-region addresses that function code uses as values but no function owns, checked read-only by tools/ghidra_tools/TcEntryCheck.java (valid, code, invalid, data, inside). `--add` (re-checked; refuses anything not valid/code) writes project.json catalog_overrides entry (+ extra_functions); then catalog, assign_systems, prepare. Never in bulk. |
 
+### Multi-level QA sweep
+
+Run the fast anchors through the job registry. The sweep uses the local integration catalogue,
+disables live input and places each run's saves, captures and logs under its own evidence directory.
+
+```powershell
+py -3.12 tools/jobreg.py check -- py -3.12 tools/qa_sweep.py --game all --tier fast --out .work/qa
+py -3.12 tools/jobreg.py run --why "Check the QA anchors" -- py -3.12 tools/qa_sweep.py --game all --tier fast --out .work/qa
+```
+
+Use `--tier full` for the complete ladder. `--scene ID` selects one scene regardless of tier.
+The console filters are `xbox`, `gamecube`, `dreamcast`, `n64` and `saturn`. Override the catalogue
+with `DP_QA_<UPPERCASE_SLUG>_EXE`, `_SOURCE` or `_IMAGE` (Saturn code image).
+The process exits 1 on any failure. Check `QA_REPORT.md` or `qa_report.json` for coverage.
+Missing game files produce SKIP. Unavailable references, stem routes and instrumentation
+produce PARTIAL. Neither status counts as a pass. Scene names describe target checkpoints.
+A successful capture alone does not establish that the expected level was reached.
+
+Import a frame and/or audio from the same original-console ticks. Supply an emulator name,
+build, settings and recording identity with `--source`. The importer saves digests and
+provenance under `.work/qa-baselines/<console>/<game>/<scene>`. The oracle reads WAV or raw
+48 kHz stereo signed little-endian PCM16. The image check compares like-sized RGB frames.
+The default allowance is 0.5% changed pixels beyond the motion checker's noise threshold.
+
+```powershell
+py -3.12 tools/qa_baselines.py --game skies --scene title --source "Dolphin software renderer, title replay" --image reference.png --audio reference.wav
+py -3.12 tools/promote_scene.py scene_dumps/20261213-120000.json --game skies --scene deck --fast --world
+```
+
+Promotion archives the dump and sibling recording or state in `.work/qa-inputs` and adds a
+digest-checked entry to `tests/qa_scenes`. Keep those local files alongside the manifest.
+A recording takes precedence over a state. For new games supply `--console` and set the path overrides.
+Mark 3D checkpoints with `world` and list audible buses in `stems` for the control and mute runs.
+The per-scene defaults for `soft_knee_limit_pct` and `stall_ms` are 5 and 50.
+
+Gate 5A compares three loads. The limits in `leak_limits` default to 32 MiB of working set,
+4 handles, 0 extra temp files, 2 live objects and 16 MiB of VRAM. The last two use optional
+`live_objects=N` and `vram_bytes=N` diagnostics. Cold process peaks do not establish
+whether resources accumulate within one process. The report identifies the sampling method.
+
+Compile a QA kit with `/DDP_QA_BOUNDARY` for scripted in-process state reloads
+(`DP_QA_RELOAD=1`) and the clock probe. The runner sets `DP_BOUNDARY_PERTURB=clock` on
+the second guest only, adding 17 modulo 60 to the host seconds field before session replay.
+The probe requires an exercised clock hook and matching guest hashes. The scripted hash
+adapters cover Xbox and Dreamcast. Dreamcast restores are verified by replay from boot.
+
+### Port captures and controls
+
+Compare a port with an emulator using [gfx_oracle.py](../port/tools/gfx_oracle.py) for PNG frames
+and [audio_oracle.py](../port/tools/audio_oracle.py) for PCM WAV files.
+[Reference emulators](REFERENCE_EMULATORS.md) lists the builds, capture settings and scoring commands.
+
+- [Dreamcast Stage 3](../targets/dreamcast_sh4/README.md#dreamcast-port-controls) exposes display and
+  mixer controls through [dc_addons.c](../port/runtime/dc_addons.c). Use `--addons off` for the original frame and mix.
+- Use `--list-audio-stems` to find mixer IDs and `--audio-stem ID=mute` to isolate a problem.
+  Follow the routing in [Saturn](../port/saturn/sat_stems.c), [Xbox DirectSound](../targets/xbox_x86/port/runtime/xbp_dsound_mix.c)
+  and [Xbox 360](../targets/xbox360_ppc/port/runtime/xb_audio_stems.h).
+- [Skies of Arcadia's design_map.json](../Integrations/GameCube/SkiesOfArcadia/port/addons/lua_mods/design_map.json)
+  defines the hooks for [mod.lua](../Integrations/GameCube/SkiesOfArcadia/port/addons/lua_mods/mod.lua).
+  Leave encounter, reward, damage and spirit percentages at 100 for retail comparisons.
+
 ### Build-version tables (which SDK build, compiler and middleware a game or symbol set has)
 
-One table per console in `docs/`, each with an "Our ports" section for the games we port: `GAMECUBE_BUILD_VERSIONS.md` (319 sets), `XBOX360_BUILD_VERSIONS.md` (293), `XBOX_BUILD_VERSIONS.md` (5), `DREAMCAST_BUILD_VERSIONS.md` (7) and `SATURN_BUILD_VERSIONS.md` (9 retail discs). GameCube, Xbox, Dreamcast and Saturn are made by `targets/gamecube_ppc/tools/symbol_inventory.py` (`--console xbox|dreamcast|saturn` before `scan`, `report` or `one`; readers in `tools/symset_xbox.py` and `tools/symset_sega.py`, shared writer in `tools/symset_consoles.py`); Xbox 360's by `targets/xbox360_ppc/tools/pdb_content.py`. `report` rewrites only the part of a doc between its `<!-- sets -->` and `<!-- indexes -->` markers. The kits and prototypes behind the Xbox and Xbox 360 library names (what we hold, per-library data in `docs/references/xdk/`, measured recognition): `XDK_LIBRARY_MATCHING.md`.
+Each build guide includes an “Our ports” section. Machine-readable copies live in [data/](data/).
+
+| Build guide | CSV | JSON |
+|---|---|---|
+| [GameCube](GAMECUBE_BUILD_VERSIONS.md) | [CSV](data/GAMECUBE_SYMBOL_SETS.csv) | [JSON](data/GAMECUBE_SYMBOL_SETS.json) |
+| [Xbox 360](XBOX360_BUILD_VERSIONS.md) | [CSV](data/XBOX360_SYMBOL_SETS.csv) | [JSON](data/XBOX360_SYMBOL_SETS.json) |
+| [Xbox](XBOX_BUILD_VERSIONS.md) | [CSV](data/XBOX_SYMBOL_SETS.csv) | [JSON](data/XBOX_SYMBOL_SETS.json) |
+| [Dreamcast](DREAMCAST_BUILD_VERSIONS.md) | [CSV](data/DREAMCAST_SYMBOL_SETS.csv) | [JSON](data/DREAMCAST_SYMBOL_SETS.json) |
+| [Saturn](SATURN_BUILD_VERSIONS.md) | [CSV](data/SATURN_DISCS.csv) | [JSON](data/SATURN_DISCS.json) |
+
+Run `targets/gamecube_ppc/tools/symbol_inventory.py` for GameCube. Select `--console xbox|dreamcast|saturn`
+before `scan`, `report` or `one` for the other inventories. `tools/symset_consoles.py` replaces the
+marked `<!-- sets -->` and `<!-- indexes -->` blocks for those three consoles. GameCube writes
+Markdown fragments separately. Xbox 360 uses `pdb_content.py` and `pdb_public.py` in
+`targets/xbox360_ppc/tools/`. See [XDK library matching](XDK_LIBRARY_MATCHING.md) for kit evidence.
 
 **Not ours, kept apart:** `docs/external/n64/` is a snapshot (taken 2026-11-19, upstream commit `34a4fdf3e7`) of the public Nintendo 64 table from [N64-Decomp-Kit](https://github.com/TheGh0stShip/N64-Decomp-Kit): 66 retail ROMs with libultra release, compiler family and microcode each. GPL-3.0, with its own `LICENSE` and a `SOURCE.md`; never edit it. Refresh it with `py -3.12 -I tools/symset_consoles.py refresh-n64`: it pulls the clone in `External/N64-Decomp-Kit`, copies the files when the commit changed and prints the games added or removed and the values changed; a failed pull or an empty table leaves the snapshot as it is.
 
@@ -80,6 +155,9 @@ editing it by hand.
 - `bounded.py`: Run a command with a hard time limit; on expiry kill its whole process tree (taskkill /T /F on Windows).
 - `build_prune.py`: Prune a workspace's build/ by hand (core/build_prune.py): the compiler outputs of functions no job holds.
 - `call_coverage.py`: Call-site coverage of a project: which call sites no valid vector reaches, why, and re-preparing with the reach pass.
+- `causal_probe.py`: Compare checkpoint replays, rank divergent code and fields, and test a writer intervention.
+- `causal_probe_genesis.py`: Record guest instruction, store and RGB streams with the headless Genesis runner.
+- `causal_probe_sonic3.py`: Discover motion, charge and pickup candidates from Sonic 3 USA input responses.
 - `census_diff.py`: The functions a re-census can have changed, for a selective re-stamp after `decomp.py catalog`.
 - `cheat_names.py`: Cheat codes as naming hints for the readable stage (docs/proposals/learnings_dc_decomp_kickoff.md, idea 4).
 - `common.py`: Shared helpers for the command-line tools in tools/ (not a tool itself).
@@ -91,9 +169,10 @@ editing it by hand.
 - `disc_sheet.py`: Reads a disc sheet (.cue, .gdi, .m3u) as text whatever code page it was saved in, and keeps console output from stopping on a path.
 - `disk_sampler.py`: Disk activity of the drive that holds a workspace, one cheap sample at a time (used by tools/run_timing.py).
 - `doctor.py`: Workspace consistency check (core/doctor.py): orphan artefacts of non-functions, matched functions without their harness meta or matched C, project.json ...
+- `extract_design.py`: Decode a reviewed design map and a local binary, DOL or ISO into mods/reference/design_vanilla.lua.
 - `fails_before.py`: A bug fix's check must fail on the unfixed build.
 - `fake_agent.py`: Stand-in for an agent program so the orchestrator can be tested end to end without spending tokens.
-- `fake_watcher.py`: *(no docstring)* Token-free stand-in for the watcher agent (dry runs): set TCD_WATCHER_COMMAND=["{python}", "{root}/tools/fake_watcher.py"]   ({root} = DecompPipeline/) It runs ...
+- `fake_watcher.py`: *(no docstring)* Token-free stand-in for the watcher agent (dry runs): set TCD_WATCHER_COMMAND=["{python}", "{root}/tools/fake_watcher.py"]   ({root} = PortPipeline root).
 - `final_audit.py`: The goal's final audit in one bounded process: one PASS/FAIL line per check and a final verdict.
 - `float_gaps.py`: List the matched and readable functions the two float gaps let through (docs/PROOF_GATES.md, float gaps).
 - `fresh_oracle.py`: Fresh-oracle check: every matched harness carries today's oracle stamp; with --recount, every matched raw C passes.
@@ -104,6 +183,7 @@ editing it by hand.
 - `gc_truth.py`: Measure DP's GameCube target against a finished public decompilation (test truth only).
 - `gc_truth_decomp.py`: A finished public GameCube decomp's decomp-toolkit config, read for tools/gc_truth.py (test truth only): config.yml, symbols.txt and splits.txt of main.dol and ...
 - `gc_truth_dp.py`: DP's side of tools/gc_truth.py's scores: a GameCube workspace's catalog bodies, translator verdicts and readable names; the boundary classes of each truth ...
+- `gen_codebase_map.py`: Locate source definitions and generate the tracked codebase guide in docs/CODEBASE_MAP.md.
 - `ghidra_query.py`: compact, paged JSON queries against a warm TcServe Ghidra server (all consoles).
 - `gm.py`: gm: the Game Monitor's steps for agents, from the shell, exactly as his buttons run them.
 - `gm_app.py`: The Game Monitor driven from outside, as his page drives it: a private copy of the app from this kit, its HTTP routes, and each step's answer said as pass / ...
@@ -137,10 +217,23 @@ editing it by hand.
 - `prepare_list.py`: Prepare a list of functions in Ghidra ahead of the workers, several Ghidra slots at once, and print each one's oracle figures.
 - `prepare_order.py`: the order tools/prepare_list.py starts its functions in (config "ghidra_prepare_order").
 - `prepare_watch.py`: a served prepare run that has not started says where it is, and one that never starts fails.
+- `promote_scene.py`: Alias for the F9 regression scene importer.
 - `proof_backlog.py`: Proof backlog (core/proof.py, docs/PROOF_GATES.md "Rollout"): the matched functions the proof gates flag, queued for more test inputs, and the switch from ...
 - `ptr_views.py`: List the matched functions whose C writes a RAM pointer in the other view than the original's pool (the mirror rule, docs/PROOF_GATES.md).
+- `qa_baselines.py`: Import independent emulator/golden captures and verify their identity before scoring.
+- `qa_gates.py`: QA gate decisions from raw captures, process samples and peer logs.
+- `qa_promote.py`: Promote a local F9 dump without executing commands embedded in the dump.
+- `qa_report.py`: Write a navigable record of each gate, including incomplete observations.
+- `qa_sweep.py`: Run deterministic, isolated headless scene captures and score the five QA gates.
 - `readable_parity.py`: Verdict parity of the readable runtime on a workspace's existing harnesses: each matched function's raw C judged by the raw judge (core/check.run_check: the ...
 - `readable_tx.py`: Readable C without an agent (core/rtx): translate each matched function, lift the raw C to readable C, and judge it with the readable judge and the gates, ...
+- `region_diff.py`: Compare two or more regional ROMs, disc images or Xbox builds and write a public Markdown report and optional JSON.
+- `region_diff_assets.py`: Measure changed assets, compressed content, archive members, texture chunks and audio headers.
+- `region_diff_model.py`: Shared read-only inputs, file records and executable measurements for region_diff.
+- `region_diff_nintendo.py`: Read GBA cartridges and GameCube disc filesystems, DOL sections and code candidates.
+- `region_diff_report.py`: Render regional findings as Markdown tables with explicit evidence and comparison limits.
+- `region_diff_sega.py`: Normalize Sega CUE and GDI tracks, IP headers, CD audio and ISO 9660 volumes.
+- `region_diff_xbox.py`: Read original Xbox and Xbox 360 media, executable metadata and static library versions.
 - `regress.py`: Pattern regression suite: the gate for every checker change (core/check.py, core/lint.py, the target's runtime, Ghidra scripts or input template).
 - `regress_project.py`: One project's part of tools/regress.py (run by it in a child process; not meant to be run by hand).
 - `regress_targets.py`: Which part of the regress gate a change can affect: tools/regress.py --targeted BASE.
@@ -154,8 +247,15 @@ editing it by hand.
 - `route_landing.py`: Every landing that can change the user's own onboarding route carries a route check result (the Route: line).
 - `rows_check.py`: the translate rows file (--rows TSV) is appended to whole, and checked at a run's end.
 - `run_timing.py`: Where a raw C run's time went: one small timing.json per translate step, written by the run itself, so nobody guesses.
+- `save_sweep.py`: Validate, synthesize and replay grammar-constrained save cases.
+- `save_sweep_diverse.py`: Build small, seeded covering arrays from validated save domains.
+- `save_sweep_png.py`: Read proof PNGs and write portable contact sheets without external packages.
+- `save_sweep_report.py`: Aggregate save-sweep coverage and render the engineering handoff.
+- `save_sweep_schema.py`: Validate save grammars and apply typed, coupled changes to authentic saves.
+- `save_sweep_seal.py`: Checksum layers declared by save-sweep schemas.
+- `save_sweep_telemetry.py`: Run and classify isolated headless save replays.
 - `scene_dump_states.py`: The scene dumps' save states left for closed U entries (U142, Dragon Force's USER_FEEDBACK.md).
-- `scorecard.py`: How far each console is from DecompPipeline's definition of done (docs/DEFINITION_OF_DONE.md): six gates per console, each green, amber or red, with every ...
+- `scorecard.py`: How far each console is from PortPipeline's definition of done (docs/DEFINITION_OF_DONE.md): six gates per console, each green, amber or red, with every ...
 - `scorecard_data.py`: The readers behind tools/scorecard.py (not a tool itself).
 - `scorecard_records.py`: The readers of the records tools/scorecard.py needs that DP keeps for it alone (docs/DEFINITION_OF_DONE.md): the per-worker busy/idle log (core/busylog, gate ...
 - `scorecard_runtime.py`: Gate 6 of tools/scorecard.py (docs/DEFINITION_OF_DONE.md, docs/RUNTIME_TARGET.md): does a console's reference game run at 60 fps at 2560x1600 (the bar since ...
@@ -179,6 +279,7 @@ editing it by hand.
 - `symset_ms.py`: Microsoft debug files on Dreamcast Windows CE discs, for the Dreamcast symbol-set inventory (symset_sega.scan_dc): a PDB 2.00 ("Microsoft C/C++ program ...
 - `symset_sega.py`: What a Dreamcast symbol set or a Saturn disc holds, read from file contents: the Sega library build stamps ("Shinobi Ver 1.62 Build:Aug 30 1999 17:32:03", ...
 - `symset_xbox.py`: What an original Xbox symbol set holds, read from the contents of its XBE, PE, MAP and PDB files: the title and the XDK library versions in the XBE header ...
+- `sync_installed_games.py`: Audit the local Phangrade library.
 - `translate_backlog.py`: The translator stage (core/translate_stage, docs/TRANSLATOR_STAGE.md) over the harnesses a workspace already has: what the stage would have done for each ...
 - `tx_aside.py`: the translate pass's per-function lines that let a slice with no progress set its stuck functions aside.
 - `tx_repairs.py`: The NOVECTORS pass's repair limit (tools/wave_game.py Run.novectors): a function whose oracle tries ran out of input repairs is listed in its project.json ...

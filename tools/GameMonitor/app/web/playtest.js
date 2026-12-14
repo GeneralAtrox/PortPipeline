@@ -6,7 +6,7 @@
 const PT_JOBS = {
   list: g => "Make a playtest checklist for " + g.name + " in its docs folder (a markdown table headed 'Pass list' with the columns Point, Result, Evidence): front end first (logos and movies, music and effects, menus, back and options, the picture, no crash from the launcher), then the gameplay lines for this game",
   "golive-candidate": g => "Record, for Go live of " + g.name + ", the new build's clones on laptop2 in the game's .work/golive/record.json (\"game_repo\", \"dp_repo\", \"port_copy\"), so live_push.py can run from the Game Monitor after the go-live checks pass",
-  "golive-remote": g => "Make Go live able to start from the Game Monitor for " + g.name + ": record where laptop2's DecompPipeline copy and the game's clones live, then let the Game Monitor run live_push.py there (docs/launcher_backup/live/live_push.py)",
+  "golive-remote": g => "Make Go live able to start from the Game Monitor for " + g.name + ": record where laptop2's PortPipeline copy and the game's clones live, then let the Game Monitor run live_push.py there (tools/GameMonitor/live/live_push.py)",
   "golive-line": g => "Add " + g.name + " to the live line (live_push.py's GAMES list and the launcher's live folder), so a new build can go live from the Game Monitor"};
 
 // Step 6, one action at a time: no new build waiting: play the live build; a new build: check it; the checks passed: go live; it is live: play it.

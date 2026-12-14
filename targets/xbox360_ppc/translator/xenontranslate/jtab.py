@@ -177,23 +177,32 @@ def outline_count(ft, i, code, reg):
     return n if n >= 2 else None
 
 def inline_table(ft, i):
-    """The last way to a table right after its bctr: the straight-line instructions just before it (the last 2 to 8, none a
+    """The last way to a table right after its bctr: the straight-line instructions just before it (up to 12, none a
     branch) and the register among them that indexes the table (inline_count), when the longer walks found no bound and no
     index (Full Auto's 822fe180, whose index arithmetic is mixed with float code, and 822ca744). jtab.keep's plan or None"""
     code = []
-    for k in range(1, 9):
+    for k in range(1, 13):
         if not ft.in_body(i.addr - 4 * k) or not ft.dol.has(i.addr - 4 * k, 4):
             return None
         x = ft.dol.insn(i.addr - 4 * k)
         if x.op in ("b", "bc", "bcctr", "bclr"):
             return None
         code.insert(0, x)
-        if k < 2:
+        # A stack load can define the index inside the basic block. In that
+        # case joined_table cannot seed it at block entry. Retry at the lis
+        # that forms the offset table address, after the load (Kameo's
+        # 820dc6a0 has nine instructions here including a scheduling nop).
+        offsets = x.op == "addis" and x.ra == 0 and any(y.op in ("lbzx", "lhzx", "lhax") for y in code)
+        if k < 2 or (k > 8 and not offsets):
             continue
         for r in range(3, 32):
             if r in (12, 13):
                 continue
-            n = inline_count(ft, i, code, r)
+            n = inline_count(ft, i, code, r) if k <= 8 else None
+            if not n and offsets and ft.mini_eval(code, 0, r, 0) == i.addr + 4:
+                second = ft.mini_eval(code, 0, r, 1)
+                if second is not None and second != i.addr + 4:
+                    n = outline_count(ft, i, code, r)
             if n:
                 return keep(ft, i, code, 0, r, [ft.mini_eval(code, 0, r, j) for j in range(n)])
     return None

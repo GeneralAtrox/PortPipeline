@@ -13,6 +13,10 @@
 
 #include "pvr.h"
 
+/* Word indices in guest_hw_regs(), whose physical base is 0x005f0000. */
+#define K1_FOG_COL_RAM (0x80b0u / 4u)
+#define K1_FOG_COL_VERT (0x80b4u / 4u)
+
 #define K1_OK 0
 #define K1_ERROR (-1)
 #define K1_LISTS 5u /* opaque, opaque modifier, translucent, translucent modifier, punch-through */
@@ -65,7 +69,7 @@ typedef struct K1SysConfig {
     u32 texture_memory_size; /* in 32-bit words: Kamui 1 rounds it up to 8 words, 4 bytes each */
     u32 buffer_desc;   /* K1VertexBuffDesc * */
     u32 vertex_buffer; /* the vertex buffer (often a P2 address) */
-    u32 vertex_buffer_size;
+    u32 vertex_buffer_size; /* 32-bit words, like texture_memory_size */
     f32 list_share[K1_LISTS]; /* percent of the vertex buffer per list */
     u32 unknown_40[7];
     u32 buffer_model; /* with flags K1_CONFIG_BUFFER_MODEL: K1_BUFFER_DIRECT | the list Kamui sends straight to the TA */

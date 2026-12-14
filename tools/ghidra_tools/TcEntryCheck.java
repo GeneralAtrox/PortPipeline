@@ -6,7 +6,7 @@
 // verdict: function (already a function entry), inside (inside function F), code (decoded, in no function), data
 // (typed data there), valid (PseudoDisassembler: a subroutine that decodes and terminates), invalid (it does not).
 // detail: the first instruction, and "prologue" when it pushes PR or a register (sts.l PR,@-r15 / mov.l rN,@-r15).
-//@category DecompPipeline
+//@category PortPipeline
 import ghidra.app.script.GhidraScript;
 import ghidra.app.util.PseudoDisassembler;
 import ghidra.app.util.PseudoInstruction;

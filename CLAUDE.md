@@ -1,6 +1,13 @@
-# Standing rules for every session and agent working on DecompPipeline
+# Standing rules for every session and agent working on PortPipeline
 
 How the pipeline works (layout, judge, tools, docs map): read `AGENTS.md` first.
+
+Start with [docs/CODEBASE_MAP.md](docs/CODEBASE_MAP.md) and locate definitions with
+`py -3.12 tools/gen_codebase_map.py --find <name>`. Before committing, stage new source files, run
+`py -3.12 tools/gen_codebase_map.py` and include the updated map. Both modes of `merge_check.py` refuse a stale map.
+
+Use the [Porting Wiki](docs/README.md) to find the workflow, [Proof gates](docs/PROOF_GATES.md)
+for verification and [Reference emulators](docs/REFERENCE_EMULATORS.md) for stock captures.
 
 ## Nothing appears on the user's desktop
 

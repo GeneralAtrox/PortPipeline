@@ -13,13 +13,16 @@
  *
  * Nearest existing: none (the first GameCube kit); the protocol is the SDK's dsp_task.c as the game's own __DSPHandler
  * (80244060 in Skies) reads it. */
+#include "gc_rewind_internal.h"
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
 #include "gc.h"
 #include "base.h"
+#include "audio_stems.h"
 
 #define MAILS 64u
+static u64 s_ai_start;
 static u32 s_ar_dmas, s_ar_bytes, s_mails, s_lists, s_ax_lists, s_out[MAILS], s_out_n, s_last, s_babe, s_zelda;
 static u8 s_out_irq[MAILS];
 static void ax_list(u32 addr, u32 size);
@@ -144,10 +147,9 @@ int gc_dsp_read(u32 off, int size, u32 *v)
         return 1;
     }
     if (off == 0x6C08u) { /* AISCNT: samples played at 48 kHz while AICR's PSTAT is set */
-        static u64 start;
         u64 tb = gc_timebase();
-        if (!(gc_reg(0x6C00u, 4) & 1u)) start = tb;
-        *v = (u32)((tb - start) * 48000u / GC_TB_HZ);
+        if (!(gc_reg(0x6C00u, 4) & 1u)) s_ai_start = tb;
+        *v = (u32)((tb - s_ai_start) * 48000u / GC_TB_HZ);
         return 1;
     }
     (void)size;
@@ -220,10 +222,25 @@ static s32 ax_fetch(void)
     return v;
 }
 
+/* GSBJ8P decodes event_adx[_e].afs into two mono ARAM rings. The two
+ * following rings carry the stereo ADX track. AX reuses PBs, so classify
+ * the sample addresses after queued updates, never the PB or its pan. */
+static float ax_gain(void)
+{
+    if (!audio_stems_active() || memcmp(gc_game_id, "GSBJ8P", 6)) return 1;
+    u32 first = pb32(PB_LOOPA);
+    if (s_pb[PB_FMT] == 0x0a && s_pb[PB_LOOP] && pb32(PB_END) == first + 0xfffu) {
+        if (first == 0x2000 || first == 0x3000) return audio_stem_gain(AUDIO_VOICES);
+        if (first == 0x4000 || first == 0x5000) return audio_stem_gain(AUDIO_MUSIC);
+    }
+    return audio_stem_gain(AUDIO_SFX);
+}
+
 /* One millisecond of the voice into the mix at sample `at` */
 static void ax_voice_ms(u32 at)
 {
     u32 ratio = pb32(PB_RATIO), frac = s_pb[PB_FRAC], ramp = s_pb[PB_MIXCTL] & 8u;
+    float gain = ax_gain();
     for (u32 i = at; i < at + AX_MS; i++) {
         s32 s0 = (s16)s_pb[PB_LAST + 2], s1 = (s16)s_pb[PB_LAST + 3], x, vol = s_pb[PB_VOL];
         x = s_pb[PB_SRC] == 2u ? s1 : s0 + (s32)(((s64)(s1 - s0) * (s32)frac) >> 16);
@@ -235,8 +252,9 @@ static void ax_voice_ms(u32 at)
         if (frac >= 0x10000u) frac = 0; /* ended: the rest is silence */
         x = x * vol >> 15;
         s_pb[PB_VOL] = (u16)clamp16(vol + (s16)s_pb[PB_VOLD] < 0 ? 0 : vol + (s16)s_pb[PB_VOLD]);
-        s_mix[0][i] += x * s_pb[PB_L] >> 15;
-        s_mix[1][i] += x * s_pb[PB_R] >> 15;
+        s32 l = x * s_pb[PB_L] >> 15, r = x * s_pb[PB_R] >> 15;
+        s_mix[0][i] += gain == 1 ? l : (s32)((float)l * gain);
+        s_mix[1][i] += gain == 1 ? r : (s32)((float)r * gain);
         if (ramp) s_pb[PB_L] = (u16)(s_pb[PB_L] + s_pb[PB_LD]), s_pb[PB_R] = (u16)(s_pb[PB_R] + s_pb[PB_RD]);
     }
     s_pb[PB_FRAC] = (u16)frac;
@@ -273,13 +291,26 @@ static void ax_process(u32 pb)
     }
 }
 
+/* Stereo-linked soft knee on the wide AX, JAudio or MusyX sum, before packing to PCM16. */
+void gc_dsp_limit(s32 *left, s32 *right)
+{
+    const s32 knee = 28672, room = 32767 - knee;
+    s32 peak = abs(*left) > abs(*right) ? abs(*left) : abs(*right);
+    if (peak > knee) {
+        s32 target = knee + (s32)((s64)room * (peak - knee) / (room + peak - knee));
+        *left = (s32)((s64)*left * target / peak);
+        *right = (s32)((s64)*right * target / peak);
+    }
+}
+
 /* The frame to main memory: big-endian stereo, right first (as the audio DMA plays it) */
 static void ax_output(u32 addr)
 {
     u8 *o = gc_ram(addr, AX_FRAME * 4u);
     if (!o) return;
     for (u32 i = 0; i < AX_FRAME; i++) {
-        s32 r = clamp16(s_mix[1][i]), l = clamp16(s_mix[0][i]);
+        s32 r = s_mix[1][i], l = s_mix[0][i];
+        gc_dsp_limit(&l, &r);
         o[4 * i] = (u8)(r >> 8), o[4 * i + 1] = (u8)r, o[4 * i + 2] = (u8)(l >> 8), o[4 * i + 3] = (u8)l;
     }
     gc_mem_dma(addr, AX_FRAME * 4u, "ax out");
@@ -332,4 +363,11 @@ void gc_dsp_report(void)
     if (gc_dsp_zelda) gc_dsp_zelda_report();
     gc_musyx_dsp_report();
     gc_ai_report();
+}
+
+void gc_state_dsp(GcState *s)
+{
+    GC_FIELD(s_lists); GC_FIELD(s_ax_lists); GC_FIELD(s_out); GC_FIELD(s_out_n); GC_FIELD(s_last);
+    GC_FIELD(s_babe); GC_FIELD(s_zelda); GC_FIELD(s_out_irq); GC_FIELD(s_pb); GC_FIELD(s_mix);
+    GC_FIELD(s_ai_start);
 }

@@ -1,6 +1,6 @@
 /* The sound out: the SCSP's mixed samples (44100 Hz, stereo, 16 bit), one video frame at a time, to the base's output
  * (base/audio_out.c), and to a WAV file with `--wav FILE` (which is how a headless or fixed-clock run is checked: no device is
- * opened there). The device's volume is the base's; the WAV file (a check's answer) is never scaled.
+ * opened there). The base device volume never scales a WAV. --wav-mix includes CD and DSP returns.
  *
  * Fast forward (base/speed.c) drops the sound cleanly while it is on: a blank's sound at several times the speed would
  * either pile up in the queue (a growing lag, then lost frames and crackle) or need resampling by a speed that, as fast as
@@ -13,10 +13,13 @@
 #include <string.h>
 #include "sat.h"
 #include "sat_scsp.h"
+#include "sat_cd.h"
+#include "sat_stems.h"
 #include "audio_out.h"
 #include "sat_sys.h"
+#include "sat_net.h"
 
-enum { QUEUE_MS = 160, MAX_FRAMES = 2048, LEAD_MAX = 2048 };
+enum { QUEUE_MS = 160, MAX_FRAMES = SAT_AUDIO_FRAMES, LEAD_MAX = 2048 };
 
 static AudioOut *g_out;
 static FILE *g_wav;
@@ -24,7 +27,7 @@ static u32 g_wav_frames, g_dropped, g_drops, g_pushed, g_held, g_relead;
 static u32 g_dry, g_qn, g_qmin = 0xffffffffu, g_qmax; /* the device's queue as each frame came: empty (ran dry), least, most */
 static u64 g_qsum;
 static int g_silent = 1, g_was_held = 1;
-static u32 g_lead, g_leads;   /* silence put where a sound starts: the device's buffer plus 10 ms, the margin the queue then keeps
+static u32 g_lead, g_leads;   /* silence put where a sound starts: the device buffer, one blank and 10 ms, the margin the queue then keeps
                                * (audio_out_steer) while the game's frames come */
 static u32 g_gaps, g_gap_us;  /* the output's gaps as of the last frame put (not the run's end, whose sound runs out on purpose) */
 static float g_smin = 1, g_smax = 1;
@@ -58,12 +61,14 @@ u32 sat_audio_ahead(void)
 static int g_snap_ff, g_snap_black;
 void sat_audio_snap(void)
 {
+    sat_effects_frame();
     g_snap_ff = sat_sys_speed() != 1u;
     g_snap_black = sat_black_fast();
 }
 
 void sat_audio_enable(int on)
 {
+    sat_stems_output(on);
     if (!on || g_out) return;
     g_out = audio_out_open(SAT_SCSP_RATE);
     if (!g_out) {
@@ -71,9 +76,22 @@ void sat_audio_enable(int on)
         return;
     }
     g_lead = audio_out_device_us(g_out) * (u64)SAT_SCSP_RATE / 1000000u + SAT_SCSP_RATE / 100u;
+    /* A delayed render can move the next push back by a whole blank.
+     * Reserve that interval before the steering loop has any samples. */
+    g_lead += SAT_SCSP_RATE / (sat_sys_hz() ? sat_sys_hz() : 50u);
     if (g_lead > LEAD_MAX) g_lead = LEAD_MAX;
-    port_log("audio: %.1f ms of silence leads each sound (the device's buffer and 10 ms), a margin then kept by playing up to 1 %% faster or slower\n", g_lead * 1000.0 / SAT_SCSP_RATE);
+    port_log("audio: %.1f ms of silence leads each sound (device buffer, one blank and 10 ms), a margin then kept by playing up to 1 %% faster or slower\n", g_lead * 1000.0 / SAT_SCSP_RATE);
     audio_out_start(g_out);
+}
+
+void sat_audio_loaded(void)
+{
+    /* sat_state_load has joined the sound worker. Only discard host queues,
+     * never the restored SCSP registers or the diagnostic WAV. */
+    sat_cdda_flush();
+    if (g_out) audio_out_clear(g_out);
+    g_was_held = g_silent = 1;
+    g_late = 0;
 }
 
 void sat_audio_wav(const char *path)
@@ -132,15 +150,17 @@ void sat_audio_push(const s16 *stereo, u32 frames)
 {
     static s16 faded[MAX_FRAMES * 2];
     u32 i;
+    if (sat_net_silent()) return;
     if (frames > MAX_FRAMES) frames = MAX_FRAMES;
     g_pushed += frames;
     for (i = 0; i < frames * 2u && !stereo[i]; i++) {}
     g_silent = i == frames * 2u;
     if (g_wav) {
-        fwrite(stereo, 4, frames, g_wav);
+        fwrite(sat_stems_scsp(stereo, frames, 1), 4, frames, g_wav);
         g_wav_frames += frames;
     }
     if (!g_out) return;
+    stereo = sat_stems_scsp(stereo, frames, 0);
     if (g_snap_ff) { /* fast forward: this frame fades out, then nothing is queued until it ends */
         if (!g_ff && !g_was_held) sat_audio_fade(faded, stereo, frames, 0), audio_out_put(g_out, faded, frames * 4u);
         g_ff_times += !g_ff;

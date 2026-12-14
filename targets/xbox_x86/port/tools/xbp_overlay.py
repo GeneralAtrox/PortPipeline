@@ -41,10 +41,11 @@ def _data_entries(ws_dir, img, info):
     fall in, or fall in no instruction of it."""
     import bisect
     from xbx86 import func, workspace
+    from xbx86.boundaries import text_word
     ws = workspace.Workspace(ws_dir)
     # XBE section flags mark nearly every section executable: code sections are the ones the catalogue starts in
     code = [s for s in info["sections"] if any(s["va"] <= a < s["va"] + s["vsize"] for a in ws.starts)]
-    base, found, walks = info["base"], set(), {}
+    base, found, walks, strings = info["base"], set(), {}, set()
     for s in info["sections"]:
         if s in code:
             continue
@@ -52,7 +53,7 @@ def _data_entries(ws_dir, img, info):
         for off in range(lo + (-lo & 3), hi - 3, 4):
             v = struct.unpack_from("<I", img, off)[0]
             if v not in ws.functions and any(c["va"] <= v < c["va"] + min(c["vsize"], c["rawsize"]) for c in code):
-                found.add(v)
+                (strings if text_word(img, off) else found).add(v)
     out = []
     for v in sorted(found):
         i = bisect.bisect_right(ws.starts, v) - 1
@@ -61,17 +62,41 @@ def _data_entries(ws_dir, img, info):
         f = ws.starts[i]
         if f not in walks:
             w = func.walk(ws, f)
-            walks[f] = (set(w.insns) - w.labels, {a + k for a, i in w.insns.items() for k in range(1, i.size)} | w.labels)
-        starts, inner = walks[f]  # a jump target of its container (a case label) is not an entry
+            # A packed numeric array can point at dozens of instruction
+            # boundaries in one loop. Keep every possible external entry,
+            # but do not turn a backedge into recursive host tail calls.
+            loops = [] if w.blockers else [(i.ops[0][1], a) for a, i in w.insns.items()
+                                           if i.mn and i.mn.startswith("j") and i.ops[0][0] == "j"
+                                           and i.ops[0][1] in w.insns and i.ops[0][1] < a]
+            walks[f] = (set(w.insns) - w.labels, {a + k for a, i in w.insns.items() for k in range(1, i.size)} | w.labels,
+                        loops)
+        starts, inner, loops = walks[f]  # a jump target of its container (a case label) is not an entry
         if v in starts or v not in inner:
-            out.append(v)
-    return out, found
+            owner = f if v in starts and any(lo <= v <= hi for lo, hi in loops) else None
+            out.append((v, owner))
+    return out, found, strings - found
+
+
+def _pointer_immediate(w, ins):
+    if ins.mn in ("push", "mov"):
+        return True
+    # A conditional argument can be selected without branching:
+    # SBB reg,reg makes a mask of zero or -1, AND selects the callback
+    # or NULL, and PUSH passes that same register to the callee.
+    if ins.mn != "and" or ins.ops[0][0] != "r" or ins.ops[1][0] != "i":
+        return False
+    mask = w.insns.get(ins.addr - 2)
+    push = w.insns.get(ins.addr + ins.size)
+    return (mask and mask.mn == "sbb" and mask.ops[0] == mask.ops[1] == ins.ops[0]
+            and push and push.mn == "push" and push.ops[0] == ins.ops[0])
 
 
 def _after_tables(ws_dir, data_pointers):
     """The first instruction after each jump table of a walked body, past its padding, when no body holds it."""
     from xbx86 import func, workspace
+    from xbx86.boundaries import Boundaries
     ws = workspace.Workspace(ws_dir)
+    boundaries = Boundaries(ws)
     held, tails, immediates, remaps = set(), set(), set(), set()
     for a in ws.starts:
         try:
@@ -79,10 +104,11 @@ def _after_tables(ws_dir, data_pointers):
         except Exception:  # noqa: BLE001 - a start the walker cannot follow holds nothing
             continue
         held.update(w.insns)
+        boundaries.observe(a, w)
         if not w.blockers:
             remaps.update(w.byte_tables.values())
         for ins in w.insns.values():
-            if ins.mn in ("push", "mov"):
+            if _pointer_immediate(w, ins):
                 immediates.update(o[1] for o in ins.ops if o[0] == "i" and o[2] == 32)
             if ins.table and ins.ops and ins.ops[0][0] == "m" and ins.ops[0][3] == 4 and ins.ops[0][1] is None:
                 t, cases = ins.ops[0][4], set(ins.table)
@@ -93,26 +119,36 @@ def _after_tables(ws_dir, data_pointers):
                 if cases and t != ins.ops[0][4]:
                     tails.add(t)
     starts = set(ws.starts)
-    # A catalogue start inside the remap can walk its data as code and claim the
-    # next callback. Require an explicit pointer and a frame prologue or a
-    # short argument-adjusting thunk that tail calls a catalogue function.
-    def callback(lo, end):
+    # An immediate or data pointer to the exact end of a byte remap can
+    # introduce a callback even when no catalogue start overlaps the remap.
+    # Require a frame prologue or a short argument-adjusting tail thunk.
+    def callback(end):
         if ws.buf[end - ws.base:end - ws.base + 3] in (b"\x55\x8b\xec", b"\x55\x89\xe5"):
-            return end in data_pointers or any(lo <= start < end for start in starts)
+            return True
         w = func.walk(ws, end)
         insns = [p.mn for _, p in sorted(w.insns.items())]
         return (not w.blockers and w.tails and not w.falls and 1 <= len(insns) <= 4
                 and insns[-1] == "jmp" and all(m in ("mov", "lea") for m in insns[:-1]))
 
     callbacks = {
-        end for lo, end in remaps
-        if (end in immediates or end in data_pointers) and callback(lo, end)
+        end for _, end in remaps
+        if (end in immediates or end in data_pointers) and callback(end)
     }
     remap_starts = {lo for lo, _end in remaps}
-    return sorted(((tails - held - remap_starts) | callbacks) - starts)
+    return sorted(((tails - held - remap_starts) | callbacks) - starts), boundaries
 
 
-def _call_targets(ws_dir, info, have):
+def _table_callbacks(ws, w, pointers):
+    """A newly discovered callee can own a table previously walked as code."""
+    if w is None or w.blockers:
+        return
+    for site, count in w.table_sizes.items():
+        end = w.insns[site].ops[0][4] + 4 * count
+        if end in pointers and ws.buf.startswith((b"\x55\x8b\xec", b"\x55\x89\xe5"), end - ws.base):
+            yield end
+
+
+def _call_targets(ws_dir, info, have, data_pointers):
     """Starts the walked bodies point at that no start in `have` (the catalogue and the other passes' starts) is, in a
     section the catalogue starts in: direct call targets ("call-target"), and code addresses pushed or moved as
     immediates that start a new body or address a shared return instruction ("code-imm"); repeated over the new ones."""
@@ -151,11 +187,13 @@ def _call_targets(ws_dir, info, have):
                 continue
             calls.update(t for t in w.calls if in_code(t) and t not in known)
             for ins in w.insns.values():
-                if ins.mn in ("push", "mov"):
+                if _pointer_immediate(w, ins):
                     imms.update(o[1] for o in ins.ops if o[0] == "i" and o[2] == 32 and in_code(o[1]) and o[1] not in known)
         new = [(t, "call-target") for t in sorted(calls)]
+        callbacks = {v for t in calls for v in _table_callbacks(ws, body(t)[0], data_pointers)}
+        new.extend((v, "after-table") for v in sorted(callbacks - known - calls))
         starts = sorted(known)
-        for v in sorted(imms - calls):
+        for v in sorted(imms - calls - callbacks):
             i = bisect.bisect_right(starts, v) - 1
             if i < 0:
                 continue
@@ -220,13 +258,20 @@ def overlay(src, dst, patches=True):
     if patches:
         cat = json.loads(cat_text)
         cdst.write_text(cat_text, encoding="utf-8")  # the entries are found against the source catalogue, not the last run's
-        data_entries, data_pointers = _data_entries(dst, img, info)
-        for a in data_entries:
+        data_entries, data_pointers, strings = _data_entries(dst, img, info)
+        for a in sorted(strings):
+            done.append({"addr": f"{a:08x}", "kind": "ignored-text-word"})
+        for a, owner in data_entries:
             cat["functions"].append({"addr": f"{a:08x}", "names": [f"sub_{a:08x}"], "lib": None, "obj": "", "static": False,
                                      "section": _section(info, a)["name"], "source": "data-entry"})
-            done.append({"addr": f"{a:08x}", "kind": "data-entry"})
+            patch = {"addr": f"{a:08x}", "kind": "data-entry"}
+            if owner is not None:
+                cat["functions"][-1]["loop_owner"] = owner
+                patch["loop_owner"] = f"{owner:08x}"
+            done.append(patch)
         have = {int(f["addr"], 16) for f in cat["functions"]}
-        for a in _after_tables(src, data_pointers):
+        after, boundaries = _after_tables(src, data_pointers)
+        for a in after:
             if a not in have:
                 cat["functions"].append({"addr": f"{a:08x}", "names": [f"sub_{a:08x}"], "lib": None, "obj": "",
                                          "static": False, "section": _section(info, a)["name"], "source": "after-table"})
@@ -236,10 +281,15 @@ def overlay(src, dst, patches=True):
             cat["functions"].append({"addr": f"{a:08x}", "names": [f"sub_{a:08x}"], "lib": None, "obj": "", "static": False,
                                      "section": _section(info, a)["name"], "source": "lib-start"})
             done.append({"addr": f"{a:08x}", "kind": "lib-start"})
-        for a, kind in _call_targets(src, info, {int(f["addr"], 16) for f in cat["functions"]}):
+        have = {int(f["addr"], 16) for f in cat["functions"]}
+        for a, kind in _call_targets(src, info, have, data_pointers):
             cat["functions"].append({"addr": f"{a:08x}", "names": [f"sub_{a:08x}"], "lib": None, "obj": "", "static": False,
                                      "section": _section(info, a)["name"], "source": kind})
             done.append({"addr": f"{a:08x}", "kind": kind})
+        excluded = boundaries.rejected(cat["functions"])
+        for a, why in sorted(excluded.items()):
+            done.append({"addr": f"{a:08x}", "kind": "excluded", "reason": why})
+        cat["functions"] = [f for f in cat["functions"] if int(f["addr"], 16) not in excluded]
         cat["functions"].sort(key=lambda f: int(f["addr"], 16))
         cat_text = json.dumps(cat, separators=(",", ":"))
     if not cdst.exists() or cdst.read_text(encoding="utf-8") != cat_text:

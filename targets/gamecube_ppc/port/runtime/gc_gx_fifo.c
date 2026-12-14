@@ -4,8 +4,11 @@
  *
  * Nearest existing: targets/xbox360_ppc/port/runtime/xb_d3d.c replaces a library at its call sites; on the GameCube the
  * GX library is translated and its output, the command stream, is what the kit reads. */
+#include "gc_rewind_internal.h"
 #include <windows.h>
 #include <stdio.h>
+#include <intrin.h>
+#pragma intrinsic(_byteswap_ushort, _byteswap_ulong)
 #include <string.h>
 #include "gc_gx_fcap.h"
 #include "base.h"
@@ -15,7 +18,7 @@
 #define PI_FIFO_ADDR 0x03FFFFE0u
 #define PI_FIFO_WRAP 0x04000000u
 static u8 s_pipe[PIPE_CAP];
-static u32 s_len;
+static u32 s_len, s_wait_for;
 static u8 s_gather[GATHER_BYTES];
 static u32 s_gather_len;
 static int s_linked;
@@ -30,7 +33,7 @@ static u32 be16(const u8 *p) { return (u32)p[0] << 8 | p[1]; }
 static u32 be32(const u8 *p) { return (u32)p[0] << 24 | (u32)p[1] << 16 | (u32)p[2] << 8 | p[3]; }
 
 /* One command at p (avail bytes): its length, 0 if not all there yet, or ~0u if the byte is no command */
-static u32 command(const u8 *p, u32 avail, int depth)
+static u32 command(const u8 *p, u32 avail, int depth, u32 *wait_for)
 {
     u32 op = p[0], need;
     switch (op) {
@@ -44,7 +47,10 @@ static u32 command(const u8 *p, u32 avail, int depth)
         need = avail >= 3 ? 3u + be16(p + 1) * gx_vertex_size(op & 7u) : 3u;
         break;
     }
-    if (avail < need) return 0;
+    if (avail < need) {
+        if (wait_for) *wait_for = need;
+        return 0;
+    }
 #ifndef GC_GPU_REPLAY
     if (!depth) {
         static u32 started = UINT32_MAX;
@@ -75,7 +81,7 @@ static u32 command(const u8 *p, u32 avail, int depth)
         if (gx_trace_on()) port_log("trace call_dl %08x size %u depth %d at %p\n", addr, size, depth, (const void *)dl);
         if (dl && depth < 2) {
             for (u32 at = 0, k; at < size; at += k) {
-                k = command(dl + at, size - at, depth + 1);
+                k = command(dl + at, size - at, depth + 1, NULL);
 #ifdef GC_GPU_REPLAY
                 if (s_cut || s_invalid) break;
                 if (!k || k == ~0u) { s_invalid = 1; break; }
@@ -105,12 +111,19 @@ static u32 command(const u8 *p, u32 avail, int depth)
     return need;
 }
 
-static void advance_pointers(u32 n)
+/* The guest observes these pointers only through the CP and PI registers.
+ * Accumulate linked writes between accesses, including across partial commands.
+ * Resolve before changing the ring, link or write pointer, and bound the sum. */
+static u32 s_pending;
+void gc_wgp_sync(void)
 {
+    u32 n = s_pending;
+    if (!n) return;
+    s_pending = 0;
     u32 base = gc_reg(0x300Cu, 4), end = gc_reg(0x3010u, 4), wp = gc_reg(0x3014u, 4) & 0x03FFFFFFu;
     if (end > base) {
         wp += n;
-        while (wp >= end) wp -= end - base; /* the ring wraps: the hardware's wrap bit is not modelled */
+        if (wp >= end) wp = base + (wp - base) % (end - base);
         gc_reg_set(0x3014u, wp, 4);
         gc_reg_set(0x0034u, wp & 0xFFFFu, 2), gc_reg_set(0x0036u, wp >> 16, 2); /* CP write pointer */
         gc_reg_set(0x0038u, wp & 0xFFFFu, 2), gc_reg_set(0x003Au, wp >> 16, 2); /* CP read pointer: drained */
@@ -121,6 +134,7 @@ static void advance_pointers(u32 n)
 void gc_wgp_link(int linked)
 {
     s_linked = linked;
+    s_wait_for = 0;
 }
 
 void gc_wgp_reset_gather(void)
@@ -143,9 +157,26 @@ static void record_burst(void)
     s_gather_len = 0;
 }
 
-void gc_wgp_write(u32 v, int size)
+/* Most stores are payload bytes. Only enter the decoder on a command boundary. */
+static __declspec(noinline) void drain(void)
 {
     u32 at = 0, k;
+    s_wait_for = 0;
+    u32 *wait_for = gx_submit_batch_enabled ? &s_wait_for : NULL;
+    while (at < s_len) {
+        k = command(s_pipe + at, s_len - at, 0, wait_for);
+        if (!k) break;
+        if (k == ~0u) { /* not a command: skip the byte, as the decoder must keep going */
+            s_bad++;
+            k = 1;
+        }
+        at += k;
+    }
+    if (at && (s_len -= at) != 0) memmove(s_pipe, s_pipe + at, s_len);
+}
+
+void gc_wgp_write(u32 v, int size)
+{
     s_bytes += (u32)size;
     if (!s_linked) {
         for (int i = size - 1; i >= 0; i--) {
@@ -156,20 +187,32 @@ void gc_wgp_write(u32 v, int size)
     }
     if (s_len + 4u > PIPE_CAP) { /* a command longer than the pipe's buffer: drop what is held (counted) */
         s_lost += s_len;
-        s_len = 0;
+        s_len = s_wait_for = 0;
     }
-    for (int i = size - 1; i >= 0; i--) s_pipe[s_len++] = (u8)(v >> (8 * i));
-    advance_pointers((u32)size);
-    while (at < s_len) {
-        k = command(s_pipe + at, s_len - at, 0);
-        if (!k) break;
-        if (k == ~0u) { /* not a command: skip the byte, as the decoder must keep going */
-            s_bad++;
-            k = 1;
-        }
-        at += k;
+    if (size == 4) {
+        u32 word = _byteswap_ulong(v);
+        memcpy(s_pipe + s_len, &word, sizeof word);
+    } else if (size == 2) {
+        u16 half = _byteswap_ushort((u16)v);
+        memcpy(s_pipe + s_len, &half, sizeof half);
+    } else s_pipe[s_len] = (u8)v;
+    s_len += (u32)size;
+    s_pending += (u32)size;
+    if (s_pending >= PI_FIFO_WRAP) gc_wgp_sync();
+    /* CP state cannot change while a command is incomplete. Wait for its payload before decoding it again. */
+    if (s_len < s_wait_for) return;
+    /* The first byte of a register write or draw cannot complete it. Avoid
+     * entering command() just to learn the fixed header length. A display
+     * list or a store spanning commands still goes through the full decoder. */
+    if (s_len == 1u && gx_submit_batch_enabled) {
+        u8 op = s_pipe[0];
+        if (op == GX_LOAD_BP) s_wait_for = 5;
+        else if (op == GX_LOAD_CP) s_wait_for = 6;
+        else if (op == GX_LOAD_XF || op >= 0x80u) s_wait_for = 3;
+        else drain();
+        return;
     }
-    if (at) memmove(s_pipe, s_pipe + at, s_len -= at);
+    drain();
 }
 
 #ifdef GC_GPU_REPLAY
@@ -182,7 +225,7 @@ int gx_fifo_replay(const u8 *data, u32 size, u32 max_draw, int (*before)(u32, vo
     while (at < size) {
         u32 n;
         if (!before(at, ctx)) return -1;
-        n = command(data + at, size - at, 0);
+        n = command(data + at, size - at, 0, NULL);
         if (s_invalid || !n || n == ~0u) return -1;
         if (s_cut) return 1;
         at += n;
@@ -205,4 +248,11 @@ void gc_gx_report(void)
     port_log("%s\n", line);
     gx_state_report();
     gx_d3d_report();
+}
+
+void gc_state_gx_fifo(GcState *s)
+{
+    GC_FIELD(s_len); GC_FIELD(s_wait_for); GC_FIELD(s_gather); GC_FIELD(s_gather_len); GC_FIELD(s_linked);
+    GC_FIELD(s_pending);
+    gc_state_bytes(s, s_pipe, s_len);
 }

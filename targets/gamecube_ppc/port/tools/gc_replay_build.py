@@ -29,7 +29,7 @@ def shader_source(file, symbol):
 
 def shaders(vc, out, plants):
     sources = {"tev": shader_source("gc_gx_tev.c", "gx_tev_hlsl"),
-               "blit": shader_source("gc_gx_d3d.c", "k_blit")}
+               "blit": shader_source("gc_gx_efb.c", "gx_blit_hlsl")}
     if plants:
         old = "clamp(i.uv, rect.xy + h, rect.xy + rect.zw - h)"
         assert old in sources["blit"]
@@ -54,15 +54,15 @@ def shaders(vc, out, plants):
         raise RuntimeError(f"GX shader build failed\n{log}")
 
 
-def build(exe, *, plants=False):
+def build(exe, *, plants=False, entry=RUNTIME / "gc_gpu_replay.c"):
     exe = Path(exe).resolve()
     out = exe.parent
     out.mkdir(parents=True, exist_ok=True)
     vc = vcvars64()
     shaders(vc, out, plants)
     sources = sorted(RUNTIME.glob("gc_gx_*.c"))
-    sources += [RUNTIME / file for file in ("gc_gpu_replay.c", "gc_replay_pack.c")]
-    sources += [HERE / "gc_replay_host.c", BASE / "frame_capture.c", BASE / "present_aspect.c"]
+    sources += [entry, RUNTIME / "gc_replay_pack.c"]
+    sources += [HERE / "gc_replay_host.c", BASE / "frame_capture.c", BASE / "present_aspect.c", BASE / "path_utf8.c"]
     flags = ["/nologo", "/std:c11", "/W4", "/WX", "/O2", "/fp:strict", "/utf-8", "/DWIN32_LEAN_AND_MEAN",
              "/DGC_GPU_REPLAY", f"/I{out}", f"/I{RUNTIME}", f"/I{BASE}", f"/I{RUNTIME.parents[1] / 'runtime'}"]
     if plants:

@@ -1,4 +1,4 @@
-# Lessons, 2026-11-08
+# Lessons, 2026-12-14
 
 What cost DP time or gave wrong answers, and what the pipeline does about it now. Condensed from two waste audits
 (October 2026), the combined re-stamp plan, the runtime spike notes and the dated proof records. Those records stay
@@ -209,6 +209,52 @@ date in its title is the one the gate reads.
   13, recorded in its handover since 2026-11-07) went live on one lucky launcher check, and the verdict did not name it;
   the user's first run died in the first movie. Go live only on repeated real-clock runs with a fault count, and every
   verdict names each known fault with its measured rate.
+
+## Cross-GPU Determinism, N64 Accuracy, Hor+ Widescreen & Stock Oracle Rules (Dec 2026)
+
+### Find the first guest-visible difference
+
+Two peers can replay identical inputs and still diverge when a draw result enters guest RAM.
+Test across GPUs and with asymmetric resolution and MSAA. Compare confirmed guest hashes and
+keep the first bad tick, even if a later resync hides it.
+
+- Xbox occlusion queries depend on sample count and driver timing. In deterministic rooms,
+  `D3DDevice_GetVisibilityTestResult` and raw reports use an immediately available zero count
+  with a guest timestamp. `xbp_gpu_readback` also skips copying host-rendered pixels into RAM.
+  Inspect both paths when a graphics setting changes a replay.
+- Use the virtual-time RTC in `port/base/clock.c` for fixed-clock netplay and derive VMU file
+  timestamps from guest time. A save-directory timestamp can leak wall time into a checksum.
+  For FILETIME-based device clocks, account for fast-forward with `port_speed_offset_100ns()`
+  exactly once. Test a speed change and a return to normal speed across the same checkpoint.
+
+### N64 accuracy
+
+- Fast3D transforms light directions into object space and normalizes them before the dot
+  product with the vertex normal. Test a scaled model under a moving light.
+- Clamp scalar RDP channels to `[0,255]` before blending into UNORM. A late clamp changes
+  translucent edges. Apply VI gamma once at scanout when enabled, after compositing.
+- Match the OS's lazy per-thread `COP1` handling on both translated and interpreted paths.
+  A first-use trap lets the scheduler know whose FPRs to save. Check a context switch.
+- Weld shared positions and align filtered perspective samples to texel centers. Preserve
+  intentional UV seams. `COPY` sprites use discrete steps and inclusive rectangle endpoints.
+
+### Hor+ widescreen
+
+Widen the camera and the `outside()` culling guard together. Check fullscreen coverage (`covers_screen`, called `cover` in the N64 kit) before
+expanding fullscreen rectangles and scissors. Keep local clips, split views and glyphs local.
+Continue backdrop geometry and texture coordinates into the wings, including rolled skies.
+Extend sky/ground gradients independently of foreground sprites. Anchor a HUD counter by
+its outer edge so extra digits grow inward. Check the original center, both sides and the
+old viewport boundary with `gfx_oracle.py --check-wide-seam` on a moving world scene.
+
+### Strict Stock Hardware Accuracy Rule
+
+Use independent stock captures at native settings. Choose ParaLLEl-N64 or ares-64 for N64,
+Dolphin SW for GameCube, Mednafen SW for Saturn, Flycast Per-Pixel OIT (`pvr.rend=5`) for
+Dreamcast, xemu 1× for Xbox, Xenia Canary D3D12 ROV 1× for Xbox 360, BlastEm/GPGX for
+Mega Drive and mGBA for GBA. Record the actual backend, build, inputs and ticks with the result.
+Never auto-bless a port's own previous output. It can detect regressions only.
+See [capture settings](REFERENCE_EMULATORS.md) and [runtime gates](PROOF_GATES.md).
 
 ## Findings
 

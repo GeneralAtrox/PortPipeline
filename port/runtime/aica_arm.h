@@ -42,7 +42,7 @@ extern u8 g_aica_regs[AICA_REG_SIZE];
 static inline u32 aica_reg16(u32 offset) { return (u32)g_aica_regs[offset] | (u32)g_aica_regs[offset + 1u] << 8; }
 void aica_chan_write(u32 ch, u32 reg); /* the voice register at reg (0..0x7c) was written */
 u32 aica_chan_monitor(u32 ch, u32 reg); /* 0x2810 or 0x2814 for the monitored voice */
-float aica_chan_env(u32 v);             /* aica.h's envelope hook */
+void aica_chan_output(float *left, float *right); /* common output register, after summing */
 void aica_chan_reset(void);
 
 #endif

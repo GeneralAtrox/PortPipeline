@@ -1,6 +1,6 @@
 # xenon-translate: origin
 
-The Xbox 360 (Xenon PowerPC, with AltiVec and VMX128) translator, the user's own code, moved into DecompPipeline on
+The Xbox 360 (Xenon PowerPC, with AltiVec and VMX128) translator, the user's own code, moved into PortPipeline on
 2026-10-23 from its own repository:
 
 - repository: `<projects>/External/xenon-translate`, branch `master`
@@ -14,7 +14,7 @@ Taken as committed (`git archive 66b6b4a`), less its `.gitignore` (DP's covers `
 Changes on import, with the same output:
 
 - Line endings are LF, as the rest of `targets/xbox360_ppc/`.
-- The tools and `xenontranslate/workspace.py` found DecompPipeline and the Too Human workspace at fixed machine
+- The tools and `xenontranslate/workspace.py` found PortPipeline and the Too Human workspace at fixed machine
   paths. They now use the checkout this folder is part of, and the workspace is a required `--ws` (`--workspace`).
   `tools/compile_all.py` takes `vcvars` from DP's `config.local.json`, as `core/check.py` does.
 - REFERENCES.md names its folders as `<projects>/...` instead of this machine's paths.

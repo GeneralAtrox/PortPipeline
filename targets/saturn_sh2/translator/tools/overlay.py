@@ -21,8 +21,10 @@ import time
 
 HERE = pathlib.Path(__file__).resolve().parents[1]
 sys.path.insert(0, str(HERE))
-from sh2translate.translate import (stack_pop, FunctionTranslator, Image, Signature, TargetFacts, compact, fit,  # noqa: E402
-                                    TranslateError)
+from sh2translate.translate import (stack_pop, Image, Signature, TargetFacts, FunctionTranslator, fit,  # noqa: E402
+                                    TranslateError, writes)
+
+from sh2translate.portflow import PortTranslator  # noqa: E402
 
 SIGNED_LITERAL = re.compile(r"\(s32\)\(s(8|16)\)(0x[0-9a-f]+|\d+)u\b")
 
@@ -35,10 +37,46 @@ def signed_literals(src):
         return f"({((value & (2 * sign - 1)) ^ sign) - sign})"
     return SIGNED_LITERAL.sub(replace, src)
 
-DP = pathlib.Path(__file__).resolve().parents[4]  # the DecompPipeline checkout this translator is part of
+DP = pathlib.Path(__file__).resolve().parents[4]  # the PortPipeline checkout this translator is part of
 RUNTIME = DP / "targets" / "saturn_sh2" / "runtime"
 sys.path.insert(1, str(DP))
 from core.lint import lint  # noqa: E402  (pure text rules; imports nothing of the workspace)
+
+
+def writable_slots(img):
+    """Find PC-relative longwords also used as destinations of literal-address stores.
+
+    Follow a loaded pointer within a basic block, including the branch's delay slot.
+    Only a store to a word that is itself read PC-relative needs a live load.
+    """
+    reads, pointers = {}, []
+    for off in range(0, len(img.data) - 1, 2):
+        if img.data[off] >> 4 == 13:  # mov.l @(disp,pc),Rn
+            load = img.insn(img.base + off)
+            if img.has(load.ea, 4):
+                reads.setdefault(load.ea, []).append(load)
+        elif img.data[off] == 0xC7:  # mova @(disp,pc),r0 forms the address directly
+            load = img.insn(img.base + off)
+            pointers.append((load.ea, load.addr, 0))
+    slots = set()
+    for literal, loads in reads.items():
+        addr = img.u32(literal)
+        if addr not in reads:
+            continue
+        pointers.extend((addr, load.addr, load.n) for load in loads)
+    for addr, origin, reg in pointers:
+        if addr in reads and addr not in slots:
+            pc, delay = origin + 2, False
+            while img.has(pc, 2):
+                i = img.insn(pc)
+                if i.n == reg and (i.op == "mov.l@_st" or (i.op == "mov.l@disp_st" and not i.imm)):
+                    slots.add(addr)
+                    break
+                if delay or i.op in ("bt", "bf", "illegal", "trapa") or f"r{reg}" in writes(i):
+                    break
+                delay = i.delayed
+                pc += 2
+    return slots
 
 
 def main():
@@ -48,6 +86,7 @@ def main():
     ap.add_argument("--range", nargs=2, required=True)
     ap.add_argument("--out", required=True)
     ap.add_argument("--bodies")
+    ap.add_argument("--promote", help="Previously interpreted entries, one hex PC per line. Write these to promoted/ for --overlay.")
     ap.add_argument("--discover")
     ap.add_argument("--pointers", action="store_true",
                     help="with --discover or --bodies, also follow code addresses held as data (pool constants, their tables)")
@@ -55,12 +94,17 @@ def main():
     ap.add_argument("--compile", action="store_true")
     ap.add_argument("--msvc-env", default=None)
     ap.add_argument("--simplify", default="all", help="simplification passes: all, none, or a comma list")
-    ap.add_argument("--call-sites", action="store_true",
-                    help="each call's return address as a /*@ret ADDR*/ mark for the port (gen_saturn.py); not for judged C")
+    sites = ap.add_mutually_exclusive_group()
+    sites.add_argument("--call-sites", action="store_true",
+                       help="each call's return address as a /*@ret ADDR*/ mark for the port (gen_saturn.py); not for judged C")
+    sites.add_argument("--static-call-sites", action="store_true",
+                       help="mark calls in a static function catalogue without rediscovering shared overlay branches")
     ap.add_argument("--count-steps", action="store_true",
                     help="count the SH-2 instructions run, as the kit's interpreter does (tc_steps points, translate.py "
                          "count_steps): for code the port ran interpreted before (overlays); not for judged C")
     args = ap.parse_args()
+    if args.static_call_sites and (not args.bodies or args.discover or args.pointers):
+        ap.error("--static-call-sites requires a fixed --bodies catalogue")
     from sh2translate.simplify import PASSES
     passes = set(PASSES if args.simplify == "all" else () if args.simplify == "none" else args.simplify.split(","))
     facts = TargetFacts.from_target_json(json.loads((DP / "targets/saturn_sh2/target.json").read_text()))
@@ -71,9 +115,22 @@ def main():
     else:   # a file loaded below the image (work RAM low, 0x002xxxxx): an image of its own
         img = Image(raw, load)
     lo, hi = int(args.range[0], 16), int(args.range[1], 16)
+    # A static catalogue already splits shared code into separately translated
+    # callees. Preserve its existing tail dispatch and local PR continuations.
+    translator = FunctionTranslator if args.static_call_sites else PortTranslator
+    marked = args.call_sites or args.static_call_sites
+    live_slots = writable_slots(img) if args.call_sites else set()
     out = pathlib.Path(args.out)
     (out / "c").mkdir(parents=True, exist_ok=True)
+    promoted = {int(x, 16) for x in pathlib.Path(args.promote).read_text().split()} if args.promote else set()
+    if promoted and not (args.call_sites and args.count_steps):
+        ap.error("--promote requires --call-sites and --count-steps")
+    if promoted:
+        (out / "promoted").mkdir(exist_ok=True)
     t0 = time.time()
+
+    def source(e):
+        return out / ("promoted" if e in promoted else "c") / f"{e:08x}.c"
 
     def translate(e):
         """(row, translator) for the function at e, with the current entry set."""
@@ -84,19 +141,28 @@ def main():
         made = []
 
         def make(cm, helper=False):
-            ft = FunctionTranslator(img, e, sig, facts, None, entries, comments=cm)
+            ft = translator(img, e, sig, facts, None, entries, comments=cm)
+            ft.live_slots = live_slots
+            ft.promoted = e in promoted
             ft.simplify = passes    # the same C translate_function gives
             ft.call_helper = helper
-            ft.call_sites = args.call_sites
-            ft.hw_push = args.call_sites  # the port's build: mov.l r15,@-r15 stores what the CPU stores (translate.py hw_push)
+            ft.call_sites = marked
+            ft.hw_push = marked  # the port's build: mov.l r15,@-r15 stores what the CPU stores (translate.py hw_push)
             ft.count_steps = args.count_steps
             made.append(ft)
             return ft.translate()
         try:
             src = fit(make, False)    # as translate_function: under DP's 60 KB lint cap
-            pop = stack_pop(img, e) if args.call_sites else None
+            pop = stack_pop(img, e) if marked else None
             if pop and pop > 0:  # the port's build: this function takes its caller's words off (gen_saturn.callee_pops)
                 src += f"/*@pops {pop}*/\n"
+            if marked:
+                # gen_saturn.pass_call_sp recognises ", &a)" in real-stack
+                # frames. The compact helper also has r15 but names its args b.
+                if args.static_call_sites and "static u32 tx_call(" in src:
+                    src = re.sub(r"TcArgs b;.*?return tc_call\(target,\s*&b\);",
+                                 lambda m: re.sub(r"\bb\b", "a", m[0]), src, flags=re.S)
+                src = re.sub(r"(\btc_call\([^;]*?),&a\)", r"\1, &a)", src)
             ft = made[-1]
             errs = lint(src, {"name": sig.name, "signature": sig.text})
             if errs:
@@ -257,7 +323,7 @@ def main():
         if not args.bodies or e in found_by:
             row["found"] = found_by.get(e, "entry")
         if src is not None:
-            (out / "c" / f"{e:08x}.c").write_text(signed_literals(src), encoding="utf-8")
+            source(e).write_text(signed_literals(src), encoding="utf-8")
         if row["ok"] or row["why"].startswith("lint"):
             covered.update(ft.primary, ft.slots)
     print(f"code covered: {2 * len(covered)} bytes of {hi - lo} ({200 * len(covered) / (hi - lo):.1f}%)")
@@ -271,7 +337,7 @@ def main():
         print(f"  {v:5d}  {k}")
     if args.compile and ok:
         env = json.loads(pathlib.Path(args.msvc_env).read_text())
-        files = [str((out / "c" / f"{e:08x}.c").resolve()) for e in sorted(ok)]
+        files = [str(source(e).resolve()) for e in sorted(ok)]
         objdir = out / "obj"
         objdir.mkdir(exist_ok=True)
         t1 = time.time()

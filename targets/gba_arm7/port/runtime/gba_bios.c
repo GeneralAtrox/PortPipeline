@@ -199,6 +199,7 @@ int gba_bios_swi(Gba *g, unsigned swi, uint32_t r[16], uint32_t *cpsr)
         r[3] = 0x170;
         break;
     case 11: case 12: cpu_set(g, r, swi == 12); break;
+    case 13: r[0] = 0xbaae187fu; r[1] = 1; r[3] = 0x4000; break; /* GetBiosChecksum */
     case 14: case 15: affinity(g, r, swi == 15); break;
     case 0x10: bit_unpack(g, r); break;
     case 0x11: case 0x12: unpack(g, r[0], r[1], 0x10, swi == 0x12); break;

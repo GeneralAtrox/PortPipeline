@@ -4,7 +4,7 @@ Nearest existing: port/tools/emu_capture.py - captures a running game instead of
 The reference (dc_ta_ref.py, dc_raster_ref.py) covers packed, float and intensity colours, fog, sprites, user tile clips,
 point and bilinear sampling of twiddled, VQ, palette and mip-mapped textures and the primary accumulation
 buffer; any other mode stops the render with UNSUPPORTED and its name. CLX2 rules follow Dreamcast/Dev.Box
-System Architecture, §3.4 (https://segaretro.org/images/7/78/DreamcastDevBoxSystemArchitecture.pdf).
+System Architecture, Â§3.4 (https://segaretro.org/images/7/78/DreamcastDevBoxSystemArchitecture.pdf).
 
 `reference --flycast-ref` also scores the render against an independent FlycastRedux frame: a PNG, or the
 folder port/tools/emu_capture.py wrote (emu_<frame>.png, the port's frame numbering, as the pack's). Capture it
@@ -26,6 +26,7 @@ import numpy as np
 ROOT = Path(__file__).resolve().parents[3]
 WIDTH, HEIGHT, VRAM_SIZE = 640, 480, 8 << 20
 HEADER = struct.Struct("<4sIII128H3I9f3I4I2Ii1025I")
+HEADER_V2 = struct.Struct("<4sIII128H3I9f3I4I2Ii3I1025I")
 PASS = struct.Struct("<7I")
 PARAM = struct.Struct("<8I")
 
@@ -45,6 +46,9 @@ class Pack:
     fog_density: int = 0
     stride: int = 0
     varying_background: bool = False
+    fog_vertex: int | None = None
+    clamp_min: int = 0
+    clamp_max: int = 0xffffffff
 
 
 def load_pack(folder):
@@ -62,10 +66,12 @@ def load_pack(folder):
     if manifest["stream"] != "stream.bin":
         raise ValueError("expected stream.bin")
     data = memoryview((folder / "stream.bin").read_bytes())
-    h = HEADER.unpack_from(data)
-    if h[:3] != (b"DCTA", 1, manifest["frame"]) or h[3] > 8:
+    version, = struct.unpack_from("<I", data, 4)
+    header = HEADER_V2 if version == 2 else HEADER
+    h = header.unpack_from(data)
+    if version not in (1, 2) or h[:3] != (b"DCTA", version, manifest["frame"]) or h[3] > 8:
         raise ValueError("invalid DCTA header")
-    pos, passes = HEADER.size, []
+    pos, passes = header.size, []
     for _ in range(h[3]):
         autosort, clear, *sizes = PASS.unpack_from(data, pos)
         pos += PASS.size
@@ -80,6 +86,8 @@ def load_pack(folder):
         raise ValueError("unexpected data after last TA list")
     return Pack(passes, vram, h[-1024:], h[-1025], h[144], h[137], h[147:151], manifest["frame"],
                 fog_table=h[4:132], fog_color=h[133], fog_density=h[134], stride=h[152],
+                fog_vertex=h[154] if version == 2 else h[133],
+                clamp_min=h[155] if version == 2 else 0, clamp_max=h[156] if version == 2 else 0xffffffff,
                 varying_background=len(set(h[137:144:3])) > 1 or len(set(h[144:147])) > 1)
 
 

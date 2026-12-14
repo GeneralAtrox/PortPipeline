@@ -8,7 +8,7 @@ if none; else the path of an sccache.exe. Nothing is installed system-wide and P
 (CMAKE_C_COMPILER_LAUNCHER, CMAKE_CXX_COMPILER_LAUNCHER), and only the build's own environment gets the SCCACHE_*
 variables below. A folder set up the other way is set up again (build.py's switched list).
 
-- The cache: SCCACHE_DIR if set, else DecompPipeline/.work/sccache/cache capped at SCCACHE_CACHE_SIZE (default 5G).
+- The cache: SCCACHE_DIR if set, else PortPipeline/.work/sccache/cache capped at SCCACHE_CACHE_SIZE (default 5G).
 - SCCACHE_BASEDIRS: the build folder, its generated folder, the game's folder, its workspace and the kit, so the same
   file compiled in another build folder (build/A_gen against build/B_gen) has the same key. The kit's compiled C uses no
   __FILE__, so no object holds the path (proven: two folders' exes are identical but for the PE time stamp).

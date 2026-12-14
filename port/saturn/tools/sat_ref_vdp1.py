@@ -118,6 +118,11 @@ class _Vdp1:
             return self.w(colr * 8 + dot * 2)
         return (colr & {2: 0xFFC0, 3: 0xFF80}.get(cm, 0xFF00)) | (dot & {2: 63, 3: 127}.get(cm, 255))
 
+    def sample(self, size, steps, i):
+        if self.scaled and steps > size > 0:
+            return ((2 * i + 1) * size - 1) // (2 * steps)
+        return _step(0, size, steps, i)
+
     # ---- lines ----
     def span(self, x0, y0, x1, y1, v, g0, g1, textured):
         steps = max(abs(x1 - x0), abs(y1 - y0)) + 1
@@ -129,7 +134,7 @@ class _Vdp1:
             if not textured:
                 self.plot(x, y, self.colr, g)
                 continue
-            u = _step(0, self.tw, steps, i)
+            u = self.sample(self.tw, steps, i)
             c = self.texel(self.tw - 1 - u if self.hflip else u, v)
             if c == "end":
                 return
@@ -164,7 +169,7 @@ class _Vdp1:
             gl = self.gmix(gs[0], gs[3], i, sc) if self.gouraud else NEUTRAL
             gr = self.gmix(gs[1], gs[2], i, sc) if self.gouraud else NEUTRAL
             if textured:
-                v = _step(0, self.th, steps, i)
+                v = self.sample(self.th, steps, i)
                 self.span(l[0], l[1], r[0], r[1], self.th - 1 - v if self.vflip else v, gl, gr, True)
             else:
                 self.poly_line(l[0], l[1], r[0], r[1], gl, gr)
@@ -181,6 +186,7 @@ class _Vdp1:
             self.lx, self.ly = _s13(w(a + 12)), _s13(w(a + 14))
         if comm not in (0, 1, 2, 4, 5, 6):
             return
+        self.scaled = comm == 1
         self.pm, self.colr, size = w(a + 4), w(a + 6), w(a + 10)
         self.tex, self.tw, self.th = (w(a + 8) * 8) & 0x7FFFF, ((size >> 8) & 63) * 8, size & 255
         self.hflip, self.vflip = (ctrl >> 4) & 1, (ctrl >> 5) & 1

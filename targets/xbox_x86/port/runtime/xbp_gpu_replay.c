@@ -13,6 +13,7 @@
 #include <stdlib.h>
 #include <string.h>
 #include "xbp_d3d.h"
+#include "xbp_display.h"
 #include "frame_capture.h"
 #include "base.h"
 
@@ -20,7 +21,10 @@
 int xbp_replay_device(int warp);
 
 /* gpu_pack_v1 snapshots are also read by xbp_gpu_ref.py. */
-_Static_assert(sizeof(XbpD3d) == 1912u && offsetof(XbpD3d, ps_const) == 1876u &&
+_Static_assert(sizeof(XbpD3d) == 8748u && offsetof(XbpD3d, presentation_interval) == 8720u &&
+                offsetof(XbpD3d, color_vertex) == 8704u &&
+               offsetof(XbpD3d, switched) == 8656u && offsetof(XbpD3d, lighting) == 2824u &&
+               offsetof(XbpD3d, material) == 1912u && offsetof(XbpD3d, ps_const) == 1876u &&
                offsetof(XbpD3d, simple) == 868u && offsetof(XbpD3d, tss) == 1284u,
                "gpu_pack_v1 XbpD3d layout");
 _Static_assert(sizeof(XbpVsh) == 2440u && offsetof(XbpVsh, in) == 2184u, "gpu_pack_v1 XbpVsh layout");
@@ -93,11 +97,15 @@ static int take(Cur *c, void *out, size_t n)
 
 static int restore(Cur *c, const u32 *h)
 {
-    if (h[6] && h[6] != sizeof g_xd && h[6] != offsetof(XbpD3d, ps_const) && h[6] != offsetof(XbpD3d, tss_guest) &&
+    if (h[6] && h[6] != sizeof g_xd && h[6] != offsetof(XbpD3d, presentation_interval) &&
+        h[6] != offsetof(XbpD3d, color_vertex) &&
+        h[6] != offsetof(XbpD3d, switched) && h[6] != offsetof(XbpD3d, lighting) &&
+        h[6] != offsetof(XbpD3d, ambient_guest) && h[6] != offsetof(XbpD3d, material) && h[6] != offsetof(XbpD3d, ps_const) && h[6] != offsetof(XbpD3d, tss_guest) &&
         h[6] != offsetof(XbpD3d, fog) &&
         h[6] != offsetof(XbpD3d, constant_mode) &&
         h[6] != offsetof(XbpD3d, pshader)) return 0;
     if (h[6] && !take(c, &g_xd, h[6])) return 0;
+    if (h[6] <= offsetof(XbpD3d, color_vertex)) g_xd.color_vertex = g_xd.diffuse_source = 1u;
     if (h[6] && h[6] <= offsetof(XbpD3d, fog)) {
         for (u32 stage = 0; stage < 4u; stage++)
             g_xd.tss[stage][XBP_TSS_TEXCOORD] = g_xd.tss[stage][23];
@@ -126,6 +134,13 @@ static int calls(Cur *c, u32 count)
             if (!take(c, pa, 8) || pa[0] >= XBP_RAM_SIZE || pa[1] > XBP_RAM_SIZE - pa[0] || (size_t)(c->end - c->p) < pa[1]) return 0;
             if (!(ram = xbp_ram(XBP_KSEG | pa[0], pa[1])) || !take(c, ram, pa[1])) return 0;
         }
+        /* The capture already contains the bytes read by later calls. Reissuing
+         * these output-only queries can overwrite unrelated guest stack data. */
+        if (!strcmp(name, "D3D::LockBuffer") || !strcmp(name, "D3DDevice_GetTransform") ||
+            !strcmp(name, "D3DDevice_GetViewport") || !strcmp(name, "D3DDevice_GetVertexShader") ||
+            !strcmp(name, "D3DTexture_GetLevelDesc") || !strcmp(name, "D3DSurface_GetDesc") ||
+            !strcmp(name, "D3DDevice_GetPixelShader") || !strcmp(name, "D3DDevice_GetVertexShaderConstant"))
+            continue;
         memset(&cpu, 0, sizeof cpu);
         cpu.esp = STACK, cpu.ecx = regs[0], cpu.edx = regs[1];
         memcpy(xbp_ram(STACK + 4u, 32u), a, 32);
@@ -191,6 +206,10 @@ int xbp_gpu_replay(int argc, char **argv)
     const char *pack = NULL, *out = NULL;
     int warp = 0;
     for (int i = 1; i < argc; i++) {
+        if (!strcmp(argv[i], "--headless")) continue; /* The replay host always runs without a window. */
+        int used = xbp_display_option(argv[i], i + 1 < argc ? argv[i + 1] : NULL);
+        if (used < 0) return 2;
+        if (used) { i += used - 1; continue; }
         if (!strcmp(argv[i], "--warp")) warp = 1;
         else if (!strcmp(argv[i], "--pack") && i + 1 < argc) pack = argv[++i];
         else if (!strcmp(argv[i], "--out") && i + 1 < argc) out = argv[++i];
@@ -198,7 +217,7 @@ int xbp_gpu_replay(int argc, char **argv)
         else pack = NULL, i = argc;
     }
     if (pack && out) return replay(pack, out, warp);
-    fputs("usage: xbp_gpu_replay.exe --pack DIR --out DIR [--max-draw N] [--warp]\n", stderr);
+    fputs("usage: xbp_gpu_replay.exe --pack DIR --out DIR [--max-draw N] [--warp] [--internal-res WxH] [--aspect W:H] [--msaa Nx]\n", stderr);
     return 2;
 }
 #endif

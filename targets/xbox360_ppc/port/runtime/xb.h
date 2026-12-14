@@ -47,6 +47,7 @@ extern const u32 xb_xex_system_flags;
 
 /* The host side of an import. Return 1 and fill *r3 / *f1 when implemented, 0 when not (the call then stops). */
 int xb_import_call(const XbImp *imp, const TcArgs *a, u64 *r3, f64 *f1);
+void xb_launch_init(void);
 #define XB_XACT_BASE 0x7FFC0000u   /* the kit's XACT methods: never mapped, boundary.json makes them host calls */
 int xb_xact_create(const TcArgs *a, u64 *r3);   /* runtime/xb_xact.c */
 int xb_xaudio2_create(const TcArgs *a, u64 *r3);
@@ -72,6 +73,8 @@ void xb_sound_do_work(const TcArgs *a);
 u32 xb_xma_create(u32 out_p);      /* xb_xma_hw.c: Too Human's silent XMA contexts (XB_XMA_WINDOW) */
 void xb_xma_release(u32 context);
 void xb_xma_report(void);
+void xb_xma_submitted(u32 batch);
+int xb_xma_call(unsigned ord, const TcArgs *a, u64 *r3);   /* kernel audio imports 549-567 */
 void xb_sound_stop_all(void);
 void xb_sound_mix(s32 *mix, u32 frames);
 int xb_sound_up(void);
@@ -172,6 +175,7 @@ void xb_stack_line(char *buf, unsigned size);   /* xb_call.c: this thread's inne
 void xb_trace_dump(void);           /* the last calls, for a stop */
 void xb_file_reads_over(u32 lo, u32 hi);   /* xb_file.c: the recent reads that landed in [lo, hi), for a stop */
 void xb_scan_fill(u32 word);              /* xb_mem.c: the long runs of one word in guest memory, and the reads on each, for a stop */
+void xb_timer_rate_changed(void); /* rearm pending relative timers on the guest clock */
 void xb_vblank_start(u32 device);   /* the console's vertical blank, for a game whose xb_game.h names XB_VBLANK_CALLBACK */
 void xb_peek_dump(void);            /* runtime/xb_d3d.c: XB_PEEK, guest words shown at each sample */
 void xb_threads_dump(void);         /* every guest thread's call stack, for a run the watchdog ends */
@@ -218,7 +222,7 @@ const XbShader *xb_shader_find(u32 container);
 
 /* runtime/xb_gpu.c: the host Direct3D 11 device, window and swap chain */
 typedef struct XbHostTex XbHostTex;
-XbHostTex *xb_gpu_tex(u32 guest, unsigned w, unsigned h, int format, int target, int depth);   /* target 1 a texture a resolve writes, 2 a surface */
+XbHostTex *xb_gpu_tex(u64 key, unsigned w, unsigned h, int format, int target, int depth);   /* target 1 a texture a resolve writes, 2 a surface */
 #define XB_FETCH_SIGNED (1ull << 32)   /* a decoded texture with signed channels uses a floating-point host view */
 XbHostTex *xb_gpu_tex_plain(u64 key, unsigned w, unsigned h);
 XbHostTex *xb_gpu_tex_cube(u64 key, unsigned size);   /* six square faces, +X -X +Y -Y +Z -Z */
@@ -279,8 +283,10 @@ int xb_draw_fast(void);              /* xb_gpu.c: XB_DRAW_FAST=0 turns the draw 
 typedef enum { XB_RESOLVE_DEFAULT = 0, XB_RESOLVE_CLAMP = 1, XB_RESOLVE_TILED = 2, XB_RESOLVE_UNORM8 = 4 } XbResolveMode;
 int xb_gpu_read_pixel(XbHostTex *texture, u32 *rgba);
 void xb_gpu_resolve(XbHostTex *src, XbHostTex *dst, int exp_bias, u32 dst_guest, XbResolveMode mode);
+void xb_gpu_stack_slice(XbHostTex *base, unsigned slice, unsigned count);
 void xb_gpu_resolve_rect(XbHostTex *src, XbHostTex *dst, int bias, u32 guest, XbResolveMode mode, u32 rect, u32 point);
 void xb_gpu_resolve_box(XbHostTex *src, XbHostTex *dst, int bias, XbResolveMode mode, const unsigned box[4], unsigned x, unsigned y, int guest_fmt);
+XbHostTex *xb_gpu_fetch_scaled(unsigned slot, XbHostTex *src, int exponent);
 void xb_gpu_resolve_depth(XbHostTex *src, XbHostTex *dst, u32 dst_guest, unsigned alias_half);
 int xb_gpu_resolve_cube(XbHostTex *src, XbHostTex *base, int bias, u32 dst_guest, XbResolveMode mode,
                         unsigned face, unsigned level, unsigned levels, u32 rect, u32 point);
@@ -307,6 +313,7 @@ void xb_flow_call(u32 target, const TcArgs *a);   /* XB_FLOW_CALLS: a call into 
 void xb_prof_start(void);   /* xb_prof.c: XB_PROF, the real-clock sampler */
 void xb_prof_write(void);
 int xb_gpu_capture(const char *path);   /* the frame as shown, to a 24-bit BMP; 0 on failure */
+int xb_gpu_capture_png(const char *path);   /* replay screenshot of the same presented frame */
 void xb_tick_end(void);                 /* xb_main.c: a shown frame's end, the base's per-frame work and the wait for the blank */
 void xb_pads_poll(void);                /* console_x360.c: samples the host's pads */
 typedef struct XbPadState {

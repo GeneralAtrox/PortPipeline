@@ -32,5 +32,6 @@ u32 sat_audio_ahead(void); /* sat_audio.c: frames of sound queued past the margi
 int sat_audio_silent(void); /* sat_audio.c: the last frame of mixed sound was all zero */
 void sat_audio_fade(s16 *out, const s16 *in, u32 frames, int up); /* sat_audio.c: a frame faded in (up) or out (fast forward) */
 void sat_audio_close(void);
+void sat_audio_loaded(void); /* discard samples queued on the old timeline */
 
 #endif

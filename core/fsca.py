@@ -101,7 +101,7 @@ def table_c(name="port_fsca_sin", table_file=None):
     nearest, [1] round toward zero. With table_file (a project's state/fsca file) that is the pinned file(), its sines
     are read instead of rebuilt (5 s); any other file is ignored."""
     cached = sines_of_file(table_file) if table_file else None
-    lines = ["/* Generated from DecompPipeline tools/fsca_rom.py (core/fsca.py): FSCA's sine for each of the 65,536",
+    lines = ["/* Generated from PortPipeline tools/fsca_rom.py (core/fsca.py): FSCA's sine for each of the 65,536",
              " * angles as float32 bits, [0] round to nearest and [1] toward zero (FPSCR.RM); the cosine is the sine a",
              " * quarter turn on. Do not edit. */",
              "const unsigned int %s[2][%d] = {" % (name, N)]

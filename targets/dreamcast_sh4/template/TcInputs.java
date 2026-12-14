@@ -3,7 +3,7 @@
 //
 // This is the only oracle file the watcher agent may change. It decides inputs only: whatever it
 // generates, the expected results still come from running the original machine code. Rules, enforced
-// by DecompPipeline core/javalint.py before any change is compiled or promoted:
+// by PortPipeline core/javalint.py before any change is compiled or promoted:
 // - the only import is java.util.*; no I/O, reflection, threads, lambdas, Ghidra API or script state;
 // - only allow-listed library calls; new top-level members are named gen*, Gen* or GEN_*;
 // - never assign rnd (TcPrepare seeds it); never try to tell dev and hidden vectors apart.

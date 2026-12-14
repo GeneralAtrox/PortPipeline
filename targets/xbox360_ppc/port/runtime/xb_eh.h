@@ -200,7 +200,7 @@ static void eh_destroy(u32 obj, u32 ti, u32 sp)
 
 int xb_eh_raise(const TcArgs *a)
 {
-    static const u64 zero_nv[18];
+    static const u64 zero_nv[18] = {0};
     u32 rec = (u32)a->r[0], obj, ti, sp = (a->sp[0] - 0x800u) & ~15u, h = 0, ct = 0, k;
     unsigned D = s_depth, nf = 0, i;
     int e, found = -1;

@@ -4,7 +4,7 @@ A lookup table of 293 Xbox 360 development symbol sets (PDB, MAP and XEX sets fr
 
 **What this is made from.** Only facts read from the contents of the files: XEX headers, PDB and MAP contents, library and object names, symbol counts. Nothing is taken from file names except the set's own name, build date and configuration words written in it. A field that could not be read says "—" or "n/r". **It contains no symbol files, no name lists and no game code.** Only set names, version numbers, library names and counts are published.
 
-**What was re-read.** The content columns are filled for the 14 sets whose symbol files were read again for this edition; every other row reads `n/r` (not re-read): the archive it was read from was not at hand, and no value is guessed. The version columns for those 14 rows were refilled from the files where the first table had a blank. The same facts are published as `XBOX360_SYMBOL_SETS.csv` and `XBOX360_SYMBOL_SETS.json` (stable field names, one row per set).
+**What was re-read.** The content columns are filled for the 14 sets whose symbol files were read again for this edition; every other row reads `n/r` (not re-read): the archive it was read from was not at hand, and no value is guessed. The version columns for those 14 rows were refilled from the files where the first table had a blank. The same facts are published as [XBOX360_SYMBOL_SETS.csv](data/XBOX360_SYMBOL_SETS.csv) and [XBOX360_SYMBOL_SETS.json](data/XBOX360_SYMBOL_SETS.json) (stable field names, one row per set).
 
 ## How to use it
 
@@ -376,7 +376,7 @@ XDK kits (libraries, headers, system symbols) under `Tools/Xbox360/XDK-tools/<bu
 ## Our ports
 
 <!-- ports -->
-Retail builds of the games we port (paths are under `C:/Projects/Phangrade`). **Source** names where each fact was read: a project's own docs, or a header or string read of the game's executable on our disk. "n.r." means not recorded anywhere we looked; no value is guessed. Nothing here is copied from a disc: only version numbers, build dates and library names.
+Retail builds of the games we port (paths are under `<WORKSPACE>`). **Source** names where each fact was read: a project's own docs, or a header or string read of the game's executable on our disk. "n.r." means not recorded anywhere we looked; no value is guessed. Nothing here is copied from a disc: only version numbers, build dates and library names.
 
 | Game | Retail build | SDK build | Compiler | Middleware | Source |
 |---|---|---|---|---|---|

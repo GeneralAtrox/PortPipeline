@@ -172,7 +172,7 @@ Expected gain, from section 1's numbers and the measured precedents (estimates u
   the out-of-line accessors are the same case that gave the Dreamcast 28%. Expect a small gain (0.2-0.6 ms) now, and
   the full one when the overlays leave the interpreter (card `ovl`).
 
-**M2: the call path, registers and the stack.** Designed in full in `docs/NATIVISER_M2.md` (2026-11-24): ranking that
+**M2: the call path, registers and the stack.** Designed in full in `docs/archive/NATIVISER_M2.md` (2026-11-24): ranking that
 counts the call path in ms first; the rewriting passes become the nativiser's input, so M1's hottest functions come
 back; then direct calls and an O(1) call table, register summaries checked by the judge, internal returns as local
 edges, stack slots as locals, small-callee inlining only if LTCG misses, and the SH-4 FPU mode fold. Each transform is
@@ -180,7 +180,7 @@ switchable, with its fall-backs and a per-console table. The largest static tax 
 
 **M3: the poll-loop detector** in translator and interpreter for every game: DF's 1.4-2.3 ms mean / 6-7 ms p99 polling
 is the target number; Dreamcast games lose their hand-named `spin_waits`. A compiler barrier on every backward branch
-is the safety net for dropping `volatile` (`NATIVISER_M2.md`, section 6).
+is the safety net for dropping `volatile` ([M2](archive/NATIVISER_M2.md), section 6).
 
 **M4: work orders** for what is left: PS2's model and shadow draw if still over 2% each, and the kit's emulated video
 (DF VDP2+compose 2.1-4.0 ms, VDP1 1.5-3.1 ms mean per tick) handed to the kit as hardware work, not translator work.
@@ -202,7 +202,7 @@ that `perf_report.py`'s output feeds.
 
 ## M1 results, admission rules, ram_access
 
-Moved to `docs/NATIVISER_M1.md` (2026-11-25): M1's measured gains (o2 about 4.9% and ret_switch about 1.5% of Power Stone 2's game time), the judge running the copy as built, ram_access tried and removed, and the five admission rules.
+Moved to `docs/archive/NATIVISER_M1.md` (2026-11-25): M1's measured gains (o2 about 4.9% and ret_switch about 1.5% of Power Stone 2's game time), the judge running the copy as built, ram_access tried and removed, and the five admission rules.
 
 ## The report (`nativiser report`, 2026-11-25)
 
@@ -232,7 +232,7 @@ working". So the report is judged by whether it finds waste known by counting, n
   - otherwise genuine game logic.
   The rules read the CPU's code and the console's memory map only. A poll's reads and a divide's unit accesses count
   as that class, not as memory or hardware.
-- **Fix:** an existing transform, a designed one (section 3, NATIVISER_M2), kit work, or a work order. A work order
+- **Fix:** an existing transform, a designed one (section 3, [M2](archive/NATIVISER_M2.md)), kit work, or a work order. A work order
   is raised when a function's `heavy`, `native` and `library` time together pass `--order-ms` (0.25 ms per tick).
 - **Closing sections (2026-11-25, `port/tools/nativiser_priority.py`):** "Top priority for performance (left
   alone)" and "Automation: what is left to build", with a summary line under the heading; work orders are printed only
@@ -374,7 +374,7 @@ default; `--orders on` prints work orders as before). The ledger the report uses
 `port/tools/nativiser_priority.py`; this table is built from it and from three reports: Dragon Force (MAGNUS,
 fixed-clock replay from boot, `report_r` re-rendered), Too Human (MAGNUS gameplay, critical path; its report.json was not
 saved, so the figures are read from its REPORT.md and a re-render needs a rerun on MAGNUS) and Power Stone 2 (M1,
-laptop2, `docs/NATIVISER_M1.md`). Ms are per tick or frame on the critical path; MAGNUS and laptop2 rank only.
+laptop2, `docs/archive/NATIVISER_M1.md`). Ms are per tick or frame on the critical path; MAGNUS and laptop2 rank only.
 
 Wired: D the report measures its class, T the transform exists, J its copies are judged as built; - none. GameCube has
 no port kit (its translator C runs only in the judge), so nothing is wired there; the PowerPC transforms are written

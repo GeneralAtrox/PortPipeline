@@ -2,14 +2,15 @@
  * scene's own vertices stay in the vertex buffer the renderer drew them from. Where the blend at t = 0 puts them (the
  * old scene's places, colours and texture coordinates: pvr_blend_vertices) goes into a second buffer once a scene, and
  * an in-between frame then only sets t, which vs_blend (pvr.hlsl) mixes the two by. The CPU work of a frame after the
- * first is the draw calls alone; without the option the CPU blends every frame, as before. The two give the same
+ * first is the draw calls alone; --interp-gpu off selects the CPU path instead. The two give the same
  * picture to within the GPU's rounding of the colours, and a check run draws no in-between frames. */
 #include <string.h>
 #include "pvr_int.h"
 #include "platform.h"
 #include "pvr_blend_vs.h"
 
-static int g_on, g_broken;
+/* Threaded presentation can redraw a scene several times under gfx_lock. */
+static int g_on = PORT_PRESENT_THREAD, g_broken;
 static ID3D11VertexShader *g_vs;
 static ID3D11InputLayout *g_layout;
 static ID3D11Buffer *g_from_vb, *g_cb;

@@ -31,7 +31,7 @@
  *   OR PROFITS; OR BUSINESS INTERRUPTION) HOWEVER CAUSED AND ON ANY THEORY OF LIABILITY, WHETHER IN CONTRACT, STRICT LIABILITY, OR TORT
  *   (INCLUDING NEGLIGENCE OR OTHERWISE) ARISING IN ANY WAY OUT OF THE USE OF THIS SOFTWARE, EVEN IF ADVISED OF THE POSSIBILITY OF SUCH DAMAGE.
  *
- * In the kit this is a bring-up layer (emulated hardware: the console's render-target number formats), listed in DecompPipeline's
+ * In the kit this is a bring-up layer (emulated hardware: the console's render-target number formats), listed in PortPipeline's
  * docs/RUNTIME_TARGET.md emulated-layers table. Its one switch, XB_COGBOX_7E3=1, clamps a scaled resolve's source to what a 7e3 target holds
  * (RGB 0..31.875, alpha 0..1) before the exponent bias; off (the default) the copy keeps the host's unclamped 16-bit floats, as Xenia's
  * default path does (COGBox notes/45). See the kit's THIRD_PARTY_NOTICES.md. */

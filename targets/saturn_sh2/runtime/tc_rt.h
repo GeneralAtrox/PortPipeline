@@ -1,4 +1,4 @@
-/* DecompPipeline Sega Saturn SH-2 runtime: the ONLY interface a decompiled function may use.
+/* PortPipeline Sega Saturn SH-2 runtime: the ONLY interface a decompiled function may use.
  *
  * All guest pointers are u32 guest addresses (Saturn work RAM high 0x06000000..0x060fffff and low
  * 0x00200000..0x002fffff, also seen through the cache-through view 0x26..., 0x202...), accessed through the rd and

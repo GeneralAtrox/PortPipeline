@@ -7,9 +7,12 @@
  * (0x101a..0x101f) is the device side's (gc_gx_d3d.c).
  *
  * Nearest existing: none in the kits (the Xbox 360's vertex shaders run on the GPU as the game wrote them). */
+#include <float.h>
 #include <math.h>
+#include <emmintrin.h>
 #include <string.h>
 #include "gc_gx_fcap.h"
+#include "gc_gx_display.h"
 
 f32 gx_xf_f(u32 addr)
 {
@@ -18,53 +21,72 @@ f32 gx_xf_f(u32 addr)
     return v.f;
 }
 
-static f32 row4(u32 at, const f32 *v) { return gx_xf_f(at) * v[0] + gx_xf_f(at + 1) * v[1] + gx_xf_f(at + 2) * v[2] + gx_xf_f(at + 3) * v[3]; }
-static f32 row3(u32 at, const f32 *v) { return gx_xf_f(at) * v[0] + gx_xf_f(at + 1) * v[1] + gx_xf_f(at + 2) * v[2]; }
+/* Matrix row indices are bounded by the six-bit selectors in the vertex and XF registers. */
+static __forceinline f32 matrix_word(u32 at)
+{
+    union { u32 w; f32 f; } v;
+    v.w = g_gx.xf[at];
+    return v.f;
+}
+
+static __forceinline f32 row4(u32 at, const f32 *v)
+{
+    return matrix_word(at) * v[0] + matrix_word(at + 1) * v[1] + matrix_word(at + 2) * v[2] + matrix_word(at + 3) * v[3];
+}
+
+static __forceinline f32 row3(u32 at, const f32 *v)
+{
+    return matrix_word(at) * v[0] + matrix_word(at + 1) * v[1] + matrix_word(at + 2) * v[2];
+}
 static u32 chan(u32 rgba, u32 i) { return rgba >> (24u - 8u * i) & 0xFFu; }
 static f32 dot3(const f32 *a, const f32 *b) { return a[0] * b[0] + a[1] * b[1] + a[2] * b[2]; }
+
+/* XF uses the direction as the spot axis or specular half vector. Keep zero directions
+ * zero (point lights) and avoid overflow when normalizing large directional vectors. */
+static double light_unit(f32 *v)
+{
+    /* The squared length is nonnegative. Use the x64 scalar square root
+     * directly, keeping double precision through the reciprocal. */
+    double sq = (double)v[0] * v[0] + (double)v[1] * v[1] + (double)v[2] * v[2];
+    double len = _mm_cvtsd_f64(_mm_sqrt_sd(_mm_setzero_pd(), _mm_set_sd(sq)));
+    if (!(len > 0.0) || len > DBL_MAX) {
+        v[0] = v[1] = v[2] = 0.0f;
+        return 0.0;
+    }
+    double inv = 1.0 / len;
+    for (u32 i = 0; i < 3; i++) v[i] = (f32)(v[i] * inv);
+    return len;
+}
 
 /* The light record has RGBA at word 3, then cosine and distance coefficients, position and direction. */
 static f32 light_factor(u32 at, u32 ctrl, const f32 *pos, const f32 *normal)
 {
     u32 diffuse = ctrl >> 7 & 3u, attenuation = ctrl >> 9 & 3u;
-    f32 l[3], distance2, distance, lambert, factor = 1.0f;
+    f32 l[3], lambert, factor = 1.0f;
     if (!diffuse && !(attenuation & 1u)) return 1.0f;
 
     for (u32 i = 0; i < 3; i++) l[i] = gx_xf_f(at + 10u + i) - pos[i];
-    distance2 = dot3(l, l);
-    distance = sqrtf(distance2);
-    if (distance > 0.0f)
-        for (u32 i = 0; i < 3; i++) l[i] /= distance;
-    else if (!(attenuation & 1u))
-        memcpy(l, normal, sizeof l);
+    double distance = light_unit(l);
+    if (distance == 0.0 && !(attenuation & 1u)) memcpy(l, normal, sizeof l);
     lambert = dot3(l, normal);
 
     if (attenuation & 1u) {
-        f32 direction[3], cos_poly[3], dist_poly[3], dist_coeff[3], angle, numerator, denominator;
+        f32 direction[3], coeff[3], angle;
         for (u32 i = 0; i < 3; i++) {
             direction[i] = gx_xf_f(at + 13u + i);
-            dist_coeff[i] = gx_xf_f(at + 7u + i);
+            coeff[i] = gx_xf_f(at + 7u + i);
         }
-        if (attenuation == 1u) { /* specular: position supplies the incidence vector, direction the half vector */
+        light_unit(direction);
+        if (attenuation == 1u) { /* specular: both polynomials use the half-angle cosine */
             angle = lambert >= 0.0f ? fmaxf(0.0f, dot3(direction, normal)) : 0.0f;
-            dist_poly[1] = angle;
-            dist_poly[2] = angle * angle;
-            if (diffuse) {
-                f32 len = sqrtf(dot3(dist_coeff, dist_coeff));
-                if (len > 0.0f)
-                    for (u32 i = 0; i < 3; i++) dist_coeff[i] /= len;
-            }
-        } else { /* point/spot: angular falloff and a separate distance polynomial */
+            distance = angle;
+            if (diffuse) light_unit(coeff);
+        } else {
             angle = fmaxf(0.0f, dot3(l, direction));
-            dist_poly[1] = distance;
-            dist_poly[2] = distance2;
         }
-        cos_poly[0] = dist_poly[0] = 1.0f;
-        cos_poly[1] = angle;
-        cos_poly[2] = angle * angle;
-        numerator = fmaxf(0.0f, row3(at + 4u, cos_poly));
-        denominator = dot3(dist_coeff, dist_poly);
-        factor = denominator != 0.0f ? numerator / denominator : (numerator > 0.0f ? 1.0f : 0.0f);
+        f32 numerator = fmaxf(0.0f, gx_xf_f(at + 4u) + angle * (gx_xf_f(at + 5u) + angle * gx_xf_f(at + 6u)));
+        double denominator = coeff[0] + distance * (coeff[1] + distance * coeff[2]);
+        factor = denominator != 0.0 ? (f32)(numerator / denominator) : (numerator > 0.0f ? 1.0f : 0.0f);
     }
     if (diffuse == 1u) factor *= lambert;
     else if (diffuse == 2u) factor *= fmaxf(0.0f, lambert);
@@ -79,8 +101,12 @@ static void channel(const GxIn *in, u32 c, const f32 *pos, const f32 *n, u8 *out
     const u8 *vertex = white;
     if (colors == 3u || (colors == 1u && c == 0u)) vertex = in->col[c];
     else if (colors == 2u && c == 0u) vertex = in->col[1];
-    for (u32 part = 0; part < 2; part++) {
-        u32 ctrl = g_gx.xf[0x100Eu + c + 2u * part], first = part ? 3u : 0u, end = part ? 4u : 3u;
+    /* Identical controls select the same light factors and material sources.
+     * Process RGBA together in that case, in the original per-light order. */
+    u32 rgb = g_gx.xf[0x100Eu + c], alpha = g_gx.xf[0x1010u + c];
+    for (u32 first = 0, end; first < 4; first = end) {
+        u32 ctrl = first ? alpha : rgb;
+        end = first || rgb == alpha ? 4u : 3u;
         u32 mat = g_gx.xf[0x100Cu + c], amb = g_gx.xf[0x100Au + c];
         u32 mask = (ctrl >> 2 & 15u) | (ctrl >> 7 & 0xF0u);
         f32 lit[4];
@@ -95,7 +121,9 @@ static void channel(const GxIn *in, u32 c, const f32 *pos, const f32 *n, u8 *out
             f32 factor;
             if (!(mask & 1u)) continue;
             factor = light_factor(at, ctrl, pos, n);
-            for (u32 i = first; i < end; i++) lit[i] += (f32)chan(g_gx.xf[at + 3u], i) * factor;
+            /* Each light contributes rounded signed channel units. Clamp only the
+             * sum so a signed diffuse term can cancel a preceding positive one. */
+            for (u32 i = first; i < end; i++) lit[i] += nearbyintf((f32)chan(g_gx.xf[at + 3u], i) * factor);
         }
         for (u32 i = first; i < end; i++) {
             u32 weight = !(lit[i] > 0.0f) ? 0u : lit[i] >= 255.0f ? 255u : (u32)lit[i];
@@ -166,9 +194,9 @@ void gx_xf_vertex(const GxIn *in, GxVtx *o)
 {
     u32 m = in->pnmtx * 4u, ntex = g_gx.xf[0x103F] & 15u, nm = 0x400u + (in->pnmtx & 31u) * 3u;
     u32 nchan = g_gx.xf[0x1009] & 3u;
-    f32 p[4] = {in->pos[0], in->pos[1], in->pos[2], 1.0f}, v[3], n[3], k[6];
+    f32 p[4] = {in->pos[0], in->pos[1], in->pos[2], 1.0f}, v[3], n[3] = {0}, k[6];
     for (int r = 0; r < 3; r++) v[r] = row4(m + 4u * (u32)r, p);
-    for (int i = 0; i < 6; i++) k[i] = gx_xf_f(0x1020u + (u32)i);
+    memcpy(k, g_gx.xf + 0x1020u, sizeof k);
     if (g_gx.xf[0x1026] == 0) { /* perspective */
         o->pos[0] = k[0] * v[0] + k[1] * v[2], o->pos[1] = k[2] * v[1] + k[3] * v[2];
         o->pos[2] = k[4] * v[2] + k[5], o->pos[3] = -v[2];
@@ -176,8 +204,9 @@ void gx_xf_vertex(const GxIn *in, GxVtx *o)
         o->pos[0] = k[0] * v[0] + k[1], o->pos[1] = k[2] * v[1] + k[3], o->pos[2] = k[4] * v[2] + k[5], o->pos[3] = 1.0f;
     }
     o->pos[2] += o->pos[3];
-    for (int r = 0; r < 3; r++) n[r] = row3(nm + 3u * (u32)r, in->nrm);
-    {
+    /* Only a lit channel consumes the transformed normal. Texgen takes the original. */
+    if ((g_gx.xf[0x100E] | g_gx.xf[0x100F] | g_gx.xf[0x1010] | g_gx.xf[0x1011]) & 2u) {
+        for (int r = 0; r < 3; r++) n[r] = row3(nm + 3u * (u32)r, in->nrm);
         f32 len = sqrtf(n[0] * n[0] + n[1] * n[1] + n[2] * n[2]);
         if (len > 0.0f) n[0] /= len, n[1] /= len, n[2] /= len;
     }
@@ -191,16 +220,111 @@ void gx_xf_vertex(const GxIn *in, GxVtx *o)
     for (u32 c = nchan; c < 2; c++) memset(o->col[c], 0, sizeof o->col[c]);
 }
 
-/* Flipper rasterizes screen positions in 12.4 fixed point: a vertex in front of the eye is moved onto that 1/16 pixel
+/* Flipper rasterizes screen positions in 12.4 fixed point: a projected vertex is moved onto that 1/16 pixel
  * grid. Two meshes that meet then share one edge; with float positions Skies' cloud backdrop halves (built from
  * different matrices) met 1/500 pixel apart across column 320's pixel centres, the top-left rule gave that column to
  * neither and the background showed through as a dark line. */
 void gx_xf_snap(GxVtx *v, f32 x0, f32 y0, f32 width, f32 height)
 {
     f32 w = v->pos[3], hw = width * 0.5f, hh = height * 0.5f, x, y;
-    if (!(w > 0.0f) || !(hw > 0.0f) || !(hh > 0.0f)) return;
+    /* D3D clips after submission. A shared edge can cross the eye plane:
+     * leaving its negative-W endpoint unsnapped makes the two clipped
+     * intersections disagree even when both visible endpoints coincide. */
+    if (w == 0.0f || !(hw > 0.0f) || !(hh > 0.0f)) return;
     x = x0 + (v->pos[0] / w + 1.0f) * hw, y = y0 + (1.0f - v->pos[1] / w) * hh;
     if (!(fabsf(x) < 8192.0f) || !(fabsf(y) < 8192.0f)) return; /* off the grid's range: left to clipping */
     x = floorf(x * 16.0f + 0.5f) * 0.0625f, y = floorf(y * 16.0f + 0.5f) * 0.0625f;
     v->pos[0] = ((x - x0) / hw - 1.0f) * w, v->pos[1] = (1.0f - (y - y0) / hh) * w;
+}
+
+/* All vertices must miss the same homogeneous clip plane. This works
+ * across the eye plane, and only when the scissor excludes the viewport
+ * guard band. Use the final snapped coordinates, including viewport flips. */
+int gx_outside(const GxVtx *vertices, u32 count, const D3D11_VIEWPORT *vp, const D3D11_RECT *sc)
+{
+    if ((f32)sc->left < vp->TopLeftX || (f32)sc->right > vp->TopLeftX + vp->Width ||
+        (f32)sc->top < vp->TopLeftY || (f32)sc->bottom > vp->TopLeftY + vp->Height) return 0;
+    unsigned mask = 63;
+    for (u32 i = 0; i < count && mask; ++i) {
+        const f32 *p = vertices[i].pos;
+        mask &= (p[0] < -p[3]) | (p[0] > p[3]) << 1 | (p[1] < -p[3]) << 2 |
+                (p[1] > p[3]) << 3 | (p[2] < 0) << 4 | (p[2] > p[3]) << 5;
+    }
+    return mask != 0;
+}
+
+/* A linear filter on a magnified sprite can reach across a repeat seam
+ * or into the adjacent atlas cell. Carry the cell limits in unused
+ * texgens so that only edge samples clamp, with the interior and its
+ * mip derivatives unchanged. These are expanded display triangles. */
+static void sprite_bounds(GxVtx *v, u32 n)
+{
+    if (n != 6 || gx_display_span || gx_scene_edit || (g_gx.xf[0x103f] & 15u) != 1 ||
+        (g_gx.bp[0] & 0x3c00u) || (g_gx.bp[0x28] & 0x7fu) != 0x40u ||
+        gx_display_maps[0] || !(g_gx.bp[0x41] & 1u) || (g_gx.bp[0x40] & 16u)) return;
+    /* Perspective HUD strips often use several Z layers. Require a
+     * LEQUAL or ALWAYS depth test and a screen-aligned rectangle there. */
+    if (!g_gx.xf[0x1026]) {
+        u32 z = g_gx.bp[0x40] & 15u;
+        if ((z & 1u) && z != 7 && z != 15) return;
+        for (u32 a = 0; a < 2; ++a) {
+            f32 edge = v[0].pos[a];
+            for (u32 i = 1; i < n; ++i) if (v[i].pos[a] != v[0].pos[a]) {
+                if (edge != v[0].pos[a] && edge != v[i].pos[a]) return;
+                edge = v[i].pos[a];
+            }
+        }
+    }
+    u32 image = g_gx.bp[0x88];
+    f32 size[2] = {(f32)((image & 1023u) + 1), (f32)(((image >> 10) & 1023u) + 1)};
+    for (u32 i = 0; i < n; ++i)
+        if (v[i].pos[2] != v[0].pos[2] || v[i].pos[3] != v[0].pos[3] || v[i].uv[0][2] != 1) return;
+    f32 low[2], high[2];
+    for (u32 a = 0; a < 2; ++a) {
+        f32 lo = v[0].uv[0][a], hi = lo;
+        for (u32 i = 1; i < n; ++i) {
+            f32 t = v[i].uv[0][a];
+            if (t < lo) lo = t;
+            if (t > hi) hi = t;
+        }
+        if (!(lo >= 0 && hi <= 1 && hi > lo)) return;
+        for (u32 i = 0; i < n; ++i)
+            if (v[i].uv[0][a] != lo && v[i].uv[0][a] != hi) return;
+        u32 su = (g_gx.bp[0x30 + a] & 65535u) + 1;
+        if (su != 1 && (f32)su != size[a]) return;
+        low[a] = (floorf(lo * size[a]) + .5f) / size[a];
+        high[a] = (ceilf(hi * size[a]) - .5f) / size[a];
+        if (low[a] > high[a]) return;
+    }
+    /* SA2B's TOTAL cell includes the adjacent glyph's outline in
+     * column 102 below the T crossbar. Only the lower part needs
+     * one more texel of left padding. Keep the crossbar intact. */
+    int total = image == 0x53fcff && low[0] == 102.5f / 256 && low[1] == 19.5f / 256 &&
+                high[0] == 190.5f / 256 && high[1] == 35.5f / 256 && !strcmp(gc_game_id, "GSBJ8P");
+    for (u32 i = 0; i < n; ++i) {
+        memcpy(v[i].uv[6], low, sizeof low);
+        v[i].uv[6][2] = total ? 25.5f / 256 : 0;
+        memcpy(v[i].uv[7], high, sizeof high);
+        v[i].uv[7][2] = 1;
+    }
+}
+
+/* Apply a horizontal projection change to a copy of the transformed vertices.
+ * For perspective W=-Z, for ortho W=1. No writes to XF or guest-visible EFB. */
+void gx_xf_display(GxVtx *out, const GxVtx *in, u32 n)
+{
+    f32 k[6], display[6];
+    u32 ortho = g_gx.xf[0x1026];
+    if (out != in) memcpy(out, in, n * sizeof *out);
+    if (gx_scene_edit) gx_scene_edit(out, n);
+    if (n == 6) sprite_bounds(out, n);
+    if (!gx_proj_hook || gx_display_span || (ortho && gx_proj_hook == gx_hor_plus) || g_gfx.wide_k <= 1) return;
+    memcpy(k, g_gx.xf + 0x1020, sizeof k);
+    memcpy(display, k, sizeof k);
+    gx_proj_hook(k, ortho, display);
+    if (k[0] == 0) return;
+    f32 scale = display[0] / k[0];
+    f32 shift = (display[1] - scale * k[1]) * (ortho ? 1.0f : -1.0f);
+    if (gx_xf_f(0x101a) < 0) shift = -shift;
+    for (u32 i = 0; i < n; i++) out[i].pos[0] = out[i].pos[0] * scale + out[i].pos[3] * shift;
 }

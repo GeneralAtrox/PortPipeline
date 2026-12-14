@@ -1,6 +1,14 @@
 # The game contract
 
-Contract version: 2.19.0
+Contract version: 2.22.0
+
+2.22.0 adds GameCube Hor+ (`addon.gc_widescreen`, on in play), aspect overrides, internal resolution and 2x MSAA.
+The Display menu stores `aspect`, `internal-res` and `msaa`. Saved add-on switches can disable individual choices.
+
+2.21.0 adds two GameCube Display menu options and saved keys, `addon.gc_hires_efb` and `addon.gc_msaa`.
+Both default to off. Changes take effect at the next frame boundary. The master switch covers both.
+
+2.20.0 adds an optional add-on registry (`base/port_addon.h`), GameCube display and audio hooks, and per-add-on settings and recording marks. Existing games need no new game.json keys.
 
 2.19.0: game.json `media`, the clips a game's movies and streams play with (the Core media library, `base/media`, moved there from `runtime/media` behind `PgMediaKit`; `tools/media_table.py` writes them into the build's `port_media.c`, `--media-table on|off`): rate, volume, loop and skip from data, and a clip's `decoder` (`"core"`, the default, or `"game"`: the game plays the file with its own player and hands the kit its pictures, converted on the graphics card with the same bytes, `--movie-convert gpu|cpu|plant`); `port_movie_open(file)` (platform.h: `port_movie_native` with the movie's clip in the log); the Core video interface (`base/media/video.h`: `pg_video_play`, stop, skip, query and the events FINISHED, SKIPPED, FAILED, STOPPED to listeners); `port_movie_end(skipped)`, which a game's own movie player calls as its movie ends; and `port_movie_skip_pressed()`, the Core's skip rule (any button of any pad newly down) for a game's own skip check. (The side line that made these numbered them 2.17.0 to 2.19.0; master's 2.17.0 and 2.18.0 are other keys, so a game on that line states 2.19.0.) Added, nothing a game used changed (no `media` key: every file plays as before).
 
@@ -114,7 +122,7 @@ In the game's port folder; paths are relative to it.
 | `interp_scene` | Optional boolean (default false): in-between frames come from the renderer blending the scene with the one before (`pvr/pvr_blend.c`), not from the game's draw function, so no game code runs and guest RAM is neither copied nor restored. `--interp-scene off` selects the draw function again (a technical option: no menu entry, and a saved `interp-scene` line is ignored) |
 | `part_draw` | Optional: `{"function": addr, "stamp": "0x..", "world": "0x.."}`, the game's per-part 3D draw, whose first two arguments are the object and the part (`tools/part_draw.py` wraps it with `port_part_begin`/`_end`, `platform.h`). Each vertex the renderer parses is tied to the part that wrote it, and with `interp_scene` an in-between frame blends each vertex of a part that kept its object, stamp and vertex count from where it was a tick before, in perspective (`pvr/pvr_parts.c`); 2D and changed parts are drawn as the latest tick drew them. No game code runs. `--interp-parts off` selects screen blending again; `--interp-parts-log on` logs the parts |
 | `present_thread` | Optional boolean (default false): with `interp_scene`, in-between frames are drawn and shown by a thread of their own on the real clock (`runtime/frame_extra.c`, `--present-thread`), so the tick takes no time from them, and a movie's picture is shown again until the next one. Ticks and sound do not change |
-| `sq_queue_only` | Optional boolean (default false): the translated C of the game models the SH-4 store queues itself (`SqQueues`: the bytes stored and the `pref` that sends them to RAM), so a store into the window `0xe0000000..0xe3ffffff` is kept by the queue only (`runtime/tx/tx_rt.c`, `PORT_SQ_QUEUE_ONLY`) and does not also land in the RAM it mirrors. Needed when a drawer stores into one block and sends the queue to another (Power Stone 2's shadow volumes: the stores overwrote the blocks already sent) |
+| `sq_queue_only` | Optional boolean (default false): the translated C of the game models the SH-4 store queues itself (`SqQueues`: the bytes stored and the `pref` that sends them to RAM), so a store into the window `0xe0000000..0xe3ffffff` is kept by the queue only (`runtime/tx/tx_rt.c`, `PORT_SQ_QUEUE_ONLY`) and does not also land in the RAM it mirrors. Needed when a drawer stores into one block and sends the queue to another (Power Stone 2's shadow volumes: the stores overwrote the blocks already sent; on by itself with `sdk/kamui_ta.c`) |
 | `sq_fast` | Optional boolean (default false): the store-queue helpers of the translated C (`SqQueues`) run a block at a time in the play build (`tools/tx_sqfast.py`, also `build.py --sq-fast`); the judged files stay as they are and the helpers' meaning does not change. A game turns it on with a whole-replay proof that its frames and audio are identical |
 | `game_o2` | Optional boolean (default false): the game's own C (readable, translator, game sources, generated glue) builds at `/O2`, not the judge's `/O1`; also `build.py --game-o2`, and a build folder set up the other way is set up again. The judge's own builds do not change. A game turns it on with a whole-replay proof that its frames and audio are identical |
 | `native` | Optional list (default none, off): the nativiser's transforms (`tools/nativiser.py`: `o2`, `ret_switch`) the play build takes; a translated function builds from its nativised copy (`decomp/main/native/gen`) only while the copy was made and judged PASS with exactly these and its source is the judged file, else from the judged file. A Saturn build takes only `wait_loops` (`tools/nativiser_wait.py`, applied by `tools/gen_saturn.py`). Off builds today's files exactly |
@@ -227,16 +235,17 @@ header comment of each module lists what it needs. A module whose names the game
 | SDK module | Replaces | Needs from the game's headers |
 |------|------|------|
 | `sy_heap` | `syMallocInit`, `syMalloc`, `syFree`, `syMallocFinish`; the guest C library's `malloc`, `free` (Shinobi's, on the same allocator) as `sy_guest_malloc`, `sy_guest_free` | only those names |
-| `sy_sys` | Shinobi system services: cable (VGA), config, RTC (host time), TMU timer. Added without a hand step when the registry names one and game.json has `console` (`port/tools/sdk_auto.py`) | none (its own cable value and date record); game.json `console` |
+| `sy_sys` | Shinobi system services: cable (VGA), config, RTC (host time), TMU timer, general timer (`syTmrGen*`). Added without a hand step when the registry names one and game.json has `console` (`port/tools/sdk_auto.py`) | none (its own cable value and date record); game.json `console` |
 | `sy_g2` | Shinobi's G2 bus FIFO checks (`syG2FifoIsEmpty`, `syG2AicaFifoIsEmpty`) and the waits on them: the port has no FIFO, so it is always empty. Added without a hand step when the registry names one (`port/tools/sdk_auto.py`) | none |
-| `sy_chain` | Shinobi's interrupt chain (`syChainAddHandler`, `syChainDeleteHandler`): the vertical blank event runs; the others are kept, logged, never run | `SYCHAIN`, `SyChainFunc` |
-| `gdfs` | gdFs over the disc image, synchronous; CD-DA status only. Added without a hand step when the registry names one (`port/tools/sdk_auto.py`) | none (`GDFS`, `GDFS_DIRREC`, `GDD_DRVSTAT_*`, `GDD_SEEK_*`, `SdkProc` from the game's headers, else `sdk/sdk_types.h` through game.h) |
-| `adxf` | CRI's ADX file system (ADXF) over the `gdfs` module, synchronous reads; AFS partitions (`ADXF_LoadPartition`, `ADXF_OpenAfs`). Added with `gdfs` without a hand step when the registry names one (`port/tools/sdk_auto.py`) | none (`ADXF`, `GDFS` as for `gdfs`) |
+| `sy_chain` | Shinobi's interrupt chain (`syChainAddHandler`, `syChainDeleteHandler`): the vertical blank event runs its handlers, host functions or translated guest ones; the others are kept, logged, never run | only those names (its own plain types) |
+| `gdfs` | gdFs over the disc image, synchronous; CD-DA status only. Added without a hand step when the registry names one and `gdFsInit` (`port/tools/sdk_auto.py`) | none (`GDFS`, `GDFS_DIRREC`, `GDD_DRVSTAT_*`, `GDD_SEEK_*`, `SdkProc` from the game's headers, else `sdk/sdk_types.h` through game.h) |
+| `adxf` | CRI's ADX file system (ADXF) over the `gdfs` module, synchronous reads; AFS partitions (`ADXF_LoadPartition`, `ADXF_OpenAfs`). Added with `gdfs` without a hand step when the registry names one and `gdFsInit` (`port/tools/sdk_auto.py`) | none (`ADXF`, `GDFS` as for `gdfs`) |
 | `am_heap` | `amHeapAlloc`, `amHeapFree` in a host-backed sound RAM | `SdkProc` |
 | `am_sys` | Audio64's AM start-up (1.x): driver choice, file and memory callbacks, `amInit` loading the driver image into sound RAM (nothing runs it) | the registry names in its header |
 | `ac_digi` | Audio64's AC layer (1.x): digital ports and CD input on the kit's AICA voices, set directly instead of queued | the registry names in its header |
-| `shc_rt` | SHC compiler helpers: block copy, bit-field reads, unsigned mod, `div` | `ShcDivResult`, `g_errno`, `SHC_ERRNO_DIV0` |
-| `shc_long` | SHC's register-ABI division and block-move helpers, bit-exact with the original | `g_errno`, `SHC_ERRNO_DIV0` |
+| `shc_move` | SHC's block moves (struct copy, word and byte moves, string copy), bit-exact with the original | none (added for the names the registry has: `port/tools/sdk_auto.py`) |
+| `shc_rt` | SHC compiler helpers: bit-field reads, unsigned mod, `div` (block copy: `shc_move`) | `ShcDivResult`, `g_errno`, `SHC_ERRNO_DIV0` |
+| `shc_long` | SHC's register-ABI division helpers, bit-exact with the original (block moves: `shc_move`) | `g_errno`, `SHC_ERRNO_DIV0` |
 | `kamui1_scene` | Kamui 1's vertex buffer, render, flip and frame buffer calls over `pvr/` | game.json `kamui1`; layouts in `sdk/kamui1.h` |
 | `kamui1_state` | Kamui 1's render state and strip calls | `sdk/kamui1.h` |
 | `kamui1_tex` | Kamui 1's texture surfaces in the emulated texture memory | `sdk/kamui1.h` |
@@ -250,6 +259,12 @@ header comment of each module lists what it needs. A module whose names the game
 | `sy_font` | The BIOS font in the boot ROM (`syBtFntGetAddr`, `syBtFntGetInfo`, `Sdk_BiosFontGetAddress`, `Sdk_BiosFontLock`, `Sdk_BiosFontUnlock`): an open 12x24 face, written by `tools/gen_sy_font.py`; Shift-JIS with no glyph is blank and logged | the registry names in its header |
 | `vmu_flash` | The VMU flash file system on a card image (used by `bu_vmu`) | none (`sdk/vmu_flash.h`) |
 | `fm_mng` | The flash manager (`fmMng*`) over the console's 128 KB flash ROM image (`--flash FILE`, else a stock console's) | the registry names in its header |
+| `guest_ctx` | Guest thread switches on host coroutines, including switches armed by interrupt handlers | none (requires `translator_c`) |
+| `guest_jmp` | SHC `setjmp` and `longjmp` in the translated caller. The guest jump buffer is left untouched | none (requires `translator_c`) |
+| `kamui_hw` | Low-level Kamui register access, interrupt handlers and vertical blank waits during bring-up | none (requires `kamui_ta`) |
+| `kamui_ta` | Tile Accelerator DMA, YUV conversion, list completion and render interrupts during bring-up | none (requires `translator_c`, started by `kamui_hw`) |
+| `shc_fpudiv` | SHC signed and unsigned division helpers that return the quotient in FPUL | none |
+| `sy_ocram` | `syMapOperandRam` maps 8 KiB of SH-4 operand RAM at `0x7c001000` during hardware startup | none |
 | `lib_ctx` | The library's execution contexts (`Lib_InitContext`, `Lib_SwapContext`) as host coroutines | the registry names in its header |
 | `net_none` | The network library with no modem: every request fails, so the game takes its no-network path | the registry names in its header |
 <!-- end generated: sdk-modules -->
@@ -265,13 +280,18 @@ byte-identical library functions with `python xproject.py --project NEW --from O
 
 The options a game's `.bat` files and `tests/*.script` `args` lines may use. A play run reads `settings.txt` (each
 line `key=value` is the option `--key value`, for the keys a player's menu choice writes only: the Display, Audio, Input
-and Game menus' keys, `bind-*`, `kbm-*` and `game.*`; any other key, a technical option such as presenting, threads or
+and Game menus' keys, `bind-*`, `kbm-*`, `game.*` and `addon.*`; any other key, a technical option such as presenting, threads or
 pacing, is ignored and logged, so such options are the command line's only); a check run (headless or `--fixed-clock`) reads none. The launcher's
 options (`--version`, `--setup-only`, `--no-dialog`, `--data-directory`, `--assets`, `--verify-assets`) are in
 README.md "Launcher contract".
 
 | Option | What it does |
 |---|---|
+| `--list-addons` | GameCube prints registered names, defaults, menus, availability, flags and descriptions, then exits before boot. |
+| `--addons on/off` | GameCube allows individual choices by default. Any `off` forces every add-on off, including later options and recorded menu picks. |
+| `--addon NAME[=on/off]` | GameCube enables a named add-on unless given `=off`. Unknown names and invalid values exit with code 2. The last choice for a name overrides its saved `addon.NAME=on/off` and play default. Checks ignore saved choices and defaults. Session replay uses recorded marks and picks. |
+| `--aspect auto/4:3/16:9/16:10/21:9/32:9/W:H` | GameCube Hor+ (`gc_widescreen`) follows the window in play. Wider views expand perspective horizontally and centre orthographic passes at 4:3. The Aspect ratio submenu accepts custom ratios including `2.39:1`. Checks default to 4:3. |
+| `--internal-res auto/1x/2x/3x/4x/WxH`, `--efb-scale 1/2/3/4`, `--msaa 1/2/4` | GameCube display EFB (`gc_hires_efb`) uses the window, a multiple of the native EFB or exact dimensions up to 16384 per side. MSAA (`gc_msaa`) also accepts the x suffix. A value of 1 disables the corresponding option. Invalid CLI values exit with code 2. Hashes, lockstep, session playback and normal checks force native rendering. Headless `--shot-frames` accepts explicit choices for comparisons. Guest EFB reads and texture writeback stay native. |
 | `--disc IMAGE` | The disc image (`.cue` or `.gdi`) |
 | `--seconds N` | The watchdog: the run ends after N seconds with exit code 2 (0: none) |
 | `--headless` | No window and no sound device: a check run |
@@ -352,7 +372,7 @@ check run as these are.
 | `vmu_screen` | `--vmu-screen off\|side\|over` | off | off unless given | VMU screen | `vmu-screen` |
 | `fps_counter` | `--fps-counter on\|off` | off | off unless given | Frame-rate counter: on the menu bar before the copy icon, the frames shown a second and the game's own rate against its console's, `144 fps   game 55/60`, the game's figure red under 98% of its target (in-between frames keep the first at the cap while the game runs slow); read once a second, it changes nothing the game sees. Apart from it, a play run's log gets a `tick gap:` line when a tick took longer than two of the console's vertical blanks (at most one a second, with a count of those held back) | `fps-counter` |
 | `menu-bar` | `--menu-bar slim\|native` | slim | slim | The window's bar: `slim`, the Phangrade title bar (host_bar*.cpp), one dark bar in place of the Windows title bar and menu bar, drawing this same menu with the frame-rate reading, the copy icon and the window buttons; the window grows by the bar and the picture keeps its size and pixels. Its menus open with a click, F10, Alt+letter, and Esc or a controller's Guide while those are not given a game action (stick or d-pad moves, A chooses, B backs out); full screen shows it at the top edge. `native`: the Windows title bar and menu bar. Display > Phangrade title bar switches it at once | `menu-bar` |
-| `fullscreen_mode` | `--fullscreen-mode desktop\|WxH[@Hz]` | desktop | not used (no window) | Resolution, in full screen: the display's modes, Desktop (its own) first. In a window the same group is the window's size (Fit to the desktop, 1x-4x). The game is drawn at the window's size either way (present.c gfx_resize), so this is also the size it is drawn at (host_resolution.cpp) | `fullscreen-mode` |
+| `fullscreen_mode` | `--fullscreen-mode desktop\|original\|WxH[@Hz]` | desktop | not used (no window) | Display > Resolution offers Desktop, Original (the game's native picture), 1920x1080, 1280x720, 1024x768, 800x600 and 640x480. Full screen scales the picture at the desktop refresh rate. Legacy Hz suffixes are ignored and unlisted sizes fall back to Desktop. Windowed choices use `--window fit`, `1x` or `WxH`. | `fullscreen-mode` |
 | `twin_stick` | `--twin-stick on\|off` | on for a game with game.json `twin_stick`: in its fights the right stick turns and the left stick's sideways direction sidesteps; the d-pad turns as before | off in a scripted run unless given; a replay plays the recorded pad, which holds the buttons twin-stick pressed | Input > Controls > Twin-stick | `twin-stick` |
 | `menu_checks` | none: the game's own, which it reads from `game.NAME` | off, or on for an entry with `"default": true` | off: a check run has no settings file, and a default is never on there | Game > each entry's label | `game.NAME` |
 | `auto_load` | `--auto-load on\|off` | on for a game with game.json `auto_load` when its save file is there: the game's load path is driven at boot | off unless given; a replay takes the recorded choice | Game > Auto-load save | `auto-load` |

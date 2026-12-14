@@ -2,7 +2,7 @@
 // OUTDIR/<addr>/asm.txt and ghidra.c, in the packet format. No oracle, no harness, read-only.
 //
 // Script args: 0 output folder, 1.. function addresses (hex)
-//@category DecompPipeline
+//@category PortPipeline
 import ghidra.app.decompiler.*;
 import ghidra.program.model.address.*;
 import ghidra.program.model.listing.*;

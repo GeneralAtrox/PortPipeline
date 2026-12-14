@@ -30,7 +30,7 @@ typedef struct SatGameHooks {
     void (*ladder_arm)(void);                                      /* the next fight's set-up is two against two */
     void (*ladder_enter)(u32 fn, const TcArgs *a, int choosing);   /* around each game call from the hub's fight menu */
     void (*ladder_leave)(u32 fn, const TcArgs *a, int choosing);
-    int (*tlobby_run)(void);                                       /* the team lobby's screens: 1 a fight picked, 0 back to the hub */
+    int (*tlobby_run)(int mode);                                   /* the team lobby's screens: 1 a fight picked, 0 back to the hub */
     void (*lobby_note)(u32 hub_row, const u32 box[3]);             /* the hub's online screens: a match that ended, JOIN, HOST */
     void (*lobby_join)(u32 hub_row, const u32 box[3]);
     void (*lobby_host)(u32 hub_row, const u32 box[3]);
@@ -63,7 +63,26 @@ typedef struct SatGameHooks {
                                                                       pad hook above, as a read of the game's. A game that reads
                                                                       its pad seldom (Dragon Force's map: every 6th blank) can so
                                                                       follow the mouse at each of its frames. Not online */
+    /* A title migrating its old feature switches to the base registry. */
+    int (*addon_option)(const char *arg, const char *value, int saved);
+    void (*addon_defaults)(void); /* establish the stock state before selected add-ons initialise */
+    void (*addon_state)(SatSt *io); /* optional deterministic game state, no host pointers */
+    /* A permanent nested command loop that waits on MOV.B @R1,R0.
+     * The worker reloads its queue cursor from GBR after clearing ICF. */
+    u32 slave_worker, slave_poll;
+    int counted_frames; /* translated open frames use tc_steps */
+    int multitap;       /* six-way adapter in port one for 3-4 player rooms */
+    /* Optional extra FIGHT entries, numbered from one. NULL ends the list.
+     * Games with extra deterministic memory can include it in v2 checks. */
+    const char *(*fight_label)(int mode);
+    u64 (*addon_hash)(u64 ram);
+    /* Resumed SH-2 frames must see the same literal aliases as translated code. */
+    u32 (*literal)(u32 value);
+    u32 wait_flag; /* optional GBR byte polled by translated VBlank loops */
 } SatGameHooks;
+
+void sat_menus_state(SatSt *io);
+void sat_pad_state(SatSt *io);
 
 extern const SatGameHooks sat_game_table; /* the game's (or the empty one) */
 #define SAT_G(f) (sat_game_table.f)
@@ -76,7 +95,7 @@ static __inline void sat_game_team_done(void) { if (SAT_G(team_done)) SAT_G(team
 static __inline void sat_game_ladder_arm(void) { if (SAT_G(ladder_arm)) SAT_G(ladder_arm)(); }
 static __inline void sat_game_ladder_enter(u32 fn, const TcArgs *a, int c) { if (SAT_G(ladder_enter)) SAT_G(ladder_enter)(fn, a, c); }
 static __inline void sat_game_ladder_leave(u32 fn, const TcArgs *a, int c) { if (SAT_G(ladder_leave)) SAT_G(ladder_leave)(fn, a, c); }
-static __inline int sat_game_tlobby_run(void) { return SAT_G(tlobby_run) ? SAT_G(tlobby_run)() : 0; }
+static __inline int sat_game_tlobby_run(int mode) { return SAT_G(tlobby_run) ? SAT_G(tlobby_run)(mode) : 0; }
 static __inline void sat_game_lobby_note(u32 r, const u32 b[3]) { if (SAT_G(lobby_note)) SAT_G(lobby_note)(r, b); }
 static __inline void sat_game_lobby_join(u32 r, const u32 b[3]) { if (SAT_G(lobby_join)) SAT_G(lobby_join)(r, b); }
 static __inline void sat_game_lobby_host(u32 r, const u32 b[3]) { if (SAT_G(lobby_host)) SAT_G(lobby_host)(r, b); }

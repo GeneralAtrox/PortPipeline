@@ -1,4 +1,4 @@
-/* DecompPipeline Xbox 360 (Xenon PowerPC) readable-C runtime: what readable game code may use besides its own headers.
+/* PortPipeline Xbox 360 (Xenon PowerPC) readable-C runtime: what readable game code may use besides its own headers.
  *
  * Readable code uses real pointers, structs and named globals. In the verification build (a 64-bit host program) the
  * title's image (0x82000000), the test heap (0x40000000), the stack (0x70000000) and the processor block r13 points

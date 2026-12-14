@@ -262,11 +262,11 @@ static void mix_sample(Gba *g)
 
 void gba_apu_step(Gba *g, unsigned cycles)
 {
+    const unsigned sample_period = GBA_CLOCK / GBA_AUDIO_RATE;
+    const unsigned frame_period = GBA_CLOCK / 512;
     while (cycles) {
-        unsigned sample_period = GBA_CLOCK / GBA_AUDIO_RATE;
-        unsigned n = sample_period - g->sound_phase;
-        unsigned frame_period = GBA_CLOCK / 512;
-        if (n > cycles) n = cycles;
+        unsigned n = cycles;
+        if (g->audio && n > sample_period - g->sound_phase) n = sample_period - g->sound_phase;
         if (n > frame_period - g->frame_phase) n = frame_period - g->frame_phase;
         advance_tones(g, n);
         g->sound_phase += n;
@@ -275,9 +275,9 @@ void gba_apu_step(Gba *g, unsigned cycles)
             g->frame_phase = 0;
             sequence(g);
         }
-        if (g->sound_phase == sample_period) {
-            g->sound_phase = 0;
-            mix_sample(g);
+        if (g->sound_phase >= sample_period) {
+            g->sound_phase %= sample_period;
+            if (g->audio) mix_sample(g);
         }
         cycles -= n;
     }

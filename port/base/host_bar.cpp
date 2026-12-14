@@ -1,6 +1,6 @@
 // The Phangrade title bar (option A, the user's choice of 2026-11-12): one slim dark bar in place of both the Windows
 // title bar and the native menu bar. Left to right: the Phangrade mark, the game's name, the menus (host_menu.cpp's one
-// table, with the console's and the game's entries), the frame-rate reading, the Copy agent prompt icon, and minimise,
+// table for App and Settings), the frame-rate reading, Scrub, Copy Agent Prompt, and minimise,
 // maximise and close. This file is the window's frame (host_bar_open.cpp opens the menus and shows the bar in full screen).
 //   Windowed, the bar is the window's non-client strip, where the native menu bar was. The client area (the swap chain,
 //   the game's picture) is untouched: the window grows by the bar, and the picture keeps its size and its pixels. The
@@ -157,7 +157,7 @@ void lay()
 
 void request(int title, bool keys)
 {
-    if (title < 0 || title >= static_cast<int>(g.l.titles.size())) return;
+    if (host::controls_wanted() || title < 0 || title >= static_cast<int>(g.l.titles.size())) return;
     g.request = title;
     g.request_keys = keys;
 }
@@ -171,6 +171,7 @@ void act(int part) // a press on the bar, as the window's own commands
         else PostMessageW(g.hwnd, WM_SYSCOMMAND, IsZoomed(g.hwnd) ? SC_RESTORE : SC_MAXIMIZE, 0);
         break;
     case kClose: PostMessageW(g.hwnd, WM_SYSCOMMAND, SC_CLOSE, 0); break;
+    case kScrub: PostMessageW(g.hwnd, WM_COMMAND, host::kScrub, 0); break;
     case kCopy: PostMessageW(g.hwnd, WM_COMMAND, host::kCopyAgentPrompt, 0); break; // host_copy_button.cpp
     default: request(part, false); break;
     }
@@ -215,11 +216,6 @@ void bar_attach(void *hwnd, void *menu)
     g.hwnd = static_cast<HWND>(hwnd);
     g.menu = static_cast<HMENU>(menu);
     pop_make();
-    if (int n = GetMenuItemCount(g.menu); n > 0) // Help, the last title: how to open the menus without a pointer
-        if (HMENU help = GetSubMenu(g.menu, n - 1)) {
-            AppendMenuW(help, MF_SEPARATOR, 0, nullptr);
-            AppendMenuW(help, MF_STRING | MF_GRAYED, 0, L"Open the title bar's menus\tF10, Esc or Guide");
-        }
     dwm_policy(g.hwnd, true);
     game_log_line("window: Phangrade title bar");
 }
@@ -247,11 +243,10 @@ void bar_redraw()
 bool bar_message(void *hwnd_ptr, unsigned msg, uintptr_t wp, intptr_t lp, intptr_t *result)
 {
     HWND hwnd = static_cast<HWND>(hwnd_ptr);
-    if (msg == WM_SYSKEYDOWN) { // F10 and Alt+letter open the menus, windowed or full screen
+    if (msg == WM_SYSKEYDOWN && !controls_wanted()) { // Alt+letter opens a title, windowed or full screen
         int found = -1;
         lay();
-        if (wp == VK_F10) found = 0;
-        else if (wp >= 'A' && wp <= 'Z' && !(lp & (1 << 30)))
+        if (wp >= 'A' && wp <= 'Z' && !(lp & (1 << 30)))
             for (size_t i = 0; i < g.l.mnemonic.size(); i++)
                 if (g.l.mnemonic[i] == static_cast<wchar_t>(wp)) found = static_cast<int>(i);
         if (found < 0) return false;

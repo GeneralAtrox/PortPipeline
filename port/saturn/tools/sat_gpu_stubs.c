@@ -18,6 +18,20 @@
 #include "work_count.h"
 #include "console.h"
 #include "sat_game.h"
+#include "sat_display.h"
+
+/* GPU oracle replays at the original size with no presenter. */
+SatDisplay sat_display;
+int sat_display_target(u32 sw, u32 h, u32 *tw, u32 *th)
+{
+    (void)sw; (void)h; (void)tw; (void)th;
+    return 0;
+}
+int sat_display_post(const u32 *px, void *tex, u32 w, u32 h, u32 sw, u32 vb)
+{
+    (void)px; (void)tex; (void)w; (void)h; (void)sw; (void)vb;
+    return 0;
+}
 
 /* sat_vdp.c's memories: the pack's */
 u8 sat_v1_vram[0x80000], sat_v1_fb[2][0x40000], sat_v2_vram[0x80000], sat_v2_cram[0x1000];

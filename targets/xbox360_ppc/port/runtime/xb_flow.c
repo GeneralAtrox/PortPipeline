@@ -213,6 +213,27 @@ static void auto_marker(const char *text)
     }
 }
 
+#ifdef XB_TITLE_FADE_PS
+/* Anark starts a second fade over the movie's opaque black. Its first
+ * key resets opacity to nearly zero while the title scene is still being
+ * assembled. Keep the previous matte through that rising ramp. Release
+ * it on full opacity or a reversal, so the title's reveal is untouched. */
+static volatile LONG s_title_started;
+int xb_title_matte(float alpha)
+{
+    static enum { WAIT_TITLE, OVERLAP, FINISHED } phase;
+    static float previous;
+    if (phase == FINISHED) return 0;
+    if (phase == WAIT_TITLE && s_title_started && alpha < previous) {
+        phase = previous >= 0.999f && alpha < 0.05f ? OVERLAP : FINISHED;
+    } else if (phase == OVERLAP && (alpha >= 0.999f || alpha < previous)) {
+        phase = FINISHED;
+    }
+    previous = alpha;
+    return phase == OVERLAP;
+}
+#endif
+
 #ifdef XB_FLOW_CALLS
 /* Argument i (from 1) of a call into one of the game's Lua C functions, when it is a string: the stack's base at L+0xc and top at L+8,
  * 8-byte values of a type (4 is a string) and a value, a string's characters 16 bytes into it (Lua 5.0 with a 4-byte number). The other
@@ -251,6 +272,9 @@ void xb_flow_call(u32 target, const TcArgs *a)
     if (i == sizeof calls / sizeof calls[0]) return;
     if (calls[i].arg) (void)lua_text((u32)a->r[0], calls[i].arg, text, sizeof text);
     else text[0] = 0;
+#ifdef XB_TITLE_FADE_PS
+    if (!strcmp(text, "IntroSoundStart")) InterlockedExchange(&s_title_started, 1);
+#endif
     if (calls[i].arg && strstr(text, ".wmv")) {   /* playmovie: the file it opens next is the game's movie */
         AcquireSRWLockExclusive(&s_lock);
         strncpy_s(s_played, sizeof s_played, text, _TRUNCATE);

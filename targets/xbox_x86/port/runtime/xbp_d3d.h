@@ -11,6 +11,12 @@
 
 #define D3A(i) rd32(c->esp + 4u + 4u * (u32)(i))
 typedef float f32x;
+typedef int (*XbpD3dHandler)(XbCpu *c, u32 *ret);
+typedef struct XbpD3dEntry {
+    const char *name;
+    XbpD3dHandler h;
+} XbpD3dEntry;
+extern const XbpD3dEntry xbp_state_entries[], xbp_draw_entries[], xbp_vsh_entries[];
 
 enum { XBP_TSS_TEXCOORD = 28 };
 
@@ -20,6 +26,16 @@ enum { XR_VB = 0, XR_IB = 1, XR_PUSH = 2, XR_PAL = 3, XR_TEX = 4, XR_SURF = 5 };
 typedef struct XbpTexInfo { /* a pixel container's shape, from its Format and Size words */
     u32 data, fmt, w, h, pitch, levels, swizzled, cube, bpp, dxt; /* data: physical; bpp in bits; dxt: 0, 1, 3 or 5 */
 } XbpTexInfo;
+
+/* D3DMATERIAL8 and D3DLIGHT8, in SDK field order. */
+typedef struct XbpMaterial {
+    f32x diffuse[4], ambient[4], specular[4], emissive[4], power;
+} XbpMaterial;
+typedef struct XbpLight {
+    u32 type;
+    f32x diffuse[4], specular[4], ambient[4], position[3], direction[3];
+    f32x range, falloff, attenuation[3], theta, phi;
+} XbpLight;
 
 typedef struct XbpD3d {
     u32 d3d, device, backbuffer, depth, rt, zs, bb_w, bb_h;
@@ -37,8 +53,36 @@ typedef struct XbpD3d {
     } fog;
     u32 tss_guest;
     u32 ps_const[8], ps_written;
+    XbpMaterial material;
+    XbpLight lights[8];
+    u32 lights_on, ambient_guest, ambient;
+    /* Guest light indices are independent of the eight active hardware slots.
+     * Keep the old capture prefix intact. Unset lighting preserves legacy packs. */
+    u32 lighting, lights_high;
+    XbpLight more_lights[56];
+    /* SwitchTexture writes NV097 registers directly, without a guest object. */
+    struct { u32 data, format, size; } switched[4];
+    /* Appended so older GPU packs retain their device-state prefix. */
+    u32 color_vertex, diffuse_source, ambient_source, emissive_source;
+    u32 presentation_interval;
+    u32 table_fog[6]; /* D3DRS_FOGENABLE through D3DRS_RANGEFOGENABLE */
 } XbpD3d;
 extern XbpD3d g_xd;
+/* Private texture IDs outside guest RAM. Never pass these to rd32. */
+#define XBP_SWITCH_BASE 0xFFF00000u
+static inline int xbp_switched(u32 res) { return res - XBP_SWITCH_BASE < 4u; }
+static inline u32 xbp_texture_format(u32 res)
+{
+    return xbp_switched(res) ? g_xd.switched[res - XBP_SWITCH_BASE].format : rd32(res + 12u);
+}
+static inline u32 xbp_texture_size(u32 res)
+{
+    return xbp_switched(res) ? g_xd.switched[res - XBP_SWITCH_BASE].size : rd32(res + 16u);
+}
+static inline XbpLight *xbp_light(u32 i) { return i < 8u ? &g_xd.lights[i] : &g_xd.more_lights[i - 8u]; }
+void xbp_fixed_uv(f32x *uv, u32 stage, const f32x *pos, const u8 *normal);
+u32 xbp_fvf_color(const f32x *pos, const u8 *normal, const u8 *diffuse, const u8 *specular);
+void xbp_restore_light_states(const u8 *mask);
 
 /* Xbox D3DPIXELSHADERDEF and the guest D3D pixel shader object's layout. */
 #define XBP_PS_DEF_WORDS 60u
@@ -52,6 +96,8 @@ void xbp_d3d_report(void);
 u32 xbp_d3d_object(u32 size);
 /* xbp_d3d_res.c */
 int xbp_d3d_res_call(const char *name, XbCpu *c, u32 *ret);
+u32 xbp_cube_stride(const XbpTexInfo *t);
+u32 xbp_level_offset(const XbpTexInfo *t, u32 level);
 u32 xbp_res_type(u32 res);
 int xbp_tex_info(u32 res, XbpTexInfo *t);
 static inline void xbp_target_size(u32 *w, u32 *h)
@@ -71,6 +117,7 @@ int xbp_d3d_simple_state(u32 method, u32 value);
 int xbp_query_call(const char *name, XbCpu *c, u32 *ret);
 int xbp_query_method(u32 method, u32 value);
 void xbp_query_poll(void);
+void xbp_query_draw(double samples_per_pixel);
 int xbp_block_call(const char *name, XbCpu *c, u32 *ret);
 void xbp_block_sync_recording(void);
 void xbp_block_mark(const void *field, size_t size);
@@ -92,18 +139,33 @@ typedef struct XbpHv {
     f32x tex_z[4], tex_q[4];
 } XbpHv;
 enum { XG_POINTS, XG_LINES, XG_TRIS };
+/* Optional synchronous vertex producer. Stream pointers live until submit
+ * returns. Capture, tracing and projection adjustment use materialized data. */
+typedef struct XbpVshBatch {
+    const struct XbpVsh *shader;
+    const u8 *const *base;
+    const u32 *stride;
+    const u16 *indices;
+    int viewport;
+} XbpVshBatch;
+void xbp_vsh_fill(const XbpVshBatch *job, XbpHv *dst, u32 vertices);
 int xbp_d3d_draw_call(const char *name, XbCpu *c, u32 *ret);
 /* xbp_d3d_gpu.c */
 int xbp_gpu_init(u32 bb_w, u32 bb_h);
 void xbp_gpu_clear(u32 flags, u32 argb, f32x z, u32 stencil);
-void xbp_gpu_draw(int topo, const XbpHv *v, u32 nv, const u32 *idx, u32 ni, int pretransformed);
-void xbp_d3d_submit(u32 prim, const XbpHv *hv, u32 nv, const u16 *idx, u32 count, int pre); /* xbp_d3d_draw.c */
+void xbp_gpu_draw(int topo, const XbpHv *v, u32 nv, const u32 *idx, u32 ni, int pretransformed, const XbpVshBatch *job);
+void xbp_d3d_submit(u32 prim, const XbpHv *hv, u32 nv, const u16 *idx, u32 count, int pre, const XbpVshBatch *job);
 void xbp_d3d_wvp(f32x *o);                                                         /* World x View x Projection */
 int xbp_d3d_vsh_call(const char *name, XbCpu *c, u32 *ret);                        /* xbp_d3d_vsh.c */
 int xbp_vsh_known(u32 handle);
 void xbp_vsh_draw(u32 prim, u32 first, u32 n, const u8 *up, u32 up_stride, const u16 *idx, u32 count);
 void xbp_gpu_present(void);
 int xbp_gpu_copy_rects(u32 source, u32 rects, u32 count, u32 dest, u32 points);
+/* xbp_d3d_overlay.c */
+int xbp_overlay_call(const char *name, XbCpu *c, u32 *ret);
+void *xbp_overlay_view(u32 box[4], u32 src[4]); /* the shown overlay surface (an SRV), or NULL */
+extern int xbp_d3d_copy_swap; /* Swap shows a frame on COPY or BYPASSCOPY, not FINISH */
+void xbp_overlay_report(void);
 int xbp_gpu_ready(void);
 /* xbp_d3d_tex.c */
 void *xbp_tex_srv(u32 res, u32 stage); /* ID3D11ShaderResourceView* of a texture, made or found; NULL if not drawable */
@@ -137,9 +199,18 @@ void xbp_fcap_skip(const char *why, int expected);
 void xbp_fcap_clear(u32 flags, u32 argb, f32x z, u32 stencil);
 int xbp_fcap_draw(int topo, const XbpHv *v, u32 nv, u32 ni, int pre, const void *srv); /* 0: cut by --max-draw */
 int xbp_fcap_present(void); /* the back buffer as pass_000.png, its copy and present records, final.png */
-u32 xbp_tex_bytes(const XbpTexInfo *t); /* level 0's bytes, as xbp_d3d_tex.c reads them */
+u32 xbp_tex_bytes(const XbpTexInfo *t); /* all uploaded levels, including cube face padding */
 int xbp_sha256(const void *p, size_t n, char hex[65]);
+#ifdef XBP_GPU_REPLAY
+#define xbp_legacy_video() 0
+#else
+int xbp_legacy_video(void);
+#endif
+int xbp_gpu_front(u32 surface);
+int xbp_display_surface(u32 surface);
+void xbp_gpu_readback(u32 surface, u32 address, u32 pitch);
 void *xbp_gpu_target(void); /* xbp_d3d_gpu.c: the back buffer's ID3D11Texture2D */
+float xbp_d3d_scene_widen(void); /* Hor+ factor for full-screen scenes, 1 when off */
 /* xbp_d3d_pack.c: XBP_WRITE_GPUPACK=DIR (XBP_GPUPACK_FRAME=N, default 60) writes frame N as a gpu_pack_v1 */
 extern int g_xbp_pack_on, g_xbp_pack_armed;
 extern char g_xbp_pack_game[64];

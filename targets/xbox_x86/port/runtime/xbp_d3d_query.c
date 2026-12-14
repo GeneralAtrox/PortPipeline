@@ -16,6 +16,7 @@
 typedef struct Visibility {
     ID3D11Query *counter;
     u64 timestamp;
+    double density;
     u32 pixels, report;
     int issued;
 } Visibility;
@@ -28,6 +29,8 @@ typedef struct RawReport {
 static Visibility s_api[REPORT_SLOTS];
 static RawReport *s_first, **s_last = &s_first;
 static ID3D11Query *s_active, *s_ended;
+static u32 s_partial;
+static double s_density;
 
 static void release(ID3D11Query **q)
 {
@@ -50,14 +53,23 @@ static void clear_count(void)
 {
     disable_count();
     release(&s_ended);
+    s_partial = 0;
 }
 
 static int enable_count(void)
 {
     const D3D11_QUERY_DESC desc = {D3D11_QUERY_OCCLUSION, 0};
+#ifndef XBP_GPU_REPLAY
+    /* Scripted and live rooms set the deterministic clock before the first
+     * guest instruction. Never create a host counter in that mode. Both
+     * GET_REPORT and EndVisibilityTest then issue an immediately available
+     * zero count with the guest timestamp, independent of scale and MSAA. */
+    if (xbp_deterministic_clock) return 1;
+#endif
     if (s_active) return 1;
     if (!g_gfx.dev || FAILED(ID3D11Device_CreateQuery(g_gfx.dev, &desc, &s_active))) return 0;
     gfx_lock();
+    s_density = 0;
     ID3D11DeviceContext_Begin(g_gfx.ctx, (ID3D11Asynchronous *)s_active);
     gfx_unlock();
     return 1;
@@ -67,14 +79,16 @@ static void issue(Visibility *v)
 {
     disable_count();
     release(&v->counter);
+    v->density = s_density;
     v->counter = s_ended;
     s_ended = NULL;
     v->timestamp = xbp_now_ms();
-    v->pixels = 0;
+    v->pixels = s_partial;
+    s_partial = 0;
     v->issued = 1;
 }
 
-static int available(Visibility *v)
+static int read_counter(Visibility *v, int wait)
 {
     UINT64 samples;
     HRESULT hr;
@@ -82,12 +96,48 @@ static int available(Visibility *v)
     if (!v->counter) return 1;
     gfx_lock();
     hr = ID3D11DeviceContext_GetData(g_gfx.ctx, (ID3D11Asynchronous *)v->counter, &samples, sizeof samples, 0);
+    while (hr == S_FALSE && wait) {
+        SwitchToThread();
+        hr = ID3D11DeviceContext_GetData(g_gfx.ctx, (ID3D11Asynchronous *)v->counter, &samples, sizeof samples, 0);
+    }
     gfx_unlock();
     if (hr != S_OK) return 0;
-    v->pixels = samples > UINT32_MAX ? UINT32_MAX : (u32)samples;
+    /* The draw owns the scale. The guest may have switched render
+     * targets or changed viewport before polling either report API. */
+    double pixels = (double)samples / (v->density > 0 ? v->density : 1.0);
+    v->pixels = pixels >= UINT32_MAX - v->pixels ? UINT32_MAX : v->pixels + (u32)(pixels + 0.5);
     release(&v->counter);
     return 1;
 }
+
+/* A visibility test can span many Swaps. End its host segment at the
+ * checkpoint and resume counting from the saved subtotal. No draws can
+ * intervene while the guest is parked. Only issue() publishes the result. */
+static int split_count(void)
+{
+    if (!s_active) return 1;
+    Visibility part = {0};
+    disable_count();
+    part.issued = 1;
+    part.counter = s_ended;
+    part.density = s_density;
+    part.pixels = s_partial;
+    s_ended = NULL;
+    int ok = read_counter(&part, 1);
+    release(&part.counter);
+    s_partial = part.pixels;
+    return enable_count() && ok;
+}
+
+void xbp_query_draw(double samples_per_pixel)
+{
+    if (!s_active || xbp_legacy_video()) return;
+    /* Only split a live counter when the scale actually changes. */
+    if (s_density && s_density != samples_per_pixel && !split_count()) return;
+    s_density = samples_per_pixel;
+}
+
+static int available(Visibility *v) { return read_counter(v, 0); }
 
 static void write_report(const Visibility *v)
 {
@@ -161,3 +211,75 @@ int xbp_query_call(const char *name, XbCpu *c, u32 *ret)
     } else return -1;
     return 1;
 }
+
+#ifndef XBP_GPU_REPLAY
+#include "xbp_rewind_internal.h"
+typedef struct RwQueries {
+    Visibility api[REPORT_SLOTS];
+    RawReport *first;
+    ID3D11Query *ended;
+} RwQueries;
+static RwQueries queries[RW_TOTAL];
+
+void xbp_net_queries(RwState *s)
+{
+    if (s_active || s_ended || s_first) { s->failed = 1; return; }
+    for (u32 i = 0; i < REPORT_SLOTS; ++i) {
+        Visibility *v = &s_api[i];
+        if (v->counter && !available(v)) { s->failed = 1; return; }
+        RW(v->timestamp); RW(v->pixels); RW(v->report); RW(v->issued);
+    }
+}
+
+static void drop_queries(Visibility *api, RawReport **head)
+{
+    for (u32 i = 0; i < REPORT_SLOTS; ++i) release(&api[i].counter);
+    while (*head) {
+        RawReport *r = *head;
+        release(&r->result.counter);
+        *head = r->next;
+        free(r);
+    }
+}
+
+void rw_query_drop(unsigned slot)
+{
+    RwQueries *q = &queries[slot];
+    drop_queries(q->api, &q->first);
+    release(&q->ended);
+}
+
+/* Ended queries are immutable. Keep a reference even across guest reads. */
+void rw_query(RwState *s)
+{
+    RwQueries *q = &queries[s->slot];
+    Visibility *api = s->load ? s_api : q->api;
+    RawReport **out = s->load ? &s_first : &q->first;
+    RawReport *in = s->load ? q->first : s_first;
+    ID3D11Query **end = s->load ? &s_ended : &q->ended;
+    int active = s_active != NULL;
+    if (!s->load && !split_count()) { s->failed = 1; return; }
+    RW(active);
+    if (s->load) {
+        clear_count();
+        drop_queries(s_api, &s_first);
+        if (active && !enable_count()) { s->failed = 1; return; }
+    }
+    RW(s_partial); RW(s_density);
+    *end = s->load ? q->ended : s_ended;
+    if (*end) ID3D11Query_AddRef(*end);
+    memcpy(api, s->load ? q->api : s_api, sizeof s_api);
+    for (u32 i = 0; i < REPORT_SLOTS; ++i)
+        if (api[i].counter) ID3D11Query_AddRef(api[i].counter);
+    for (; in; in = in->next) {
+        if (!s->load) s->extra += sizeof *in;
+        *out = (RawReport *)malloc(sizeof *in);
+        if (!*out) { s->failed = 1; return; }
+        **out = *in;
+        if (in->result.counter) ID3D11Query_AddRef(in->result.counter);
+        out = &(*out)->next;
+        *out = NULL;
+    }
+    if (s->load) s_last = out;
+}
+#endif

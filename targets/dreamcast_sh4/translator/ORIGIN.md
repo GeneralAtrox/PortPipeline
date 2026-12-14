@@ -1,13 +1,13 @@
 # sh4-translate: origin
 
-The Dreamcast SH-4 translator, the user's own code (every commit by GeneralAtrox), moved into DecompPipeline on
+The Dreamcast SH-4 translator, the user's own code (every commit by GeneralAtrox), moved into PortPipeline on
 2026-10-22 from its own repository:
 
 - repository: `<projects>/External/sh4-translate`, branch `main`
 - commit: `5a51194` ("SH-4 translation that passes DP's judge on TC, PS2 and Spawn as dcrecomp does"), 11 commits
 
 Taken as committed (`git archive 5a51194`), less its `.gitignore` (DP's covers `out*/`). Changes on import, all
-paths: the tools find DecompPipeline from their own location; `tools/regress.py` finds the three games under the
+paths: the tools find PortPipeline from their own location; `tools/regress.py` finds the three games under the
 projects folder (config `projects_dir`, else DP's parent folder, as the scorecard does); README.md and REFERENCES.md
 name folders as `<projects>/...` instead of this machine's paths. REFERENCES.md lists what was read: dcrecomp (GPL)
 only to compare pass rates, none of its code here.

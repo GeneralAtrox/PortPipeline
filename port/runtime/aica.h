@@ -44,6 +44,9 @@ void aica_next_frames(u32 frames); /* gfx_audio.c: the frames the next blank's m
  * up to the read position is never overwritten before it plays. The positions read are the same either way. Not with
  * the slice hook (aica_arm.c), whose sound processor runs per slice. */
 void aica_catchup(int on);
+/* Extra voices from an enhanced scene can exceed the retail mix headroom.
+ * Enable stereo soft limiting before narrowing, then reset on scene exit. */
+void aica_limit_mix(int on);
 
 void aica_cd_level(u32 left, u32 right); /* 0..15 each */
 void aica_cd_pan(u32 left, u32 right);   /* DIPAN each */
@@ -60,14 +63,14 @@ int aica_key_logging(void); /* the key log is on (a measuring run) */
 void aica_key_log_off(u32 v); /* a key off the caller fades itself (an own envelope's release) */
 
 /* runtime/aica_arm.c's chip, whose voices the game's sound driver sets through the AICA's registers:
- *   - an own envelope: the voice's gain at each output frame is fn(v) (the chip's AEG and TL), in place of the
- *     fixed release; a negative gain ends the voice (its release is over);
+ *   - an own envelope: fn supplies the direct stereo gains (AEG, TL, DISDL and DIPAN) each sample
+ *     in place of the fixed release. Returning zero ends the voice;
  *   - the slice hook: aica_mix mixes in slices of at most `frames` output frames and calls fn(n) before each slice's
  *     mix, so the sound processor runs up to it; a key on then starts at its slice, not at a point in the blank;
  *   - the step as the chip's OCT and FNS give it (16.16), and the LP flag (aica_voice_looped). */
-typedef float (*AicaEnvFn)(u32 v);
+typedef int (*AicaEnvFn)(u32 v, float *left, float *right);
 typedef void (*AicaSliceFn)(u32 frames);
-void aica_envelope_hook(AicaEnvFn fn);
+void aica_envelope_hook(AicaEnvFn fn, void (*end)(u32));
 void aica_voice_envelope(u32 v, int own);
 void aica_slice_hook(AicaSliceFn fn, u32 frames);
 void aica_voice_step(u32 v, u32 step);

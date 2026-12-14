@@ -5,6 +5,7 @@
 #include <stdlib.h>
 #include <string.h>
 #include "xb.h"
+#include "xb_game.h"
 #include "path_utf8.h"
 
 #define CONTENT_DATA_SIZE 0x134u   /* XCONTENT_DATA: the game steps a list by it (8209bd10) */
@@ -102,13 +103,19 @@ static void mount(const char *root, const char *dir)
     ReleaseSRWLockExclusive(&s_lock);
 }
 
-static void unmount(const char *root)
+static int unmount(const char *root)
 {
     unsigned i;
+    int found = 0;
     AcquireSRWLockExclusive(&s_lock);
-    for (i = 0; i < 8; i++)
-        if (!_stricmp(s_mounts[i].root, root)) s_mounts[i].root[0] = 0;
+    for (i = 0; i < 8; i++) {
+        if (!s_mounts[i].root[0] || _stricmp(s_mounts[i].root, root)) continue;
+        s_mounts[i].root[0] = 0;
+        found = 1;
+        break;
+    }
     ReleaseSRWLockExclusive(&s_lock);
+    return found;
 }
 
 static void write_record(const char *dir, u32 data)
@@ -134,6 +141,7 @@ static int next_package(u32 out)
     WIN32_FIND_DATAA fd;
     for (;;) {
         HANDLE h;
+        u8 record[CONTENT_DATA_SIZE];
         DWORD got = 0;
         if (s_list_find == INVALID_HANDLE_VALUE) {
             save_dir(pattern, sizeof pattern);
@@ -150,15 +158,63 @@ static int next_package(u32 out)
         strcat_s(path, sizeof path, "\\" RECORD_NAME);
         h = port_create_file(path, GENERIC_READ, FILE_SHARE_READ, NULL, OPEN_EXISTING, FILE_ATTRIBUTE_NORMAL, NULL);
         if (h == INVALID_HANDLE_VALUE) continue;
-        ReadFile(h, tc_base + out, CONTENT_DATA_SIZE, &got, NULL);
+        if (!ReadFile(h, record, sizeof record, &got, NULL)) got = 0;
         CloseHandle(h);
-        if (got == CONTENT_DATA_SIZE && rd32(out + 4) == s_list_type) return 1;
+        /* A rejected package must not overwrite a guest slot, even at end of list. */
+        if (got != sizeof record || ((u32)record[4] << 24 | (u32)record[5] << 16 |
+                                   (u32)record[6] << 8 | record[7]) != s_list_type) continue;
+        memcpy(tc_base + out, record, sizeof record);
+        if (getenv("XB_SAMPLE")) port_log("content enumerated type %u: %s\n", s_list_type, fd.cFileName);
+        return 1;
     }
 }
+
+#ifdef XB_CONTENT_FREE_BYTES
+/* Renegade Ops stores a title-specific binary record (82446088) for user 0.
+ * Keep it separate from content packages and never consume guest path text. */
+static u32 profile_blob(u32 entry, int write)
+{
+    char path[512];
+    DWORD n = 0;
+    u32 key = rd32(entry + 16), p = rd32(entry + 36), len = rd32(entry + 32);
+    if (key < 0x63e83ffdu || key > 0x63e83fffu || !p || len > 1000) return ERROR_INVALID_PARAMETER;
+    save_dir(path, sizeof path);
+    char leaf[32];
+    sprintf_s(leaf, sizeof leaf, "\\profile-%08x.bin", key);
+    if (strcat_s(path, sizeof path, leaf)) return ERROR_INVALID_NAME;
+    HANDLE h = port_create_file(path, write ? GENERIC_WRITE : GENERIC_READ, FILE_SHARE_READ, NULL,
+                              write ? CREATE_ALWAYS : OPEN_EXISTING, FILE_ATTRIBUTE_NORMAL, NULL);
+    if (h == INVALID_HANDLE_VALUE) return GetLastError();
+    DWORD status = 0;
+    if (write) {
+        if (!WriteFile(h, tc_base + p, len, &n, NULL) || n != len) status = ERROR_WRITE_FAULT;
+    } else if (ReadFile(h, tc_base + p, 1000, &n, NULL)) {
+        wr32(entry, 2);
+        wr32(entry + 32, n);
+    }
+    CloseHandle(h);
+    return status;
+}
+#endif
 
 int xb_content_import(unsigned ord, const TcArgs *a, u64 *r3)
 {
     switch (ord) {
+#ifdef XB_CONTENT_FREE_BYTES
+    case 537: {
+        u32 buf = (u32)a->r[7];
+        if (!buf || a->r[0] || a->r[1]) return 0;
+        for (u32 i = 0; i < (u32)a->r[4]; ++i)
+            (void)profile_blob(buf + 8 + 40 * i, 0);
+        return 1;
+    }
+    case 538: {
+        if (a->r[0] || a->r[1] || a->r[2] != 1) return 0;
+        u32 status = profile_blob((u32)a->r[3], 1);
+        *r3 = xb_overlapped_finish((u32)a->r[4], status, 0);
+        return 1;
+    }
+#endif
     case 600:     /* XamContentCreate takes the overlapped in r9, without cache or size arguments (Full Auto, 82337c10). */
     case 601: {   /* XamContentCreateEx adds cache size and content size before the overlapped on the stack.
                    * The flag low bits: 1 create new, 2 create always, 3 open existing, 4 open always, 5 truncate. Disposition 2 made, 1 opened. */
@@ -179,7 +235,7 @@ int xb_content_import(unsigned ord, const TcArgs *a, u64 *r3)
                 if (!port_create_directory(dir, NULL)) xb_stop("content", "the host could not make a package's folder", GetLastError());
                 disposition = 2;
             }
-            write_record(dir, (u32)a->r[2]);
+            if (!exists || how == 2 || how == 5) write_record(dir, (u32)a->r[2]);
             mount(root, dir);
             if ((u32)a->r[4]) wr32((u32)a->r[4], disposition);
             if ((u32)a->r[5]) wr32((u32)a->r[5], 0);
@@ -191,7 +247,13 @@ int xb_content_import(unsigned ord, const TcArgs *a, u64 *r3)
     case 602: {   /* XamContentClose(root name, overlapped) */
         char root[64];
         guest_text((u32)a->r[0], root, sizeof root);
-        unmount(root);
+        /* Reject a missing root before accepting I/O. A second close after enumeration
+         * can pass the enumeration context instead of a fresh overlapped block. */
+        if (!unmount(root)) {
+            port_log("content close %s: no open root\n", root);
+            *r3 = ERROR_FILE_NOT_FOUND;
+            return 1;
+        }
         *r3 = xb_overlapped_finish((u32)a->r[1], 0, 0);
         return 1;
     }
@@ -241,9 +303,10 @@ int xb_content_import(unsigned ord, const TcArgs *a, u64 *r3)
         if (s_list_find != INVALID_HANDLE_VALUE) FindClose(s_list_find);
         s_list_token = xb_token_new();
         s_list_type = (u32)a->r[2];
+        if (getenv("XB_SAMPLE")) port_log("content enumerator type %u, device %u\n", s_list_type, (u32)a->r[1]);
         s_list_room_items = (u32)a->r[4];
         s_list_find = INVALID_HANDLE_VALUE;
-        wr32((u32)a->r[5], (u32)a->r[4] * CONTENT_DATA_SIZE);
+        if ((u32)a->r[5]) wr32((u32)a->r[5], (u32)a->r[4] * CONTENT_DATA_SIZE);
         wr32((u32)a->r[6], s_list_token);
         *r3 = 0;
         return 1;

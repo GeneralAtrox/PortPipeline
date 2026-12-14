@@ -11,8 +11,8 @@
  *   +8  input read offset in bits (0..25), +12 loop start, +16 loop end (0..25) and current input buffer (31)
  *   +20 input buffer 0, +24 input buffer 1, +28 output buffer: physical addresses
  *   +36 output read offset (0..4)
- * The registers are not watched: two kicks written to one word before a look would leave one, so a context works whenever its output is valid and an
- * input buffer is, as the decoder does for an enabled one. The driver's busy test (82a06940 reads 0x1818) sees 0, never one of its contexts. */
+ * Drivers with XB_XMA_SUBMIT publish complete batches. Otherwise the worker runs enabled contexts with valid input and output
+ * because multiple kicks can overwrite one another. The busy test (82a06940 reads 0x1818) sees 0. */
 #include <windows.h>
 #include <stdlib.h>
 #include <string.h>
@@ -34,7 +34,8 @@
 
 static u32 s_array;                       /* guest address of context 0 */
 static SRWLOCK s_lock = SRWLOCK_INIT;
-static volatile LONG s_used[XMA_CONTEXTS];
+enum { VOICE_FREE, VOICE_ENABLED, VOICE_DISABLED };
+static volatile LONG s_voice_state[XMA_CONTEXTS];
 static int s_silent;
 static volatile LONG64 s_frames, s_buffers;
 static volatile LONG64 s_merged, s_seeks;
@@ -75,6 +76,7 @@ typedef struct {
     u32 held;                              /* prefix copied from buffers we have already returned */
     u32 off, ch, rate, skip, first, last;
     int sync, audible;
+    double gain;                         /* linked PCM gain across packets and loop jumps */
     float pcm[512 * 2];                    /* a decoded frame can outlive a ring write */
     u8 win[WINDOW * PACKET_BYTES + 4u];     /* room for a lookahead header after a complete frame */
 } Voice;
@@ -86,134 +88,107 @@ typedef struct {
     u32 addr, blocks, wr, room, quantum;
 } Output;
 
-static int xma2(u32 h) { return (h >> 8 & 7u) == 1u; }
+#include "xb_xma_ctx.h"
 
-static u32 header(const u8 *p)
+static u32 voice_slot(u32 context)
 {
-    return (u32)p[0] << 24 | (u32)p[1] << 16 | (u32)p[2] << 8 | p[3];
+    u32 i = (context - s_array) / 64u;
+    if (!s_array || context < s_array || (context - s_array) % 64u || i >= XMA_CONTEXTS) return UINT_MAX;
+    return i;
 }
 
-static u32 bit(const Voice *v, u32 at)
+/* XMAReleaseContext(context) */
+void xb_xma_release(u32 context)
 {
-    return v->win[at / 8u] >> (7u - at % 8u) & 1u;
-}
-
-/* Zero means that more packet data is needed, ~0u means an invalid frame length. */
-static u32 frame_end(const Voice *v, u32 pos)
-{
-    u32 at = pos, len = 0;
-    for (u32 k = 0; k < 15u; k++, at++) {
-        if (!(at % PACKET_BITS)) at += 32u;
-        if (at >= v->n * PACKET_BITS) return 0;
-        len = len << 1 | bit(v, at);
+    AcquireSRWLockExclusive(&s_lock);
+    u32 i = voice_slot(context);
+    if (i != UINT_MAX) {
+        s_voice[i].off = ~0u;
+        s_voice[i].n = s_voice[i].held = 0;
+        s_voice[i].first = s_voice[i].last = 0;
+        InterlockedExchange(&s_voice_state[i], VOICE_FREE);
     }
-    if (len < 15u || len == 0x7fffu) return ~0u;
-    while (len > PACKET_BITS - pos % PACKET_BITS) {
-        len -= PACKET_BITS - pos % PACKET_BITS;
-        pos = (pos / PACKET_BITS + 1u) * PACKET_BITS + 32u;
+    ReleaseSRWLockExclusive(&s_lock);
+}
+
+/* Kernel audio imports 549-567 (XDK 2099). Each reads or writes its fields of the 64-byte context above under the decoder's lock. Buffer addresses are kept
+ * physical, as MmGetPhysicalAddress gives them. Without these XMACreateContext had to fail, and Kameo's XACT then destroyed a streaming wave with
+ * its read still queued (xb_game.h) */
+static void field(u32 c, u32 word, u32 shift, u32 bits, u32 v)
+{
+    u32 mask = (bits == 32u ? ~0u : (1u << bits) - 1u) << shift;
+    wr32(c + 4u * word, (rd32(c + 4u * word) & ~mask) | ((v << shift) & mask));
+}
+
+int xb_xma_call(unsigned ord, const TcArgs *a, u64 *r3)
+{
+    u32 c = (u32)a->r[0], p = (u32)a->r[1], i;
+    *r3 = 0;
+    AcquireSRWLockExclusive(&s_lock);
+    i = voice_slot(c);
+    if (i == UINT_MAX || s_voice_state[i] == VOICE_FREE) {
+        ReleaseSRWLockExclusive(&s_lock);
+        return 0;
     }
-    return pos + len;
-}
-
-/* Copy the next packet for this stream. Return an exhausted guest buffer even if its
- * last packet is still needed: the producer may wait for this before queuing more. */
-static int append(Voice *v, u32 c, u32 *d0, u32 d1, int keep_buffer)
-{
-    if (!(*d0 & INPUT_VALID)) return 0;
-    if (!(*d0 >> (20u + v->buf) & 1u)) v->buf ^= 1u;
-    for (u32 k = 0; k < 2u; k++) {
-        u32 valid = 1u << (20u + v->buf), count = (v->buf ? d1 : *d0) & 0xfffu;
-        if (!(*d0 & valid)) return 0;
-        u32 buf = v->buf, pkt = v->pkt;
-        if (keep_buffer && pkt >= count) {
-            /* A loop-end frame can borrow its tail from the next slot, but the
-             * slot containing the loop must stay valid for the jump. */
-            buf ^= 1u;
-            pkt -= count;
-            if (!(*d0 >> (20u + buf) & 1u) || pkt >= ((buf ? d1 : *d0) & 0xfffu)) return 0;
-            count = pkt + 1u;
-        }
-        if (pkt < count) {
-            u8 *p = v->win + v->n * PACKET_BYTES;
-            u32 addr = rd32(c + (buf ? 24u : 20u));
-            memcpy(p, tc_base + guest_of(addr) + pkt * PACKET_BYTES, PACKET_BYTES);
-            if (buf == v->buf) v->addr = addr;
-            v->packet[v->n++] = v->pkt;
-            u32 h = header(p), skip_mask = xma2(h) ? 0xffu : 0x7ffu, skip = h & skip_mask;
-            v->pkt += skip == skip_mask ? 1u : skip + 1u;
-            return 1;
-        }
-        *d0 &= ~valid;
-        v->pkt -= count;
-        v->held = v->n;
-        v->addr = 0;
-        v->pos = v->n ? v->pos : 32u;
-        InterlockedIncrement64(&s_buffers);
-        if (!(*d0 & INPUT_VALID)) break;
-        v->buf ^= 1u;
+    switch (ord) {
+    case 549:   /* XMAInitializeContext(context, XMA_CONTEXT_INIT *): input 0, packets, input 1, packets, read offset, output, blocks, work
+                 * buffer, subframes to decode, channels less one, sample rate index, then the loop data (start, end, count, subframe end and skip) */
+        memset(tc_base + c, 0, 64u);
+        s_voice[i].off = ~0u;
+        s_voice[i].n = s_voice[i].held = 0;
+        s_voice[i].first = s_voice[i].last = 0;
+        wr32(c + 20u, phys_of(rd32(p)));
+        field(c, 0, 0, 12, rd32(p + 4u));
+        wr32(c + 24u, phys_of(rd32(p + 8u)));
+        field(c, 1, 0, 12, rd32(p + 12u));
+        field(c, 2, 0, 26, rd32(p + 16u));
+        wr32(c + 28u, phys_of(rd32(p + 20u)));
+        field(c, 0, 22, 5, rd32(p + 24u));
+        wr32(c + 32u, phys_of(rd32(p + 28u)));
+        field(c, 1, 20, 4, rd32(p + 32u));
+        field(c, 1, 29, 1, rd32(p + 36u) ? 1u : 0u);
+        field(c, 1, 27, 2, rd32(p + 40u));
+        p += 44u;
+        /* fall through: the loop data */
+    case 566:   /* XMASetLoopData(context, XMA_LOOP_DATA *) */
+        field(c, 3, 0, 26, rd32(p));
+        field(c, 4, 0, 26, rd32(p + 4u));
+        field(c, 0, 12, 8, rd8(p + 8u));
+        field(c, 1, 14, 3, rd8(p + 9u));
+        field(c, 1, 17, 3, rd8(p + 10u));
+        if (ord == 549) InterlockedExchange(&s_voice_state[i], VOICE_DISABLED);
+        break;
+    case 551: InterlockedExchange(&s_voice_state[i], VOICE_ENABLED); break;    /* XMAEnableContext */
+    case 552: InterlockedExchange(&s_voice_state[i], VOICE_DISABLED); break;   /* XMADisableContext(context, wait): the lock waited */
+    case 553: *r3 = rd32(c) >> 27; break;                                      /* XMAGetOutputBufferWriteOffset */
+    case 554: field(c, 9, 0, 5, p); break;                                     /* XMASetOutputBufferReadOffset */
+    case 555: *r3 = rd32(c + 36u) & 31u; break;                                /* XMAGetOutputBufferReadOffset */
+    case 556: field(c, 1, 31, 1, 1u); break;                                   /* XMASetOutputBufferValid */
+    case 557: *r3 = rd32(c + 4u) >> 31; break;                                 /* XMAIsOutputBufferValid */
+    case 558: field(c, 0, 20, 1, 1u); break;                                   /* XMASetInputBuffer0Valid */
+    case 559: *r3 = rd32(c) >> 20 & 1u; break;                                 /* XMAIsInputBuffer0Valid */
+    case 560: field(c, 0, 21, 1, 1u); break;                                   /* XMASetInputBuffer1Valid */
+    case 561: *r3 = rd32(c) >> 21 & 1u; break;                                 /* XMAIsInputBuffer1Valid */
+    case 562: wr32(c + 20u, phys_of(p)); field(c, 0, 0, 12, (u32)a->r[2]); break;   /* XMASetInputBuffer0(context, buffer, packets) */
+    case 563: wr32(c + 24u, phys_of(p)); field(c, 1, 0, 12, (u32)a->r[2]); break;   /* XMASetInputBuffer1 */
+    case 565: break;                                                           /* XMABlockWhileInUse: the lock waited for the decoder */
+    case 567: field(c, 2, 0, 26, p); break;                                    /* XMASetInputBufferReadOffset */
+    default:
+        ReleaseSRWLockExclusive(&s_lock);
+        return 0;
     }
-    return 0;
+    ReleaseSRWLockExclusive(&s_lock);
+    return 1;
 }
 
-static void drop_packet(Voice *v)
-{
-    v->n--;
-    memmove(v->win, v->win + PACKET_BYTES, v->n * PACKET_BYTES);
-    memmove(v->packet, v->packet + 1, v->n * sizeof v->packet[0]);
-    if (v->held) v->held--;
-    v->sync = 1;
-    v->pos = 32u;
-}
-
-/* XMA1 uses the trailing bit for further frame starts. Its header has a
- * sequence number where XMA2 stores a frame count. */
-static void advance_frame(Voice *v, u32 end)
-{
-    u32 h = header(v->win);
-    v->pos = end;
-    v->left = xma2(h) ? v->left - 1u : end < PACKET_BITS && bit(v, end - 1u);
-}
-
-/* Initialize from the first frame advertised by this packet. When a guest seeks
- * inside the packet, count past the frames before its requested start. */
-static void sync_packet(Voice *v)
-{
-    u32 h = header(v->win), first = 32u + (h >> 11 & 0x7fffu), seek = v->pos;
-    u32 skip_mask = xma2(h) ? 0xffu : 0x7ffu;
-    v->left = first < PACKET_BITS && (h & skip_mask) != skip_mask ? (xma2(h) ? h >> 26 : 1u) : 0;
-    v->pos = first;
-    while (v->left && v->pos < seek) {
-        u32 end = frame_end(v, v->pos);
-        if (!end || end >= PACKET_BITS) v->left = 0;
-        else advance_frame(v, end);
-    }
-    v->sync = 0;
-}
-
-static void output(Output *out, Voice *v, u32 count)
-{
-    for (u32 b = 0; b < count; b++) {
-        u8 *dst = tc_base + out->addr + (out->wr + b) % out->blocks * BLOCK_BYTES;
-        u32 first = (v->first + b) * 128u;
-        for (u32 k = 0; k < 128u; k++) {
-            u32 sample = first + k;
-            float f = v->audible ? v->pcm[sample % v->ch * 512u + sample / v->ch] : 0.0f;
-            s32 q = f >= 32767.0f ? 32767 : f <= -32768.0f ? -32768 : (s32)f;
-            dst[k * 2u] = (u8)((u32)q >> 8);
-            dst[k * 2u + 1u] = (u8)q;
-        }
-    }
-    out->wr = (out->wr + count) % out->blocks;
-    out->room -= count;
-    v->first += count;
-}
-
+#include "xb_xma_stream.h"
 static void open_voice(Voice *v, u32 rate, u32 ch)
 {
     static const u32 rates[4] = {24000u, 32000u, 44100u, 48000u};
     void *dec = s_silent ? NULL : xb_xma_packets_open(v->dec, rates[rate], ch);
     if (dec) v->dec = dec;
     v->audible = dec != NULL;
+    v->gain = 0;
 }
 
 static void work(u32 i)
@@ -226,7 +201,10 @@ static void work(u32 i)
     wr %= blocks;
     Voice *v = &s_voice[i];
     if (!(d0 & INPUT_VALID) && v->first == v->last) return;
-    Output out = {guest_of(rd32(c + 28u)), blocks, wr, rd > wr ? rd - wr : rd + blocks - wr, d1 >> 20 & 15u};
+    u32 in0_phys = rd32(c + 20u), in1_phys = rd32(c + 24u), out_phys = rd32(c + 28u);
+    Output out = {guest_of(out_phys), blocks, wr, rd > wr ? rd - wr : rd + blocks - wr, d1 >> 20 & 15u};
+    if (!out_phys || (u64)out.addr + blocks * BLOCK_BYTES > 0x70000000ull ||
+        !xb_mem_readable(out.addr, blocks * BLOCK_BYTES)) return;
     if (!out.quantum) out.quantum = 1;
     u32 loop_start = rd32(c + 12u) & OFFSET_MASK, loop_end = d4 & OFFSET_MASK;
     if (loop_start < 32u) loop_start = 32u;
@@ -248,6 +226,7 @@ static void work(u32 i)
         if (count > out.quantum) count = out.quantum;
         if (out.room < count + padding) break;
         if (left) {
+            if (!context_live(c, d0, in0_phys, in1_phys, out_phys)) { v->off = ~0u; return; }
             output(&out, v, count);
             continue;
         }
@@ -290,6 +269,7 @@ static void work(u32 i)
             if (!v->audible || xb_xma_packets_frame(v->dec, v->win, bits + 32u, &pos, 0, v->pcm) == 1) {
                 v->first = first * ch;
                 v->last = last * ch;
+                if (v->audible && first < last) protect_voice(v, first * 128u, last * 128u, rate);
                 n1 &= ~PADDING;
                 if (v->audible) InterlockedIncrement64(&s_decoded);
                 else InterlockedIncrement64(&s_frames);
@@ -317,6 +297,7 @@ static void work(u32 i)
         InterlockedIncrement64(&s_bad);
         drop_packet(v);
     }
+    if (!context_live(c, d0, in0_phys, in1_phys, out_phys)) { v->off = ~0u; return; }
     v->off = v->n && !v->held ? v->packet[0] * PACKET_BITS + v->pos : 32u;
     if (!v->n && (n0 >> (20u + v->buf) & 1u)) {
         v->off = v->pkt * PACKET_BITS + (v->pos > 32u ? v->pos : 32u);
@@ -335,19 +316,36 @@ static void work(u32 i)
     merge(c, d0, (n0 & ~WRITE_OFFSET) | out.wr << 27, consumed | written, LOOP_COUNT);
 }
 
+#ifdef XB_XMA_SUBMIT
+/* The XDK driver snapshots the contexts, edits its copies, then submits the
+ * entire batch. A worker between snapshot and submit loses its cursor and
+ * can join unrelated packet tails. Consume only the submitted contexts. */
+void xb_xma_submitted(u32 batch)
+{
+    u32 n = rd32(batch), voices = rd32(batch + 8u);
+    if (!n || n > _countof(s_voice_state) || !xb_mem_readable(voices, n * 0x60u)) return;
+    AcquireSRWLockExclusive(&s_lock);
+    for (u32 j = 0; j < n; ++j) {
+        u32 i = voice_slot(rd32(voices + j * 0x60u + 0x40u));
+        if (i != UINT_MAX && s_voice_state[i] == VOICE_ENABLED) work(i);
+    }
+    ReleaseSRWLockExclusive(&s_lock);
+}
+#else
 static DWORD WINAPI decoder(LPVOID p)
 {
     (void)p;
     for (;;) {
         for (u32 i = 0; i < XMA_CONTEXTS; i++) {
-            if (!s_used[i]) continue;
+            if (s_voice_state[i] != VOICE_ENABLED) continue;
             AcquireSRWLockExclusive(&s_lock);
-            if (s_used[i]) work(i);
+            if (s_voice_state[i] == VOICE_ENABLED) work(i);
             ReleaseSRWLockExclusive(&s_lock);
         }
         Sleep(1);
     }
 }
+#endif
 
 /* XMACreateContext(u32 *context out): 0, or E_OUTOFMEMORY (0x8007000E) with every context in use */
 u32 xb_xma_create(u32 out_p)
@@ -363,39 +361,32 @@ u32 xb_xma_create(u32 out_p)
         }
         s_silent = getenv("XB_XMA_SILENT") != NULL;
         s_array = xb_alloc_block(XMA_CONTEXTS * 64u, 0x1000u);
-        *(u32 *)(tc_base + XMA_REGS + 0x1800u) = s_array & 0x1fffffffu;   /* little-endian, as the driver reads it (lwbrx at 829fdbdc) */
+        *(u32 *)(tc_base + XMA_REGS + 0x1800u) = phys_of(s_array);   /* little-endian, as the driver reads it (lwbrx at 829fdbdc) */
+#ifndef XB_XMA_SUBMIT
         CreateThread(NULL, 1u << 20, decoder, NULL, STACK_SIZE_PARAM_IS_A_RESERVATION, NULL);
-        port_log("xma: %u contexts at %08x (register 0x1800 = %08x): %s\n", XMA_CONTEXTS, s_array, s_array & 0x1fffffffu,
+#endif
+        port_log("xma: %u contexts at %08x (register 0x1800 = %08x): %s\n", XMA_CONTEXTS, s_array, phys_of(s_array),
                  s_silent ? "every voice silent (XB_XMA_SILENT)" : "voices decoded when xma_decoder.dll can (stereo ones need its xma_packets_open_channels)");
     }
-    for (i = 0; i < XMA_CONTEXTS && s_used[i]; i++) {}
+    for (i = 0; i < XMA_CONTEXTS && s_voice_state[i] != VOICE_FREE; i++) {}
     if (i < XMA_CONTEXTS) {
         memset(tc_base + s_array + i * 64u, 0, 64u);
         InterlockedExchange(&s_counted[i], 0);
         s_voice[i].off = ~0u;
         s_voice[i].first = s_voice[i].last = 0;
-        InterlockedExchange(&s_used[i], 1);
+        InterlockedExchange(&s_voice_state[i], VOICE_ENABLED);
         wr32(out_p, s_array + i * 64u);
     }
     ReleaseSRWLockExclusive(&s_lock);
     return i < XMA_CONTEXTS ? 0u : 0x8007000Eu;
 }
 
-/* XMAReleaseContext(context) */
-void xb_xma_release(u32 context)
-{
-    u32 i = (context - s_array) / 64u;
-    if (s_array && context >= s_array && i < XMA_CONTEXTS) {
-        AcquireSRWLockExclusive(&s_lock);
-        InterlockedExchange(&s_used[i], 0);
-        ReleaseSRWLockExclusive(&s_lock);
-    }
-}
-
 /* For the run's last lines */
 void xb_xma_report(void)
 {
     if (!s_array) return;
+    port_log("xma: PCM peak %.4f, %llu samples over range before headroom, %llu clipped at conversion\n",
+             s_pcm_peak / 32768.0, (unsigned long long)s_pcm_over, (unsigned long long)s_pcm_clipped);
     port_log("xma: %lld frames decoded, %lld silent frames made, %lld input buffers given back, %lld frames that could not be read\n", (long long)s_decoded,
              (long long)s_frames, (long long)s_buffers, (long long)s_bad);
     port_log("xma: %lld frames resumed across input buffers, %lld hardware loop jumps (loop count %s)\n",

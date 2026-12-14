@@ -6,16 +6,17 @@
  * samples, and is copied into the frame. */
 #include <string.h>
 #include "present.h"
+#include "netplay_ui.h"
 #include "console.h"
 #include "host.h"
 #include "work_count.h"
 #include "base.h"
 #include "show_count.h"
-
+#include "frame_diag.h"
+#include "audio_stems.h"
 static ID3D11RenderTargetView *g_back_rtv;
 ID3D11RenderTargetView *gfx_back_rtv(void) { return g_back_rtv; }
 static u32 g_border = 0xff000000u;
-
 void gfx_set_border(u32 argb) { g_border = argb; }
 u32 gfx_border(void) { return g_border; }
 
@@ -36,7 +37,7 @@ int gfx_set_aspect(const char *text)
     if (!gfx_aspect_parse(text, &r)) return 0;
     g_gfx.aspect = r;
     g_gfx.aspect_set = 1;
-    if (g_gfx.frame) gfx_resize(g_gfx.out_w, g_gfx.out_h);
+    if (g_gfx.frame) gfx_resize(g_gfx.client_w, g_gfx.client_h);
     return 1;
 }
 
@@ -125,6 +126,8 @@ int gfx_resize(unsigned out_w, unsigned out_h)
     D3D11_TEXTURE2D_DESC d;
     GfxFrameShape sh;
     HRESULT hr;
+    g_gfx.client_w = out_w, g_gfx.client_h = out_h;
+    gfx_output_shape(&g_gfx, &out_w, &out_h, gfx_aspect(), &sh);
     release_frame();
     if (g_gfx.swap) {
         hr = IDXGISwapChain1_ResizeBuffers(g_gfx.swap, 0, out_w, out_h, DXGI_FORMAT_UNKNOWN, g_gfx.swap_flags);
@@ -136,7 +139,6 @@ int gfx_resize(unsigned out_w, unsigned out_h)
     }
     g_gfx.out_w = out_w;
     g_gfx.out_h = out_h;
-    gfx_frame_shape(out_w, out_h, gfx_aspect(), &sh); /* the largest rectangle of the shape, centred */
     g_gfx.frame_w = sh.w;
     g_gfx.frame_h = sh.h;
     g_gfx.frame_x = sh.x;
@@ -301,13 +303,12 @@ static void present_made(void)
     if (!g_pending) g_pending_at = before.QuadPart;
     nowait = g_nowait && (g_gfx.vsync || g_nowait > 1) && !test && before.QuadPart - g_pending_at < f.QuadPart * PENDING_MAX_MS / 1000;
     fallback = g_pending && g_nowait && (g_gfx.vsync || g_nowait > 1) && !test && !nowait; /* logged only (note_presented) */
-    /* VSync off presents at once, tearing where the swap chain allows it (variable refresh). While the window cannot
-     * be seen, a synced present can block far longer than a refresh, so only a test present is made then. */
+    /* A fast frame never waits on a refresh. Keep the player's VSync setting for release. */
     if (gfx_present_stall_us() && !test && !nowait) pace_sleep_us(gfx_present_stall_us()); /* --present-stall-us */
     if (nowait && (before.QuadPart - g_pending_at) * 1000000 < (LONGLONG)gfx_present_stall_us() * f.QuadPart)
         hr = DXGI_ERROR_WAS_STILL_DRAWING;
     else
-        hr = IDXGISwapChain1_Present(g_gfx.swap, test ? 0u : g_gfx.vsync ? 1u : 0u,
+        hr = IDXGISwapChain1_Present(g_gfx.swap, !test && g_gfx.vsync && port_speed_rate() == 1u ? 1u : 0u,
                                      test ? DXGI_PRESENT_TEST : flags | (nowait ? DXGI_PRESENT_DO_NOT_WAIT : 0u));
     if (hr == DXGI_ERROR_INVALID_CALL && nowait && !g_gfx.vsync) /* a driver that refuses it unsynced: the old way from now on */
         port_log("gfx: a Present that does not wait was refused with vsync off; it waits from now on\n"), g_nowait = 1,
@@ -345,7 +346,6 @@ int gfx_present_retry(void)
     gfx_unlock();
     return g_pending;
 }
-
 static void show_inner(void)
 {
     float border[4];
@@ -353,8 +353,10 @@ static void show_inner(void)
     LARGE_INTEGER c0, c1; /* gfx_lock_split */
     work_add(WC_PRESENTS, 1);
     if (!g_gfx.dev) return;
-    /* the swap chain still holds as many frames as it may queue (a hidden or throttled window): this one is dropped,
-     * since presenting it would block the game */
+    if (g_gfx.swap && (audio_stem_preview() >= 0 || port_speed_skip_present())) {
+        if (!gfx_on_present_thread()) gfx_pump();
+        return;
+    }
     if (!g_gfx.swap || !g_back_rtv || (!gfx_can_show() && !show_overdue())) {
         if (g_gfx.swap && g_back_rtv && g_gfx.dropped++ % 600u == 0u)
             port_log("gfx: %u frame(s) dropped: the display is not taking them (vblank %u)\n", g_gfx.dropped,
@@ -368,17 +370,17 @@ static void show_inner(void)
     ID3D11DeviceContext_CopySubresourceRegion(g_gfx.ctx, back, 0, g_gfx.frame_x, g_gfx.frame_y, 0,
                                               (ID3D11Resource *)g_gfx.frame, 0, NULL);
     console_present_over(back);
+    np_ui_present();
     ID3D11Resource_Release(back);
     if (QueryPerformanceCounter(&c1) && gfx_on_present_thread()) g_split_copy += c1.QuadPart - c0.QuadPart;
     present_made();
     if (!gfx_on_present_thread()) gfx_pump();
 }
-
 void present_show(void) { show_inner(); }
-
 void gfx_shutdown(void)
 {
     gfx_lock(); /* kept to the end of the process: the thread that shows in-between frames draws no more */
+    np_ui_shutdown();
     if (g_gfx.dropped) port_log("gfx: %u frame(s) dropped in all\n", g_gfx.dropped);
     unsigned n;
     unsigned long long us;
@@ -388,7 +390,7 @@ void gfx_shutdown(void)
     g_gfx.latency = NULL;
     release_frame();
     console_present_release();
-    gfx_edges_release();
+    frame_gpu_release(), gfx_edges_release();
     if (g_gfx.swap) IDXGISwapChain1_Release(g_gfx.swap);
     if (g_gfx.ctx) ID3D11DeviceContext_Release(g_gfx.ctx);
     if (g_gfx.dev) ID3D11Device_Release(g_gfx.dev);

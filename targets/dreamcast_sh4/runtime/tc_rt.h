@@ -1,4 +1,4 @@
-/* DecompPipeline Dreamcast SH-4 runtime: the ONLY interface a decompiled function may use.
+/* PortPipeline Dreamcast SH-4 runtime: the ONLY interface a decompiled function may use.
  *
  * All guest pointers are u32 guest addresses (Dreamcast main RAM 0x8c010000..0x8cffffff),
  * accessed through the rd and wr functions below. Memory is little endian, as on the SH-4.

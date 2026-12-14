@@ -1,4 +1,4 @@
-"""PowerPC 750CL (Gekko) machine code -> C, one function at a time, in DecompPipeline's GameCube raw-C form (tc_rt.h).
+"""PowerPC 750CL (Gekko) machine code -> C, one function at a time, in PortPipeline's GameCube raw-C form (tc_rt.h).
 
 Method: walk the function's reachable instructions from its entry inside its body, cut them into blocks at branch
 targets, and lift every instruction into typed statements over C locals that stand for the registers (r0..r31 u32,
@@ -6,7 +6,7 @@ f0..f31 f64 for ps0 and p0..p31 for ps1, one u32 0/1 flag per CR bit, XER's CA/S
 (passes.py) then propagate constants and copies, drop what nothing observes and fold single-use values into their
 use; emit.py prints C and lays the flow out as loops and ifs (structure.py / cfgstruct.py, from sh2-translate).
 
-The guest model is DecompPipeline's judge model (targets/gamecube_ppc: target.json "abi", TcOracle):
+The guest model is PortPipeline's judge model (targets/gamecube_ppc: target.json "abi", TcOracle):
 - memory through rd8..rdf64 / wr8..wrf64 (big-endian guest MEM1); the stack is guest memory, r1 starts at the ABI's
   entry SP, LR at the return sentinel, r2/r13 and the GQRs at the project's fixed values; every other register is 0;
 - a call (bl, bctrl, blrl, and a branch that leaves the body: a tail call) is tc_call / tc_callf with the callee's

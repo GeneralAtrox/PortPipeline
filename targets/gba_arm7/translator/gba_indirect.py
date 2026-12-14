@@ -4,19 +4,25 @@
   pointer whose target looks like a function start (Thumb `push {.., lr}`, ARM `stmdb sp!, {.., lr}`, or a short
   clean leaf that returns), or any cleanly decoding entry of a table of such pointers. Callback tables, IRQ handler tables, task and state-machine tables and every
   `ldr rN, =fn` literal land here.
+* Code pointers packed into byte streams (field-effect, event and battle scripts store a 4-byte Thumb pointer at any
+  byte offset): an unaligned ROM word that is a Thumb pointer whose target opens with `push {.., lr}` and decodes
+  cleanly; the stricter test keeps graphics and other data that happen to look like a pointer out.
 * Code pointers in discovered code's literal pools: the same, but any start whose code decodes cleanly (hand-written
   library routines that open with a load, not a push).
 * Code copied from ROM to IWRAM/EWRAM: a RAM address D used as code (a jump target outside the ROM, or stored to
   the IRQ vector 0x03007FFC) that a function copies to from ROM address S (DMA source/destination/control
   registers, or SWI CpuSet/CpuFastSet r0/r1/r2, with registers tracked from literal pools) maps D onto S's bytes; D is
   translated at its RAM address from S's image, over the copy's size (an interrupt dispatcher or sound mixer run from IWRAM).
+  A copy whose source opens with a frame-saving prologue is code too, even when only a RAM table names D; inside a
+  copied code segment, code that starts right after another function or its literal pool is a function of its own.
 
 Nearest existing: targets/xbox_x86/tools/census_starts.py - finds x86 function starts from relocations and call
 targets; no Thumb pointers and no ROM-to-RAM code copies.
 """
 from array import array
+import re
 
-from insn import ADD, SUB, RSB, AND, ORR, EOR, BIC, MOV, MVN, LSL, LSR, NO_WRITE, AL, PC, ROM_BASE, M32
+from insn import ADD, SUB, RSB, AND, ORR, EOR, BIC, MOV, MVN, LSL, LSR, ASR, ROR, NO_WRITE, AL, PC, ROM_BASE, M32
 
 RAM_REGIONS = ((0x02000000, 0x40000), (0x03000000, 0x8000))
 DMA_REGS = (0x040000B0, 0x040000E0)
@@ -24,6 +30,7 @@ COPY_SWIS = (0x0B, 0x0C)
 IRQ_VECTOR = 0x03007FFC
 LEAF_MAX = 64
 TABLE_RUN = 4
+PROBE_MAX = 0x4000                                     # instructions: a probed start walking further is data
 
 
 def ram_region(a):
@@ -43,7 +50,7 @@ def looks_like_start(census, key):
         return True
     if not thumb and (w & 0xFFFF4000) == 0xE92D4000:
         return True
-    insns, calls, tables = census.walk(key)
+    insns, calls, tables = census.walk(key, limit=LEAF_MAX + 1, strict=True)
     if not insns or len(insns) > LEAF_MAX or calls or tables:
         return False
     if any(i.kind in ("undef", "swi", "mrs", "msr") for i in insns):
@@ -74,6 +81,33 @@ def pointer_entries(census):
             ok = seen[key] = looks_like_start(census, key)
         if ok:
             out.add(key)
+    out.update(_packed_entries(census, seen))
+    return out
+
+
+def _packed_entries(census, seen):
+    """Thumb keys named by unaligned ROM words (pointers in byte-packed scripts): a regex pass finds the candidate
+    offsets in C, so the scan of a 32 MB image stays well under a second."""
+    rom, out = census.rom, set()
+    lo, hi = ROM_BASE, ROM_BASE + len(rom)
+    tops = bytes(range(lo >> 24, (hi - 1 >> 24) + 1))
+    pat = re.compile(rb"(?=[%s]..[%s])" % (re.escape(bytes(range(1, 256, 2))), re.escape(tops)), re.S)
+    for m in pat.finditer(rom):
+        off = m.start()
+        if not off & 3:
+            continue
+        w = int.from_bytes(rom[off:off + 4], "little")
+        if not lo <= w < hi:
+            continue
+        key = (w & ~1, True)
+        t = w - 1 - lo
+        if t + 2 > len(rom) or rom[t + 1] != 0xB5:
+            continue
+        ok = seen.get(("packed",) + key)
+        if ok is None:
+            ok = seen[("packed",) + key] = clean_code(census, key)
+        if ok:
+            out.add(key)
     return out
 
 
@@ -82,7 +116,10 @@ def _table_run(census, run, seen, out):
     its other entries need only decode cleanly (hand-written handlers that open with a move or a load)."""
     if len(run) < TABLE_RUN:
         return
-    starts = sum(1 for k in run if seen.setdefault(k, looks_like_start(census, k)))
+    for k in run:
+        if k not in seen:
+            seen[k] = looks_like_start(census, k)
+    starts = sum(1 for k in run if seen[k])
     if 2 * starts < len(run):
         return
     out.update(k for k in run if seen[k] or clean_code(census, k))
@@ -97,8 +134,8 @@ def copy_size(v):
 
 def clean_code(census, key):
     """True when key's code walks without an undefined instruction (a pointer a code literal names)."""
-    insns, _, _ = census.walk(key)
-    return bool(insns) and not any(i.kind == "undef" for i in insns)
+    insns, _, _ = census.walk(key, limit=PROBE_MAX, strict=True)
+    return bool(insns)
 
 
 def literal_entries(census, funcs):
@@ -128,12 +165,12 @@ def _literal(census, i):
 
 def _dp_value(i, consts):
     """The constant a data-processing instruction leaves in rd when its inputs are known (`bic r0, #1` on a
-    literal, `lsl r1, r1, #2`, `mov r2, #0x40`, `neg r1, r1`), else None."""
+    literal, `lsl r1, r1, #2`, `asr r0, r0, #1`, `mov r2, #0x40`, `neg r1, r1`), else None."""
     op2 = i.op2
     if op2[0] == "imm":
         b = op2[1]
-    elif op2[0] == "reg" and op2[1] in consts and op2[2] in (LSL, LSR) and op2[3] < 32:
-        b = consts[op2[1]] << op2[3] if op2[2] == LSL else consts[op2[1]] >> op2[3]
+    elif op2[0] == "reg" and op2[1] in consts and op2[2] in (LSL, LSR, ASR, ROR) and op2[3] < 32:
+        b = _shift(consts[op2[1]], op2[2], op2[3])
     else:
         return None
     if i.op in (MOV, MVN):
@@ -143,6 +180,17 @@ def _dp_value(i, consts):
     a = consts[i.rn]
     ops = {ADD: a + b, SUB: a - b, RSB: b - a, AND: a & b, ORR: a | b, EOR: a ^ b, BIC: a & ~b}
     return ops[i.op] & M32 if i.op in ops else None
+
+
+def _shift(v, kind, n):
+    """v shifted by a constant: `asr r0, r0, #1` halves a signed byte count into a DMA word count."""
+    if kind == LSL:
+        return v << n
+    if kind == LSR:
+        return v >> n
+    if kind == ASR:
+        return (v - (v >> 31 << 32)) >> n
+    return (v >> n | v << (32 - n)) & M32 if n else v
 
 
 def stores(census, insns):
@@ -196,9 +244,21 @@ def copies(census, insns, wanted):
         else:
             continue
         src, dst, size = job
-        if ROM_BASE <= src < ROM_BASE + len(census.rom) and dst & ~1 in wanted and ram_region(dst & ~3) and size:
-            out.append((dst & ~1, src, size, wanted[dst & ~1]))
+        if ROM_BASE <= src < ROM_BASE + len(census.rom) and ram_region(dst & ~3) and size:
+            thumb = wanted.get(dst & ~1, _copied_start(census, src))
+            if thumb is not None:
+                out.append((dst & ~1, src, size, thumb))
     return out
+
+
+def _copied_start(census, src):
+    """The mode of code a copy's source opens with (ARM `stmdb sp!, {.., lr}` or Thumb `push {.., lr}`), else None:
+    a handler copied to IWRAM and installed through a RAM table the census cannot follow (an IRQ table)."""
+    if not src & 3 and census.mapped(src, 4) and (census.word(src) & 0xFFFF4000) == 0xE92D4000:
+        return False
+    if census.mapped(src & ~1, 2) and (census.word(src & ~1, 2) & 0xFF00) == 0xB500:
+        return True
+    return None
 
 
 def wanted_ram(census, funcs, external):
@@ -219,3 +279,39 @@ def map_copy(census, dst, src, size, thumb):
     n = min(size, base + room - dst, ROM_BASE + len(census.rom) - s)
     census.add_segment(dst, s - ROM_BASE, n)
     return (dst, thumb)
+
+
+def segment_gaps(census, funcs):
+    """Starts in RAM code segments that nothing names (a second IRQ handler copied with the first and installed
+    through a RAM table): the first unit after a function's code or literal pool that no function covers, is not
+    zero padding and walks cleanly, in the mode of the segment's own code."""
+    out = set()
+    for addr, off, size in census.segments:
+        modes = {k[1] for k in funcs if addr <= k[0] < addr + size}
+        if len(modes) != 1:
+            continue
+        thumb = modes.pop()
+        step = 2 if thumb else 4
+        covered, pools = set(), set()
+        for insns in funcs.values():
+            for i in insns:
+                if addr <= i.addr < addr + size:
+                    covered.update(range(i.addr, i.addr + i.size, 2))
+                    v = _pool_address(i)
+                    if v is not None:
+                        pools.update((v, v + 2))
+        after = False
+        for a in range(addr, addr + size - step + 1, step):
+            if a in covered or a in pools:
+                after = True
+                continue
+            if after and census.word(a, step) and (a, thumb) not in funcs and clean_code(census, (a, thumb)):
+                out.add((a, thumb))
+            after = False
+    return out
+
+
+def _pool_address(i):
+    if i.kind == "mem" and i.load and i.rn == PC and i.op2[0] == "imm" and i.pre and not i.wb and i.width == 4:
+        return (i.pc + i.op2[1] if i.up else i.pc - i.op2[1]) & M32
+    return None

@@ -121,6 +121,8 @@ void sat_lv_level_path(char *out, size_t cap)
     else snprintf(out, cap, "%s%slevels\\%s.level.json", d ? d : "", n && d[n - 1] != '\\' && d[n - 1] != '/' ? "\\" : "", SAT_LEVEL_SLUG);
 }
 
+const u8 *sat_net_level(u32 *bytes) { *bytes = sat_level_on ? sizeof E : 0; return (const u8 *)&E; }
+
 void sat_level_start(void)
 {
     char path[300];
@@ -128,7 +130,6 @@ void sat_level_start(void)
     level_edit_provide(&sat_level_provider);
     if (session_note_replayed(NOTE, &E, sizeof E)) on = E.magic == MAGIC;
     else if (!session_replaying()) on = g_want > 0;
-    if (on && sat_net_on()) port_log("level: the edited arena is off in online play\n"), on = 0;
     if (on && !session_replaying()) {
         sat_lv_level_path(path, sizeof path);
         if (!sat_lv_load(path, &E)) port_log("level: no edits in %s (the original arena)\n", path);
@@ -307,6 +308,7 @@ static const PortMenuItem k_item = {"Game", "&Edited arena (" SAT_LEVEL_TITLE ")
 const PortMenuItem *sat_level_menu(void) { return &k_item; }
 #else
 int sat_level_option(const char *a, const char *v) { (void)a, (void)v; return 0; }
+const u8 *sat_net_level(u32 *bytes) { *bytes = 0; return NULL; }
 void sat_level_start(void) {}
 void sat_level_loaded(void) {}
 const TcArgs *sat_level_enter(u32 fn, const TcArgs *a, TcArgs *tmp) { (void)fn, (void)tmp; return a; }

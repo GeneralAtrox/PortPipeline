@@ -7,65 +7,7 @@
  *
  * Nearest existing: base/net_udp.c, now deleted (the same socket, worker and test network for one link; a process-wide single
  * instance). This one holds any number of links and any number of instances, so a test runs several copies at once. */
-#include <winsock2.h>
-#include <ws2tcpip.h>
-#include <windows.h>
-#include <bcrypt.h>
-#include <stdio.h>
-#include <stdlib.h>
-#include <string.h>
-#include <stdarg.h>
-#include "netplay.h"
-#pragma comment(lib, "ws2_32.lib")
-#pragma comment(lib, "bcrypt.lib")
-
-#define PEERS NP_MAX_PLAYERS
-#define TEST_HELD 4096
-#define QUEUE_MAX 65536          /* reliable messages waiting past a link's window before that link is given up */
-
-typedef struct Msg { uint16_t len; uint8_t data[NET_MAX_MSG]; } Msg;
-typedef struct NpUdp NpUdp;
-
-typedef struct UPeer {
-    NpUdp *u;
-    NetLink *link;
-    struct sockaddr_in addr;
-    int bound;
-    NetState last;
-    Msg **q;                     /* the queue past the window: a ring of q_cap */
-    uint32_t q_head, q_count, q_cap;
-    uint8_t held[NET_MAX_MSG];   /* a message the session had no room for yet */
-    int held_len, held_rel;
-} UPeer;
-
-typedef struct Door { NpUdp *u; struct sockaddr_in to; } Door;
-
-typedef struct Held { uint32_t due; int len; struct sockaddr_in to; uint8_t data[NET_MAX_PACKET]; } Held;
-
-struct NpUdp {
-    SRWLOCK lock;
-    SOCKET s;
-    int hosting, joining, wsa;
-    struct sockaddr_in join_addr;
-    UPeer peer[PEERS];
-    NetLink *door;
-    Door door_route;
-    uint32_t turned_away_before; /* doors before this one */
-    uint8_t digest[NET_DIGEST];
-    uint32_t drop_ms;
-    NpOnMessage on_msg;
-    NpOnPeer on_peer;
-    void *ctx;
-    void (*log)(void *, const char *);
-    void *log_ctx;
-    HANDLE heard, thread;
-    volatile LONG stop;
-    LARGE_INTEGER freq;
-    Held *test;
-    int loss, lag, jitter;
-    uint32_t lost;
-};
-
+#include "np_udp_internal.h"
 static void say(NpUdp *u, const char *fmt, ...)
 {
     char b[300];
@@ -78,58 +20,12 @@ static void say(NpUdp *u, const char *fmt, ...)
 }
 static void lock(void *self) { AcquireSRWLockExclusive(&((NpUdp *)self)->lock); }
 static void unlock(void *self) { ReleaseSRWLockExclusive(&((NpUdp *)self)->lock); }
-static uint32_t now_ms(NpUdp *u)
-{
-    LARGE_INTEGER c;
-    QueryPerformanceCounter(&c);
-    return (uint32_t)(c.QuadPart * 1000 / u->freq.QuadPart);
-}
-static uint32_t rnd(uint32_t below)
-{
-    uint32_t r = 0;
-    BCryptGenRandom(NULL, (PUCHAR)&r, sizeof r, BCRYPT_USE_SYSTEM_PREFERRED_RNG);
-    return below ? r % below : r;
-}
 static const char *state_name(NetState s)
 {
     static const char *const n[] = {"idle", "listening", "connecting", "up", "closed", "timed out", "refused"};
     return (unsigned)s < sizeof n / sizeof n[0] ? n[s] : "?";
 }
 static int same(const struct sockaddr_in *a, const struct sockaddr_in *b) { return a->sin_addr.s_addr == b->sin_addr.s_addr && a->sin_port == b->sin_port; }
-
-/* ---- the wire, through the test network when one is planted ---- */
-static void raw_send(NpUdp *u, const struct sockaddr_in *to, const uint8_t *p, int len) { sendto(u->s, (const char *)p, len, 0, (const struct sockaddr *)to, sizeof *to); }
-
-static void test_tick(NpUdp *u, uint32_t now, int all)
-{
-    for (unsigned i = 0; u->test && i < TEST_HELD; i++)
-        if (u->test[i].len && (all || (int)(now - u->test[i].due) >= 0)) raw_send(u, &u->test[i].to, u->test[i].data, u->test[i].len), u->test[i].len = 0;
-}
-
-static void carry(NpUdp *u, const struct sockaddr_in *to, const uint8_t *p, int len)
-{
-    if (!u->test) { raw_send(u, to, p, len); return; }
-    if (rnd(100) < (uint32_t)u->loss) { u->lost++; return; }
-    for (unsigned i = 0; i < TEST_HELD; i++) {
-        if (u->test[i].len) continue;
-        u->test[i].due = now_ms(u) + (uint32_t)u->lag + rnd((uint32_t)u->jitter + 1u);
-        u->test[i].len = len, u->test[i].to = *to;
-        memcpy(u->test[i].data, p, (size_t)len);
-        return;
-    }
-    u->lost++;
-}
-
-static void peer_carrier(void *ctx, const uint8_t *p, int len)
-{
-    UPeer *e = (UPeer *)ctx;
-    if (e->bound) carry(e->u, &e->addr, p, len);
-}
-static void door_carrier(void *ctx, const uint8_t *p, int len)
-{
-    Door *d = (Door *)ctx;
-    carry(d->u, &d->to, p, len);
-}
 
 /* ---- links ---- */
 static NetLink *new_link(NpUdp *u, NetCarrier c, void *ctx)
@@ -155,6 +51,10 @@ static int send_(void *self, int peer, int reliable, const void *msg, int len)
     if (peer < 0 || peer >= PEERS) return -1;
     e = &u->peer[peer];
     if (!e->link || net_link_state(e->link) != NET_ESTABLISHED || len <= 0 || len > NET_MAX_MSG) return -1;
+    LARGE_INTEGER start;
+    QueryPerformanceCounter(&start);
+    InterlockedCompareExchange64(&u->signaled, start.QuadPart, 0);
+    SetEvent(u->wake);
     if (!reliable) return net_link_send(e->link, 0, msg, len, now_ms(u));
     if (!e->q_count && net_link_send(e->link, 1, msg, len, now_ms(u)) == 0) return 0;
     if (e->q_count == QUEUE_MAX) {
@@ -216,7 +116,7 @@ static void watch(NpUdp *u, int i)
     SetEvent(u->heard);
     u->on_peer(u->ctx, i, was, st);
     if (u->hosting && (st == NET_CLOSED || st == NET_TIMED_OUT || st == NET_REFUSED)) { /* the place is free for the next caller */
-        e->bound = 0, e->last = NET_IDLE;
+        e->bound = 0, e->closing = 0, e->last = NET_IDLE;
         queue_clear(e);
         net_link_init(e->link, peer_carrier, e, u->digest, rnd(0));
     }
@@ -251,23 +151,39 @@ static DWORD WINAPI worker(void *arg)
     NpUdp *u = (NpUdp *)arg;
     uint8_t p[NET_MAX_PACKET + 64];
     while (!u->stop) {
-        fd_set r;
-        struct timeval tv = {0, 2000};
+        HANDLE events[] = {u->input, u->wake, np_discover_event(u->advert)};
+        DWORD which = WaitForMultipleObjects(u->advert ? 3 : 2, events, FALSE, u->test ? 1 : 8);
+        if (which == WAIT_OBJECT_0 + 1) {
+            LARGE_INTEGER end;
+            LONG64 start = InterlockedExchange64(&u->signaled, 0);
+            QueryPerformanceCounter(&end);
+            if (start) {
+                InterlockedAdd64(&u->elapsed, end.QuadPart - start);
+                InterlockedIncrement(&u->samples);
+            }
+        }
+        WSANETWORKEVENTS ne;
         uint32_t now;
-        FD_ZERO(&r);
-        FD_SET(u->s, &r);
-        select(0, &r, NULL, NULL, &tv);
+        if (which == WAIT_OBJECT_0) WSAEnumNetworkEvents(u->s, u->input, &ne);
+        if (which == WAIT_OBJECT_0 + 2) np_discover_poll(u->advert, NULL, 0);
         lock(u);
         now = now_ms(u);
-        for (;;) {
+        if (u->nat) np_nat_tick(u, now);
+        for (int batch = 0; batch < 256; batch++) {
             struct sockaddr_in from;
             int fl = sizeof from, n = recvfrom(u->s, (char *)p, sizeof p, 0, (struct sockaddr *)&from, &fl), i;
             if (n == SOCKET_ERROR) {
                 if (WSAGetLastError() == WSAECONNRESET) continue; /* Windows reports a port that said no as an error here */
                 break;
             }
+            if (u->nat && np_nat_packet(u, &from, p, n)) continue;
             for (i = 0; i < PEERS && !(u->peer[i].bound && same(&u->peer[i].addr, &from)); i++) {}
-            if (i < PEERS) net_link_on_packet(u->peer[i].link, p, n, now);
+            if (i < PEERS) {
+                UPeer *e = &u->peer[i];
+                net_link_on_packet(e->link, p, n, now);
+                if (e->last != net_link_state(e->link)) watch(u, i);
+                if (e->link->dgram_count || e->link->in[e->link->read_rel % NET_WINDOW].used) drain(u, i);
+            }
             else if (u->hosting) at_door(u, &from, p, n, now);
         }
         for (int i = 0; i < PEERS; i++) {
@@ -280,29 +196,15 @@ static DWORD WINAPI worker(void *arg)
             UPeer *e = &u->peer[i];
             if (!e->link) continue;
             if (net_link_state(e->link) == NET_ESTABLISHED) flush(u, e), drain(u, i);
+            if (e->closing) {
+                int busy = e->q_count != 0;
+                for (int k = 0; k < NET_WINDOW && !busy; k++) busy = e->link->out[k].used;
+                if (!busy || (int32_t)(now-e->closing) >= 0) net_link_close(e->link);
+            }
             watch(u, i);
         }
         unlock(u);
     }
-    return 0;
-}
-
-static int resolve(NpUdp *u, const char *addr, int port, struct sockaddr_in *out)
-{
-    char host[256], ps[16];
-    const char *colon = strrchr(addr, ':');
-    struct addrinfo hints, *res = NULL;
-    if (colon) snprintf(host, sizeof host, "%.*s", (int)(colon - addr), addr), snprintf(ps, sizeof ps, "%s", colon + 1);
-    else snprintf(host, sizeof host, "%s", addr), snprintf(ps, sizeof ps, "%d", port);
-    memset(&hints, 0, sizeof hints);
-    hints.ai_family = AF_INET;
-    hints.ai_socktype = SOCK_DGRAM;
-    if (getaddrinfo(host, ps, &hints, &res) || !res) {
-        say(u, "network: can't find the host '%s'", host);
-        return -1;
-    }
-    memcpy(out, res->ai_addr, sizeof *out);
-    freeaddrinfo(res);
     return 0;
 }
 
@@ -312,6 +214,7 @@ static void reconnect(void *self)
     UPeer *e = &u->peer[0];
     if (!u->joining) return;
     queue_clear(e);
+    e->closing = 0;
     net_link_init(e->link, peer_carrier, e, u->digest, rnd(0));
     if (u->drop_ms) e->link->timeout_ms = u->drop_ms;
     net_link_connect(e->link, now_ms(u));
@@ -332,7 +235,7 @@ static const NetStats *stats(void *self, int peer)
 static void close_peer(void *self, int peer)
 {
     NpUdp *u = (NpUdp *)self;
-    if (peer >= 0 && peer < PEERS && u->peer[peer].link) net_link_close(u->peer[peer].link);
+    if (state(u, peer) == NET_ESTABLISHED) u->peer[peer].closing = (now_ms(u)+750u) | 1u;
 }
 static void wait_(void *self, uint32_t ms)
 {
@@ -344,6 +247,12 @@ static uint32_t turned_away(void *self)
 {
     NpUdp *u = (NpUdp *)self;
     return u->turned_away_before + (u->door ? u->door->stats.refused : 0);
+}
+static void blackout(void *self, uint32_t duration)
+{
+    NpUdp *u = self;
+    u->blackout = now_ms(u) + duration;
+    u->blacking_out = 1;
 }
 static uint32_t lost(void *self) { return ((NpUdp *)self)->lost; }
 
@@ -379,7 +288,12 @@ static void stop_(void *self)
 {
     NpUdp *u = (NpUdp *)self;
     InterlockedExchange(&u->stop, 1);
-    if (u->thread) WaitForSingleObject(u->thread, 5000), CloseHandle(u->thread);
+    if (u->wake) SetEvent(u->wake);
+    if (u->thread) WaitForSingleObject(u->thread, INFINITE), CloseHandle(u->thread);
+    np_nat_close(u);
+    np_discover_close(u->advert);
+    if (u->wake) CloseHandle(u->wake);
+    if (u->input) WSACloseEvent(u->input);
     if (u->s != INVALID_SOCKET) closesocket(u->s);
     if (u->wsa) WSACleanup();
     for (int i = 0; i < PEERS; i++) queue_clear(&u->peer[i]), free(u->peer[i].q), free(u->peer[i].link);
@@ -393,7 +307,7 @@ static int open_(NpTransport *t, const char *join, int port, int hosting, const 
 {
     WSADATA w;
     struct sockaddr_in a;
-    u_long nb = 1;
+    int buffer = 1 << 20;
     NpUdp *u = (NpUdp *)calloc(1, sizeof *u);
     if (!u) return -1;
     InitializeSRWLock(&u->lock);
@@ -411,7 +325,6 @@ static int open_(NpTransport *t, const char *join, int port, int hosting, const 
         return -1;
     }
     u->wsa = 1;
-    if (join && resolve(u, join, port, &u->join_addr)) { stop_(u); return -1; }
     u->joining = join != NULL, u->hosting = hosting;
     u->s = socket(AF_INET, SOCK_DGRAM, IPPROTO_UDP);
     memset(&a, 0, sizeof a);
@@ -423,7 +336,16 @@ static int open_(NpTransport *t, const char *join, int port, int hosting, const 
         stop_(u);
         return -1;
     }
-    ioctlsocket(u->s, FIONBIO, &nb);
+    setsockopt(u->s, SOL_SOCKET, SO_RCVBUF, (const char *)&buffer, sizeof buffer);
+    u->wake = CreateEventA(NULL, FALSE, FALSE, NULL);
+    u->input = WSACreateEvent();
+    if (!u->wake || !u->input || WSAEventSelect(u->s, u->input, FD_READ)) {
+        stop_(u);
+        return -1;
+    }
+    int code = np_nat_open(u, c, t);
+    if (code < 0 || (join && !code && np_resolve(join, port, &u->join_addr))) { stop_(u); return -1; }
+    if (hosting && c && c->advertise) u->advert = np_discover_open(port, 1);
     for (int i = 0; i < PEERS; i++) {
         UPeer *e = &u->peer[i];
         e->u = u, e->last = NET_IDLE;
@@ -432,8 +354,10 @@ static int open_(NpTransport *t, const char *join, int port, int hosting, const 
     if (join) {
         UPeer *e = &u->peer[0];
         e->addr = u->join_addr, e->bound = 1;
-        net_link_connect(e->link, now_ms(u));
-        e->last = NET_CONNECTING;
+        if (!code) {
+            net_link_connect(e->link, now_ms(u));
+            e->last = NET_CONNECTING;
+        }
     } else {
         u->door_route.u = u;
         u->door = new_link(u, door_carrier, &u->door_route);
@@ -441,7 +365,9 @@ static int open_(NpTransport *t, const char *join, int port, int hosting, const 
     }
     t->self = u, t->lock = lock, t->unlock = unlock, t->send = send_, t->close_peer = close_peer, t->reconnect = reconnect;
     t->state = state, t->stats = stats, t->wait = wait_, t->finish = finish, t->stop = stop_, t->turned_away = turned_away, t->lost = lost;
+    t->blackout = blackout, t->wake_us = wake_us;
     u->thread = CreateThread(NULL, 0, worker, u, 0, NULL);
+    if (!u->thread) { stop_(u); return -1; }
     say(u, "network: %s, UDP port %d", join ? "joining" : "hosting", join ? 0 : port);
     if (u->test) say(u, "network: TEST NETWORK: %d%% of packets lost, %d ms late, up to %d ms more", u->loss, u->lag, u->jitter);
     return 0;
@@ -461,23 +387,4 @@ int np_knock(NpTransport *t, const char *join, int port, const uint8_t game_dige
     uint8_t dg[NET_DIGEST];
     np_digest(game_digest, dg);
     return open_(t, join, port, 0, NULL, dg, knock_msg, knock_peer, NULL, log, log_ctx);
-}
-
-/* The address of the interface the default route leaves by: a UDP socket "connected" to a public address (nothing is
- * sent) is bound to it. */
-int np_udp_address(char *out, int cap)
-{
-    WSADATA w;
-    struct sockaddr_in to = {0}, me = {0};
-    int len = sizeof me, ok = 0;
-    SOCKET s;
-    if (WSAStartup(MAKEWORD(2, 2), &w)) return 0;
-    s = socket(AF_INET, SOCK_DGRAM, IPPROTO_UDP);
-    to.sin_family = AF_INET, to.sin_port = htons(53);
-    inet_pton(AF_INET, "8.8.8.8", &to.sin_addr);
-    if (s != INVALID_SOCKET && !connect(s, (struct sockaddr *)&to, sizeof to) && !getsockname(s, (struct sockaddr *)&me, &len))
-        ok = inet_ntop(AF_INET, &me.sin_addr, out, (size_t)cap) != NULL && me.sin_addr.s_addr != 0;
-    if (s != INVALID_SOCKET) closesocket(s);
-    WSACleanup();
-    return ok;
 }

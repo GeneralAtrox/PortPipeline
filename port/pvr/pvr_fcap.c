@@ -65,9 +65,6 @@ void pvr_capture_header(const PvrScene *s, const u32 *words)
     while (g_mode_n + 1u < s->nbatch) g_modes[g_mode_n++] = 0;
     g_modes[s->nbatch - 1u] = mode_hash(words);
     g_mode_n = s->nbatch;
-    const PvrBatch *b = &s->batch[s->nbatch - 1u];
-    if (((b->tsp >> 22) & 3u) == 1u)
-        pvr_capture_skip("FOG_COL_VERT: uses the table fog colour", 0);
 }
 
 void pvr_capture_clear(const char *kind, u32 pass, const f32 *rgba, f32 depth)

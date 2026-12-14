@@ -6,9 +6,11 @@
 #include "base.h"
 #include "console.h"
 #include "scene_host.h"
+#include "host.h"
 
 int scene_clipboard(const char *utf8)
 {
+    if (host_headless()) return 0;
     int n = MultiByteToWideChar(CP_UTF8, 0, utf8, -1, NULL, 0), ok = 0;
     HGLOBAL mem;
     if (n <= 0 || (mem = GlobalAlloc(GMEM_MOVEABLE, (size_t)n * sizeof(wchar_t))) == NULL) return 0;
@@ -58,6 +60,9 @@ void scene_stamp(char *out, u32 cap)
 int scene_make_dir(const char *dir)
 {
     char path[MAX_PATH];
+    DWORD attrs = port_file_attributes(dir);
+    if (attrs != INVALID_FILE_ATTRIBUTES && (attrs & FILE_ATTRIBUTE_DIRECTORY)) return 1;
+    if (strlen(dir) >= sizeof path) return 0;
     strcpy_s(path, sizeof path, dir);
     for (char *p = path + 3; *p; p++) /* each parent, then the folder */
         if (*p == '\\' || *p == '/') {
@@ -88,4 +93,21 @@ const char *scene_env(const char *name, char *out, u32 cap)
 {
     DWORD n = GetEnvironmentVariableA(name, out, cap);
     return n && n < cap ? out : NULL;
+}
+
+/* A picture alone, at the same point in the frame as a scene dump. */
+static volatile LONG screenshot;
+void host_notice(const char *utf8);
+void screenshot_request(void) { InterlockedExchange(&screenshot, 1); }
+
+void screenshot_poll(void)
+{
+    if (!InterlockedExchange(&screenshot, 0)) return;
+    char dir[520], path[560], stamp[32];
+    scene_stamp(stamp, sizeof stamp);
+    snprintf(dir, sizeof dir, "%s\\screenshots", host_data_folder());
+    snprintf(path, sizeof path, "%s\\%s-%llu.bmp", dir, stamp, GetTickCount64());
+    int ok = scene_make_dir(dir) && console_capture_bmp(path);
+    port_log("screenshot: %s %s\n", ok ? "saved" : "failed", path);
+    host_notice(ok ? "Screenshot saved to screenshots" : "Could not save screenshot");
 }

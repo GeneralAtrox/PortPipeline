@@ -6,6 +6,7 @@
  *
  * One vertex buffer and one per-batch state buffer are uploaded per scene; each batch is one draw with its
  * texture, sampler, blend, depth state and scissor. */
+#include <string.h>
 #include "pvr_pipeline.h"
 #include "pvr_fcap.h"
 #include "platform.h"
@@ -55,6 +56,9 @@ static void clear_background(const f32 bg[4])
 static void draw_list(u32 pass, u32 list, int autosort)
 {
     const PvrScene *s = g_sc;
+    const PvrBatch *last = NULL;
+    ID3D11ShaderResourceView *texture = NULL;
+    ID3D11SamplerState *sampler = NULL;
     if (g_pvr_fcap_scene) pvr_capture_list(pass, list);
     for (u32 i = s->range[pass][list][0]; i < s->range[pass][list][1]; i++) {
         const PvrBatch *b = &s->batch[i];
@@ -67,13 +71,24 @@ static void draw_list(u32 pass, u32 list, int autosort)
         }
         t = perf_timer_begin();
         smp = pvr_sampler_state(b->tsp, b->uv_out, pvr_tex_pack_mode(g_pvr_batch_srvs[i]));
-        ID3D11DeviceContext_PSSetShaderResources(g_gfx.ctx, 0, 1, &g_pvr_batch_srvs[i]);
-        ID3D11DeviceContext_PSSetSamplers(g_gfx.ctx, 0, 1, &smp);
-        ID3D11DeviceContext_OMSetBlendState(g_gfx.ctx, pvr_blend_state(list, b->tsp), NULL, 0xffffffffu);
-        ID3D11DeviceContext_OMSetDepthStencilState(
-            g_gfx.ctx, pvr_depth_state(list, b->isp, g_pvr_debug & PVR_DBG_NODEPTH ? 7u : mode),
-            b->flags & PVR_BF_SHADOW ? STENCIL_SHADOW : 0u);
-        pvr_scissor(b);
+        /* Adjacent material changes often leave all fixed-function state
+         * alone. Start fresh per list and after any capture callback. */
+        if (!last || texture != g_pvr_batch_srvs[i]) {
+            texture = g_pvr_batch_srvs[i];
+            ID3D11DeviceContext_PSSetShaderResources(g_gfx.ctx, 0, 1, &texture);
+        }
+        if (!last || sampler != smp) {
+            sampler = smp;
+            ID3D11DeviceContext_PSSetSamplers(g_gfx.ctx, 0, 1, &sampler);
+        }
+        if (!last || last->tsp != b->tsp)
+            ID3D11DeviceContext_OMSetBlendState(g_gfx.ctx, pvr_blend_state(list, b->tsp), NULL, 0xffffffffu);
+        if (!last || last->isp != b->isp || ((last->flags ^ b->flags) & PVR_BF_SHADOW))
+            ID3D11DeviceContext_OMSetDepthStencilState(
+                g_gfx.ctx, pvr_depth_state(list, b->isp, g_pvr_debug & PVR_DBG_NODEPTH ? 7u : mode),
+                b->flags & PVR_BF_SHADOW ? STENCIL_SHADOW : 0u);
+        if (!last || memcmp(last->clip, b->clip, sizeof b->clip)) pvr_scissor(b);
+        last = g_pvr_fcap_scene ? NULL : b;
         perf_timer_end(PVR_T_STATES, t);
         if (g_pvr_fcap_scene && !pvr_capture_draw(s, b, g_pvr_batch_srvs[i] != NULL, autosort)) continue;
         t = perf_timer_begin();

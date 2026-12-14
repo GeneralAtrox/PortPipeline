@@ -1,0 +1,48 @@
+{
+  "game": "mechassault",
+  "title": "MechAssault",
+  "console": "xbox",
+  "net": true,
+  "scenes": [
+    {
+      "id": "title",
+      "frame": 6900,
+      "fast": true,
+      "world": false,
+      "input": "START@300"
+    },
+    {
+      "id": "menu",
+      "frame": 7260,
+      "fast": false,
+      "world": false,
+      "input": "START@300,START@7000,A@7100,START@7200,A@7350,A@7500,START@7650,A@7800,A@9540+3,A@9750+3,A@9900+3,LSUP@9910+490"
+    },
+    {
+      "id": "level_1",
+      "frame": 10020,
+      "fast": false,
+      "world": true,
+      "input": "START@300,START@7000,A@7100,START@7200,A@7350,A@7500,START@7650,A@7800,A@9540+3,A@9750+3,A@9900+3,LSUP@9910+490",
+      "stems": [
+        "music",
+        "sfx",
+        "voices"
+      ]
+    },
+    {
+      "id": "arena",
+      "frame": 10800,
+      "fast": false,
+      "world": true,
+      "input": "START@300,START@7000,A@7100,START@7200,A@7350,A@7500,START@7650,A@7800,A@9540+3,A@9750+3,A@9900+3,LSUP@9910+490,LSLEFT@10450+80"
+    },
+    {
+      "id": "cutscene",
+      "frame": 8100,
+      "fast": false,
+      "world": false,
+      "input": "START@300,START@7000,A@7100,START@7200,A@7350,A@7500,START@7650,A@7800,A@9540+3,A@9750+3,A@9900+3,LSUP@9910+490"
+    }
+  ]
+}

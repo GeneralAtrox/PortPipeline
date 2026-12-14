@@ -57,6 +57,12 @@ int sat_png_write(const char *path, const u32 *rgb, u32 w, u32 h)
     crc_init();
     rawbuf = (u8 *)malloc(raw);
     z = (u8 *)malloc(zn);
+    if (!rawbuf || !z) {
+        free(rawbuf);
+        free(z);
+        fclose(f);
+        return 0;
+    }
     for (u32 y = 0; y < h; y++) {
         rawbuf[ri++] = 0;
         for (u32 x = 0; x < w; x++) {

@@ -80,6 +80,37 @@ void gfx_frame_shape(u32 out_w, u32 out_h, f32 ratio, GfxFrameShape *s)
     s->tall_k = k < 1.0 ? (f32)(1.0 / k) : 1.0f;
 }
 
+/* The flip chain scales to the client. Pad the chosen picture to the display's shape so
+ * it keeps its aspect without a monitor mode switch. Original always draws every native
+ * pixel. The bars then account for the difference between pixel and display aspect. */
+void gfx_output_shape(const GfxState *g, u32 *w, u32 *h, f32 ratio, GfxFrameShape *s)
+{
+    if (!g->preset_w || !g->preset_h || !*w || !*h) {
+        gfx_frame_shape(*w, *h, ratio, s);
+        return;
+    }
+    double display = (double)*w / *h;
+    u32 pw = g->preset_w, ph = g->preset_h;
+    double picture = (double)pw / ph;
+    gfx_frame_shape(pw, ph, ratio, s);
+    if (g->original) {
+        s->w = pw;
+        s->h = ph;
+        if (ratio > 0.0f) picture = ratio;
+    }
+    /* A window dragged almost flat must not request an oversized swap chain. */
+    double bw = display > picture ? pw * display / picture : pw;
+    double bh = display < picture ? ph * picture / display : ph;
+    if (bw > D3D11_REQ_TEXTURE2D_U_OR_V_DIMENSION || bh > D3D11_REQ_TEXTURE2D_U_OR_V_DIMENSION) {
+        gfx_frame_shape(*w, *h, ratio, s);
+        return;
+    }
+    *w = (u32)(bw + 0.5);
+    *h = (u32)(bh + 0.5);
+    s->x = (*w - s->w) / 2u;
+    s->y = (*h - s->h) / 2u;
+}
+
 /* A point of the output (pixels from its top left) in the 640x480 screen of a frame of shape s placed in it: the menu
  * pointer (input_kbm_pointer.c). Outside the screen it is below 0 or past 640x480. */
 void gfx_screen_point(f32 px, f32 py, const GfxFrameShape *s, f32 out[2])

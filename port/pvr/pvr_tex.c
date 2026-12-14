@@ -38,6 +38,13 @@ static u32 g_count;
 static u32 *g_texels;
 static u32 g_texels_cap;
 static u32 g_pages[PAGES / 32u]; /* pages of texture memory some entry reads (cleared with the cache) */
+/* Video uploads touch a few dozen bytes per write. A small reverse index
+ * avoids scanning every slot for each row of every YUV macroblock. */
+#define PAGE_SLOTS 32u
+typedef struct PageSlots {
+    u16 count, slot[PAGE_SLOTS];
+} PageSlots;
+static PageSlots g_page_slots[PAGES];
 static int g_no_recheck; /* --tex-recheck off */
 static int g_pack_views; /* a pack image's view was made: pvr_tex_pack_mode looks */
 static struct {
@@ -72,13 +79,25 @@ static void flush_all(void)
     }
     memset(g_tex, 0, sizeof g_tex);
     memset(g_pages, 0, sizeof g_pages);
+    memset(g_page_slots, 0, sizeof g_page_slots);
     g_count = 0;
 }
 
-static void note_pages(u32 start, u32 end)
+static void note_pages(const TexEntry *e)
 {
+    u32 start = e->start, end = e->end;
+    u16 slot = (u16)(e - g_tex);
     if (end > PVRX_VRAM_SIZE) end = PVRX_VRAM_SIZE;
-    for (u32 p = start >> PAGE_SHIFT; p < PAGES && p << PAGE_SHIFT < end; p++) g_pages[p / 32u] |= 1u << (p % 32u);
+    for (u32 p = start >> PAGE_SHIFT; p < PAGES && p << PAGE_SHIFT < end; p++) {
+        g_pages[p / 32u] |= 1u << (p % 32u);
+        PageSlots *page = &g_page_slots[p];
+        if (page->count > PAGE_SLOTS) continue;
+        u32 i = 0;
+        while (i < page->count && page->slot[i] != slot) i++;
+        if (i < page->count) continue; /* same key decoded again */
+        if (i < PAGE_SLOTS) page->slot[i] = slot;
+        page->count++; /* PAGE_SLOTS + 1 requests the full search */
+    }
 }
 
 static int any_page(u32 start, u32 end)
@@ -104,8 +123,12 @@ void pvr_tex_invalidate(u32 offset, u32 size)
         return;
     }
     u64 t = now_us();
-    for (u32 i = 0; i < TEX_SLOTS; i++) {
-        TexEntry *e = &g_tex[i];
+    u32 p = offset >> PAGE_SHIFT;
+    const PageSlots *page = &g_page_slots[p]; /* any_page checked the range */
+    int indexed = size && ((end - 1u) >> PAGE_SHIFT) == p && page->count <= PAGE_SLOTS;
+    u32 count = indexed ? page->count : TEX_SLOTS;
+    for (u32 i = 0; i < count; i++) {
+        TexEntry *e = &g_tex[indexed ? page->slot[i] : i];
         if (e->used && e->start < end && offset < e->end) {
             e->failed = 0;
             if (!e->srv || e->marked) continue;
@@ -321,7 +344,7 @@ ID3D11ShaderResourceView *pvr_tex_get(u32 tcw, u32 tsp)
         e->end = e->start + pvr_texture_bytes(tcw, w, h, stride);
         e->pal_first = pal_first;
         e->pal_count = pal_count;
-        note_pages(e->start, e->end);
+        note_pages(e);
         if (!create(e, w, h)) {
             e->failed = 1;
             return NULL;

@@ -8,7 +8,7 @@
  *
  * With the configuration's buffer model on (flags 0x10, buffer_model 0x20 | list), Kamui sends that one list straight
  * to the TA as it is drawn, so the game gives it no share of the buffer (e.g. the opaque list: every 3D model). The
- * port draws at kmRender, so that list is buffered too: it gets the room of the largest other list, all scaled to fit.
+ * port draws at kmRender, so that list is buffered too (direct_list_room below).
  * The lists share the buffer by the configuration's percentages (kmSetSystemConfiguration), or by the byte sizes
  * kmCreateVertexBuffer asks for. The port renders at once, so one bank does: kmRender hands every list's
  * [start, write pointer) to pvr_render and rewinds the pointers; kmFlipFrameBuffer shows the frame at the vertical
@@ -47,6 +47,7 @@ static u32 *g_head;                         /* the head words (host view of the 
 static u32 g_buffer, g_buffer_size;         /* the vertex buffer (P2) and its bytes */
 static u32 g_wait_vsync = 1u, g_last_flip;
 static u32 g_list_room[K1_LISTS], g_overrun[K1_LISTS]; /* each list's room in bytes; a list that wrote past it (logged once) */
+static u32 g_reversed[K1_LISTS]; /* a write pointer before the start, independent of actual overruns */
 #ifdef PORT_KAMUI1_LIST_WORD
 static u32 g_list_word = PORT_KAMUI1_LIST_WORD; /* the guest address of Kamui's list table word */
 #else
@@ -72,6 +73,10 @@ static s32 make_lists(K1VertexBuffDesc *desc, const u32 wishes[K1_LISTS], u32 di
     room = g_buffer_size - HEAD_BYTES;
     memcpy(bytes, wishes, sizeof bytes);
     (void)direct;
+#if defined(PORT_SQ_QUEUE_ONLY) && !defined(PORT_KAMUI1_DIRECT_AT)
+    int fifo = direct < K1_LISTS && !bytes[direct]; /* direct_list_room reserved the aperture */
+    if (!fifo) port_sq_direct(0);
+#endif
 #ifdef PORT_KAMUI1_DIRECT_AT
     if (direct < K1_LISTS) bytes[direct] = 0; /* its room is elsewhere: the others do not give up any of theirs */
 #endif
@@ -94,6 +99,13 @@ static s32 make_lists(K1VertexBuffDesc *desc, const u32 wishes[K1_LISTS], u32 di
                  g_head[HEAD_START + direct]);
     }
 #endif
+#if defined(PORT_SQ_QUEUE_ONLY) && !defined(PORT_KAMUI1_DIRECT_AT)
+    if (fifo) {
+        g_head[HEAD_START + direct] = g_head[HEAD_TABLE + direct] = TA_DIRECT_P2;
+        g_list_room[direct] = TA_DIRECT_BYTES;
+        port_log("kamui1: list %u staged in the TA aperture at %08x\n", direct, TA_DIRECT_P2);
+    }
+#endif
     g_head[HEAD_BANKS] = (u32)(uintptr_t)&g_head[HEAD_START];
     if (g_list_word)
         *(u32 *)host(g_list_word) = (u32)(uintptr_t)&g_head[HEAD_TABLE];
@@ -106,34 +118,45 @@ static s32 make_lists(K1VertexBuffDesc *desc, const u32 wishes[K1_LISTS], u32 di
         desc->buffers = (u32 **)&g_head[HEAD_BANKS];
     }
     port_log("kamui1: vertex buffer %08x, %u bytes; lists %u %u %u %u %u bytes%s\n", g_buffer, g_buffer_size,
-             bytes[0], bytes[1], bytes[2], bytes[3], bytes[4], total > room ? " (scaled to fit)" : "");
+             g_list_room[0], g_list_room[1], g_list_room[2], g_list_room[3], g_list_room[4], total > room ? " (scaled to fit)" : "");
     memset(g_overrun, 0, sizeof g_overrun);
+    memset(g_reversed, 0, sizeof g_reversed);
     return K1_OK;
 }
 
-/* The buffer model's direct list (header comment): no share of its own, so the largest other list's room. */
+/* A direct list has no upper bound on the console. Unless given separate storage, keep the other lists'
+ * previous budget (one byte per configured word, distributed by their percentages) and give the direct
+ * list the remaining three bytes per word. The head and alignment are accounted for before the split. */
 static u32 direct_list_room(const K1SysConfig *c, u32 bytes[K1_LISTS])
 {
-    u32 list = c->buffer_model & ~K1_BUFFER_DIRECT, most = 0;
+    u32 list = c->buffer_model & ~K1_BUFFER_DIRECT;
     if (!(c->flags & K1_CONFIG_BUFFER_MODEL) || !(c->buffer_model & K1_BUFFER_DIRECT) || list >= K1_LISTS) return K1_LISTS;
     if (bytes[list]) return K1_LISTS;
-    for (u32 i = 0; i < K1_LISTS; i++)
-        if (bytes[i] > most) most = bytes[i];
-    bytes[list] = most;
+#ifndef PORT_KAMUI1_DIRECT_AT
+#ifdef PORT_SQ_QUEUE_ONLY
+    if (port_sq_direct(1)) return list;
+#endif
+    u32 room = g_buffer_size - HEAD_BYTES;
+    for (u32 i = 0; i < K1_LISTS; i++) bytes[i] /= 4u;
+    bytes[list] = room - room / 4u;
     port_log("kamui1: buffer model %x: list %u goes straight to the TA on the console; buffered here (%u bytes)\n",
-             c->buffer_model, list, most);
+             c->buffer_model, list, bytes[list]);
+#endif
     return list;
 }
 
-/* The configuration's vertex buffer, shared by its list percentages. */
+/* Kamui 1 apportions the configured word count, then shifts each list size left by two for the
+ * byte offsets. Convert once here. Bound it before multiplying so the lists cannot wrap past RAM. */
 s32 kmSetSystemConfiguration(void *config)
 {
     K1SysConfig *c = config;
-    u32 bytes[K1_LISTS], direct;
+    u32 bytes[K1_LISTS], direct, room;
     if (!c || !c->vertex_buffer || !c->vertex_buffer_size) return K1_ERROR;
+    room = GUEST_RAM_SIZE - (c->vertex_buffer & (GUEST_RAM_SIZE - 1u));
+    if (room <= HEAD_BYTES || c->vertex_buffer_size <= HEAD_WORDS) return K1_ERROR;
     g_config = c;
     g_buffer = c->vertex_buffer;
-    g_buffer_size = c->vertex_buffer_size;
+    g_buffer_size = c->vertex_buffer_size > room / 4u ? room : c->vertex_buffer_size * 4u;
     for (u32 i = 0; i < K1_LISTS; i++)
         bytes[i] = (u32)((double)(g_buffer_size - HEAD_BYTES) * c->list_share[i] / PERCENT);
     direct = direct_list_room(c, bytes);
@@ -154,6 +177,7 @@ KMSTATUS kmCreateVertexBuffer(KMVERTEXBUFFDESC *bufferDesc, s32 opaquePolygonSiz
 /* Kamui frees the vertex buffer here; the lists are gone until the next set-up. */
 KMSTATUS Km_ResetVertexBuffers(void)
 {
+    port_sq_direct(0);
     g_head = NULL;
     return K1_OK;
 }
@@ -194,7 +218,11 @@ KMSTATUS kmRender(void)
         u32 start = guest_fold(g_head[HEAD_START + i]), end = guest_fold(g_head[HEAD_TABLE + i]);
         pass.start[i] = start;
         pass.end[i] = end > start ? end : start;
-        if (end - start > g_list_room[i] && !g_overrun[i]) {
+        if (end < start && !g_reversed[i]) {
+            g_reversed[i] = 1u;
+            port_log("kamui1: list %u write pointer %08x precedes start %08x, treating list as empty\n", i, end, start);
+        }
+        if (pass.end[i] - start > g_list_room[i] && !g_overrun[i]) {
             g_overrun[i] = 1u;
             port_log("kamui1: list %u wrote %u bytes into room for %u: it runs into the next list (game.json kamui1.direct_list)\n",
                      i, end - start, g_list_room[i]);
@@ -203,6 +231,13 @@ KMSTATUS kmRender(void)
     }
     pass.autosort = 1;
     pass.z_clear = 1;
+    /* Games also write these colours directly between SDK calls. Sample both
+     * registers at render start so either path can replace a previous scene's fog. */
+    volatile u32 *regs = guest_hw_regs();
+    if (regs) {
+        pvr_set_fog_color(regs[K1_FOG_COL_RAM]);
+        pvr_set_fog_vertex(regs[K1_FOG_COL_VERT]);
+    }
     hw_check_scene(&pass, 1u);
     pvr_render(&pass, 1u);
     hw_check_rendered(&pass, 1u);

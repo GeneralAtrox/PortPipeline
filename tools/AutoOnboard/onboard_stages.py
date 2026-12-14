@@ -89,7 +89,7 @@ def need_tools(ctx, rels):
     gone = [r for r in rels if not (ctx.tool / r).exists()]
     if gone:
         raise StageError(f"missing tool(s) in {ctx.tool}: {', '.join(gone)}", gone,
-                         "a DecompPipeline checkout that has them (git pull the private remote's master)")
+                         "a PortPipeline checkout that has them (git pull the private remote's master)")
 
 
 def ws_of(ctx):
@@ -99,7 +99,7 @@ def ws_of(ctx):
 
 # ------------------------------------------------------------------------------------- the machine's paths (config)
 def config_local(tool):
-    """DecompPipeline's config.local.json (this machine's paths), {} when absent or unreadable."""
+    """PortPipeline's config.local.json (this machine's paths), {} when absent or unreadable."""
     try:
         got = json.loads((pathlib.Path(tool) / "config.local.json").read_text(encoding="utf-8"))
     except (OSError, ValueError):
@@ -125,7 +125,7 @@ CONFIG_PATTERNS = ("config.local.json", "*/config.local.json", "*/dp/config.loca
 
 
 def sibling_configs(tool, levels=3):
-    """Other DecompPipeline checkouts' config.local.json on this machine, newest first: up to `levels` folders above this
+    """Other PortPipeline checkouts' config.local.json on this machine, newest first: up to `levels` folders above this
     checkout (never a drive's root), each searched by CONFIG_PATTERNS. MAGNUS's C:/dpx/<Game>/dp clones and a worktree's
     main checkout are found this way (onboard_remote's UPDATE takes ghidra_home from the same places)."""
     own = (pathlib.Path(tool) / "config.local.json").resolve()
@@ -145,7 +145,7 @@ def sibling_configs(tool, levels=3):
 
 def phangrade_catalogue(ctx):
     """Phangrade's launcher catalogue (Base/data/catalogue.json, which Base builds into Phangrade.exe): found above the
-    project or this DecompPipeline checkout, else machines.local.json "phangrade_base". Never a file under a dist folder
+    project or this PortPipeline checkout, else machines.local.json "phangrade_base". Never a file under a dist folder
     (the installed launcher); a StageError when there is none here (a build box)."""
     cands = []
     try:
@@ -264,10 +264,10 @@ def find_image(ctx, suffixes):
 
 
 # ----------------------------------------------------------------------------------------------- project (scaffold)
-GITIGNORE = """# {game}: an allow-list written by DecompPipeline tools/AutoOnboard/autoonboard.py. Everything is ignored unless listed.
+GITIGNORE = """# {game}: an allow-list written by PortPipeline tools/AutoOnboard/autoonboard.py. Everything is ignored unless listed.
 # Never in git, even in a private repository: the disc image, extracted game data, SDK material, Ghidra projects,
 # harnesses, test vectors, and any decompiled or translated C (the user's rule). The translator stays pushed in
-# DecompPipeline instead, so that C is regenerated from the disc. Hand-written native code lives in src/, port/src/.
+# PortPipeline instead, so that C is regenerated from the disc. Hand-written native code lives in src/, port/src/.
 /*
 !/.gitignore
 !/README.md

@@ -39,7 +39,7 @@ development checkout; without an entry the stage uses `targets/<target>/translat
 "translators": {"sh2-translate": "<another sh2-translate folder>"}
 ```
 
-Placeholders: `{python}` (DP's interpreter), `{tool}` (DecompPipeline), `{target}` (the target folder), `{repo}` (the
+Placeholders: `{python}` (the Python interpreter), `{tool}` (the PortPipeline checkout root), `{target}` (the target folder), `{repo}` (the
 translator's folder), `{workspace}` (the workspace folder), `{binary}`, `{addr}` (8 hex digits), `{meta}` (`harness/ADDR/meta.json`: signature, parameter
 storage, callees, body blocks), `{packet}` (`packets/ADDR`), `{target_json}`, `{bodies}` (`state/function_bodies.txt`),
 `{out}` (the C file to write).

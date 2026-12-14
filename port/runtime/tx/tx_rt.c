@@ -6,6 +6,7 @@
 #include <string.h>
 #include <windows.h>
 #include "platform.h"
+#include "dc_observe.h"
 #include "port.h"
 #include "port_dispatch.h"
 #include "overlay.h"
@@ -23,6 +24,7 @@
 extern const PortTcChunk port_tx_chunks[]; /* generated: txcall_index.c */
 extern const int port_tx_nchunks;
 
+#include "dc_rewind_region.h"
 static u32 g_sp = TX_STACK_TOP, g_top = TX_STACK_TOP, g_low = TX_STACK_TOP, g_reported = TX_STACK_TOP, g_word_calls, g_no_fn;
 static PortTcRet g_last;
 static int g_fpu_whole;
@@ -78,9 +80,9 @@ f32 rdf32(u32 addr) { return port_tx_u2f(rd32(addr)); }
 #define SQ_WINDOW(a) 0
 #endif
 extern u8 port_sq_hw[64];
-void wr8(u32 addr, u8 value) { if (SQ_WINDOW(addr)) port_sq_hw[addr & 63u] = value; else *(volatile u8 *)(uintptr_t)addr = value; }
-void wr16(u32 addr, u16 value) { if (SQ_WINDOW(addr)) *(u16 *)(port_sq_hw + (addr & 62u)) = value; else *(volatile u16 *)(uintptr_t)addr = value; }
-void wr32(u32 addr, u32 value) { if (SQ_WINDOW(addr)) *(u32 *)(port_sq_hw + (addr & 60u)) = value; else *(volatile u32 *)(uintptr_t)addr = value; }
+void wr8(u32 addr, u8 value) { if (SQ_WINDOW(addr)) port_tx_call_seq++, port_sq_hw[addr & 63u] = value; else *(volatile u8 *)(uintptr_t)addr = value; }
+void wr16(u32 addr, u16 value) { if (SQ_WINDOW(addr)) port_tx_call_seq++, *(u16 *)(port_sq_hw + (addr & 62u)) = value; else *(volatile u16 *)(uintptr_t)addr = value; }
+void wr32(u32 addr, u32 value) { if (SQ_WINDOW(addr)) port_tx_call_seq++, *(u32 *)(port_sq_hw + (addr & 60u)) = value; else *(volatile u32 *)(uintptr_t)addr = value; }
 void wrf32(u32 addr, f32 value) { wr32(addr, port_tx_f2u(value)); }
 void port_tx_wr32(uint32_t addr, uint32_t value) { wr32(addr, value); }
 
@@ -178,27 +180,6 @@ static const PortDispatch *dispatch_of(u32 addr)
     return g_glue_cache[slot].dispatch;
 }
 
-/* The guest address of a host function readable C handed over as a pointer (a callback it stored where the original
- * stores a guest address): the dispatch table's row for it, 0 if none. The last few are kept. */
-#define TX_HOST_CACHE 64u
-static struct {
-    u32 host, guest;
-} g_host_cache[TX_HOST_CACHE];
-
-static u32 guest_of_host(u32 host)
-{
-    u32 slot = (host >> 4) % TX_HOST_CACHE;
-    if (g_host_cache[slot].host == host) return g_host_cache[slot].guest;
-    for (int c = 0; c < port_dispatch_nchunks; c++)
-        for (int i = 0; i < *port_dispatch_chunks[c].n; i++)
-            if ((u32)(uintptr_t)port_dispatch_chunks[c].rows[i].fn == host) {
-                g_host_cache[slot].host = host;
-                g_host_cache[slot].guest = port_dispatch_chunks[c].rows[i].addr;
-                return g_host_cache[slot].guest;
-            }
-    return 0;
-}
-
 typedef u32(__cdecl *TxWordFn)(u32, u32, u32, u32, u32, u32, u32, u32, u32, u32, u32, u32);
 typedef f32(__cdecl *TxWordFnF)(u32, u32, u32, u32, u32, u32, u32, u32, u32, u32, u32, u32);
 
@@ -210,68 +191,7 @@ static u32 site_off(const void *site)
 {
     return (u32)(uintptr_t)site - (u32)(uintptr_t)GetModuleHandleW(NULL);
 }
-#define MAX_CALL_HOOKS 32u
-static struct {
-    u32 addr;
-    PortCallHookFn before, after;
-    void *arg;
-} g_call_hooks[MAX_CALL_HOOKS];
-static u32 g_ncall_hooks;
-static const PortTcArgs *g_call_args;
-static int g_call_skip; /* a before hook said the call this time does not happen */
-
-void port_hook_skip_call(void) { g_call_skip = 1; }
-const PortTcArgs *port_hook_args(void) { return g_call_args; }
-
-void port_hook_call(u32 addr, PortCallHookFn before, PortCallHookFn after, void *arg)
-{
-    if (g_ncall_hooks >= MAX_CALL_HOOKS) {
-        port_log("tx: call hook for %08x refused: %u hooks already\n", addr, MAX_CALL_HOOKS);
-        return;
-    }
-    if (addr && !guest_is_ram(addr) && guest_of_host(addr)) addr = guest_of_host(addr); /* a host function pointer */
-    g_call_hooks[g_ncall_hooks].addr = guest_fold(addr);
-    g_call_hooks[g_ncall_hooks].before = before;
-    g_call_hooks[g_ncall_hooks].after = after;
-    g_call_hooks[g_ncall_hooks].arg = arg;
-    g_ncall_hooks++;
-}
-
-static void call_hooks(u32 target, int after)
-{
-    u32 at = guest_fold(target);
-    for (u32 i = 0; i < g_ncall_hooks; i++) {
-        PortCallHookFn fn = after ? g_call_hooks[i].after : g_call_hooks[i].before;
-        if ((g_call_hooks[i].addr == at || !g_call_hooks[i].addr) && fn) fn(at, g_call_hooks[i].arg);
-    }
-}
-
-/* A target with no host function, or one called by argument words, is logged the first time it is called, whatever
- * came before: the first 64 calls used to hide a late one behind a loop (per-character code a game loads late). */
-#define NO_FN_SEEN 1024u
-#define FIRST_SLOTS 4096u /* a power of two over NO_FN_SEEN: the table is never full */
-static int first_call(int words, u32 target)
-{
-    static u32 seen[2][FIRST_SLOTS]; /* open addressing; a slot is taken where used[] says so */
-    static unsigned char used[2][FIRST_SLOTS];
-    static u32 n[2];
-    static int full_logged[2];
-    u32 slot = ((target >> 2) ^ (target >> 14)) % FIRST_SLOTS;
-    while (used[words][slot]) {
-        if (seen[words][slot] == target) return 0;
-        slot = (slot + 1u) % FIRST_SLOTS;
-    }
-    if (n[words] == NO_FN_SEEN) {
-        if (!full_logged[words]++)
-            port_log("tx: more than %u distinct targets %s; later ones are not logged\n", NO_FN_SEEN,
-                     words ? "called by argument words" : "with no host function");
-        return 0;
-    }
-    seen[words][slot] = target;
-    used[words][slot] = 1;
-    n[words]++;
-    return 1;
-}
+#include "tx/tx_thunk.h"
 
 /* SDK callbacks can start at a BRA with an argument in its delay slot or a MOV just before the translated entry.
  * The boot image still has the instructions even if guest RAM has been patched with host thunks. */
@@ -281,6 +201,20 @@ u32 port_tx_branch_target(u32 target, PortTcArgs *args)
     const u8 *image = port_boot_image(&size);
     if (!image || (addr & 1u) || size < 4u || off > size - 4u) return 0;
     u32 op = image[off] | (u32)image[off + 1u] << 8;
+    if ((op & 0xfc00u) == 0xd000u) return tx_indirect_thunk(image, size, off, args);
+    /* A callback can enter two instructions before the translated CMP/EQ.
+     * MOV #disp,R0; MOV.B @(R0,R4..R7),R0 supplies the signed state byte. */
+    if ((op & 0xff00u) == 0xe000u && size - off >= 6u) {
+        u32 load = image[off + 2u] | (u32)image[off + 3u] << 8;
+        if ((load & 0xffcfu) == 0x004cu && image[off + 5u] == 0x88u && glue_of(addr + 4u)) {
+            if (args) {
+                u32 at = args->r[load >> 4 & 3u] + (u32)(s32)(s8)op;
+                if (!guest_is_ram(at)) return 0;
+                args->rlo[0] = (u32)(s32)(s8)rd8(at);
+            }
+            return addr + 4u;
+        }
+    }
     u32 entry = addr + 2u;
     if ((op & 0xf000u) == 0xa000u) {
         u32 disp = (op & 0xfffu) ^ 0x800u;
@@ -312,7 +246,7 @@ static void call_target(u32 target, const PortTcArgs *a, PortTcRet *o, int want_
     for (int i = 0; i < 4; i++) port_sh4_ro[i] = a->r[i];
     for (int i = 0; i < 4; i++) port_sh4_lo[i] = a->rlo[i];
     if (target && !guest_is_ram(target)) { /* a host function pointer from readable C */
-        u32 guest = guest_of_host(target);
+        u32 guest = dc_guest_of_host(target);
         fn = (PortFn)(uintptr_t)target;
         if (guest) target = guest;
     }
@@ -328,6 +262,7 @@ static void call_target(u32 target, const PortTcArgs *a, PortTcRet *o, int want_
             u32 dest = port_tx_branch_target(target, &thunk_args);
             if (dest && (g = glue_of(dest)) != NULL) {
                 a = &thunk_args;
+                for (int i = 0; i < 4; i++) port_sh4_lo[i] = a->rlo[i];
                 for (int i = 0; i < 4; i++) port_sh4_ro[i] = a->r[i];
             }
         }
@@ -351,13 +286,13 @@ static void call_target(u32 target, const PortTcArgs *a, PortTcRet *o, int want_
     if (!fn && port_bios_call(target, a, o)) return; /* the boot ROM's system calls (bios_dc.c) */
     if (!fn) {
         g_no_fn++;
-        if (first_call(0, target))
+        if (dc_first_call(0, target))
             port_log("tx: call %08x from port.exe+%08x: no host function; returns 0 (r4..r7 %08x %08x %08x %08x, caller r0..r3 %08x %08x %08x %08x; each target is logged once; %u calls so far)\n",
                      target, site_off(site), a->r[0], a->r[1], a->r[2], a->r[3], a->rlo[0], a->rlo[1], a->rlo[2], a->rlo[3], g_no_fn);
         return;
     }
     g_word_calls++;
-    if (first_call(1, target))
+    if (dc_first_call(1, target))
         port_log("tx: call %08x (%s) from port.exe+%08x by argument words (each target is logged once)\n", target, name, site_off(site));
     if (want_f)
         o->fr0 = ((TxWordFnF)(uintptr_t)fn)(a->r[0], a->r[1], a->r[2], a->r[3], a->s[0], a->s[1], a->s[2],
@@ -373,17 +308,17 @@ static void call(u32 target, const PortTcArgs *a, PortTcRet *o, int want_f, cons
     u32 at = target, seq = ++port_tx_call_seq; /* tx_spin.c's poll by call: a callee that made no call keeps it */
     work_add(WC_GUEST_CALLS, 1);
     if (g_perf_on) perf_push(guest_fold(target)); /* the sampler's call stack by original address (base/perf.h) */
-    if (g_ncall_hooks) {
-        if (at && !guest_is_ram(at) && guest_of_host(at)) at = guest_of_host(at); /* a host function pointer */
-        g_call_args = a;
-        call_hooks(at, 0);
+    DcObserveFrame frame = {0};
+    int watching = dc_observers != 0;
+    if (watching) {
+        if (at && !guest_is_ram(at) && dc_guest_of_host(at)) at = dc_guest_of_host(at); /* a host function pointer */
+        dc_observe_enter(&frame, guest_fold(at), a);
     }
-    if (!g_call_skip) call_target(target, a, o, want_f, site);
+    if (!watching || !frame.skip) call_target(target, a, o, want_f, site);
     else memset(o, 0, sizeof *o);
     port_sh4_lo[0] = o->r0;
-    g_call_skip = 0;
-    if (g_ncall_hooks) call_hooks(at, 1);
-    port_tx_poll_call(target, a, o->r0, seq);
+    if (watching) dc_observe_leave(&frame);
+    port_tx_poll_call(target, a, o, seq);
     if (g_perf_on) perf_pop();
 }
 
@@ -408,23 +343,20 @@ void port_tx_interrupt_call(u32 target)
 {
     Sh4Context context;
     PortTcRet last = g_last;
-    const PortTcArgs *call_args = g_call_args;
-    int skip = g_call_skip, slo_set = g_slo_set, whole = g_fpu_whole;
+    int slo_set = g_slo_set, whole = g_fpu_whole;
     u32 sp = g_sp, top = g_top;
     u32 rlo[4], slo[8];
     PortTcArgs args = {0};
     sh4_context_save(&context);
     memcpy(rlo, g_rlo, sizeof rlo);
     memcpy(slo, g_slo, sizeof slo);
-    g_call_skip = 0;
     tc_call(target, &args);
     sh4_context_load(&context);
     memcpy(g_rlo, rlo, sizeof rlo);
     memcpy(g_slo, slo, sizeof slo);
     g_last = last;
-    g_call_args = call_args;
     g_sp = sp, g_top = top;
-    g_call_skip = skip, g_slo_set = slo_set, g_fpu_whole = whole;
+    g_slo_set = slo_set, g_fpu_whole = whole;
 }
 
 int port_tx_fpu_whole(int whole)

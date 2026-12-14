@@ -12,7 +12,7 @@ import re
 import sys
 from media_table import KEY_DOC as MEDIA_KEY_DOC  # noqa: E402 (game.json "media", described beside its checks)
 
-KIT = pathlib.Path(__file__).resolve().parents[1]  # DecompPipeline/port
+KIT = pathlib.Path(__file__).resolve().parents[1]  # PortPipeline/port
 DOC = KIT / "CONTRACT.md"
 EXIT_CODES_H = KIT / "base" / "exit_codes.h"
 REGENERATE = "py -3.12 port/tools/contract_doc.py"

@@ -7,7 +7,7 @@
 //    addresses) that are only padding. They become uninitialized like the RAM past the image, so reading them is an
 //    oracle input, exactly as for a single binary.
 // The SH-2 has no FPU: no FPSCR mode to pin (the Dreamcast setup's FPSCR_PR/SZ/FR context).
-//@category DecompPipeline
+//@category PortPipeline
 import ghidra.app.script.GhidraScript;
 import ghidra.program.model.address.*;
 import ghidra.program.model.mem.*;

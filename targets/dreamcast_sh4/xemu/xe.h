@@ -7,7 +7,7 @@
  * the K live deltas), the memory model, the store and call logs and the report are the runtime's own, and
  * core/compare.py compares its results with expected.txt like any judge run.
  *
- * Our own code, no emulator's source in it (DecompPipeline is published: no GPL code inside it). */
+ * Our own code, no emulator's source in it (PortPipeline is published: no GPL code inside it). */
 #ifndef XE_H
 #define XE_H
 

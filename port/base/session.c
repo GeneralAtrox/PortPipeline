@@ -24,6 +24,7 @@
 #include "base.h"
 #include "console.h"
 #include "session.h"
+#include "netplay.h"
 #include "session_priv.h"
 #if __has_include("port_config.h")
 #include "port_config.h" /* game.json session_ahead */
@@ -78,7 +79,7 @@ static int playing(void)
 
 void session_put(Buf *b, const void *p, u32 n)
 {
-    if (!g_record || g_full || port_extra_drawing()) return;
+    if (!g_record || g_full || (np_silent() && !session_inputs_deferred()) || port_extra_drawing()) return;
     if (g_bytes + n > MAX_BYTES) {
         g_full = 1;
         port_log("session: recording stopped at %u MB (vertical blank %u)\n", MAX_BYTES >> 20, port_vblank_count());
@@ -109,6 +110,22 @@ const u8 *session_take(int s, u32 n)
     return b->p + b->at - n;
 }
 
+static int deferred, confirming;
+static u32 confirmed_vb;
+void session_netplay_inputs(int enabled) { deferred = enabled && !g_session_replay; }
+int session_inputs_deferred(void) { return deferred; }
+u32 session_input_vblank(void) { return confirming ? confirmed_vb : port_vblank_count(); }
+
+void session_confirmed_pads(u32 vb, u32 present, HostPad pads[HOST_PADS], s8 sticks[HOST_PADS][2])
+{
+    if (!deferred) return;
+    confirming = 1;
+    confirmed_vb = vb;
+    session_pad(pads);
+    for (int i = 0; i < HOST_PADS; i++) session_pad_other(i, &pads[i], sticks[i], (present >> i) & 1);
+    confirming = 0;
+}
+
 void session_pad(HostPad *pad)
 {
     u32 read = g_reads++;
@@ -135,7 +152,7 @@ void session_pad(HostPad *pad)
                  port_vblank_count(), input_live() ? "live input" : "no input (--live-input on reads the real pads)");
     }
     if (read == 0 || memcmp(pad, &g_last, sizeof g_last)) {
-        PadEntry e = {read, port_vblank_count(), pad->buttons, pad->l, pad->r, pad->x, pad->y};
+        PadEntry e = {read, session_input_vblank(), pad->buttons, pad->l, pad->r, pad->x, pad->y};
         session_put(&session_rec[PAD], &e, sizeof e);
         g_last = *pad;
     }
@@ -158,7 +175,7 @@ s32 session_timer(s32 live)
         if (!g_timer_shifted) g_timer_shifted = 1, g_timer_shift = g_play_timer - g_timer_live;
         v += g_timer_shift;
     }
-    if (!port_extra_drawing()) {
+    if ((!np_silent() || session_inputs_deferred()) && !port_extra_drawing()) {
         u32 d = (u32)(v - g_timer_last), z = (d << 1) ^ (0u - (d >> 31));
         u8 bytes[5];
         u32 n = 0;
@@ -328,73 +345,44 @@ int session_replaying(void) { return g_session_replay; }
 
 /* Words a recording keeps at its header's end, for what a game's play had on that its old recordings did not. */
 #define MARKS 256u
-static char g_marks[MARKS], g_play_header[4096];
+char session_marks[MARKS];
+char session_header[4096];
 
 void session_mark(const char *word)
 {
-    strncat_s(g_marks, MARKS, " mark=", _TRUNCATE);
-    strncat_s(g_marks, MARKS, word, _TRUNCATE);
+    if (np_silent() && !session_inputs_deferred()) return;
+    strncat_s(session_marks, MARKS, " mark=", _TRUNCATE);
+    strncat_s(session_marks, MARKS, word, _TRUNCATE);
 }
 
 int session_marked(const char *word)
 {
     char want[64];
     snprintf(want, sizeof want, " mark=%s", word);
-    return strstr(g_play_header, want) != NULL;
+    return strstr(session_header, want) != NULL;
+}
+
+void session_cursor(SessionCursor *c)
+{
+    for (int i = 0; i < ALL; i++) c->len[i] = session_rec[i].n;
+    c->bytes = g_bytes, c->reads = g_reads, c->full = g_full || !g_record;
+    c->marks = (u32)strlen(session_marks), c->timer = g_timer_last, c->last = g_last;
+    session_other_cursor(c, NULL);
+    session_events_cursor(c, NULL);
+}
+
+void session_truncate(const SessionCursor *c)
+{
+    for (int i = 0; i < ALL; i++) session_rec[i].n = c->len[i];
+    g_bytes = c->bytes, g_reads = c->reads, g_full = c->full;
+    session_marks[c->marks] = 0, g_timer_last = c->timer, g_last = c->last;
+    session_other_cursor(NULL, c);
+    session_events_cursor(NULL, c);
 }
 
 int session_write(const char *path, const char *header)
 {
-    FILE *f = NULL;
-    u32 head = (u32)strlen(header), marks = (u32)strlen(g_marks), len = head + marks, v = port_vblank_count();
-    int ok;
-    if (!g_record || fopen_s(&f, path, "wb") || !f) return 0;
-    ok = fwrite("PORTREC1", 8, 1, f) == 1 && fwrite(&len, 4, 1, f) == 1 && fwrite(header, 1, head, f) == head &&
-         (!marks || fwrite(g_marks, 1, marks, f) == marks);
-    for (int s = 0; s < SECTIONS && ok; s++)
-        ok = fwrite(&session_rec[s].n, 4, 1, f) == 1 && (!session_rec[s].n || fwrite(session_rec[s].p, session_rec[s].n, 1, f) == 1);
-    ok = ok && fwrite(&g_reads, 4, 1, f) == 1 && fwrite(&v, 4, 1, f) == 1;
-    if (ok && (session_rec[OTHERS].n || session_events_any() || session_clock_any())) /* players 2..8, only when they played (or before EVENTS, CLOCK) */
-        ok = fwrite(&session_rec[OTHERS].n, 4, 1, f) == 1 &&
-             (!session_rec[OTHERS].n || fwrite(session_rec[OTHERS].p, session_rec[OTHERS].n, 1, f) == 1) && session_events_write(f) && session_clock_write(f);
-    ok = (fclose(f) == 0) && ok;
-    return ok && !g_full;
-}
-
-int session_load(const char *path)
-{
-    FILE *f = NULL;
-    char magic[8];
-    u32 len = 0, end_vblank = 0;
-    int ok;
-    if (fopen_s(&f, path, "rb") || !f) {
-        port_log("session: cannot open the recording %s\n", path);
-        return 0;
-    }
-    ok = fread(magic, 8, 1, f) == 1 && !memcmp(magic, "PORTREC1", 8) && fread(&len, 4, 1, f) == 1;
-    if (ok) {
-        u32 keep = len < sizeof g_play_header - 1u ? len : (u32)sizeof g_play_header - 1u;
-        ok = (!keep || fread(g_play_header, keep, 1, f) == 1) && fseek(f, (long)(len - keep), SEEK_CUR) == 0;
-    }
-    for (int s = 0; s < SECTIONS && ok; s++) {
-        ok = fread(&session_play[s].n, 4, 1, f) == 1 && session_play[s].n <= MAX_BYTES &&
-             (session_play[s].p = (u8 *)malloc(session_play[s].n + 1u)) != NULL &&
-             (!session_play[s].n || fread(session_play[s].p, session_play[s].n, 1, f) == 1);
-    }
-    ok = ok && fread(&session_play_reads, 4, 1, f) == 1 && fread(&end_vblank, 4, 1, f) == 1;
-    if (ok && fread(&session_play[OTHERS].n, 4, 1, f) == 1) /* players 2..8, when the file has them */
-        ok = session_play[OTHERS].n <= MAX_BYTES && (session_play[OTHERS].p = (u8 *)malloc(session_play[OTHERS].n + 1u)) != NULL &&
-             (!session_play[OTHERS].n || fread(session_play[OTHERS].p, session_play[OTHERS].n, 1, f) == 1) &&
-             session_events_load(f) && session_clock_load(f); /* the sixth section, EVENTS, and the seventh, CLOCK, when the file has them */
-    else
-        session_play[OTHERS].n = 0;
-    fclose(f);
-    if (!ok) {
-        port_log("session: %s is not a whole recording\n", path);
-        return 0;
-    }
-    port_log("session: replaying %s: %u pad reads to vertical blank %u, %u timer bytes, %u RTC reads, %u changes of players 2..8 and right sticks\n", path,
-             session_play_reads, end_vblank, session_play[TIMER].n, session_play[RTC].n / (u32)sizeof(HostTime),
-             session_play[OTHERS].n / (u32)sizeof(OtherEntry));
-    return 1;
+    SessionCursor c;
+    session_cursor(&c);
+    return session_write_prefix(path, header, &c, port_vblank_count());
 }

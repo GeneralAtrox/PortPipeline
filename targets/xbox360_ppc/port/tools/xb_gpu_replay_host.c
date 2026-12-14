@@ -157,4 +157,9 @@ int xb_d3d_texture_format(u32 guest)
     if (guest && guest <= XB_REPLAY_OBJECTS) return -1;
     xb_stop("texture", "no guest texture header in replay", guest);
 }
+/* scene_host also links the interactive screenshot callbacks. The replay
+ * writes its own captures and has no window for notifications. */
+int host_headless(void) { return 1; }
+const char *host_data_folder(void) { return "."; }
+void host_notice(const char *utf8) { port_log("%s\n", utf8); }
 int console_capture_bmp(const char *path) { (void)path; return 0; }

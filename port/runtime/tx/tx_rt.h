@@ -80,7 +80,7 @@ extern volatile int port_tx_spin_on;
 extern uint32_t port_tx_spin_bits, port_tx_spin_mask; /* tx_spin.c: rd32's out-of-line pattern (SPG_STATUS, spin words) */
 uint32_t port_tx_rd32_slow(uint32_t addr);
 uint32_t port_tx_spin_read(uint32_t addr, uint32_t value); /* tx_spin.c: rd32's value through the spin words */
-extern uint32_t port_tx_call_seq; /* tx_rt.c's guest calls so far; tx_spin.c: a call made after one ended, a poll */
-void port_tx_poll_call(uint32_t target, const PortTcArgs *a, uint32_t r0, uint32_t seq);
+extern uint32_t port_tx_call_seq; /* guest calls and store-queue writes break a run of idle polls */
+void port_tx_poll_call(uint32_t target, const PortTcArgs *a, const PortTcRet *result, uint32_t seq);
 
 #endif

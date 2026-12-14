@@ -108,6 +108,7 @@ static int krnl2_call(const XbImp *imp, const TcArgs *a, u64 *r3)
         if (!DuplicateHandle(GetCurrentProcess(), source, GetCurrentProcess(), &to, 0, FALSE,
                              DUPLICATE_SAME_ACCESS | (((u32)a->r[2] & 1u) ? DUPLICATE_CLOSE_SOURCE : 0u)))
             xb_stop("import_failed", "NtDuplicateObject", from);
+        if (((u32)a->r[2] & 1u) && from != 0xFFFFFFFEu && from != 0xFFFFFFFFu) handle_drop_source(from);
         wr32((u32)a->r[1], handle_new(to));
         *r3 = 0;
         return 1;
@@ -134,6 +135,7 @@ static int krnl2_call(const XbImp *imp, const TcArgs *a, u64 *r3)
         wr8((u32)a->r[0], 5);
         wr32((u32)a->r[0] + 4, (u32)a->r[1]);
         wr32((u32)a->r[0] + 16, (u32)a->r[2]);
+        kevent_init((u32)a->r[0]);
         return 1;
     case 136: {   /* KeReleaseSemaphore(semaphore, increment, count, wait): the previous count */
         LONG before = 0;
@@ -155,7 +157,8 @@ static int krnl2_call(const XbImp *imp, const TcArgs *a, u64 *r3)
         return 1;
     }
     case 321:     /* RtlTryEnterCriticalSection(CRITICAL_SECTION *): the pair of Enter */
-        *r3 = TryEnterCriticalSection(cs_of((u32)a->r[0])) ? 1 : 0;
+        if (TryEnterCriticalSection(cs_of((u32)a->r[0]))) { t_cs_depth++; *r3 = 1; }
+        else *r3 = 0;
         return 1;
     case 206:     /* NtClearEvent(handle): the pair of NtSetEvent */
         ResetEvent(host_handle((u32)a->r[0]));
@@ -204,7 +207,9 @@ static int krnl2_call(const XbImp *imp, const TcArgs *a, u64 *r3)
         if ((u32)a->r[4] && xb_apc_run(a)) { *r3 = STATUS_USER_APC_; return 1; }
         for (i = 0; i < n; i++) h[i] = host_handle(rd32((u32)a->r[1] + 4 * i));
         if (tp) { s64 t = (s64)rd64(tp); ms = t >= 0 ? 0 : (DWORD)((-t + 9999) / 10000); }
-        got = WaitForMultipleObjects(n, h, (u32)a->r[2] == 0, ms);
+        if (ms) xb_wait_enter();
+        got = guest_wait(NULL, n, h, (u32)a->r[2] == 0, ms);
+        if (ms) xb_wait_leave();
         if (got == WAIT_FAILED) {
             for (i = 0; i < n; i++) port_log("wait handle %u: %08x, host %p\n", i, rd32((u32)a->r[1] + 4 * i), (void *)h[i]);
             xb_stop("wait_object", "the host's wait failed: a handle with no host object", GetLastError());

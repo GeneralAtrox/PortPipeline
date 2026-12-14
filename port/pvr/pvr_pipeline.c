@@ -15,7 +15,7 @@ typedef struct GpuBatch {
 
 typedef struct FrameConsts {
     f32 depth_scale, fog_density, punch_ref, shadow_alpha; /* shadow_alpha: 1 - the cheap shadow intensity */
-    f32 fog_color[4];
+    f32 fog_color[4], fog_vertex[4], clamp_min[4], clamp_max[4];
     u32 fog_table[128];
     f32 wide[4]; /* x: 1 / port_widescreen(), y: 1 / port_tallscreen() */
 } FrameConsts;
@@ -145,6 +145,9 @@ static f32 frame_consts(const PvrScene *s)
     c.punch_ref = PUNCH_REF - (1.0f / 1048576.0f);
     c.shadow_alpha = g_pvr_drawn->shadow < 0 ? 0.0f : 1.0f - (f32)g_pvr_drawn->shadow / 256.0f;
     pvr_argb_float(g_pvr_drawn->fog_color, c.fog_color);
+    pvr_argb_float(g_pvr_drawn->fog_vertex, c.fog_vertex);
+    pvr_argb_float(g_pvr_drawn->clamp_min, c.clamp_min);
+    pvr_argb_float(g_pvr_drawn->clamp_max, c.clamp_max);
     for (u32 i = 0; i < 128u; i++) c.fog_table[i] = g_pvr_debug & PVR_DBG_NOFOG ? 0u : g_pvr_drawn->fog_table[i];
     c.wide[0] = 1.0f / port_widescreen();
     c.wide[1] = 1.0f / port_tallscreen();

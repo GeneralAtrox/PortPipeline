@@ -14,6 +14,7 @@
 #include "prof.h"
 
 static ID3D11Texture2D *g_tick, *g_staging;
+static ID3D11Texture2D *g_pixel;
 static u32 g_tick_w, g_tick_h, g_staging_w, g_staging_h;
 static int g_tick_valid, g_read_whole;
 
@@ -113,10 +114,35 @@ static int read_pixel_locked(u32 x, u32 y, u16 *rgb565_out)
 {
     D3D11_MAPPED_SUBRESOURCE m;
     u32 scr[4];
-    if (x >= 640u || y >= 480u || !map_frame(&m)) return 0;
+    ID3D11Texture2D *src = g_tick_valid && g_tick_w == g_gfx.frame_w && g_tick_h == g_gfx.frame_h ?
+                              g_tick : g_gfx.frame;
+    if (!src || x >= 640u || y >= 480u) return 0;
     gfx_screen_rect(g_gfx.frame_w, g_gfx.frame_h, g_gfx.wide_k, g_gfx.tall_k, scr);
-    *rgb565_out = shrink_pixel((const u8 *)m.pData, m.RowPitch, scr, x, y, 640u, 480u);
-    ID3D11DeviceContext_Unmap(g_gfx.ctx, (ID3D11Resource *)g_staging, 0);
+    /* Copy precisely shrink_pixel's footprint. A visibility probe must not
+     * transfer the entire HD frame or convert the other 307199 pixels. */
+    D3D11_BOX box = {scr[0] + x * scr[2] / 640u, scr[1] + y * scr[3] / 480u, 0,
+                     scr[0] + (x + 1u) * scr[2] / 640u, scr[1] + (y + 1u) * scr[3] / 480u, 1};
+    if (box.right == box.left) box.right++;
+    if (box.bottom == box.top) box.bottom++;
+    if (!g_pixel) {
+        D3D11_TEXTURE2D_DESC d;
+        ID3D11Texture2D_GetDesc(src, &d);
+        d.Width = 1u + D3D11_REQ_TEXTURE2D_U_OR_V_DIMENSION / 640u;
+        d.Height = 1u + D3D11_REQ_TEXTURE2D_U_OR_V_DIMENSION / 480u;
+        d.Usage = D3D11_USAGE_STAGING;
+        d.BindFlags = d.MiscFlags = 0;
+        d.CPUAccessFlags = D3D11_CPU_ACCESS_READ;
+        if (FAILED(ID3D11Device_CreateTexture2D(g_gfx.dev, &d, NULL, &g_pixel))) return 0;
+    }
+    u64 pt = prof_begin(PROF_READ);
+    ID3D11DeviceContext_CopySubresourceRegion(g_gfx.ctx, (ID3D11Resource *)g_pixel, 0, 0, 0, 0,
+                                             (ID3D11Resource *)src, 0, &box);
+    HRESULT hr = ID3D11DeviceContext_Map(g_gfx.ctx, (ID3D11Resource *)g_pixel, 0, D3D11_MAP_READ, 0, &m);
+    prof_end(pt);
+    if (FAILED(hr)) return 0;
+    const u32 local[4] = {0, 0, box.right - box.left, box.bottom - box.top};
+    *rgb565_out = shrink_pixel((const u8 *)m.pData, m.RowPitch, local, 0, 0, 1, 1);
+    ID3D11DeviceContext_Unmap(g_gfx.ctx, (ID3D11Resource *)g_pixel, 0);
     return 1;
 }
 

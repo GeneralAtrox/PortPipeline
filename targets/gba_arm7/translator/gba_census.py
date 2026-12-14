@@ -3,7 +3,8 @@ version, header checksum, the ARM branch at 0x08000000) and discovers functions 
 ARM and Thumb, BL targets, constant BX targets (bit 0 picks Thumb, `ldr rN, =fn; bx rN`, `_call_via_rN` veneers),
 `mov lr, pc; bx rN` calls (a BL into the function's own body is agbcc's long branch, not a call), and jump tables
 behind `mov pc, rN` / `ldr pc` (the agbcc switch shape: the table address in a register as a literal, entries just
-past the jump or its literal pool), `adr lr, ret; bx rN` return points and `bx pc`. gba_indirect
+past the jump or its literal pool), `adr lr, ret; bx rN` return points, an ADR naming the function's own code (a loop head kept in a register for
+`mov pc, rN`) and `bx pc`. gba_indirect
 adds code pointers stored as data and ROM code copied to IWRAM/EWRAM (walked at its RAM address); targets still
 outside mapped memory are reported, not walked.
 
@@ -18,8 +19,8 @@ import sys
 from collections import deque
 
 from arm_decode import decode_arm
-from gba_indirect import pointer_entries, literal_entries, copies, map_copy, wanted_ram
-from insn import ADD, MOV, PC, LR, AL, ROM_BASE, M32, writes_pc, is_return, is_call_pair
+from gba_indirect import pointer_entries, literal_entries, copies, map_copy, wanted_ram, segment_gaps
+from insn import ADD, SUB, MOV, PC, LR, AL, ROM_BASE, M32, writes_pc, is_return, is_call_pair
 from thumb_decode import decode_thumb
 
 TABLE_MAX = 512
@@ -119,8 +120,9 @@ class Census:
             if self.mapped(a, 4) and not a & 3:
                 consts[i.rd] = self.word(a)
                 return
-        if i.kind == "dp" and i.cond == AL and i.op == ADD and i.rn == PC and i.op2[0] == "imm":
-            consts[i.rd] = (i.pc + i.op2[1]) & M32
+        if i.kind == "dp" and i.cond == AL and i.op in (ADD, SUB) and i.rn == PC and i.op2[0] == "imm":
+            consts[i.rd] = (i.pc + (i.op2[1] if i.op == ADD else -i.op2[1])) & M32
+            self.adrs.add(consts[i.rd])
             return
         if i.kind == "dp" and i.cond == AL and i.op == MOV and i.op2[0] == "reg" and i.op2[2:] == (0, 0):
             if i.op2[1] in consts:
@@ -133,21 +135,26 @@ class Census:
                 if i.rlist >> r & 1:
                     consts.pop(r, None)
 
-    def walk(self, entry, inner=None):
+    def walk(self, entry, inner=None, limit=None, strict=False):
         """Every instruction reachable from entry inside one function, the functions it calls, its jump tables. A BL
         whose target the walk reaches in the function's own body (inner) is a long branch: a second walk follows it
-        as a jump and drops the code that only its never-taken return would reach."""
+        as a jump and drops the code that only its never-taken return would reach. A probe of a candidate start gives
+        limit (more instructions than that) and strict (an undefined instruction): either gives up at once with an
+        empty walk, so data that decodes as code never costs a walk across the whole image."""
         thumb = entry[1]
-        seen, calls, tables, work = {}, set(), {}, [entry[0]]
+        seen, calls, tables, long_sites, work = {}, set(), {}, set(), [entry[0]]
+        self.adrs = set()
         while work:
             a, consts, prev = work.pop(), {}, None
             while a not in seen:
                 i = self.decode(a, thumb)
                 if i is None:
                     break
+                if limit is not None and len(seen) >= limit or strict and i.kind == "undef":
+                    return [], set(), {}
                 seen[a] = i
                 if i.kind == "b" and i.link and inner and i.tthumb == thumb and i.target in inner:
-                    self.long.add((entry, i.key))
+                    long_sites.add((entry, i.key))
                     work.append(i.target)
                     break
                 if i.kind == "b" and i.link:
@@ -183,11 +190,78 @@ class Census:
                 else:
                     self.track(i, consts)
                 prev, a = i, a + i.size
+        calls.update((v, thumb) for v in self.adrs if v in seen and v != entry[0])   # sub r10, pc, #4; .. mov pc, r10
         if inner is None:
-            inner = self.long_branches(entry, seen)
-            if inner:
-                return self.walk(entry, frozenset(inner))
+            found = frozenset()
+            cur_insns, cur_calls, cur_tables, cur_seen = [seen[a] for a in sorted(seen)], calls, tables, seen
+            while True:
+                more = frozenset(self.long_branches(entry, cur_seen)) - found
+                if not more:
+                    return cur_insns, cur_calls, cur_tables
+                self.long = {s for s in self.long if s[0] != entry}
+                found |= more
+                cur_insns, cur_calls, cur_tables = self.walk(entry, found, limit, strict)
+                if not cur_insns:
+                    return cur_insns, cur_calls, cur_tables
+                cur_seen = {i.addr: i for i in cur_insns}
+        self.long.update(long_sites)
         return [seen[a] for a in sorted(seen)], calls, tables
+
+    @staticmethod
+    def _uses_lr(i):
+        if i.kind == "block" and not i.load and i.rn == 13 and i.rlist >> LR & 1:
+            return True
+        if i.kind == "bx" and i.rm == LR:
+            return True
+        if i.kind == "dp" and (i.rn == LR or (i.op2 and i.op2[0] in ("reg", "rs") and LR in i.op2[1:4])):
+            return True
+        return i.kind == "mem" and not i.load and i.rd == LR
+
+    @staticmethod
+    def _pops_frame_return(prev, i):
+        if i.kind == "block" and i.load and i.rn == 13 and i.rlist >> PC & 1:
+            return True
+        return (i.kind == "bx" and prev is not None and prev.addr + prev.size == i.addr
+                and prev.kind == "block" and prev.load and prev.rn == 13 and bool(prev.rlist >> i.rm & 1))
+
+    def _is_long_target(self, target, seen, depth=0):
+        """True when Thumb BL target is an agbcc intra-function block/epilogue unreachable by straight fallthrough
+        (e.g. behind a literal pool): never saves or reads lr, is not a bx veneer, and returns by popping the caller's
+        stack frame or branching back into seen."""
+        if depth > 3:
+            return False
+        t0 = self.decode(target, True)
+        if t0 is None or t0.kind in ("bx", "undef") or self._uses_lr(t0):
+            return False
+        sub_seen, work, sub_bls, reaches_owner = {}, [target], [], False
+        while work and len(sub_seen) < 512:
+            a, prev = work.pop(), None
+            while a not in sub_seen and len(sub_seen) < 512:
+                i = self.decode(a, True)
+                if i is None or i.kind == "undef":
+                    break
+                if self._uses_lr(i):
+                    return False
+                sub_seen[a] = i
+                if self._pops_frame_return(prev, i):
+                    reaches_owner = True
+                    break
+                if i.kind == "b" and not i.link:
+                    if i.target in seen:
+                        reaches_owner = True
+                    else:
+                        work.append(i.target)
+                    if i.cond == AL:
+                        break
+                elif i.kind == "b" and i.link and i.tthumb:
+                    if i.target in seen and seen[i.target].kind != "bx":
+                        reaches_owner = True
+                        break
+                    sub_bls.append(i.target)
+                elif writes_pc(i) and i.cond == AL:
+                    break
+                prev, a = i, a + i.size
+        return reaches_owner or any(self._is_long_target(t2, seen, depth + 1) for t2 in sub_bls)
 
     def long_branches(self, entry, seen):
         """Targets of BLs into the function's own body that are branches, not calls: the function saved lr on entry
@@ -201,7 +275,9 @@ class Census:
                for i in seen.values()):
             return set()
         return {i.target for i in seen.values() if i.kind == "b" and i.link and i.tthumb == thumb
-                and i.target in seen and i.target != entry[0] and seen[i.target].kind != "bx"}
+                and i.target != entry[0]
+                and ((i.target in seen and seen[i.target].kind != "bx")
+                     or (thumb and i.target not in seen and self._is_long_target(i.target, seen)))}
 
     def discover(self, entries, indirect=True):
         """{function key: [Insn]}, {insn key: [jump-table targets]}, sorted targets outside the ROM. With indirect,
@@ -236,6 +312,7 @@ class Census:
                     if cp not in copied:
                         copied.add(cp)
                         pending.append(map_copy(self, *cp))
+            pending.extend(sorted(segment_gaps(self, funcs)))
             for key in sorted(external):
                 if self.mapped(key[0], 2 if key[1] else 4):
                     external.discard(key)

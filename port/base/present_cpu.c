@@ -4,22 +4,12 @@
  * a console that composes more of its world to the sides posts the frame with its screen's width (cpu_present_post_wide),
  * and the sides are drawn beside the screen at the same dot size: nothing is stretched or cropped.
  *
- * The shaders are small enough to compile at start-up, with the compiler Windows carries (d3dcompiler_47.dll).
- *
- * --present-thread on|off|auto (auto, the default: on in a play run): frames are shown by a thread of their own at the
- * frame-rate cap (--fps, the menu's; 144 a second unless chosen, the target's rate; 0 as many as the display takes), so
- * a tick and its picture, however long, take nothing from a shown frame. The console's thread posts each finished frame (cpu_present_post), copied into one of
- * three buffers; the showing thread takes the newest whole one, and shows it again while no newer one is ready; it draws
- * only when the display will take the frame (gfx_can_show). No game code runs there. The device context is shared under gfx_lock (host.h); the window's events stay on the console's
- * thread. --present-check on: each buffer shown is hashed against the frame posted into it, a frame taken while a newer
- * one was posted and a frame older than one already shown are counted, so a torn or stale picture shows in the log's
- * "present check" line. The check's copy waits halfway (copy_frame), so a fault in the hand-over shows in most frames.
- *
- * Nearest existing: runtime/frame_thread.c, the Dreamcast's thread of in-between frames: it draws blended scenes with
- * the PVR renderer and is held by it; this one shows a finished CPU buffer, which any CPU-composed console can use. */
+ * The optional showing thread consumes the newest of three slots. The
+ * posting thread never modifies a taken slot. --present-check hashes it. */
 #include <stdlib.h>
 #include <string.h>
 #include "present_cpu.h"
+#include "frame_diag.h"
 #include "present_overlay.h"
 #include "present.h"
 #include "host.h"
@@ -28,7 +18,6 @@
 #pragma warning(disable : 4201)
 #include <d3dcompiler.h>
 #pragma warning(pop)
-
 static const char k_hlsl[] =
     "Texture2D t : register(t0); SamplerState s : register(s0);\n"
     "struct V { float4 p : SV_Position; float2 uv : TEXCOORD0; };\n"
@@ -187,7 +176,6 @@ void cpu_present_overlay(const PresentOverlay *o, unsigned n)
     if (g_over_n) memcpy(g_over_next, o, g_over_n * sizeof *o);
 }
 
-/* ---- --present-thread ---- */
 #ifndef CREATE_WAITABLE_TIMER_HIGH_RESOLUTION
 #define CREATE_WAITABLE_TIMER_HIGH_RESOLUTION 0x00000002
 #endif
@@ -292,18 +280,22 @@ static DWORD WINAPI show_thread(void *arg)
         if (s >= 0) memcpy(g_over_copy, g_slot[s].over, g_slot[s].over_n * sizeof g_over_copy[0]), g_over_shown = g_over_copy, g_over_shown_n = g_slot[s].over_n; /* for its repeats too */
         if (s >= 0 && g_slot[s].gpu) ok = show_gpu(g_gslot[s].tex, g_gslot[s].w, g_gslot[s].h, g_slot[s].w, g_slot[s].h, g_slot[s].sw);
         else if (s >= 0) ok = upload(g_check && g_ck_px ? g_ck_px : g_slot[s].px, g_slot[s].w, g_slot[s].h, g_slot[s].sw);
-        if (g_show) draw_and_show();
-        pov_drain(4); /* textures a console let go (present_overlay.c): released here, not on the console's thread */
-        play_stats_draw(0);
-        gfx_unlock();
-        g_ck_new += ok;
+        /* Upload has consumed the slot. Release it before any display wait.
+           The swap chain and immediate context still share the resize lock. */
         if (s >= 0) {
             EnterCriticalSection(&g_cs);
             g_taken = -1;
             LeaveCriticalSection(&g_cs);
         }
+        g_ck_new += ok;
+        if (g_show) draw_and_show();
+        pov_drain(4);
+        /* No swap chain offscreen. Model a driver stalling inside Present. */
+        if (g_gfx.headless && gfx_present_stall_us()) pace_sleep_us(gfx_present_stall_us());
+        play_stats_draw(0);
         g_ck_shown += g_show != NULL;
         play_stats_shown();
+        gfx_unlock();
     }
 }
 
@@ -338,8 +330,12 @@ void cpu_present_post(const u32 *xrgb, unsigned w, unsigned h, u32 vb) { cpu_pre
 void cpu_present_post_wide(const u32 *xrgb, unsigned w, unsigned h, u32 vb, unsigned sw)
 {
     int s = 0;
+    frame_diag_cpu(xrgb, w, h, sw);
     if (!g_up) {
+        int own = !play_stats_drawing();
+        if (own) play_stats_draw(1);
         g_post_sw = sw, cpu_present(xrgb, w, h), g_post_sw = 0;
+        if (own) play_stats_draw(0), play_stats_shown();
         return;
     }
     EnterCriticalSection(&g_cs); /* the showing thread takes only the newest: a slot neither it nor the one shown is free */
@@ -362,6 +358,7 @@ void cpu_present_post_wide(const u32 *xrgb, unsigned w, unsigned h, u32 vb, unsi
 void cpu_present_post_gpu(void *texture, unsigned tw, unsigned th, unsigned w, unsigned h, u32 vb, unsigned sw)
 {
     int s = 0, ok;
+    frame_diag_gpu();
     if (!g_vs || !g_gfx.frame_rtv) return;
     if (!g_up) {
         g_over_shown = g_over_next, g_over_shown_n = g_over_n, g_over_n = 0;
@@ -394,6 +391,7 @@ void cpu_present_report(void)
 
 void cpu_present_view(PortView *v)
 {
+    v->headless = g_gfx.headless, v->warp = g_gfx.warp;
     v->out_w = g_gfx.out_w, v->out_h = g_gfx.out_h, v->frame_w = g_shown_w, v->frame_h = g_shown_h;
     v->presented_fps = (float)gfx_presented_fps();
 }

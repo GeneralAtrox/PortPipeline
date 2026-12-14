@@ -53,8 +53,16 @@ void json_str(Json *j, const char *s, u32 max)
 }
 
 /* The field's bytes in guest memory, through its pointer chain; NULL if any step is outside it. */
+static __declspec(thread) const SceneValues *selected;
+void scene_values_select(const SceneValues *values) { selected = values; }
+
 static const u8 *field_at(const SceneField *f)
 {
+    if (selected) {
+        size_t i = (size_t)(f - scene_fields);
+        if (i >= 128 || selected->offset[i] == ~0u) return NULL;
+        return selected->bytes + selected->offset[i];
+    }
     u32 a = (u32)(uintptr_t)f->addr;
     for (u32 i = 0; i < f->deref_count; i++) {
         const u8 *p = console_guest_ptr(a, 4u);
@@ -62,6 +70,20 @@ static const u8 *field_at(const SceneField *f)
         a = *(const u32 *)p + (u32)f->deref[i];
     }
     return console_guest_ptr(a, f->size);
+}
+
+void scene_values_capture(SceneValues *out)
+{
+    u32 n = 0;
+    for (u32 i = 0; i < scene_field_count && i < 128; i++) {
+        const SceneField *f = &scene_fields[i];
+        const u8 *p = field_at(f);
+        out->offset[i] = ~0u;
+        if (!p || f->size > sizeof out->bytes - n) continue;
+        out->offset[i] = n;
+        memcpy(out->bytes + n, p, f->size);
+        n = (n + f->size + 7) & ~7u;
+    }
 }
 
 /* An integer field's value; 0 if it is not one or cannot be read. */

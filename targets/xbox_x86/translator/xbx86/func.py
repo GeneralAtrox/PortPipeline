@@ -16,6 +16,7 @@ import collections
 from . import decode_x87, kernel_exports, lift, lift_bits, lift_ext, lift_mmx, lift_sse, lift_x87
 from .decode import Undecodable, decode
 from .decode_bits import PORT
+from .dispatch import closed_table, edge_table
 from .jtable import _prev, _table, inline_dispatch, resolve, taken_dispatch, valid_chain
 
 LOOPS = ("loop", "loope", "loopne")
@@ -60,8 +61,11 @@ def walk(ws, start, limit=None):
     sec = ws.section(start)
     lo, hi = (sec["va"], sec["va"] + min(sec["vsize"], sec["rawsize"])) if sec else (start, start)
 
+    def separate(t):
+        return t in ws.functions and (not PORT or ws.functions[t].get("loop_owner") != start)
+
     def inside(t):  # a jump target the body walks on to; another function start is a tail call instead
-        return t == start or (lo <= t < hi and t not in ws.functions) or t in w.labels
+        return t == start or (lo <= t < hi and not separate(t)) or t in w.labels
 
     work, pending, proven = [start], {}, {}
     while True:
@@ -71,7 +75,7 @@ def walk(ws, start, limit=None):
                 if not lo <= a < hi:
                     w.blockers["runs out of its body"] += 1
                     break
-                if a != start and a in ws.functions and a not in w.labels and prev is not None:
+                if a != start and separate(a) and a not in w.labels and prev is not None:
                     w.falls[prev.addr] = a
                     w.tails.add(a)
                     break
@@ -80,6 +84,11 @@ def walk(ws, start, limit=None):
                 except (Undecodable, IndexError):
                     w.blockers["undecodable bytes"] += 1
                     break
+                # The XDK debugger service returns past its trailing breakpoint.
+                # Group the pair only in the port walk. The decoder still gives
+                # each instruction its architectural length.
+                if ins.mn == "int2d" and ws.buf[a - ws.base + ins.size:a - ws.base + ins.size + 1] == b"\xcc":
+                    ins.size += 1
                 w.insns[a], prev = ins, ins
                 mn = ins.mn
                 if mn is None:
@@ -99,6 +108,8 @@ def walk(ws, start, limit=None):
                             ins.table = inline_dispatch(ws, w, ins, start)
                         if isinstance(ins.table, tuple):  # bound in a register: proven once the walk is done
                             pending[a], ins.table = ins.table, None
+                        elif PORT and ins.table is None:
+                            pending[a] = None
                         elif ins.table is None:
                             w.blockers["jmp [jump table]: bounds not proven"] += 1
                         else:
@@ -146,7 +157,10 @@ def walk(ws, start, limit=None):
                         break
                 a += ins.size
         for a in list(pending):
-            t = resolve(ws, w, w.insns[a], pending[a], lo, hi, start)
+            if pending[a] is None:
+                t = edge_table(ws, w, start, w.insns[a], lo, hi)
+            else:
+                t = resolve(ws, w, w.insns[a], pending[a], lo, hi, start)
             if t is not None:
                 w.insns[a].table, proven[a] = t, pending.pop(a)
                 w.labels.update(t)
@@ -154,7 +168,10 @@ def walk(ws, start, limit=None):
         if not work:
             break
     for a, pend in proven.items():  # the whole body walked: the register still holds the same bound
-        if resolve(ws, w, w.insns[a], pend, lo, hi, start) != w.insns[a].table:
+        checked = (edge_table(ws, w, start, w.insns[a], lo, hi) if pend is None else
+                   resolve(ws, w, w.insns[a], pend, lo, hi, start))
+        if checked != w.insns[a].table and not (pend is None and checked is None
+                                                and closed_table(ws, w, start, w.insns[a])):
             w.blockers["jmp [jump table]: bounds not proven"] += 1
     if pending:
         w.blockers["jmp [jump table]: bounds not proven"] += len(pending)
@@ -162,7 +179,7 @@ def walk(ws, start, limit=None):
     for x, y in zip(order, order[1:]):
         if x + w.insns[x].size > y:
             w.blockers["overlapping instructions"] += 1
-    if any(not valid_chain(w, start, a, ch) for a, ch in w.chains.items()):
+    if any(proven.get(a, True) is not None and not valid_chain(w, start, a, ch) for a, ch in w.chains.items()):
         w.blockers["jmp [jump table]: bounds not proven"] += 1
     if w.falls and any(f in w.labels for f in w.falls.values()):
         w.blockers["falls into a start it also jumps to"] += 1
@@ -296,6 +313,8 @@ def translate(ws, addr):
     sse = any(i.mn in lift_sse.HANDLERS for i in w.insns.values())
     out = ['#include "xb_rt.h"'] + (['#include "xb_mmx.h"'] if mmx else ['#include "xb_sse.h"'] if sse else []) + ["", "/* %08x %s */" % (addr, name.replace("*/", "* /")),
            "void xb_fn_%08x(XbCpu *c)" % addr, "{", "    XB_ENTER(c);"]
+    if any(i.mn in ("rcpss", "rcpps") for i in w.insns.values()):
+        out.insert(1, "#include <xmmintrin.h>")
     low = min(w.insns) < addr  # the body holds shared code below the entry: start at the entry, not the lowest address
     if low:
         out.append("    goto L_%08x;" % addr)

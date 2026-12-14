@@ -10,7 +10,7 @@ and to resolve names by calls.
 Cache: <fp dir>/<sha1 of the library file, 16 hex>.fp.z (zlib over JSON), so a changed or renamed file is never read
 from a stale record; index-<kit folder name>.json holds each library file's version records (below), keyed by name,
 size and modification time. The files are derived from Microsoft's libraries (their names and code), so the fp dir is
-never in a repository: the default is DecompPipeline/.work/xdk_fp_x86, which git ignores.
+never in a repository: the default is .work/xdk_fp_x86 under the checkout root, which git ignores.
 
 Choosing libraries: an XBE's library table names each linked library by an 8-character record (XAPILIB, D3D8LTCG,
 ...) with its build. The library files carry the same record (name, 1.0.<build>, flags) in their objects, so the index

@@ -1,17 +1,19 @@
 /* The VMU screen: each memory card's 48x32 LCD (sdk/maple_pad.c hands over the dots its last block lit, as the player
  * sees them in the controller) drawn beside the game's picture, with the VMU's look: dark blue dots on the grey-green
  * glass inside the white case. --vmu-screen off|side|over (the menu bar's Display > VMU screen):
- *   off   (default) not drawn: the console shows it on the controller, not the television, and a game's screen often
- *         holds one still picture (such as its boot picture), which would sit lit beside the play;
+ *   off   default for games with no private hand, since a game's screen often
+ *         holds one still picture (such as its boot picture) throughout play
  *   side  in the bar beside a 4:3 picture (the left one), never over the picture; nothing where the bar is too narrow
  *         (a wide window with widescreen on fills it);
- *   over  in the picture's top-left corner, over the game.
+ *   over  in the picture's top-left corner, the default for games with private hands.
  * A card shows once a block has reached it; several stack (A1 first). Only the back buffer gets it: frame dumps and
  * scene dumps are the game's picture alone. */
 #include <string.h>
 #include "gfx.h"
 #include "platform.h"
 #include "host.h"
+#include "../dc_vmu.h"
+#include "netplay.h"
 
 #define CARDS 8u
 #define DOTS_W 48u
@@ -36,7 +38,7 @@ typedef struct Panel {
 } Panel;
 
 static Panel g_panel[CARDS];
-static int g_mode; /* VMU_SCREEN_OFF, _SIDE, _OVER */
+static int g_mode = -1; /* use the game's default until the player chooses a mode */
 
 static const char *const kModes[] = {"off", "side", "over"};
 
@@ -49,7 +51,7 @@ int gfx_vmu_option(const char *arg, const char *value)
 }
 
 void gfx_vmu_set_mode(int mode) { g_mode = mode >= 0 && mode <= 2 ? mode : 0; }
-int gfx_vmu_mode(void) { return g_mode; }
+int gfx_vmu_mode(void) { return g_mode < 0 ? (dc_private_vmus ? 2 : 0) : g_mode; }
 const char *gfx_vmu_mode_name(int mode) { return kModes[mode >= 0 && mode <= 2 ? mode : 0]; }
 
 void host_vmu_lcd(u32 card, const u8 *dots)
@@ -116,7 +118,7 @@ static u32 place(u32 *x, u32 *y)
     u32 margin = g_gfx.out_h / MARGIN_DIV, s = g_gfx.out_h / SCALE_DIV;
     if (s < 1u) s = 1u;
     if (s > SCALE_MAX) s = SCALE_MAX;
-    if (g_mode == 1) { /* side: inside the left bar */
+    if (gfx_vmu_mode() == 1) { /* side: inside the left bar */
         while (s > 1u && PANEL_W(s) + 2u * margin > g_gfx.frame_x) s--;
         if (s < 2u || PANEL_W(s) + 2u * margin > g_gfx.frame_x) return 0;
         *x = (g_gfx.frame_x - PANEL_W(s)) / 2u;
@@ -131,11 +133,15 @@ static u32 place(u32 *x, u32 *y)
 void gfx_vmu_draw(void *back_buffer)
 {
     u32 x, y, s;
-    if (!g_mode || !g_gfx.dev || !back_buffer) return;
+    if (!gfx_vmu_mode() || !g_gfx.dev || !back_buffer) return;
+    /* Keep every guest LCD in the simulated machine. Only the local
+     * controller's sockets belong on this player's online display. */
+    NpSession *room = dc_private_vmus ? np_current() : NULL;
     s = place(&x, &y);
     if (!s) return;
     for (u32 c = 0; c < CARDS; c++) {
         Panel *p = &g_panel[c];
+        if (room && c / 2u != (u32)np_slot(room)) continue;
         if (!p->shown) continue;
         if (y + PANEL_H(s) > g_gfx.out_h || !fill(p, s)) return;
         ID3D11DeviceContext_CopySubresourceRegion(g_gfx.ctx, (ID3D11Resource *)back_buffer, 0, x, y, 0,

@@ -1,4 +1,4 @@
-"""Judge xenon-translate's C with DecompPipeline's judge, unchanged (the xbox360_ppc target's run_check through
+"""Judge xenon-translate's C with PortPipeline's judge, unchanged (the xbox360_ppc target's run_check through
 core/check: lint, MSVC build, run every test vector of the prepared harness, compare with the oracle's expected
 results).
 
@@ -45,7 +45,7 @@ import sys
 import time
 from collections import Counter
 
-DP = pathlib.Path(__file__).resolve().parents[4]  # the DecompPipeline checkout this translator is part of
+DP = pathlib.Path(__file__).resolve().parents[4]  # the PortPipeline checkout this translator is part of
 HERE = pathlib.Path(__file__).resolve().parents[1]
 sys.path.insert(0, str(HERE))
 

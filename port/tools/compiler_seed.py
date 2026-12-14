@@ -4,7 +4,7 @@ builds and ABI try_compiles for C and CXX a fresh folder).
 
 What is kept: CMakeFiles/<cmake version>/CMakeCCompiler.cmake, CMakeCXXCompiler.cmake and
 CMakeRCCompiler.cmake (the detected id, version, standard-library paths, ABI and "works" results), stored under
-DecompPipeline/.work/compiler_detect/<key>. Never CompilerId*/ (build products). The key is a hash of everything the
+PortPipeline/.work/compiler_detect/<key>. Never CompilerId*/ (build products). The key is a hash of everything the
 detection reads: cmake's version and file, the generator and make program, the toolchain file, the compiler, linker,
 resource-compiler and manifest-tool files (path, size, time), and the whole captured Visual Studio environment (PATH,
 INCLUDE, LIB, the toolset and SDK versions, CL/LINK options) except the temp folders and processor facts. Any change

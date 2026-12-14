@@ -9,7 +9,7 @@
 //    functions come from the catalog, not from Ghidra's searches;
 //  - disassembles and creates the functions of ghidra_setup.txt beside the binary (tools/ghidra_setup.py): exact
 //    bodies, the save/restore helper families with a label per entry, and the import thunks.
-//@category DecompPipeline
+//@category PortPipeline
 import ghidra.app.cmd.disassemble.DisassembleCommand;
 import ghidra.app.script.GhidraScript;
 import ghidra.program.model.address.*;

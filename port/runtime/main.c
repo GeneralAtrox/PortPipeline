@@ -31,6 +31,8 @@
  *                                  (the hardware check, with --lockstep; hw_check.c)
  *            [--diag-skip FILE] [--diag-cover FILE]   (bring-up sweeps, tools/bu_sweep.py; diag.c)
  *            [--survey 1]         (the boot survey: every missing piece in one run, bring-up only; survey.c)
+ *            [--addons off] [--list-addons] [--addon NAME=on|off] [--list-audio-stems] [--audio-stem ID=GAIN]
+ *            [--aspect auto|W:H] [--internal-resolution WxH | --render-scale K] [--msaa off|2|4|8]
  *            [--ssaa 2|4] [--aniso N]   (look-review prototypes, off by default: supersampling, anisotropic
  *                                  filtering; runtime/gfx/gfx_present.c, pvr/pvr_states.c)
  */
@@ -51,6 +53,10 @@
 #include "work_count.h"
 #include "survey.h"
 #include "aica.h"
+#include "dc_addons.h"
+#include "dc_net.h"
+#include "audio_stems.h"
+#include "port_addon.h"
 
 #ifdef PORT_CHECKED
 #include <rtcapi.h>
@@ -146,6 +152,8 @@ void port_exit(const char *why, int code)
     pvr_tex_report();
     dc_wait_report(); /* the nativiser's wait_loops: nothing when no loop was passed */
     prof_report();
+    if (code != PORT_EXIT_WATCHDOG) dc_net_shutdown();
+    port_addons_shutdown();
     lockstep_close();
     port_log_flush();
     host_stopped(why, code, !strcmp(why, "the entry function returned") ? HOST_STOPPED_ENTRY : HOST_STOPPED_AUTO);
@@ -222,6 +230,14 @@ static int load_boot(const char *image, const char *dump)
         }
     }
     port_bios_init(); /* the boot ROM's system-call vectors, as it leaves them (bios_dc.c) */
+    if (!g_thunks) {
+        if (memcmp(data, (const void *)(uintptr_t)guest_fold(PORT_IMAGE_BASE), size)) {
+            free(data);
+            port_log("disc: guest boot image changed before entry\n");
+            return PORT_EXIT_FAILED;
+        }
+        port_log("disc: %u boot bytes verified, 0 guest bytes patched\n", size);
+    }
     g_boot_image = data; /* kept: the thunks overwrite function starts in guest RAM (port_boot_image) */
     g_boot_size = size;
     return 0;
@@ -273,9 +289,18 @@ int port_main(int argc, char **argv)
 static int start_main(int argc, char **argv)
 {
     const char *image = NULL, *log = "port.log", *fsca = NULL, *dump = NULL, *must = NULL;
+    int retail = 0;
     host_set_args(argc, argv);
+    audio_stems_begin();
+    if (!dc_addons_register()) return PORT_EXIT_FAILED;
     for (int i = 1, used; i < argc; i += used) {
         const char *a = argv[i], *v = i + 1 < argc ? argv[i + 1] : NULL;
+        if (v && !strcmp(a, "--addons") && !strcmp(v, "off")) retail = 1;
+        used = audio_stems_option(a, v); /* --addons off also goes to the registry */
+        if (!used) used = dc_display_option(a, v);
+        if (!used) used = port_addons_option(a, v);
+        if (used < 0) return PORT_EXIT_FAILED;
+        if (used) continue;
         if ((used = input_live_option(a, v)) != 0) continue; /* every argument is offered to it first: the options below
                                                                   would otherwise hide --fixed-clock and --fast-until */
         if ((used = dc_state_option(a, v)) != 0) continue; /* before --fast-until and --replay: a state load sets them */
@@ -302,10 +327,12 @@ static int start_main(int argc, char **argv)
                  (used = pace_option(a, v)) == 0 && (used = survey_option(a, v)) == 0)
             used = 1; /* unknown: skipped */
     }
+    if (audio_stems_finish() || port_addons_list_requested()) return 0;
     port_log_open(log);
     game_log_start();
     host_phangrade_start();
     dc_state_start();
+    port_speed_allow(1);
 #ifdef PORT_CHECKED
     _RTC_SetErrorFuncW(rtc_report);
 #endif
@@ -318,6 +345,17 @@ static int start_main(int argc, char **argv)
         return PORT_EXIT_FAILED;
     }
     if (!guest_mem_init() || !sh4_rt_init(fsca)) return PORT_EXIT_FAILED;
+    if (!dc_addons_start()) return PORT_EXIT_FAILED;
+    /* An explicit retail comparison for a game with registered add-ons must
+     * also bypass the optional guest-code dispatch accelerator. Indirect
+     * calls use the normal non-executable RAM handler instead. */
+    if (retail && port_game_addons.n) {
+        g_thunks = 0;
+        gfx_option("--texture-pack", "off");
+    }
+    int boot = load_boot(image, dump);
+    if (boot) return boot;
+    dc_net_init();
     if (!gfx_init()) return PORT_EXIT_FAILED;
     if (!dispatch_install()) {
         port_log("dispatch: cannot install the handler\n");
@@ -326,8 +364,6 @@ static int start_main(int argc, char **argv)
     port_log("dispatch: %d guest functions\n", dispatch_count());
     diag_install();
     survey_start(); /* --survey 1 only */
-    int boot = load_boot(image, dump);
-    if (boot) return boot;
     DuplicateHandle(GetCurrentProcess(), GetCurrentThread(), GetCurrentProcess(), &g_game_thread, 0, FALSE,
                     DUPLICATE_SAME_ACCESS);
     if (g_seconds) CreateThread(NULL, 0, watchdog, NULL, 0, NULL);

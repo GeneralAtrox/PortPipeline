@@ -4,7 +4,7 @@
  * to 0x3ff, where the voice ends. A rate R (0..31) is 2R, raised by the key scale KRS (0..14) and the octave; its
  * time for the whole range halves every 4 steps, as the chip's rate tables give it: a decay or release 118.2 s at 2, an
  * attack 8.1 s at 2 (instant from 62); rates 0 and 1 hold. The output's attenuation is the envelope plus TL (0.375 dB
- * a step), both off with VOFF; DISDL and DIPAN are aica.c's levels. */
+ * a step), both off with VOFF, plus DISDL and DIPAN. */
 #include <math.h>
 #include <string.h>
 #include "aica_arm.h"
@@ -14,17 +14,18 @@
 #define EG_DECAY1 1u
 #define EG_DECAY2 2u
 #define EG_RELEASE 3u
-#define GAIN_STEPS 2048u /* TL * 4 + the envelope, in 0.09375 dB steps */
+#define GAIN_STEPS 255u /* index 255 and above mute the channel */
 
 typedef struct {
     u32 state;
     float att;       /* the envelope's attenuation, 0..EG_MAX */
     float attack, d1, d2, rr; /* per output frame: the attack's factor, the decays' and release's rise */
     float dl;
-    u32 tl;          /* TL * 4, or 0 with VOFF */
+    u32 tl;          /* TL, or 0 with VOFF */
     int voff;
 } Eg;
 
+#include "dc_rewind_region.h"
 u8 g_aica_regs[AICA_REG_SIZE];
 static Eg g_eg[AICA_VOICES];
 static float g_gain[GAIN_STEPS];
@@ -69,7 +70,7 @@ static void eg_rates(u32 ch)
     e->rr = rise(eff_rate(ch, field(ch, 0x14, 4, 0)));
     e->dl = (float)(field(ch, 0x14, 9, 5) * 32u);
     e->voff = (int)field(ch, 0x28, 6, 6);
-    e->tl = e->voff ? 0u : field(ch, 0x28, 15, 8) * 4u;
+    e->tl = e->voff ? 0u : field(ch, 0x28, 15, 8);
 }
 
 /* The voice's step (16.16): (1024 + FNS) / 1024 times 2 to the signed octave. */
@@ -138,7 +139,22 @@ u32 aica_chan_monitor(u32 ch, u32 reg)
     return lp << 15 | e->state << 13 | (level > 0x1fffu ? 0x1fffu : level);
 }
 
-float aica_chan_env(u32 v)
+/* One Q15 lookup per side after adding attenuation in TL units. IMXL
+ * feeds a separate DSP bus and does not reduce the direct send. */
+static float gain(u32 i) { return i < GAIN_STEPS ? g_gain[i] : 0.0f; }
+static u32 send_att(u32 level) { return level ? (15u - level) * 8u : GAIN_STEPS; }
+
+void aica_chan_output(float *left, float *right)
+{
+    u32 control = aica_reg16(0x2800);
+    float master = gain(send_att(control & 15u));
+    if (control & 0x8000u) *left = *right = (*left + *right) * 0.5f;
+    if (control & 0x100u) master *= 0.25f; /* DAC18B to 16-bit output */
+    *left *= master;
+    *right *= master;
+}
+
+static int direct_gains(u32 v, float *left, float *right)
 {
     Eg *e = &g_eg[v];
     switch (e->state) {
@@ -159,20 +175,34 @@ float aica_chan_env(u32 v)
         break;
     default:
         e->att += e->rr;
-        if (e->att >= EG_MAX) return -1.0f;
+        if (e->att >= EG_MAX) return 0;
         break;
     }
-    u32 i = e->tl + (e->voff ? 0u : (u32)e->att);
-    return i < GAIN_STEPS ? g_gain[i] : 0.0f;
+    u32 direct = aica_reg16(v * AICA_CHAN_SIZE + 0x24u);
+    u32 att = e->tl + (e->voff ? 0u : (u32)e->att >> 2) + send_att((direct >> 8) & 15u);
+    float full = gain(att), side = gain(att + send_att(~direct & 15u));
+    *left = direct & 16u ? full : side;
+    *right = direct & 16u ? side : full;
+    return 1;
+}
+
+/* Reaching LEA without looping disables the channel. A subsequent KYONEX
+ * for another voice must not restart this one from a stale KYONB. */
+static void channel_ended(u32 ch)
+{
+    g_aica_regs[ch * AICA_CHAN_SIZE + 1u] &= 0xbfu;
+    g_eg[ch].state = EG_RELEASE;
+    g_eg[ch].att = EG_MAX;
 }
 
 void aica_chan_reset(void)
 {
-    for (u32 i = 0; i < GAIN_STEPS; i++) g_gain[i] = (float)pow(10.0, -0.09375 * (double)i / 20.0);
+    for (u32 i = 0; i < GAIN_STEPS; i++)
+        g_gain[i] = (float)(u32)(32768.0 / exp2((double)i / 16.0)) / 32768.0f;
     memset(g_eg, 0, sizeof g_eg);
     for (u32 v = 0; v < AICA_VOICES; v++) {
         g_eg[v].state = EG_RELEASE;
         g_eg[v].att = EG_MAX;
     }
-    aica_envelope_hook(aica_chan_env);
+    aica_envelope_hook(direct_gains, channel_ended);
 }

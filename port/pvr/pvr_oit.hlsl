@@ -50,8 +50,7 @@ void ps_gather(PSIn i, uint prim : SV_PrimitiveID)
 // A translucent modifier volume's triangle: flips the parity of the shadow fragments behind it.
 void ps_volume(PSIn i)
 {
-    uint count = 0u;
-    for (uint n = heads_out[uint2(i.pos.xy)]; n != OIT_END && count < OIT_MAX; n = nodes_out[n].next, count++)
+    for (uint n = heads_out[uint2(i.pos.xy)]; n != OIT_END; n = nodes_out[n].next)
         if ((nodes_out[n].prim & N_SHADOW) && i.invw > asfloat(nodes_out[n].depth))
             InterlockedXor(nodes_out[n].prim, N_PARITY);
 }
@@ -61,8 +60,7 @@ void ps_volume(PSIn i)
 // own triangles carry instruction 0, so the mode is the caller's: pvr_modvol.c.)
 void ps_merge(PSIn i)
 {
-    uint count = 0u;
-    for (uint n = heads_out[uint2(i.pos.xy)]; n != OIT_END && count < OIT_MAX; n = nodes_out[n].next, count++) {
+    for (uint n = heads_out[uint2(i.pos.xy)]; n != OIT_END; n = nodes_out[n].next) {
         uint p = nodes_out[n].prim;
         if (p & N_PARITY)
             nodes_out[n].prim = (p & ~N_PARITY) | N_INSIDE;
@@ -96,14 +94,29 @@ float4 unpack(uint c)
     return float4(c & 255u, (c >> 8) & 255u, (c >> 16) & 255u, c >> 24) / 255.0;
 }
 
+bool submitted_before(Node a, Node b)
+{
+    return a.batch < b.batch || (a.batch == b.batch && (a.prim & N_PRIM) < (b.prim & N_PRIM));
+}
+
 float4 ps_resolve(float4 pos : SV_Position) : SV_Target
 {
     uint2 px = uint2(pos.xy);
     float4 dst = opaque[px];
     uint list[OIT_MAX];
     uint count = 0u;
-    for (uint n = heads[px]; n != OIT_END && count < OIT_MAX; n = nodes[n].next)
+    uint n = heads[px];
+    for (; n != OIT_END && count < OIT_MAX; n = nodes[n].next)
         list[count++] = n;
+    // Dense particle effects can exceed the per-pixel sort buffer. Keep the
+    // last submitted triangles, independent of GPU append order. A volume
+    // must also have visited all candidates before we choose this subset.
+    for (; n != OIT_END; n = nodes[n].next) {
+        uint first = 0u;
+        [loop] for (uint i = 1u; i < OIT_MAX; i++)
+            if (submitted_before(nodes[list[i]], nodes[list[first]])) first = i;
+        if (submitted_before(nodes[list[first]], nodes[n])) list[first] = n;
+    }
     // Insertion sort: far (small 1/w) first; equal depths in submission order.
     for (uint k = 1u; k < count; k++) {
         uint cur = list[k];

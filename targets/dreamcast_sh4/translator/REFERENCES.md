@@ -8,7 +8,7 @@ copied from, or ported line by line out of, any project below that is not the us
 - **sh2-translate** (`<projects>/External/sh2-translate`): the Saturn translator this repository started as a copy
   of (its history is kept here), and its later commit 0b28828 (jump tables in more shapes, `const_in`, two MSVC
   warning fixes), carried over.
-- **DecompPipeline, the Dreamcast target** (`<projects>/DecompPipeline/targets/dreamcast_sh4/`): the model the C must
+- **PortPipeline, the Dreamcast target** (`<projects>/DecompPipeline/targets/dreamcast_sh4/`): the model the C must
   match.
   - `runtime/tc_rt.h`, `tc_rt.c`: the runtime's calls, state (r8..r14, fr12..fr15, the FPU mode bits FR, SZ, PR),
     `tc_spin`, `sh4_ftrc`, `sh4_fmac`, `sh4_fsca`, `sh4_fsrra`, `sh4_ftrv`, the store-queue window, DN as SSE
@@ -16,7 +16,7 @@ copied from, or ported line by line out of, any project below that is not the us
   - `ghidra_scripts/TcOracle.java`, `TcBase.java` (the P0 mirror fold of addresses and jump targets), `TcFpu.java`
     (the FPU model, NaN payloads not modelled), `TcSq.java` (the store queues).
   - `target.json`: image base, byte order, the facts the translator takes.
-- **DecompPipeline core** (`<projects>/DecompPipeline/core/`): `check.py` (the judge: lint, build flags
+- **PortPipeline core** (`<projects>/DecompPipeline/core/`): `check.py` (the judge: lint, build flags
   `/O1 /fp:strict /W4 /WX`, runner, compare), `lint.py` (the raw-C rules, no pragmas), `compare.py` (how results are
   compared: NaN-tolerant floats, the mirror rule, spin and halt), `paths.py`, `ret_reg.py`, `scope.py`.
 - **The game workspaces** (Toy Commander, Power Stone 2, Spawn): read only, for their binaries, harnesses,

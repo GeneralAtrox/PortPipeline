@@ -18,10 +18,10 @@ import threading
 import onboard_dc_programs as P
 import onboard_stages as S
 
-# The proven oracle switches a new Dreamcast workspace starts with (docs/PERFORMANCE_CHECKLIST.md, TcCtxCap and the
+# The proven oracle switches a new Dreamcast workspace starts with (docs/archive/PERFORMANCE_CHECKLIST.md, TcCtxCap and the
 # tail and small memos; commit 4ba46588 for the step memo: harness bytes, runs and steps equal on the 60-function
 # sample; the decode memo, TcDecode: vectors, expected and summaries byte-equal, runs and steps equal and judge verdicts
-# equal on 26 Toy Commander functions, 2026-12-01, docs/PERFORMANCE_CHECKLIST.md). Written into the game's own project.json by Extract, right after game_setup made it and before any prepare,
+# equal on 26 Toy Commander functions, 2026-12-01, docs/archive/PERFORMANCE_CHECKLIST.md). Written into the game's own project.json by Extract, right after game_setup made it and before any prepare,
 # so they enter only that game's oracle stamps (target.json stamp_scopes) and judge stamp, once, while it has no
 # harness or kept verdict to restamp. config.json keeps them off: there they would move every game's stamps. A
 # workspace that already exists is left as it is.

@@ -38,6 +38,12 @@
 #define QACR_AREA3 0x0cu
 typedef void (*PortSqSink)(u32 phys, const u32 *block);
 void port_sq_away(u32 a, u32 qacr, const u32 *block); /* a send to an area other than RAM (guest_mem.c) */
+/* Kamui's direct list can use the upper half of the TA FIFO aperture as linear staging
+ * until kmRender. The other lists keep their full allocation in the game's RAM. */
+#define TA_DIRECT_PHYS 0x10400000u
+#define TA_DIRECT_BYTES 0x00400000u
+#define TA_DIRECT_P2 (0xa0000000u | TA_DIRECT_PHYS)
+int port_sq_direct(int enabled);
 void port_sq_set_ta(PortSqSink sink);                  /* where area 4's sends go (sdk/kamui_ta.c) */
 
 /* guest_mem.c */
@@ -61,6 +67,9 @@ volatile u32 *guest_hw_regs(void);
 u8 *guest_g2_modem_ram(void);
 void holly_g2_init(void);
 void holly_g2_irq(void);
+/* The G2 DMA channels (bit n: channel n) that ended since the last call; cleared by it. For a library that hangs its DMA end
+ * calls on Shinobi's chain events 0xa60 + 0x20 n (sy_chain.c), the console's G2 DMA end interrupts. */
+u32 holly_g2_take_done(void);
 void holly_vblank_irq(void);
 void holly_sdk_vblank(int active);
 void port_sh4_irq_event(u32 event, u32 vector_offset);

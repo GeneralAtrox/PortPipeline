@@ -1,6 +1,6 @@
 # Skies of Arcadia Legends (GSOE8P): translate-and-judge scorecard
 
-This run put DecompPipeline's GameCube route over the whole of Skies of Arcadia Legends' main.dol: prepare,
+This run put PortPipeline's GameCube route over the whole of Skies of Arcadia Legends' main.dol: prepare,
 translate and judge for every catalogued function. It is shorter than `PIKMIN_TRUTH_SCORE.md`. Skies has no public
 matching decomp to score against: the one public project, a static recompilation, has close to no matched C.
 The kill-rate sample and gc_truth scoring were left out on purpose. This file holds numbers only; per-function lists

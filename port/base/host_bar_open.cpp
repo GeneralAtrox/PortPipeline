@@ -13,6 +13,7 @@
 #include "game_log.h"
 #include "host.h"
 #include "host_internal.hpp"
+#include "controls.hpp"
 
 namespace bar {
 namespace {
@@ -72,7 +73,7 @@ LRESULT CALLBACK pop_proc(HWND h, UINT msg, WPARAM wp, LPARAM lp)
     }
 }
 
-bool guide_free() // no game action on Guide: the player's key screen (input_ex_assign.c) or Input > Controls
+bool guide_free() // no game action on Guide: the player's key screen (input_ex_assign.c) or Settings > Inputs
 {
     for (unsigned row = 0; row < PORT_PAD_EX_ROWS; row++)
         if (port_pad_ex_row_bit(row) == HOST_PAD_GUIDE)
@@ -81,17 +82,11 @@ bool guide_free() // no game action on Guide: the player's key screen (input_ex_
     unsigned na = 0;
     console_actions(&na);
     for (unsigned s = 1; s < input_source_count(); s++)
-        if (!_stricmp(input_source_name(s), "GUIDE"))
+        if (!_stricmp(input_source_name(s), "GUIDE")) {
+            if ((input_bind_get(INPUT_BIND_REWIND) | input_bind_get(INPUT_BIND_SPEED)) & (1u << s)) return false;
             for (unsigned i = 0; i < na && i < 32; i++)
                 if (input_bind_get(i) >> s & 1u) return false;
-    return true;
-}
-
-bool escape_free() // no keyboard layout entry on Esc (input_kbm.c), and the game's text field shut (Esc is its)
-{
-    if (host_text_full_on()) return false;
-    for (unsigned i = 0; i < input_kbm_count(); i++)
-        if (!_stricmp(input_kbm_name(i), "ESCAPE") && input_kbm_get(i)) return false;
+        }
     return true;
 }
 
@@ -113,6 +108,7 @@ void run(int first, bool keys)
 {
     if (g.full) pop_show(true);
     g.tracking = true;
+    controls::release();
     // as the native menu: its marks set, the pointer let go (host_menu.cpp's subclass)
     SendMessageW(g.hwnd, WM_ENTERMENULOOP, FALSE, 0);
     SendMessageW(g.hwnd, WM_INITMENUPOPUP, reinterpret_cast<WPARAM>(g.menu), 0);
@@ -134,6 +130,7 @@ void run(int first, bool keys)
     SDL_FlushEvents(SDL_EVENT_KEY_DOWN, SDL_EVENT_KEY_UP);
     SDL_FlushEvents(SDL_EVENT_JOYSTICK_AXIS_MOTION, SDL_EVENT_JOYSTICK_BUTTON_UP);
     SDL_FlushEvents(SDL_EVENT_GAMEPAD_AXIS_MOTION, SDL_EVENT_GAMEPAD_BUTTON_UP);
+    if (id >= host::kGame && id <= host::kInputs) pop_show(false);
     if (id) SendMessageW(g.hwnd, WM_COMMAND, MAKEWPARAM(id, 0), 0); // as the native menu's choice (host_menu.cpp)
 }
 
@@ -197,20 +194,22 @@ namespace host {
 
 using namespace bar;
 
+void bar_open() { open_from_keys(); }
+
 void bar_poll()
 {
     if (g.slim && shot_on()) shots();
     if (g.request < 0) return;
     int first = g.request;
     g.request = -1;
-    if (g.slim && first < static_cast<int>(g.l.titles.size())) run(first, g.request_keys);
+    if (!g.slim || first >= static_cast<int>(g.l.titles.size())) return;
+    run(first, g.request_keys);
 }
 
 void bar_event(const void *sdl_event)
 {
     const SDL_Event &e = *static_cast<const SDL_Event *>(sdl_event);
     if (!g.slim) return;
-    if (e.type == SDL_EVENT_KEY_DOWN && !e.key.repeat && e.key.key == SDLK_ESCAPE && escape_free()) open_from_keys();
     if (e.type == SDL_EVENT_GAMEPAD_BUTTON_DOWN && e.gbutton.button == SDL_GAMEPAD_BUTTON_GUIDE && guide_free()) open_from_keys();
     if (e.type == SDL_EVENT_MOUSE_MOTION && g.full && !g.pop_shown && e.motion.y <= 1.0f &&
         !SDL_GetWindowRelativeMouseMode(SDL_GetWindowFromID(e.motion.windowID)))

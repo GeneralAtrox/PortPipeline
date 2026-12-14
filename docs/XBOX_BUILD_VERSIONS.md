@@ -2,7 +2,7 @@
 
 A lookup table of the 5 original Xbox development symbol sets we hold (PDB, MAP and debug executable sets: Halo three times, Gauntlet Dark Legacy, Kelly Slater's Pro Surfer), so you can find the sets that match your game's XDK build and middleware, and that hold the data you need. Made with `targets/gamecube_ppc/tools/symbol_inventory.py --console xbox` (readers in `tools/symset_xbox.py`, table writer in `tools/symset_consoles.py`) on 2026-11-19. Below the table is an **Our ports** section: the retail build of every Xbox game we port, with where each fact came from.
 
-**What this is made from.** Only facts read from the contents of the files: the library version records in each XBE header, the PDB and MAP contents, PE (Rich) header tool builds, library and object names, symbol counts, and middleware strings. Nothing is taken from file names except the set's own name. A field that could not be read says "not known" or "n/r". **It contains no symbol files, no name lists and no game code, and nothing from an XBE certificate except the title ID and version** (the signing and LAN keys are never read). The same facts are published as `XBOX_SYMBOL_SETS.csv` and `XBOX_SYMBOL_SETS.json` (stable field names, one row per set).
+**What this is made from.** Only facts read from the contents of the files: the library version records in each XBE header, the PDB and MAP contents, PE (Rich) header tool builds, library and object names, symbol counts, and middleware strings. Nothing is taken from file names except the set's own name. A field that could not be read says "not known" or "n/r". **It contains no symbol files, no name lists and no game code, and nothing from an XBE certificate except the title ID and version** (the signing and LAN keys are never read). The same facts are published as [XBOX_SYMBOL_SETS.csv](data/XBOX_SYMBOL_SETS.csv) and [XBOX_SYMBOL_SETS.json](data/XBOX_SYMBOL_SETS.json) (stable field names, one row per set).
 
 **The numbers.** 5 sets; 5 give an XDK build (read from XBE library records), 4 give function names (3 PDBs: Halo 2001-01-14, Gauntlet, Kelly Slater; and the Halo 2001-09-25 MAPs, 10,884 names without sizes), and the 3 PDBs carry sizes, types, locals and line numbers. Two PDBs (Halo 2001-01-14, Kelly Slater) match the executable in their folder by build id; Gauntlet's does not (see the notes after the table).
 
@@ -212,7 +212,7 @@ has to check it.
 ## Our ports
 
 <!-- ports -->
-Retail builds of the games we port (paths are under `C:/Projects/Phangrade`). **Source** names where each fact was read: a project's own docs, or a header or string read of the game's executable on our disk. "n.r." means not recorded anywhere we looked; no value is guessed. Nothing here is copied from a disc: only version numbers, build dates and library names.
+Retail builds of the games we port (paths are under `<WORKSPACE>`). **Source** names where each fact was read: a project's own docs, or a header or string read of the game's executable on our disk. "n.r." means not recorded anywhere we looked; no value is guessed. Nothing here is copied from a disc: only version numbers, build dates and library names.
 
 | Game | Retail build | SDK build | Compiler | Middleware | Source |
 |---|---|---|---|---|---|

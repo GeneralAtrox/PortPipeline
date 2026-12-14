@@ -73,12 +73,35 @@ void Shc_SlowStrCpy(char *dst, const char *src)
     while ((dst[i] = src[i]) != 0) i++;
 }
 
+/* A translated caller may delegate the queue stores to a native copy helper,
+ * then issue PREF itself. Share the two queues used by tc_rt_inline.h. A copy
+ * can start on either queue, wrap, or update just part of a line. Only PREF
+ * transfers the line to the address selected by QACR. */
+static int queue_copy(void *dst, const void *src, u32 size)
+{
+#ifdef PORT_SQ_QUEUE_ONLY
+    extern u8 port_sq_hw[64];
+    u32 a = (u32)(uintptr_t)dst;
+    if (a - 0xe0000000u < 0x04000000u) {
+        const u8 *s = src;
+        for (u32 i = 0; i < size; i++) port_sq_hw[(a + i) & 63u] = s[i];
+        return 1;
+    }
+#else
+    (void)dst;
+    (void)src;
+    (void)size;
+#endif
+    return 0;
+}
+
 /* Sh4_CopyWords: an SDK block copy with no library name yet (dst r4, src r5, size r6; a game binds its address with a
  * game.json hardware row). With dst, src and size all multiples of 8 it moves 8 bytes at a time through the FPU's
  * pair moves (fschg), otherwise one word at a time; either way size / 4 words, lowest first. The bytes past the last
  * whole word are not copied; a size under 4 (the dt loop on the console would run 2^32 times) copies nothing. */
 void Sh4_CopyWords(u32 *dst, const u32 *src, u32 size)
 {
+    if (queue_copy(dst, src, size & ~3u)) return;
     for (u32 i = 0; i < size / 4u; i++) dst[i] = src[i];
 }
 
@@ -88,6 +111,7 @@ void Sh4_CopyWords(u32 *dst, const u32 *src, u32 size)
  * loop on the console would run 2^32 times) copies nothing. */
 void Sh4_CopyAligned(void *dst, const void *src, u32 size)
 {
+    if (queue_copy(dst, src, size)) return;
     u32 bits = (u32)(uintptr_t)dst | (u32)(uintptr_t)src | size;
     u32 unit = !(bits & 7u) ? 8u : !(bits & 3u) ? 4u : !(bits & 1u) ? 2u : 1u;
     u8 *vram = port_texture_window((u32)(uintptr_t)dst, size), *d = vram ? vram : dst, t[8];

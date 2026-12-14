@@ -1,5 +1,5 @@
 # Token-free stand-in for the watcher agent (dry runs): set
-#   TCD_WATCHER_COMMAND=["{python}", "{root}/tools/fake_watcher.py"]   ({root} = DecompPipeline/)
+#   TCD_WATCHER_COMMAND=["{python}", "{root}/tools/fake_watcher.py"]   ({root} = PortPipeline root).
 # It runs in watcher/ws/ like the real agent, optionally adds a hint (TC_FAKE_HINT), then runs
 # `python wtool.py try` and `python wtool.py gate`, printing stream-json events like the CLI.
 import json

@@ -1,4 +1,4 @@
-/* DecompPipeline Dreamcast SH-4 readable-C runtime: what readable game code may use besides its own headers.
+/* PortPipeline Dreamcast SH-4 readable-C runtime: what readable game code may use besides its own headers.
  *
  * Readable code uses real pointers, structs and named globals. In the verification build the guest RAM is mapped
  * at its Dreamcast address (0x8c000000), so a guest pointer is a host pointer, and every call to another original

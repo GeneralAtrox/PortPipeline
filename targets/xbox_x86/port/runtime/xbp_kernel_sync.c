@@ -69,14 +69,10 @@ static int take(u32 b)
 static u64 deadline(u32 timeout)
 {
     s64 t, ms;
-    FILETIME ft;
     if (!timeout) return 0;
     t = (s64)((u64)rd32(timeout) | (u64)rd32(timeout + 4u) << 32);
     if (t < 0) ms = -t / 10000;
-    else {
-        GetSystemTimeAsFileTime(&ft);
-        ms = (t - (s64)((u64)ft.dwLowDateTime | (u64)ft.dwHighDateTime << 32)) / 10000;
-    }
+    else ms = (t - (s64)xbp_system_time()) / 10000;
     return ms <= 0 ? NOW : xbp_now_ms() + (u64)ms;
 }
 
@@ -330,4 +326,10 @@ void xbp_ksync_report(void)
 {
     port_log("threads created by the title %u, waits %u, timed out %u\n", s_threads, s_waits, s_timeouts);
     xbp_apc_report();
+}
+
+#include "xbp_rewind_internal.h"
+void rw_sync(RwState *s)
+{
+    RW(s_obj); RW(s_irql); RW(s_threads);
 }

@@ -10,13 +10,14 @@
  * addresses has no guest code, so the translator C's call (tx_rt.c call_target) asks port_bios_call before it
  * logs a call with no host function. The GD-ROM drive's calls read the user's disc image (bios_gd.c); the flash is
  * a 128 KB image in host memory, 0xff (erased) but for the factory partition, which carries game.json "console"
- * (country, language, broadcast) as the console's own settings would; the ROM font gives the ROM's address (the
- * port's ROM reads as zero: rom_read.c). The first call of each service and selector is logged ("bios:").
+ * (country, language, broadcast) as the console's own settings would; the ROM font uses the SDK replacement face.
+ * The first call of each service and selector is logged ("bios:").
  *
  * Nearest existing: port/sdk/sy_sys.c and sy_font.c - they answer the same questions one library level up, for a
  * game whose registry names those library functions; a game whose library code runs as translated C reaches the
  * boot ROM itself, which nothing answered (Dynamite Cop's Sofdec server calls gdGdcExecServer: the vector held 0). */
 #include <string.h>
+#include <windows.h>
 #include "platform.h"
 #include "port_config.h"
 #include "bios_dc.h"
@@ -108,10 +109,37 @@ static void flash_set(void)
     g_flash_set = 1;
 }
 
+/* Translated libraries use the 0xb4 vector directly, bypassing sy_font.c.
+ * Map the narrow cells at their guest address so byte reads do not take a
+ * host exception per pixel. Other ROM pages keep rom_read's zero fallback. */
+static void map_font(void)
+{
+    static const u8 ascii[] = {
+#include "../sdk/sy_font_table.h"
+    };
+    static int mapped;
+    DWORD old;
+    _Static_assert(sizeof ascii + (ROM_FONT & 0xffffu) <= 4096u, "ROM font exceeds mapped page");
+    if (mapped) return;
+    u8 *page = VirtualAlloc((void *)(uintptr_t)(ROM_FONT & ~0xffffu), 4096,
+                            MEM_RESERVE | MEM_COMMIT, PAGE_READWRITE);
+    if (!page) {
+        port_log("bios: unable to map the ROM font (%lu)\n", GetLastError());
+        return;
+    }
+    memcpy(page + (ROM_FONT & 0xffffu), ascii, sizeof ascii);
+    if (!VirtualProtect(page, 4096, PAGE_READONLY, &old)) {
+        VirtualFree(page, 0, MEM_RELEASE);
+        port_exit("bios: cannot protect the ROM font", 4);
+    }
+    mapped = 1;
+}
+
 void port_bios_init(void)
 {
     for (u32 i = 0; i < NVEC; i++) wr32(g_vec[i].vector, g_vec[i].at);
     flash_set();
+    map_font();
     port_log("bios: system-call vectors (RAM + b0..e0) set as the boot ROM leaves them; the port answers them\n");
 }
 

@@ -64,6 +64,9 @@ void perf_timer_add(int which, u64 began) { (void)which; (void)began; }
 u64 xcost_now(void) { return 0; }
 void xcost_add_slow(int part, u64 us) { (void)part; (void)us; }
 void play_stats_draw_slow(int on) { (void)on; }
+int host_headless(void) { return 1; }
+const char *host_data_folder(void) { return "."; }
+void host_notice(const char *utf8) { (void)utf8; }
 int host_fixed_clock(void) { return 1; }
 int port_menu_check_on(const char *setting) { (void)setting; return 0; }
 int pad_style_option(const char *arg, const char *value) { (void)arg; (void)value; return 0; }

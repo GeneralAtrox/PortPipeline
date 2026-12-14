@@ -6,6 +6,7 @@
 #include "port.h"
 #include "tx_rt.h"
 #include "../aica_arm.h"
+#include "dc_rewind_region.h"
 
 /* A word the game busy-waits on until an interrupt handler changes it (the game's sources name it: port_spin_word),
  * in a loop the judge's TcSpin cannot turn into tc_spin (it stores counters each pass). Read SPIN_READS times
@@ -181,20 +182,24 @@ unsigned int port_tx_spin_poll(unsigned int addr, unsigned int value, unsigned i
  * for the next blank, as spin_read does for a word. Each function is logged the first time. */
 #define POLL_CALLS 256u
 #define POLL_LOGGED 16
-uint32_t port_tx_call_seq;
+/* Restoring a suspended polling loop must also restore its call sequence. */
+uint32_t port_tx_call_seq = 0;
 
-void port_tx_poll_call(u32 target, const PortTcArgs *a, u32 r0, u32 seq)
+void port_tx_poll_call(u32 target, const PortTcArgs *a, const PortTcRet *result, u32 seq)
 {
-    static u32 last_target, last_r[4], last_r0, last_seq, last_blank, calls, logged[POLL_LOGGED];
+    static PortTcArgs last_args;
+    static PortTcRet last_result;
+    static u32 last_target, last_seq, last_blank, calls, logged[POLL_LOGGED];
     static int nlogged;
     u32 blank;
-    if (seq != port_tx_call_seq) { /* the callee made calls of its own */
+    if (seq != port_tx_call_seq) { /* nested call or store-queue output */
         last_target = 0;
         return;
     }
     blank = port_vblank_count();
-    if (target != last_target || seq != last_seq + 1u || r0 != last_r0 || blank != last_blank ||
-        memcmp(a->r, last_r, sizeof last_r))
+    if (target != last_target || seq != last_seq + 1u || blank != last_blank ||
+        memcmp(result, &last_result, sizeof last_result) || memcmp(a->r, last_args.r, sizeof a->r) ||
+        memcmp(a->fr, last_args.fr, sizeof a->fr) || memcmp(a->s, last_args.s, sizeof a->s))
         calls = 0;
     else if (++calls >= POLL_CALLS) {
         int i = 0;
@@ -208,8 +213,9 @@ void port_tx_poll_call(u32 target, const PortTcArgs *a, u32 r0, u32 seq)
         calls = 0;
         blank = port_vblank_count();
     }
-    last_target = target, last_r0 = r0, last_seq = seq, last_blank = blank;
-    memcpy(last_r, a->r, sizeof last_r);
+    last_target = target, last_seq = seq, last_blank = blank;
+    last_result = *result;
+    last_args = *a;
 }
 
 /* Readable C's way to a spin word (gen_port.py: game.json spin_words): the word's address, after one read of it counted

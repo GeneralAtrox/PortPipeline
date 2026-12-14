@@ -1,4 +1,4 @@
-/* DecompPipeline Sega Saturn SH-2 readable-C runtime: what readable game code may use besides its own headers.
+/* PortPipeline Sega Saturn SH-2 readable-C runtime: what readable game code may use besides its own headers.
  *
  * Readable code uses real pointers, structs and named globals. In the verification build the high work RAM is mapped
  * at its Saturn address (0x06000000, and again at its cache-through view 0x26000000), so a guest pointer is a host

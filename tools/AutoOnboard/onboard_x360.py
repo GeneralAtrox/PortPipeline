@@ -3,7 +3,7 @@ inputs), each calling the target's own tools: xiso.py (the disc), xex.py and pdb
 x360setup.py (the workspace and the Ghidra step with its decode audit), survey.py. Symbols is onboard_symbols.py.
 
 The retail key: an XEX with "normal" encryption opens only with the console's retail key, which only the user supplies
-("xex_retail_key" in DecompPipeline's config.local.json, or DP_XEX_RETAIL_KEY; xex.retail_key). It is never printed or
+("xex_retail_key" in PortPipeline's config.local.json, or DP_XEX_RETAIL_KEY; xex.retail_key). It is never printed or
 copied: the disc stage says only whether this machine has one. Without it the stage stops naming it, unless
 --inputs WS names a workspace of this title made where the key is (x360setup's copy route: its four catalog inputs,
 checked against the disc's XEX header first: title ID, original PE name, load address, image size, entry point).

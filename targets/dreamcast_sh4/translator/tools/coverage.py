@@ -25,7 +25,7 @@ import struct
 import sys
 import time
 
-DP = pathlib.Path(__file__).resolve().parents[4]  # the DecompPipeline checkout this translator is part of
+DP = pathlib.Path(__file__).resolve().parents[4]  # the PortPipeline checkout this translator is part of
 HERE = pathlib.Path(__file__).resolve().parents[1]
 sys.path.insert(0, str(HERE))
 sys.path.insert(0, str(HERE / "tools"))

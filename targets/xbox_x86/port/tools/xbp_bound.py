@@ -7,7 +7,7 @@ import csv
 import pathlib
 import re
 
-from xbp_bound_ltcg import ltcg_roles
+from xbp_bound_ltcg import ltcg_roles, misnamed_thunks, ram_only_helper, sdk_leaf  # noqa: F401
 
 ROLE_IDS = {"d3d": 1, "d3d_create": 2, "present": 3, "dsound": 4, "dsound_create": 5, "xin_init": 6, "xin_devices": 7,
             "xin_changes": 8, "xin_open": 9, "xin_state": 10, "xin_other": 11, "refused": 12, "kernel_jmp": 13, "libc": 14,
@@ -145,7 +145,8 @@ def signature_roles(ws, path, purge):
             namespace = row["namespace"]
             name, _, args = row["name"].partition("__LTCG_")
             is_input = namespace == "XAPILIB" and name in XINPUT and not args
-            is_sound = namespace == "DSOUND" and name in ("IDirectSound_GetTime", "DirectSoundDoWork") and not args
+            is_sound = namespace == "DSOUND" and name in (
+                "IDirectSound_GetTime", "DirectSoundDoWork", "IDirectSoundBuffer_StopEx") and not args
             if namespace not in ("D3D8", "D3D8LTCG") and not (is_input or is_sound):
                 continue
             reported_pop = row["purge"]
@@ -159,7 +160,7 @@ def signature_roles(ws, path, purge):
             name = re.sub(r"_\d+$", "", name)
             if not (is_input or is_sound) and name not in D3D_HELPERS and not name.startswith((
                     "Direct3D", "D3DDevice_", "D3DResource_", "D3DSurface_", "D3DBaseTexture_",
-                    "D3DTexture_", "D3DVertexBuffer_", "D3DIndexBuffer_", "D3DPalette_")):
+                    "D3DTexture_", "D3DCubeTexture_", "D3DVertexBuffer_", "D3DIndexBuffer_", "D3DPalette_")):
                 continue
             pop = purge(addr)
             if pop != int(reported_pop):
@@ -267,13 +268,12 @@ def resource_passthroughs(ws, purge, have):
     patterns = [(re.compile(start, re.S), bytes.fromhex(end), pop) for start, end, pop in patterns]
     for addr in ws.starts:
         section = ws.section(addr)
-        if not section:
-            continue
         role = have.get(addr)
-        if section["name"].upper() != "D3D":
-            # A neighbouring SDK's CPatch member accessors also match ordinary title classes byte-for-byte.
-            if role and role[0] == "d3d" and role[2].startswith(("D3D::CPatch::get", "D3D::CPatch::set")):
-                out.add(addr)
+        if section and (sdk_leaf(ws, addr, section["name"].upper(), have) or
+                        (role and ram_only_helper(ws, addr, role, section["name"].upper()))):
+            out.add(addr)
+            continue
+        if not section or section["name"].upper() != "D3D":
             continue
         code = ws.buf[addr - ws.base:ws.limit(addr) - ws.base]
         if have.get(addr) == ("d3d", 0, "D3D::Log2") and code.startswith(bytes.fromhex("51894c24008b4c24000fbcc159c3")):
@@ -295,7 +295,9 @@ def section_roles(sections, starts, purge, have, referenced=None, passthrough=()
     """Find unnamed D3D and DSOUND entries that need host dispatch to access NV2A and APU objects.
     Unidentified entries retain their address-based names.
     Recover supported entries from the same-image reference signatures when the full library match missed them."""
-    supported = {"D3DDevice_SetPixelShader", "D3DDevice_SetTexture"}
+    supported = {"D3DDevice_SetPixelShader", "D3DDevice_SetTexture",
+                 "D3DDevice_CreateTexture2", "D3DTexture_GetLevelDesc", "D3DDevice_CreateCubeTexture",
+                 "D3DCubeTexture_GetCubeMapSurface", "D3DCubeTexture_LockRect", "D3DCubeTexture_GetLevelDesc"}
     named_refs = {}
     if referenced and referenced.is_file():
         for line in referenced.read_text(encoding="utf-8").splitlines()[1:]:

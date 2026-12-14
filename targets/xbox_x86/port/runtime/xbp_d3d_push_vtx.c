@@ -91,7 +91,7 @@ static void draw_batch(void)
         xbp_vsh_push_vertex(program ? &shader : NULL, inputs, s_composite_set ? s_composite : matrix,
                             s_composite_set, &s_vertices[k]);
     }
-    xbp_d3d_submit(s_primitive, s_vertices, s_count, NULL, s_count, program || s_composite_set);
+    xbp_d3d_submit(s_primitive, s_vertices, s_count, NULL, s_count, program || s_composite_set, NULL);
 }
 
 int xbp_push_vertex_method(u32 method, u32 value)
@@ -140,3 +140,14 @@ int xbp_push_vertex_method(u32 method, u32 value)
     }
     return 1;
 }
+
+#ifndef XBP_GPU_REPLAY
+#include "xbp_rewind_internal.h"
+void rw_vertices(RwState *s)
+{
+    RW(s_offset); RW(s_format); RW(s_primitive); RW(s_count); RW(s_mode);
+    RW(s_program_load); RW(s_program_start); RW(s_constant_load); RW(s_microcode); RW(s_composite);
+    RW(s_composite_set); RW(s_invalid);
+    if (s_count) rw_bytes(s, s_indices, sizeof *s_indices * s_count); /* capacity never shrinks */
+}
+#endif

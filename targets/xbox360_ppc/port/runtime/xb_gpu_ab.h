@@ -118,8 +118,10 @@ static LONG64 ab_compare(AbSlot *s, ID3D11Texture2D *a, unsigned *fx, unsigned *
 static int dump_tex(ID3D11Texture2D *tex, const char *path);
 
 /* The chosen draw, both ways (see the top). sf: draw_bind(0, ...)'s answer, the play path's states already bound */
-static void ab_issue(int sf, HostShader *vs, HostShader *ps, const XbShader *psd, GeometrySpan vb, unsigned stride, unsigned prim, GeometrySpan ib, unsigned nverts)
+static void ab_issue(int sf, HostShader *vs, HostShader *ps, const XbShader *psd, GeometrySpan vb, unsigned stride, unsigned prim, GeometrySpan ib,
+                     const ProjectionInput *input)
 {
+    unsigned nverts = input->count;
     static unsigned said_frame = ~0u, said_bad;
     static int dumped;
     ID3D11RenderTargetView *rtv[4] = {0, 0, 0, 0};
@@ -146,7 +148,7 @@ static void ab_issue(int sf, HostShader *vs, HostShader *ps, const XbShader *psd
                 ID3D11DeviceContext_CopyResource(s_ctx, (ID3D11Resource *)s_ab[i].made, (ID3D11Resource *)res[i]);
                 ID3D11DeviceContext_CopyResource(s_ctx, (ID3D11Resource *)res[i], (ID3D11Resource *)s_ab[i].keep);
             }
-        draw_bind(1, vs, ps, psd, vb, stride, prim);   /* the old path, from the same targets */
+        draw_bind(1, vs, ps, psd, vb, stride, prim, input);   /* the old path, from the same targets */
         draw_issue(0, 1, ib, nverts);
         for (i = 0; i < 5; i++) {
             LONG64 b;

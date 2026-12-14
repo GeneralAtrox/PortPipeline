@@ -30,6 +30,7 @@
  * older readiness call, answers the packs only in play (vib_ready_on below). */
 #include "game.h"
 #include "platform.h"
+#include "dc_addons.h"
 
 #define PORTS_PER_PAD 6u   /* a connector's ports: the controller (A0), then its expansion sockets */
 #define PORT_PAD 0u        /* A0 */
@@ -187,7 +188,7 @@ void pdExecPeripheralServer(void)
     pads_ready();
     for (u32 c = 0; c < CARD_SOCKETS; c++)
         if (g_lcd[c].queued) lcd_deliver(c);
-    g_connected = (host_pads_read(h) & ((1u << HOST_GAME_PADS) - 1u)) | 1u; /* ports A..D */
+    g_connected = (dc_pads_read(h) & ((1u << HOST_GAME_PADS) - 1u)) | 1u; /* ports A..D */
     if (g_connected != was_connected) port_log("maple: controllers connected %x (bit 0: port A)\n", g_connected);
     for (u32 p = 0; p < HOST_GAME_PADS; p++) {
         MapleDevice *d = &g_maple_pad[p];
@@ -338,6 +339,17 @@ s32 pdVmsLcdGetDirection(u32 port)
 {
     (void)port;
     return g_lcd_direction[CONNECTOR_DIR * 4u + CONNECTOR_DIR];
+}
+
+/* The one-bit API takes the 48 words in Maple wire order. The caller has
+ * already chosen the orientation. Snapshot the block before returning. */
+s32 pdVmsLcdWrite1(u32 port, const void *data)
+{
+    s32 card = card_at(port);
+    if (card < 0) return LCD_NOT_READY;
+    for (u32 i = 0; i < LCD_BYTES; i++) g_lcd[card].block[i] = ((const u8 *)data)[i];
+    g_lcd[card].queued = 1;
+    return 0;
 }
 
 /* The SDK's: the bitmap (LCD_W x LCD_H bytes, row by row) into the block, by flag: 0 as it is, 1 mirrored left to

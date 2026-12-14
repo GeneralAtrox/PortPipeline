@@ -1,4 +1,4 @@
-/* DecompPipeline Saturn SH-2 runtime implementation (guest RAM model: two big-endian work RAM banks; call log; the
+/* PortPipeline Saturn SH-2 runtime implementation (guest RAM model: two big-endian work RAM banks; call log; the
  * shared SH-4 helpers and the FPU registers of tc_fpu.c stay, unused, so the record formats are the Dreamcast's). */
 #include <math.h>
 #include <stdio.h>

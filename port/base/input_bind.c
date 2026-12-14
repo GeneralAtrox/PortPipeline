@@ -19,11 +19,13 @@ static const char *const k_sources[] = {"none", "A",  "B",  "X",  "Y",      "STA
 static u32 g_bind[MAX_ACTIONS];  /* the sources assigned to action i (bit s: source s), when g_bound has bit i */
 static u32 g_bound;
 static const PortAction k_speed = {"fast-forward", "R3"}; /* the base's own action (host.h INPUT_BIND_SPEED): fast forward, speed.c */
-static u32 g_speed_bind;
+static u32 g_speed_bind, g_rewind_bind;
 static int g_speed_bound;
 
 static int source_index(const char *name)
 {
+    if (name && !_stricmp(name, "LS")) name = "L3";
+    if (name && !_stricmp(name, "RS")) name = "R3";
     for (unsigned i = 0; name && i < N_SOURCES; i++)
         if (!_stricmp(name, k_sources[i])) return (int)i;
     return -1;
@@ -44,16 +46,27 @@ u32 input_bind_get(unsigned i)
 {
     unsigned n;
     const PortAction *a;
+    if (i == INPUT_BIND_REWIND) return g_rewind_bind;
     if (i == INPUT_BIND_SPEED) return g_speed_bound ? g_speed_bind : default_mask(&k_speed);
     a = console_actions(&n);
     if (i >= n || i >= MAX_ACTIONS) return 0;
     return g_bound & (1u << i) ? g_bind[i] : default_mask(&a[i]);
 }
 
+void input_bind_reset(void)
+{
+    g_bound = g_rewind_bind = 0;
+    g_speed_bound = 0;
+}
+
 /* The menu: a source goes on or off the action; "none" clears it. */
 void input_bind_toggle(unsigned i, unsigned source)
 {
     u32 mask = input_bind_get(i);
+    if (i == INPUT_BIND_REWIND && source < N_SOURCES) {
+        g_rewind_bind = source ? mask ^ (1u << source) : 0u;
+        return;
+    }
     if (i == INPUT_BIND_SPEED && source < N_SOURCES) {
         g_speed_bind = source ? mask ^ (1u << source) : 0u;
         g_speed_bound = 1;
@@ -106,6 +119,10 @@ int input_bind_option(const char *arg, const char *value)
     const PortAction *a;
     u32 mask;
     if (strncmp(arg, "--bind-", 7) || !value) return 0;
+    if (!_stricmp(arg + 7, "rewind")) {
+        if (parse_sources(arg, value, &mask)) g_rewind_bind = mask;
+        return 2;
+    }
     if (!_stricmp(arg + 7, k_speed.name)) {
         if (parse_sources(arg, value, &mask)) g_speed_bind = mask, g_speed_bound = 1;
         return 2;
@@ -115,7 +132,8 @@ int input_bind_option(const char *arg, const char *value)
         if (!_stricmp(arg + 7, a[i].name)) {
             if (parse_sources(arg, value, &mask)) {
                 g_bind[i] = mask;
-                g_bound |= 1u << i;
+                if (mask == default_mask(&a[i])) g_bound &= ~(1u << i);
+                else g_bound |= 1u << i;
             }
             return 2;
         }
@@ -147,7 +165,7 @@ static void press(HostPad *p, const char *name, int down)
         if (!down) p->r = 0;
         else if (p->r < 128) p->r = 255;
     } else {
-        u32 bit = input_name_bit(name);
+        u32 bit = input_name_bit(input_source_name((unsigned)source_index(name)));
         if (down) {
             p->buttons |= bit;
         } else {
@@ -162,7 +180,7 @@ static void press(HostPad *p, const char *name, int down)
 
 /* From host_pads_read, before the recording: nothing to do (and no cost) until the player assigns a button. Then
  * twin-stick (pad_twin.c), on the buttons as assigned. */
-void input_binds_apply(HostPad pad[HOST_PADS])
+void input_binds_remap(HostPad pad[HOST_PADS])
 {
     unsigned n;
     const PortAction *a = console_actions(&n);
@@ -176,6 +194,11 @@ void input_binds_apply(HostPad pad[HOST_PADS])
                 if (g_bind[i] >> s & 1u && source_held(&raw, (int)s)) press(&pad[p], a[i].dflt, 1);
         }
     }
+}
+
+void input_binds_apply(HostPad pad[HOST_PADS])
+{
+    input_binds_remap(pad);
     port_twin_apply(pad);
 }
 

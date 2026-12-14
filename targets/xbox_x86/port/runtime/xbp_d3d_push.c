@@ -20,6 +20,7 @@ enum {
 
 static u32 s_size = PB_DEFAULT_SIZE;
 static u32 s_base, s_end, s_read, s_zclear, s_color;
+static u32 s_fence;
 static u32 s_packets, s_wraps, s_unsupported;
 static u8 s_seen[8][0x2000 / 4];
 
@@ -125,9 +126,18 @@ int xbp_push_call(const char *name, XbCpu *c, u32 *ret)
         s_size = (size + 0xFFFu) & ~0xFFFu;
         return *ret = 0, 1;
     }
-    if (!strcmp(name, "CDevice_KickOff") || !strcmp(name, "D3D::CDevice::KickOff") ||
+    /* All earlier ring commands have reached the ordered immediate context.
+     * Tokens describe guest work, whose source data has already been copied. */
+    if (!strcmp(name, "D3DDevice_InsertFence")) {
+        if (!++s_fence) ++s_fence;
+        *ret = s_fence;
+        return 1;
+    }
+    if (!strcmp(name, "D3DDevice_KickPushBuffer") || !strcmp(name, "D3DDevice_IsFencePending") ||
+        !strcmp(name, "D3DDevice_BlockOnFence") || !strcmp(name, "CDevice_KickOff") || !strcmp(name, "D3D::CDevice::KickOff") ||
         !strcmp(name, "D3DDevice_KickOff") || !strcmp(name, "D3DDevice_BlockUntilIdle") ||
-        !strcmp(name, "D3DDevice_IsBusy")) {
+        !strcmp(name, "D3DDevice_IsBusy") || !strcmp(name, "D3DResource_IsBusy") ||
+        !strcmp(name, "D3D::BlockOnResource") || !strcmp(name, "D3D_BlockOnResource")) {
         /* Dispatch has drained the guest ring. Draws use the same ordered host context. */
         return *ret = 0, 1;
     }
@@ -140,3 +150,12 @@ void xbp_push_report(void)
         port_log("d3d pushbuffer: %u packets, %u wraps, %u unhandled methods\n",
                  s_packets, s_wraps, s_unsupported);
 }
+
+#ifndef XBP_GPU_REPLAY
+#include "xbp_rewind_internal.h"
+void rw_push(RwState *s)
+{
+    RW(s_size); RW(s_base); RW(s_end); RW(s_read); RW(s_zclear);
+    RW(s_color); RW(s_fence);
+}
+#endif

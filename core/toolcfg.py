@@ -24,8 +24,8 @@ import sys
 import threading
 
 LOCAL = "config.local.json"
-MACHINE_KEYS = ("ghidra_home", "java_home", "vcvars", "cc", "sevenzip", "vcpkg", "flycast", "mwcc_root", "objdiff_cli",
-                "dtk", "vcvars_args")
+MACHINE_KEYS = ("ghidra_home", "java_home", "vcvars", "cc", "sevenzip", "vcpkg", "flycast", "ares", "mwcc_root",
+                "objdiff_cli", "dtk", "vcvars_args")
 # The vcvars arguments "vcvars_args" may hold: a Windows SDK version, the toolset (-vcvars_ver=14.44 or 14.44.35207),
 # the Spectre libraries. Nothing else, so the string cannot carry anything for cmd but these.
 SDK_ARG = re.compile(r"10\.0\.\d+\.\d+")
@@ -58,7 +58,7 @@ def need(cfg, key, which=None):
     found = shutil.which(which) if which else None
     if found:
         return found
-    raise RuntimeError(f"config key {key!r} is not set: give this machine's path in DecompPipeline/{LOCAL} "
+    raise RuntimeError(f"config key {key!r} is not set: give this machine's path in PortPipeline/{LOCAL} "
                        f"(git-ignored, merged over config.json), e.g. {{\"{key}\": \"...\"}}")
 
 

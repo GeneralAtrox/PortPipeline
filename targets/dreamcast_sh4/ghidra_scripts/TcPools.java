@@ -20,7 +20,7 @@
 // Script args: 0 "report" or "fix"; 1 output file (one line per pool: entry, pool end, code after it or "-",
 // loaders, conflict); 2 (optional) the catalog_overrides file ("entry" addresses are kept). Runs on the master
 // after TcOverride, before TcOrphans (core/ghidra.py).
-//@category DecompPipeline
+//@category PortPipeline
 import ghidra.app.script.GhidraScript;
 import ghidra.program.model.address.*;
 import ghidra.program.model.listing.*;

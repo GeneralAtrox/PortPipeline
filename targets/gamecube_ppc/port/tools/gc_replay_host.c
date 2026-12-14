@@ -67,11 +67,6 @@ int scene_make_dir(const char *dir)
     return rc == ERROR_SUCCESS || (attr != INVALID_FILE_ATTRIBUTES && (attr & FILE_ATTRIBUTE_DIRECTORY));
 }
 
-unsigned long port_full_path_name(const char *path, unsigned long cap, char *buf, char **file)
-{
-    return GetFullPathNameA(path, cap, buf, file);
-}
-
 int gfx_shaders(const char *hlsl, const char *name, ID3D11VertexShader **vs, ID3D11PixelShader **ps)
 {
     const void *pixel = gx_blit_ps;

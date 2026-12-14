@@ -1,4 +1,4 @@
-"""A DecompPipeline Xbox 360 workspace, read only: the loaded image (image.bin + image.json), the target facts
+"""A PortPipeline Xbox 360 workspace, read only: the loaded image (image.bin + image.json), the target facts
 (targets/xbox360_ppc/target.json), the function bodies and frame helpers DP's catalog found
 (catalog_inputs.json: its functions and its exception funclets, which the runtime calls by address at a throw and which
 are translated like any function), and the harness signatures (harness/<addr>/meta.json) once DP's proof has made them."""

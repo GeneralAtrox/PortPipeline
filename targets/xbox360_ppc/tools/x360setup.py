@@ -156,7 +156,7 @@ def setup(src, ws, name=None, roots_file=None, pick=False, feed=None):
         print(f"setup list: {len(dropped)} function(s) left out, they share words with a root or a kept function "
               f"({', '.join(f['addr'] for f in dropped[:8])}{' ...' if len(dropped) > 8 else ''})")
     with open(ws / "ghidra_setup.txt", "w", encoding="utf-8", newline="\n") as fh:
-        fh.write("# DecompPipeline Xbox 360 setup list (tools/ghidra_setup.py)\n" + "\n".join(lines) + "\n")
+        fh.write("# PortPipeline Xbox 360 setup list (tools/ghidra_setup.py)\n" + "\n".join(lines) + "\n")
     cfg = project_fields(ws, name or pathlib.Path(src).stem, desc, roots)
     (ws / "project.json").write_text(json.dumps(cfg, indent=2) + "\n", encoding="utf-8")
     write_oracle(ws)

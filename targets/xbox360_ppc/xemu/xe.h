@@ -11,7 +11,7 @@
  * An instruction it does not run (VMX, FPSCR moves, overflow forms, system ops) ends the vector through xe_fail with
  * a line "xemu: FALLBACK ..." on stderr: the driver then leaves that function to Ghidra's TcPrepare.
  *
- * Our own code, no emulator's source in it (DecompPipeline is published: no GPL code inside it). */
+ * Our own code, no emulator's source in it (PortPipeline is published: no GPL code inside it). */
 #ifndef XE_H
 #define XE_H
 

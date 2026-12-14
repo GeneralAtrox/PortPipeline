@@ -12,12 +12,14 @@
 #define SIMPLE(m) g_xd.simple[((m) - 0x300u) / 4u]
 
 extern const u32 xbp_d3d_vblank_offset;
-extern const u32 xbp_d3d_tss_slot;
+extern const u32 xbp_d3d_tss_slot, xbp_d3d_ambient_slot;
 
-/* Inline XDK setters write into guest RAM while public setters are cut
- * into the host runtime. Pull deferred texture state at draw boundaries. */
+#include "xbp_d3d_light_state.h"
+
+/* Inline XDK setters write into guest RAM. Pull deferred state at draw boundaries. */
 void xbp_d3d_tss_sync(void)
 {
+    sync_light_states();
     if (!g_xd.tss_guest) return;
     const u8 *table = xbp_ram(g_xd.tss_guest, sizeof g_xd.tss);
     if (!table) return;
@@ -49,6 +51,9 @@ void xbp_d3d_state_init(void)
 {
     u32 event = vblank_event();
     g_xd.tss_guest = xbp_d3d_tss_slot;
+    g_xd.ambient_guest = xbp_d3d_ambient_slot;
+    g_xd.color_vertex = g_xd.diffuse_source = 1u;
+    g_xd.ambient_source = g_xd.emissive_source = 0;
     if (event) {
         wr32(event, 0x00040000u); /* notification event, four dwords */
         wr32(event + 4u, 0);
@@ -59,10 +64,15 @@ void xbp_d3d_state_init(void)
         memset(g_xd.xf[i], 0, sizeof g_xd.xf[i]);
         g_xd.xf[i][0] = g_xd.xf[i][5] = g_xd.xf[i][10] = g_xd.xf[i][15] = 1.0f;
     }
+    for (u32 k = 0; k < 4u; k++) g_xd.material.diffuse[k] = g_xd.material.ambient[k] = 1.0f;
+    g_xd.table_fog[3] = g_xd.table_fog[4] = 0x3F800000u; /* end, density */
     g_xd.fog.mode = 0x2601u;
     g_xd.fog.params[0] = 2.0f;
     SIMPLE(0x354u) = 0x203u, SIMPLE(0x33Cu) = 0x207u, SIMPLE(0x344u) = 1u, SIMPLE(0x348u) = 0;
     SIMPLE(0x35Cu) = 1u, SIMPLE(0x358u) = 0x01010101u, SIMPLE(0x350u) = 0x8006u;
+    SIMPLE(0x360u) = SIMPLE(0x36Cu) = 0xFFu;
+    SIMPLE(0x364u) = 0x207u;
+    SIMPLE(0x370u) = SIMPLE(0x374u) = SIMPLE(0x378u) = 0x1E00u;
     g_xd.cull = 0x901u, g_xd.front = 0x900u, g_xd.zenable = 1u, g_xd.fill = 0x1B02u, g_xd.tfactor = 0xFFFFFFFFu;
     g_xd.vp[2] = (f32x)g_xd.bb_w, g_xd.vp[3] = (f32x)g_xd.bb_h, g_xd.vp[5] = 1.0f;
     g_xd.tss[0][12] = 4u, g_xd.tss[0][14] = 2u, g_xd.tss[0][15] = 1u, g_xd.tss[0][16] = 2u, g_xd.tss[0][18] = 2u;
@@ -100,6 +110,11 @@ static int fog_method(u32 method, u32 value)
 int xbp_d3d_simple_state(u32 method, u32 value)
 {
     if (method < 0x300u || method >= 0x300u + 4u * 0x60u) return fog_method(method, value);
+    if (method == 0x32Cu) {
+        g_xd.stencil = value;
+        XBP_MARK(g_xd.stencil);
+        return 1;
+    }
     SIMPLE(method) = value;
     XBP_MARK(SIMPLE(method));
     return 1;
@@ -109,6 +124,38 @@ int xbp_d3d_simple_state(u32 method, u32 value)
 static int h_simple(XbCpu *c, u32 *r)
 {
     xbp_d3d_simple_state(c->ecx & 0x1FFCu, c->edx);
+    *r = 0;
+    return 1;
+}
+
+/* The non-inline setter takes an Xbox D3DRS index, not a push-buffer method. */
+static int h_render_state(XbCpu *c, u32 *r)
+{
+    static const u16 methods[] = {
+        0x354, 0x33C, 0x304, 0x300, 0x340, 0x344, 0x348, 0x35C, 0x310, 0x37C,
+        0x358, 0x374, 0x378, 0x364, 0x368, 0x36C, 0x360, 0x350, 0x34C
+    };
+    u32 state = D3A(0), value = D3A(1);
+    if (state - 57u < sizeof methods / sizeof methods[0])
+        xbp_d3d_simple_state(methods[state - 57u], value);
+    else if (state == 145u) xbp_d3d_simple_state(0x370u, value);
+    else if (state == 138u)
+        fog_method(0x02A8u, (value & 0xFF00FF00u) | ((value >> 16) & 255u) | ((value & 255u) << 16));
+    else {
+        u32 *field;
+        switch (state) {
+        case 127: field = &g_xd.presentation_interval; break;
+        case 139: field = &g_xd.fill; break;
+        case 143: field = &g_xd.zenable; break;
+        case 144: field = &g_xd.stencil; break;
+        case 146: field = &g_xd.front; break;
+        case 147: field = &g_xd.cull; break;
+        case 148: field = &g_xd.tfactor; break;
+        default: set_light_state(state, value); return *r = 0, 1;
+        }
+        *field = value;
+        XBP_MARK(*field);
+    }
     *r = 0;
     return 1;
 }
@@ -131,6 +178,7 @@ static int one_value(const char *name, XbCpu *c, u32 *r)
             *e->field = D3A(0);
             XBP_MARK(*e->field);
         }
+    if (!strcmp(name, "D3DDevice_SetRenderState_StencilFail")) xbp_d3d_simple_state(0x370u, D3A(0));
     if (!strcmp(name, "D3DDevice_SetTextureState_TexCoordIndex"))
         set_tss(D3A(0) & 3u, XBP_TSS_TEXCOORD, D3A(1));
     if (!strcmp(name, "D3DDevice_SetTextureState_BumpEnv")) {
@@ -152,60 +200,7 @@ static int h_tss(XbCpu *c, u32 *r)
     return *r = 0, 1;
 }
 
-static int h_set_transform(XbCpu *c, u32 *r)
-{
-    const u8 *m = xbp_ram(D3A(1), 64u);
-    if (D3A(0) < 10u && m) {
-        memcpy(g_xd.xf[D3A(0)], m, 64u);
-        XBP_MARK(g_xd.xf[D3A(0)]);
-    }
-    *r = 0;
-    return 1;
-}
-
-static int h_get_transform(XbCpu *c, u32 *r)
-{
-    u8 *m = xbp_ram(D3A(1), 64u);
-    if (D3A(0) < 10u && m) memcpy(m, g_xd.xf[D3A(0)], 64u);
-    *r = 0;
-    return 1;
-}
-
-/* D3DVIEWPORT8: X Y Width Height (DWORD) MinZ MaxZ (float) */
-static int h_viewport(XbCpu *c, u32 *r)
-{
-    u32 p = D3A(0);
-    for (u32 k = 0; k < 4u; k++) g_xd.vp[k] = (f32x)rd32(p + 4u * k);
-    for (u32 k = 4; k < 6u; k++) {
-        u32 b = rd32(p + 4u * k);
-        memcpy(&g_xd.vp[k], &b, 4);
-    }
-    XBP_MARK(g_xd.vp);
-    *r = 0;
-    return 1;
-}
-
-static int h_get_viewport(XbCpu *c, u32 *r)
-{
-    u32 p = D3A(0);
-    u8 *out = xbp_ram(p, 24u);
-    if (!p || !out) return *r = 0x8876086Cu, 1;
-    for (u32 k = 0; k < 4u; k++) wr32(p + 4u * k, (u32)g_xd.vp[k]);
-    memcpy(out + 16u, g_xd.vp + 4u, 8u);
-    return *r = 0, 1;
-}
-
-/* D3DDevice_GetViewportOffsetAndScale(pOffset, pScale): D3DVECTOR4s, depth in the 24-bit buffer's units */
-static int h_vp_offset_scale(XbCpu *c, u32 *r)
-{
-    f32x o[4] = {g_xd.vp[0] + g_xd.vp[2] * 0.5f, g_xd.vp[1] + g_xd.vp[3] * 0.5f, g_xd.vp[4] * 16777215.0f, 0};
-    f32x s[4] = {g_xd.vp[2] * 0.5f, -g_xd.vp[3] * 0.5f, (g_xd.vp[5] - g_xd.vp[4]) * 16777215.0f, 1.0f};
-    u8 *po = xbp_ram(D3A(0), 16u), *ps = xbp_ram(D3A(1), 16u);
-    if (po) memcpy(po, o, 16u);
-    if (ps) memcpy(ps, s, 16u);
-    *r = 0;
-    return 1;
-}
+#include "xbp_d3d_view.h"
 
 static int h_texture(XbCpu *c, u32 *r)
 {
@@ -291,7 +286,7 @@ static void vblank_one(XbCpu *c)
 static void vblanks(XbCpu *c, int wait, u64 deadline)
 {
     u64 now = xbp_now_ms() * 3u, step = 50u; /* thirds of a millisecond: 60 Hz is 50 */
-    if (host_fixed_clock()) {
+    if (host_fixed_clock() && !xbp_deterministic_clock) {
         if (wait) vblank_one(c);
         return;
     }
@@ -311,7 +306,7 @@ static void vblanks(XbCpu *c, int wait, u64 deadline)
 void xbp_interrupts(XbCpu *c, u32 esp)
 {
     u32 saved = c->esp;
-    if (!g_xd.device || host_fixed_clock()) return;
+    if (!g_xd.device || (host_fixed_clock() && !xbp_deterministic_clock)) return;
     c->esp = esp; /* the callback runs below the interrupted code's live stack */
     vblanks(c, 0, 0);
     c->esp = saved;
@@ -326,9 +321,18 @@ int xbp_d3d_wait_vblank(XbCpu *c, u32 body, u64 deadline)
 
 static int h_vblank_wait(XbCpu *c, u32 *r) { vblanks(c, 1, 0); *r = 0; return 1; }
 
-/* D3DDevice_Swap(Flags): the frame ends */
+/* D3DDevice_Swap(Flags): the frame ends when D3D's own Swap shows one. Flags 0 is COPY | FINISH. A device that copies
+ * its back buffer to the front (multisampled, or the copy swap effect) shows it on COPY or BYPASSCOPY and only
+ * finishes on FINISH; any other device shows it on FINISH. Deathrow draws a white veil between Swap(BYPASSCOPY) and
+ * Swap(FINISH) that its multisampled device never shows; showing both made every other frame white. */
+int xbp_d3d_copy_swap;
 static int h_swap(XbCpu *c, u32 *r)
 {
+    u32 flags = D3A(0) ? D3A(0) : 5u;
+    if (!(flags & (xbp_d3d_copy_swap ? 3u : 4u))) {
+        *r = g_xd.frames;
+        return 1;
+    }
     g_xd.frames++;
     vblanks(c, 0, 0);
     xbp_gpu_present();
@@ -339,34 +343,12 @@ static int h_swap(XbCpu *c, u32 *r)
     return 1;
 }
 
-/* D3DDevice_GetDeviceCaps(pCaps): a D3DCAPS8 with every capability bit set and the console's limits */
-static int h_caps(XbCpu *c, u32 *r)
-{
-    u32 p = D3A(0);
-    f32x f = 64.0f;
-    u32 fb;
-    for (u32 k = 0; k < 0xD4u; k += 4u) wr32(p + k, 0xFFFFFFFFu);
-    memcpy(&fb, &f, 4);
-    wr32(p, 1u), wr32(p + 4u, 0), wr32(p + 0x58u, 4096u), wr32(p + 0x5Cu, 4096u), wr32(p + 0x60u, 512u);
-    wr32(p + 0x64u, 8192u), wr32(p + 0x68u, 4096u), wr32(p + 0x6Cu, 8u), wr32(p + 0x84u, 0), wr32(p + 0x94u, 4u);
-    wr32(p + 0x98u, 4u), wr32(p + 0xA0u, 8u), wr32(p + 0xA4u, 4u), wr32(p + 0xA8u, 4u), wr32(p + 0xACu, 0);
-    wr32(p + 0xB0u, fb), wr32(p + 0xB4u, 0xFFFFFu), wr32(p + 0xB8u, 0xFFFFu), wr32(p + 0xBCu, 16u), wr32(p + 0xC0u, 255u);
-    wr32(p + 0xC4u, 0xFFFE0101u), wr32(p + 0xC8u, 192u), wr32(p + 0xCCu, 0xFFFF0101u), wr32(p + 0xD0u, 0x3F800000u);
-    *r = 0;
-    return 1;
-}
-
 static int h_ok(XbCpu *c, u32 *r) { (void)c; *r = 0; return 1; }
 
-typedef struct StEnt {
-    const char *name;
-    int (*h)(XbCpu *c, u32 *r);
-} StEnt;
-
-static const StEnt ST[] = {
+const XbpD3dEntry xbp_state_entries[] = {
     {"D3DDevice_SetRenderState_Simple", h_simple}, {"D3DDevice_SetTextureStageStateNotInline", h_tss},
     {"D3DDevice_SetTextureStageState", h_tss},
-    {"D3DDevice_SetRenderStateNotInline", h_ok}, {"D3DDevice_SetTransform", h_set_transform},
+    {"D3DDevice_SetRenderStateNotInline", h_render_state}, {"D3DDevice_SetTransform", h_set_transform},
     {"D3DDevice_GetTransform", h_get_transform}, {"D3DDevice_SetViewport", h_viewport}, {"D3DDevice_GetViewport", h_get_viewport},
     {"D3DDevice_GetViewportOffsetAndScale", h_vp_offset_scale}, {"D3DDevice_SetTexture", h_texture},
     {"D3DDevice_SetPalette", h_palette}, {"D3DDevice_SetStreamSource", h_stream}, {"D3DDevice_SetIndices", h_indices},
@@ -375,7 +357,7 @@ static const StEnt ST[] = {
     {"D3DDevice_SetRenderTarget", h_render_target},
     {"D3DDevice_Swap", h_swap}, {"D3DDevice_BlockUntilVerticalBlank", h_vblank_wait}, {"D3DDevice_GetDeviceCaps", h_caps},
     {"D3DDevice_SetScissors", h_ok},
-    {"D3DDevice_SetMaterial", h_ok}, {"D3DDevice_SetLight", h_ok}, {"D3DDevice_LightEnable", h_ok},
+    {"D3DDevice_SetMaterial", h_material}, {"D3DDevice_SetLight", h_light}, {"D3DDevice_LightEnable", h_light_enable},
     {"D3DDevice_SetGammaRamp", h_ok}, {"D3DDevice_SetFlickerFilter", h_ok}, {"D3DDevice_SetSoftDisplayFilter", h_ok},
     {"D3DDevice_SetScreenSpaceOffset", h_ok}, {"D3DDevice_SetShaderConstantMode", h_constant_mode},
     {"D3DDevice_Reset", h_ok},
@@ -384,8 +366,16 @@ static const StEnt ST[] = {
 int xbp_d3d_state_call(const char *name, XbCpu *c, u32 *ret)
 {
     int done;
-    for (const StEnt *e = ST; e->name; e++)
+    for (const XbpD3dEntry *e = xbp_state_entries; e->name; e++)
         if (!strcmp(e->name, name)) return e->h(c, ret);
     if ((done = one_value(name, c, ret)) >= 0) return done;
     return xbp_d3d_draw_call(name, c, ret);
 }
+
+#ifndef XBP_GPU_REPLAY
+#include "xbp_rewind_internal.h"
+void rw_state(RwState *s)
+{
+    RW(s_vb_next); RW(s_vblanks);
+}
+#endif

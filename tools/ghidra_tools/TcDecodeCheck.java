@@ -8,7 +8,7 @@
 // "addr<TAB>bytes<TAB>mnemonic" (bytes in hex, in memory order; mnemonic lower case, as Ghidra prints it). A body
 // address where no instruction starts (a gap, or data inside the body) is one line per instruction-alignment unit
 // with the mnemonic "??"; its bytes are "-" where memory holds none (uninitialized).
-//@category DecompPipeline
+//@category PortPipeline
 import ghidra.app.script.GhidraScript;
 import ghidra.program.model.address.*;
 import ghidra.program.model.listing.*;

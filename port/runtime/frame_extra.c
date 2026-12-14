@@ -361,12 +361,12 @@ int port_extra_flip(u32 vblanks)
     return g_held = 1;
 }
 int port_extra_pending(void) { return g_held; }
-
 void port_extra_land(void)
 {
     if (!g_held) return;
     g_held = 0;
-    if (!g_count) gfx_show();
+    /* The early presenter owns this slot even when its first blend is due after the wait. */
+    if (!g_count && !(port_extra_thread_on() && port_extra_thread_is_early())) gfx_show();
 }
 
 int port_extra_idle(u64 deadline_us)

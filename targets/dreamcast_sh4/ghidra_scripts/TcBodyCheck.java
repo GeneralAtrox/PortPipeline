@@ -19,7 +19,7 @@
 //
 // Script args: 0 output file: first line "# functions N faults F kind=count ...", then one line per transfer:
 // function, from, kind, target. Read-only.
-//@category DecompPipeline
+//@category PortPipeline
 import ghidra.app.script.GhidraScript;
 import ghidra.program.model.address.*;
 import ghidra.program.model.listing.*;

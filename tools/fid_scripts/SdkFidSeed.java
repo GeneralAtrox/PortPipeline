@@ -4,7 +4,7 @@
 // Script args: 0 bodies file ("entry lo hi" per line, hex, hi exclusive; several lines per entry for a body in
 //   several ranges), 1 optional "enforce".
 // Prints FIDSEED listed=<n> functions=<m> removed=<r> failed=<f>
-//@category DecompPipeline
+//@category PortPipeline
 import ghidra.app.cmd.disassemble.DisassembleCommand;
 import ghidra.app.script.GhidraScript;
 import ghidra.program.model.address.*;

@@ -17,16 +17,6 @@ game	1	port/tools/perf_report.py	Spawn
 game	1	port/tools/perf_report.py	Toy Commander
 game	2	port/base/perf.c	Spawn
 game	3	port/tools/perf.py	Spawn
-path	1	docs/DREAMCAST_BUILD_VERSIONS.md	machine path
-path	1	docs/GAMECUBE_BUILD_VERSIONS.md	machine path
-path	1	docs/HANDOVER_CHECK.md	machine path
-path	1	docs/NEW_GAME.md	machine path
-path	1	docs/SATURN_BUILD_VERSIONS.md	machine path
-path	1	docs/XBOX360_BUILD_VERSIONS.md	machine path
-path	1	docs/XBOX_BUILD_VERSIONS.md	machine path
-path	1	docs/external/n64/SOURCE.md	machine path
-path	1	docs/launcher_backup/saturn_local.py	machine path
-path	1	docs/x360/EXCEPTIONS_AND_LONGJMP.md	machine path
 path	1	port/base/level_edit.cpp	machine path
 path	1	port/saturn/sat_gpu.h	machine path
 path	1	port/saturn/sat_v1g.c	machine path
@@ -34,12 +24,7 @@ path	1	port/saturn/sat_v1g_rec.c	machine path
 path	1	targets/xbox360_ppc/tools/vote_corpus.py	machine path
 path	1	tools/AutoOnboard/onboard_remote.py	machine path
 path	1	tools/x360_vote.py	machine path
-path	2	docs/launcher_backup/Robopit/Start Game.bat	machine path
-path	2	docs/launcher_backup/live/live_push.py	machine path
-path	2	tools/symset_consoles.py	machine path
-path	4	docs/launcher_backup/launch.py	machine path
 path	5	tools/AutoOnboard/onboard_sat.py	machine path
-path	7	docs/launcher_backup/README.md	machine path
 size	476	docs/NATIVISER.md	
 size	1103	targets/saturn_sh2/translator/sh2translate/cfgstruct.py	
 size	1104	targets/gamecube_ppc/translator/ppctranslate/cfgstruct.py	

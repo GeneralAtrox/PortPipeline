@@ -216,44 +216,6 @@ u32 tc_hw_read32(u32 reg)
     return 0;
 }
 
-/* A listed hardware register's store and the listed cache block ops: the port has no such hardware (its own code
- * does what the register drove), and its memory is coherent. */
-void tc_hw_write32(u32 reg, u32 value)
-{
-    (void)reg;
-    (void)value;
-}
-
-void tc_hw_write16(u32 reg, u16 value)
-{
-    (void)reg;
-    (void)value;
-}
-
-void sh4_ocbi(u32 addr) { (void)addr; }
-
-void sh4_ocbp(u32 addr) { (void)addr; }
-
-void sh4_ocbwb(u32 addr) { (void)addr; }
-
-/* pref @Rn where the translated function models no store queue (translate.py: the pointer came from its caller,
- * a drawer's vertices through an argument): a store-queue window address sends its queue as tx_sqfast.py's sq_pref
- * does, to the area QACR names (4: the TA, port_sq_away), else to its RAM block; any other address is a prefetch. */
-extern u8 port_sq_hw[64]; /* guest_mem.c */
-void sh4_pref(u32 addr)
-{
-    u32 k = (addr >> 5) & 1u, qa, to = GUEST_RAM_BASE | (addr & 0x00ffffe0u), block[8];
-    if (addr - GUEST_SQ_BASE >= 0x04000000u) return;
-    qa = *(volatile u32 *)(uintptr_t)(GUEST_P4_QACR0 + k * 4u);
-#ifdef PORT_SQ_QUEUE_ONLY /* the window's stores are only in the hardware queue (tx/tc_rt_inline.h) */
-    memcpy(block, port_sq_hw + k * 32u, sizeof block);
-    if (((qa >> 2) & 7u) == 3u) memcpy((void *)(uintptr_t)to, block, sizeof block);
-#else /* the window's stores landed in the RAM it mirrors */
-    memcpy(block, (const void *)(uintptr_t)to, sizeof block);
-#endif
-    if (((qa >> 2) & 7u) != 3u) port_sq_away(addr, qa, block);
-}
-
 /* trapa #imm (translate.py): a library's assert or debugger break. With no debugger the handler returns to the next
  * instruction, so the game goes on; a TRAPA line per address (up to 32 addresses) says where. */
 void sh4_trapa(u32 imm, u32 addr)
@@ -342,7 +304,7 @@ static void dispatch_irq(u32 event, u32 vector_offset, int pass_event)
         port_sh4_ro[0] = event;
         ((void (*)(u32))fn)(event);
     } else {
-        fn(); /* Maple's vblank bridge keeps its original vector call and signals through INTEVT. */
+        fn(); /* A vector without a register argument reads INTEVT. */
     }
     g_intevt = intevt;
     sh4_context_load(&context);

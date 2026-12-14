@@ -52,6 +52,7 @@ void input_kbm_menu_pointer(const PortMenuPointer *menu)
         g_menu.count = 0, g_fresh = 0;
     }
     if (was == kbm_pointer_on()) return;
+    audio_hold(AUDIO_GAME_MENU, !was);
     forget();
     g_moved = 0; /* a pointer resting where the menu opens moves nothing */
     if (!was) g_pulse_left = 0;
@@ -138,7 +139,10 @@ static u32 start(u32 bit)
 u32 kbm_pointer_read(int keys_pressed)
 {
     int goal, sel;
-    if (g_fresh > 0 && --g_fresh == 0) port_log("input: menu pointer off (not given again)\n");
+    if (g_fresh > 0 && --g_fresh == 0) {
+        audio_hold(AUDIO_GAME_MENU, 0);
+        port_log("input: menu pointer off (not given again)\n");
+    }
     if (!kbm_pointer_on() || !kbm_window_ok()) {
         kbm_pointer_forget();
         return 0;

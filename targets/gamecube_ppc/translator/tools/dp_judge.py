@@ -1,4 +1,4 @@
-"""Judge ppc-translate's C with DecompPipeline's judge, unchanged (the gamecube_ppc target's run_check: lint, MSVC
+"""Judge ppc-translate's C with PortPipeline's judge, unchanged (the gamecube_ppc target's run_check: lint, MSVC
 build, run every test vector of the prepared harness, compare with the Ghidra p-code oracle's expected results).
 
 Nothing here starts Ghidra: the harnesses (test vectors and expected results) are the ones already prepared in the
@@ -26,7 +26,7 @@ import sys
 import time
 from collections import Counter
 
-DP = pathlib.Path(__file__).resolve().parents[4]  # the DecompPipeline checkout this translator is part of
+DP = pathlib.Path(__file__).resolve().parents[4]  # the PortPipeline checkout this translator is part of
 HERE = pathlib.Path(__file__).resolve().parents[1]
 sys.path.insert(0, str(HERE))
 THIN_BELOW = 70  # % of the original's blocks: under this the mutation proof kills far fewer (docs/proofs/2026-11-02/gc-tx-review)

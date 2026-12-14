@@ -86,10 +86,17 @@ int perf_segment_due(void)
 
 int perf_trace_option(const char *arg, const char *value)
 {
-    if (!strcmp(arg, "--perf-from") && !strncmp(value, "load+", 5)) {
-        g_from_load = (u32)strtoul(value + 5, NULL, 10) + 1u;
-        g_perf_from = 0xffffffffu; /* nothing until the load */
-        return 2;
+    if (!strcmp(arg, "--perf-from")) {
+        if (!strncmp(value, "load+", 5)) {
+            g_from_load = (u32)strtoul(value + 5, NULL, 10) + 1u;
+            g_perf_from = 0xffffffffu; /* nothing until the load */
+            g_seg_pending = 0;
+        } else {
+            g_from_load = 0;
+            g_perf_from = (u32)strtoul(value, NULL, 10);
+            g_seg_pending = g_perf_from > 0;
+        }
+        return 1;
     }
     if (!strcmp(arg, "--play-frames")) {
         g_frames_path = value;

@@ -1,0 +1,52 @@
+#pragma once
+#include "n64.h"
+#include <math.h>
+
+enum { MAX_VERTS=65536, MAX_TEXELS=1048576, VI_GAMMA=8 };
+/* Mode bits beyond the combiner state. RECT_FILTER marks texture rectangles
+ * whose S/T are already RDP pixel-corner values; AVERAGE is G_TF_AVERAGE. */
+enum { DEPTH_MASK=512, RECT_FILTER=1024, AVERAGE=2048 };
+typedef struct { float left,top,right,bottom; } Scissor;
+typedef struct {
+    float p[4],uv[2];
+    u32 color,prim,env,cc0,cc1,mode;
+    u32 base,w,h,wrap;
+    u32 fog;
+    float visibility;
+} Vertex;
+typedef struct {
+    u32 fmt,size,line,start,palette,wrap[2],mask[2],shift[2],lo[2],hi[2];
+} Tile;
+typedef struct {
+    u8 bytes[4096],swapped[512];
+    u16 palette[256];
+    Tile tile[8];
+    u32 image,width,size,tlut,changed;
+} Tmem;
+typedef struct {
+    u32 count,used;
+    Vertex v[MAX_VERTS];
+    Scissor clip[MAX_VERTS/3+1];
+    u32 source[MAX_VERTS]; /* perspective vertex address + 1, zero for screen space */
+    u32 tex[MAX_TEXELS];
+} Frame;
+extern Frame frame;
+extern int f3dex,msaa,interpolate,render,quiet_step;
+extern float wide,tall;
+void texture_cmd(Tmem *t,u32 a,u32 b,u32 addr);
+void texture_bind(Tmem *t,u32 id,Vertex *v);
+void rdp_draw(Frame *f);
+void rdp_release(void);
+void gbi_present(void);
+void gbi_end_vi(void);
+void gbi_reset(void);
+void gbi_wide(void);
+Scissor gbi_scissor(float x,float y,float r,float d);
+Scissor scissor_pixels(const Scissor *s,float w,float h);
+void gbi_backdrop(void);
+void gbi_sky(void);
+void gbi_hud(void);
+void gbi_gradient(void);
+void monitor_write(u32 image);
+void capture_task(const char *path,u32 data,u32 size);
+int replay_task(const char *path);

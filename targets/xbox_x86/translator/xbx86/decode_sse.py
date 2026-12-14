@@ -1,7 +1,8 @@
 """Meaning of the SSE1 instructions (0F map, with the F3 prefix for the scalar forms). Operands: ("x", n) is an xmm
 register; a memory operand's width is 32 for a scalar and 128 for a packed form (64 for movlps/movhps). MMX forms
 (cvtpi2ps and the like), the approximate reciprocals (rcpps, rsqrtps: table results of the Pentium III, not IEEE)
-and ldmxcsr/stmxcsr stay untranslated and are named by opnames. No SSE2 exists on this console."""
+and ldmxcsr/stmxcsr stay untranslated in the judge. The port uses the host SSE reciprocal estimate."""
+from .decode_bits import PORT
 
 ARITH = {0x51: "sqrt", 0x58: "add", 0x59: "mul", 0x5C: "sub", 0x5D: "min", 0x5E: "div", 0x5F: "max"}
 LOGIC = {0x54: "andps", 0x55: "andnps", 0x56: "orps", 0x57: "xorps"}
@@ -33,6 +34,8 @@ def meaning(ins, op, reg, rm, imm, osz, rep):
         set_("movlps" if op == 0x13 else "movhps", E(64), X)
     elif op in (0x14, 0x15) and not scalar:
         set_("unpcklps" if op == 0x14 else "unpckhps", X, E(128))
+    elif PORT and op == 0x53:
+        set_("rcpss" if scalar else "rcpps", X, E(w))
     elif op in ARITH:
         set_(ARITH[op] + ("ss" if scalar else "ps"), X, E(w))
     elif op in LOGIC and not scalar:

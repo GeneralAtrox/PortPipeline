@@ -9,6 +9,8 @@
 #include <windows.h>
 #include <string.h>
 #include "xbp.h"
+#include "xbp_rewind_internal.h"
+#include "xbp_display.h"
 #include "base.h"
 
 static XbpK s_k[XBP_KORD_MAX];
@@ -139,7 +141,9 @@ static u32 k_status_to_dos(XbCpu *c)
 {
     static const u32 map[][2] = {{0, 0}, {0xC0000034u, 2}, {0xC000003Au, 3}, {0xC0000022u, 5}, {0xC0000008u, 6},
                                  {0xC0000017u, 8}, {0xC0000011u, 38}, {0x00000102u, 1460}, {0xC000000Du, 87},
-                                 {0x00000103u, 997}, {0xC0000120u, 995}};
+                                 {0x00000103u, 997}, {0xC0000120u, 995},
+                                 /* XCreateSaveGame(OPEN_ALWAYS) reopens a colliding directory. */
+                                 {0xC0000035u, 183}};
     for (u32 i = 0; i < sizeof map / sizeof map[0]; i++)
         if (map[i][0] == KARG(0)) return map[i][1];
     return 317u; /* ERROR_MR_MID_NOT_FOUND */
@@ -148,10 +152,9 @@ static u32 k_status_to_dos(XbCpu *c)
 /* ---- time ---- */
 void xbp_query_system_time(u32 dest)
 {
-    FILETIME ft;
-    GetSystemTimeAsFileTime(&ft);
-    wr32(dest, ft.dwLowDateTime);
-    wr32(dest + 4u, ft.dwHighDateTime);
+    u64 time = xbp_system_time();
+    wr32(dest, (u32)time);
+    wr32(dest + 4u, (u32)(time >> 32));
 }
 
 static u32 k_query_system_time(XbCpu *c)
@@ -160,14 +163,20 @@ static u32 k_query_system_time(XbCpu *c)
     return 0;
 }
 
+static LARGE_INTEGER interrupt_base;
 static u32 k_interrupt_time(XbCpu *c)
 {
-    static LARGE_INTEGER f, t0;
+    static LARGE_INTEGER f;
     LARGE_INTEGER t;
     u64 v;
-    if (!f.QuadPart) QueryPerformanceFrequency(&f), QueryPerformanceCounter(&t0);
-    QueryPerformanceCounter(&t);
-    v = (u64)((double)(t.QuadPart - t0.QuadPart) * 1e7 / (double)f.QuadPart);
+    if (xbp_deterministic_clock) v = *host_virt_ptr() * 10000000ull / VIRT_HZ;
+    else {
+        if (!f.QuadPart) QueryPerformanceFrequency(&f);
+        if (!interrupt_base.QuadPart) interrupt_base.QuadPart = port_speed_counter();
+        t.QuadPart = port_speed_counter();
+        v = (u64)((double)(t.QuadPart - interrupt_base.QuadPart) * 1e7 / (double)f.QuadPart);
+    }
+    if (!xbp_deterministic_clock) xbp_state_event(&v, sizeof v);
     c->edx = (u32)(v >> 32);
     return (u32)v;
 }
@@ -238,9 +247,22 @@ static u32 k_cs_leave(XbCpu *c)
 }
 
 /* ---- the console's settings, sections, firmware ---- */
+static u32 k_av_option(XbCpu *c)
+{
+    /* AV_OPTION_GET_CAPABILITIES, matching the NTSC-M EEPROM below. */
+    if (KARG(1) == 6 && xbp_ram(KARG(3), 4)) {
+        u32 wide = xbp_display.horplus && xbp_display.native_wide ? 0x10000u : 0;
+        wr32(KARG(3), 0x00400100u | wide);
+    }
+    return 0;
+}
+
 static u32 k_query_setting(XbCpu *c)
 {
-    static const u32 video = 0x00400000u;
+    /* XC_VIDEO stores XAPI's flags in the high word. Only opt in when
+     * the title itself supplies an anamorphic 16:9 projection. */
+    u32 video = 0x00400000u;
+    if (xbp_display.horplus && xbp_display.native_wide) video |= 0x00010000u;
     u32 idx = KARG(0), v = 0;
     if (idx == 0xFFu) { /* XC_MAX_OS: the full EEPROM user settings block */
         u32 dest = KARG(2);
@@ -305,7 +327,7 @@ void xbp_kernel_init(void)
 {
     u32 pcr = XBP_KBLK + XBP_K_PCR, th = XBP_KBLK + XBP_K_THREAD;
     static const struct { u16 o; XbpK h; } k[] = {
-        {1, k_zero}, {2, k_zero}, {3, k_zero}, {4, k_zero}, {8, k_dbg_print}, {24, k_query_setting}, {47, k_zero},
+        {1, k_zero}, {2, k_av_option}, {3, k_zero}, {4, k_zero}, {8, k_dbg_print}, {24, k_query_setting}, {47, k_zero},
         {49, k_return_to_firmware}, {95, k_bug_check}, {125, k_interrupt_time}, {128, k_query_system_time},
         {151, k_zero}, {252, k_zero}, {253, k_zero}, /* PhyGetLinkState (disconnected), PhyInitialize (success) */
         {260, k_ansi_to_unicode}, {269, k_compare_ulong}, {277, k_cs_enter}, {279, k_equal_string},
@@ -355,4 +377,12 @@ void xbp_kernel_report(void)
             if (n < 1100) n += sprintf_s(line + n, sizeof line - n, " %s x%u", xbp_kernel_names[o] ? xbp_kernel_names[o] : "?", s_kcount[o]);
         }
     port_log("%s (%u exports)\n", line, kinds);
+}
+
+void rw_kernel(RwState *s)
+{
+    s64 elapsed = interrupt_base.QuadPart ? port_speed_counter() - interrupt_base.QuadPart : -1;
+    RW(elapsed);
+    if (s->load) interrupt_base.QuadPart = elapsed < 0 ? 0 : port_speed_counter() - elapsed;
+    RW(s_kdata); RW(s_kdata_next);
 }

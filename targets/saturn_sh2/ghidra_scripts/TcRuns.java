@@ -36,7 +36,7 @@
 // Script args: 0 output file (one line per created function: entry, kind, body bytes; "#" lines for refused pieces
 // of an accepted span); 1 the catalog_overrides file ("data" / "not_entry" addresses are never code); 2 the game
 // ranges, "lo-hi,lo-hi" in hex. Runs on the master after TcDead, before TcOrphans (core/ghidra.py).
-//@category DecompPipeline
+//@category PortPipeline
 import ghidra.app.cmd.disassemble.DisassembleCommand;
 import ghidra.app.util.PseudoDisassembler;
 import ghidra.program.model.address.*;

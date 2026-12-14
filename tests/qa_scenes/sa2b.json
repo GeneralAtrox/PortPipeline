@@ -1,0 +1,47 @@
+{
+  "game": "sa2b",
+  "title": "Sonic Adventure 2: Battle",
+  "console": "gamecube",
+  "scenes": [
+    {
+      "id": "title",
+      "frame": 2540,
+      "fast": true,
+      "world": false,
+      "input": "A@90+5,START@490+5,START@1650+5,START@2150+5,START@2550+6,START@2800+6,START@3100+6,START@3660+6"
+    },
+    {
+      "id": "menu",
+      "frame": 2750,
+      "fast": false,
+      "world": false,
+      "input": "A@90+5,START@490+5,START@1650+5,START@2150+5,START@2550+6,START@2800+6,START@3100+6,START@3660+6"
+    },
+    {
+      "id": "level_1",
+      "frame": 3900,
+      "fast": false,
+      "world": true,
+      "input": "A@90+5,START@490+5,START@1650+5,START@2150+5,START@2550+6,START@2800+6,START@3100+6,START@3660+6",
+      "stems": [
+        "music",
+        "sfx",
+        "voices"
+      ]
+    },
+    {
+      "id": "arena",
+      "frame": 4580,
+      "fast": false,
+      "world": true,
+      "input": "A@90+5,START@490+5,START@1650+5,START@2150+5,START@2550+6,START@2800+6,START@3100+6,START@3660+6,START@4150+6,DOWN@4210+6,A@4300+6"
+    },
+    {
+      "id": "cutscene",
+      "frame": 3550,
+      "fast": false,
+      "world": false,
+      "input": "A@90+5,START@490+5,START@1650+5,START@2150+5,START@2550+6,START@2800+6,START@3100+6,START@3660+6"
+    }
+  ]
+}

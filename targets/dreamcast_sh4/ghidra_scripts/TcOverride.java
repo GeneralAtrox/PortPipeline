@@ -12,7 +12,7 @@
 //                   8c0a5598, 305 entries) has 282 handlers; Ghidra had made functions of only 31.
 // Applied in that order, so a real entry's body can take over the code of the removed false entries. Idempotent.
 // Runs on the master before TcPrune, TcSwitch and every TcCatalog (core/ghidra.py).
-//@category DecompPipeline
+//@category PortPipeline
 import ghidra.app.cmd.function.CreateFunctionCmd;
 import ghidra.app.script.GhidraScript;
 import ghidra.program.model.address.*;

@@ -25,7 +25,11 @@ int xb_edram_on(void)
     static int on = -1;
     if (on < 0) {
         const char *e = getenv("XB_EDRAM");
+#ifdef XB_EDRAM_DEFAULT
+        on = e ? e[0] == '1' : XB_EDRAM_DEFAULT;
+#else
         on = e && e[0] == '1';
+#endif
         if (on) port_log("d3d EDRAM model on (XB_EDRAM=1): colour targets keyed by EDRAM base and extent, the newest writer of the tiles owns them\n");
     }
     return on;
@@ -107,6 +111,37 @@ void xb_edram_sync_host(XbHostTex *t)
     if (r) edram_sync(r);
 }
 
+/* Different colour headers can describe the same storage. Keep the current
+ * view per slot within a frame, even across an unbind. Compare the guest
+ * dimensions as well as both layout words: small surfaces are padded to
+ * frame size on the host. A changed layout starts a new view. */
+#ifndef XB_D3D_HEADERS_2417
+typedef struct {
+    XbHostTex *host;
+    u32 frame, colour, surface, width, height;
+} ColourView;
+static ColourView s_colour_view[4];
+
+static XbHostTex *colour_view(unsigned slot, XbHostTex *host, u32 type, u32 ci, u32 si, u32 w, u32 h)
+{
+    ColourView *v = &s_colour_view[slot];
+    if (!host || type != 4 || !w || !h || !(si & 0x3fff)) {
+        v->host = NULL;
+        return host;
+    }
+    if (v->host && v->frame == s_frame && v->colour == ci && v->surface == si && v->width == w && v->height == h &&
+        xb_gpu_tex_w(v->host) == xb_gpu_tex_w(host) && xb_gpu_tex_h(v->host) == xb_gpu_tex_h(host))
+        return v->host;
+    v->host = host;
+    v->frame = s_frame;
+    v->colour = ci;
+    v->surface = si;
+    v->width = w;
+    v->height = h;
+    return host;
+}
+#endif
+
 /* SetRenderTarget: the host texture a game-made colour header draws into under the model. ci and si are its +0x1c and +0x18 words, h its height,
  * as described when the call was made (a replayed command buffer gives them as recorded) */
 static XbHostTex *edram_bind(u32 surf, XbHostTex *host, u32 ci, u32 si, u32 h)
@@ -114,7 +149,7 @@ static XbHostTex *edram_bind(u32 surf, XbHostTex *host, u32 ci, u32 si, u32 h)
     u32 base = ci & 0xfff, extent;
     EdramRec *r = 0;
     unsigned i;
-    if (!xb_edram_on() || !surf || !host || find_res(surf) || !(si & 0x3fff)) return host;   /* kit-made headers keep no EDRAM words */
+    if (!surf || !host || find_res(surf) || !(si & 0x3fff)) return host;
     extent = edram_extent(ci, si, h);
     for (i = 0; i < s_edram_n && !r; i++)
         if (s_edram[i].base == base && xb_gpu_tex_w(s_edram[i].host) == xb_gpu_tex_w(host) && xb_gpu_tex_h(s_edram[i].host) == xb_gpu_tex_h(host)) r = &s_edram[i];

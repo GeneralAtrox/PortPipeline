@@ -2,7 +2,7 @@
 pixels), and TrueType text through stb_truetype (close to Pillow's FreeType text, not equal). Imported by dpimg.py;
 use it as `from dpimg import ImageDraw, ImageFont`.
 
-Nearest existing: dpimg.py - this is its drawing half, split off to keep each file under DecompPipeline's 400 lines.
+Nearest existing: dpimg.py - this is its drawing half, split off to keep each file under PortPipeline's 400 lines.
 """
 import ctypes as C
 import os

@@ -51,7 +51,6 @@ _ROUTE = ("start@100+4,start@300+4,start@500+4,start@700+4,start@900+4,start@110
 # what must exist afterwards, the disc and the replay. Recordings are the kit's docs/proofs/work_counts ones.
 MACHINES = {
     "laptop2": {
-        "hosts": ("SJOYCEVIRTEX24",),  # COMPUTERNAME
         "games": {
             "tc": dict(console="dreamcast", repo=_DC + r"\live\ToyCommander.git", ref="ab7ec18", rows=_DC + r"\live\ToyCommander\rows.tar",
                        copy=[], need=["decomp/translated_port"],
@@ -88,10 +87,9 @@ def git(*args, cwd=None, timeout=600):
 
 def machine(name):
     """(name, row) with the table's paths resolved against config "asan_paths" (integrations, work) of this machine."""
-    host = os.environ.get("COMPUTERNAME", "").upper()
-    name = name or next((k for k, m in MACHINES.items() if host in m["hosts"]), None)
+    name = name or "laptop2"  # the only row; config.local.json "asan_paths" says whether this machine can run it
     if name not in MACHINES:
-        sys.exit(f"refused: this machine ({host}) has no row in asan_run.MACHINES; pass --machine or add its paths")
+        sys.exit(f"refused: asan_run.MACHINES has no row {name}; pass --machine or add its paths")
     cfg = toolcfg.load(ROOT).get("asan_paths") or {}
     if not cfg.get("integrations") or not cfg.get("work"):
         sys.exit('refused: config.local.json has no "asan_paths": {"integrations": ..., "work": ...} for this machine')

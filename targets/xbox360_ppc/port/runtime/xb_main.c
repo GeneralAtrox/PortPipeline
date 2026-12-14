@@ -2,14 +2,17 @@
  * the base's options. It loads the image, calls the entry point and logs what ends the run. --seconds N ends the run after N
  * seconds whatever the game is doing (0 or none: never, a play run). Bring-up aids stay in the XB_* variables (README.md). */
 #include <windows.h>
+#include <errno.h>
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
 #include "xb.h"
+#include "xb_net.h"
 #include "xb_game.h"
 #include "console.h"
 #include "game_log.h"
 #include "scene_dump.h"
+#include "scene_host.h"
 #include "frame_capture.h"   /* fcap_arm: XB_FCAP_AT */
 #include "session.h"
 #include "play_stats.h"
@@ -17,6 +20,11 @@
 #include "present.h"
 #include "present_cpu.h"
 #include "host.h"
+#include <math.h>
+#include "xb_display_options.h"
+#include "xb_audio_stems.h"
+
+int pg_native_menu_take(int *tag, int *index);
 
 void xb_report(void)
 {
@@ -78,6 +86,8 @@ void port_exit(const char *why, int code)
     xb_report();
     xb_wait_report();   /* the nativiser's wait_loops: nothing when no loop was passed */
     xb_prof_write();
+    if (code != 4) port_addons_shutdown();
+    if (!code) xb_net_shutdown();
     xb_sound_close();
     play_stats_report();
     game_log_end(!strcmp(why, "the window was closed") ? "the window was closed by the user" : why, code, code != 0);
@@ -110,7 +120,27 @@ static DWORD WINAPI watchdog(LPVOID p)
     port_exit("watchdog", 4);
     return 0;
 }
-
+#ifdef XB_STALL_SAMPLE_SECONDS
+/* A live run has no timeout. Capture two stacks for a stationary presenter
+ * without terminating a slow load or changing guest event ownership. */
+static DWORD WINAPI stall_sampler(LPVOID unused)
+{
+    unsigned previous = 0, samples = 0, frame;
+    (void)unused;
+    for (;;) {
+        Sleep(1000u * XB_STALL_SAMPLE_SECONDS);
+        frame = port_vblank_count();
+        if (frame != previous) samples = 0;
+        else if (frame && samples < 2) {
+            port_log("presentation unchanged at frame %u for at least %u s (including pauses)\n",
+                     frame, ++samples * XB_STALL_SAMPLE_SECONDS);
+            xb_threads_dump();
+            xb_cs_waits_dump();
+        }
+        previous = frame;
+    }
+}
+#endif
 /* XB_SAMPLE=N: every N seconds, each guest thread's stack and the file reads since the last sample, so a screen that never moves on says whether
  * the game is loading or waiting (Too Human's quote card stayed 400 s and more after its logos) */
 static DWORD WINAPI sampler(LPVOID p)
@@ -160,13 +190,48 @@ static void time_stamp_start(void)
         xb_stop("time_stamp", "cannot start the kernel clock", GetLastError());
 }
 
+/* Copy Agent Prompt uses the presented frame number (also --stop-at).
+ * XB_DUMP_AT instead selects a zero-based guest texture before scan-out. */
+static const char *dump_dir = ".", *dump_frames;
+
+static int frame_list(const char *p, u32 frame)
+{
+    int found = 0;
+    for (;;) {
+        char *end;
+        if (!p || *p < '0' || *p > '9') return -1;
+        errno = 0;
+        unsigned long n = strtoul(p, &end, 10);
+        if (errno == ERANGE || (*end && *end != ',')) return -1;
+        if (n == frame) found = 1;
+        if (!*end) return found;
+        p = end + 1;
+    }
+}
+
+static void dump_presented_frame(u32 frame)
+{
+    char path[1024];
+    if (!dump_frames || frame_list(dump_frames, frame) != 1) return;
+    if (_snprintf_s(path, sizeof path, _TRUNCATE, "%s\\frame_%06u.png", dump_dir, frame) < 0 ||
+        !scene_make_dir(dump_dir) || !xb_gpu_capture_png(path)) {
+        port_log("Cannot write frame %u in %s\n", frame, dump_dir);
+        port_exit("frame dump failed", 2);
+    }
+}
+
 /* Each shown frame ends here, on the thread that pumps the window: the base's per-frame work, then the wait for the blank (the
  * original's Swap shows the frame on one). */
 void xb_tick_end(void)
 {
     u32 frame = xb_frame_number();
     xb_xam_ui_tick(frame);
+    xb_net_tick();
+#ifdef XB_NET_TEST
+    xb_net_test(frame);
+#endif
     game_log_poll(frame);
+    dump_presented_frame(frame);
     scene_dump_poll(frame);
     {   /* XB_FCAP_AT=f[,f...] with XB_FCAP_DIR (bring-up): the frame capture of the frame after each, into XB_FCAP_DIR\fcap_<f>, several in one run (the
          * scene dump's --scene-dump-at takes one); scene_dump_poll has just ended the one before */
@@ -202,9 +267,19 @@ void xb_tick_end(void)
     play_stats_shown();
     play_stats_wait(1);
     if (host_fixed_clock()) host_virt_to_tick();
-    else pace_next_tick(port_console.tick_hz, NULL);
+    else {
+        static u32 last_rate = 1u;
+        port_speed();
+        if (last_rate != port_speed_rate()) {
+            last_rate = port_speed_rate();
+            xb_timer_rate_changed();
+        }
+        pace_next_tick(port_console.tick_hz, NULL);
+    }
     play_stats_wait(0);
     xb_pads_poll();
+    int tag, index;
+    while (pg_native_menu_take(&tag, &index)) port_addons_pick(tag, index);
     if (host_fixed_clock()) time_stamp_update();
 }
 
@@ -235,21 +310,43 @@ int port_main(int argc, char **argv)
     KitRun run = {NULL, "xbox360_port.log", 0, 0};
     TcArgs a;
     host_set_args(argc, argv);
+    xb_audio_begin();
+    if (!xb_display_register()) return 2;
     for (int i = 1, used; i < argc; i += used) {
         const char *o = argv[i], *v = i + 1 < argc ? argv[i + 1] : NULL;
+        used = audio_stems_option(o, v);
+        if (!used) used = xb_display_option(o, v);
+        if (!used && !strcmp(o, "--dump-frames")) {
+            if (frame_list(v, 0) < 0) used = -1;
+            else dump_frames = v, used = 2;
+        }
+        if (!used && !strcmp(o, "--dump-dir")) {
+            if (!v || !*v) used = -1;
+            else dump_dir = v, used = 2;
+        }
+        if (used < 0) {
+            fprintf(stderr, "Invalid option %s %s\n", o, v ? v : "");
+            return 2;
+        }
+        if (used) continue;
         if ((used = input_live_option(o, v)) != 0) continue; /* offered first: it owns --fast-until */
         if ((used = kit_option(o, v, &run)) == 0 && (used = input_option(o, v)) == 0 && (used = session_option(o, v)) == 0 &&
             (used = scene_dump_option(o, v)) == 0 && (used = game_log_option(o, v)) == 0 && (used = play_stats_option(o, v)) == 0 &&
             (used = host_window_option(o, v)) == 0 && (used = pace_option(o, v)) == 0 && (used = cpu_present_option(o, v)) == 0)
             used = 1; /* unknown: skipped */
     }
+    if (port_addons_list_requested() || xb_audio_finish()) return 0;
     port_log_open(run.log);
+    xb_launch_init();
     game_log_start();
     host_phangrade_start();
     if (!run.image || !run.entry) {
-        port_log("usage: xbox_run --image IMAGE.bin --entry HEX [--log LOG] [--seconds N]\n");
+        port_log("usage: xbox_run --image IMAGE.bin --entry HEX [--log LOG] [--seconds N] [--addons on|off] [--internal-res auto|WxH|1x..4x] [--aspect auto|W:H]\n");
         return 2;
     }
+    port_speed_allow(1);
+    xb_net_init();
+    display_init(argc, argv);
     if ((g_gfx.headless || host_fixed_clock()) && !g_gfx.aspect_set) { /* checks and dumps stay at the game's own shape */
         g_gfx.aspect_set = 1;
         g_gfx.aspect = 16.0f / 9.0f;
@@ -284,6 +381,12 @@ int port_main(int argc, char **argv)
         xb_import_counts_start();
         CreateThread(NULL, 0, sampler, (LPVOID)(UINT_PTR)atoi(getenv("XB_SAMPLE")), 0, NULL);
     }
+#ifdef XB_STALL_SAMPLE_SECONDS
+    else if (!run.seconds && !g_gfx.headless) {
+        HANDLE thread = CreateThread(NULL, 0, stall_sampler, NULL, 0, NULL);
+        if (thread) CloseHandle(thread);
+    }
+#endif
     xb_prof_start();
     /* No pad read here: the base decides once whether the host's devices can be read, at the first read, and before the window
      * opens the answer would be no for the whole run. xb_tick_end reads them. */

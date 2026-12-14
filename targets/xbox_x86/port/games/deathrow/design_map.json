@@ -1,0 +1,50 @@
+{
+  "format": "xbe",
+  "game_id": "55530004",
+  "endian": "little",
+  "sha256": "7c201e72ebf28a6cf05d28e3e7355cdf290ffb6cb4e54727df81d06da838933c",
+  "scope": "Deathrow European v2, Single Match, Sports View. Runtime guest addresses after lineup selection. Defaults describe the tested lineup only. No executable file offsets or persistent edits.",
+  "balance": [
+    {"key": "period_seconds", "label": "Period duration (seconds)", "min": 60, "max": 120, "step": 60, "default": 120},
+    {"key": "home_1_speed", "label": "First home player speed rating", "min": 0.3, "max": 0.9, "step": 0.6, "default": 0.3},
+    {"key": "home_1_health", "label": "First home player starting health", "min": 0.3, "max": 0.8, "step": 0.5, "default": 0.3}
+  ],
+  "tables": {
+    "match": {
+      "address": "0x00565468",
+      "fields": {
+        "period_seconds": {"offset": 0, "type": "u32", "min": 60, "max": 120, "comment": "0x000bd36b reads seconds and queries the clock at state + 0x80."}
+      }
+    },
+    "home_1": {
+      "address": "0x00564554",
+      "fields": {
+        "home_1_speed": {"offset": 0, "type": "f32", "min": 0.3, "max": 0.9, "comment": "0x0009eaa4 reads the rating. 0x0009eb29 stores the resulting movement limit at actor + 0xccc."},
+        "home_1_health": {"offset": 4, "type": "f32", "min": 0.3, "max": 0.8, "comment": "0x000bcff7 loads the rating for setter 0x000bcd00. 0x000bcd2b also uses it as a cap."}
+      }
+    }
+  },
+  "proof": {
+    "protocol": "Separate launches using the same scripted input through the observations. Change one field before 0x00132160 in mode 3. Repeat the speed write on active tick 1 in the speed trial. Compare game state at active ticks, since presentation timing varies. Only the two stated values per field were tested.",
+    "state": "match = *0x002a7ae8, state = *(match + 0x38), actor = *(match + 0x0c). Count active updates at 0x001357e0 with *(state + 0xb8) == 8.",
+    "common_stimulus": "At active tick 140 call 0x000bc5d0 with ESI set to roster slot five and argument 1.0f. At tick 190 use slot one and 0.35f.",
+    "period_seconds": {
+      "tick": 1,
+      "observe": "Clock limit and remaining milliseconds at state + 0x8c and + 0x88",
+      "control": {"seconds": 120, "limit_ms": 120000, "remaining_ms": 120000},
+      "perturbed": {"seconds": 60, "limit_ms": 60000, "remaining_ms": 60000}
+    },
+    "home_1_speed": {
+      "ticks": [165, 180],
+      "observe": "P1 holds right, frames 2440 through 2499. Movement limit at actor + 0xccc and velocity X at + 0xcb8, rounded to three decimals at both ticks.",
+      "control": {"rating": 0.3, "limit": 5.520, "vx": 5.520},
+      "perturbed": {"rating": 0.9, "limit": 6.960, "vx": 6.960}
+    },
+    "home_1_health": {
+      "tick": 190,
+      "observe": "Health at actor + 0xcd8 before and after the hit and down flag at + 0xcec immediately after it",
+      "control": {"rating": 0.3, "before": 0.3, "after": 0.0, "down": 1},
+      "perturbed": {"rating": 0.8, "before": 0.8, "after": 0.45, "down": 0}
+    }
+  }
+}

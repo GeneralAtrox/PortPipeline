@@ -4,7 +4,7 @@
 // Why: TcServe asked Ghidra for TcPrepare twice per request (resetStatics: JavaScriptProvider.loadClass; runPrepare:
 // runScript, which calls getScriptInstance, which calls loadClass again). Ghidra's loadClass looks the script up
 // and has its OSGi source bundle check every script file's date, rebuilding the bundle on a change: 0.37 s a
-// function on laptop2 (docs/PERFORMANCE_CHECKLIST_RAWC_LOG.md, "Ghidra-side battery, 2026-11-29"). That is Ghidra's
+// function on laptop2 (docs/archive/PERFORMANCE_CHECKLIST_RAWC_LOG.md, "Ghidra-side battery, 2026-11-29"). That is Ghidra's
 // own behaviour, not patched; this class avoids the call instead.
 //
 // Off: every call asks Ghidra, as before. On: Ghidra is asked once, when the server starts, and the class is held;

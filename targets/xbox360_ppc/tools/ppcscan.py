@@ -1,6 +1,6 @@
 """Offline instruction scan of a loaded Xbox 360 image (xex.py): the catalog inputs, without Ghidra.
 
-Decoding is DecompPipeline's own, by primary and extended opcode (IBM PowerPC Architecture Book I-III; Xenon's
+Decoding is PortPipeline's own, by primary and extended opcode (IBM PowerPC Architecture Book I-III; Xenon's
 VMX128 opcodes 4, 5 and 6), and only as far as the catalog needs: what class each instruction is in, and where
 branches go. It gives
 - the function entries (census.py: the rules and their guards): every `.pdata` function, every `bl` target and

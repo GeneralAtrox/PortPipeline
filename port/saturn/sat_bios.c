@@ -8,12 +8,22 @@
 
 enum { ROM = 0x00000e00u };
 static u32 g_clock; /* the work-RAM word at 0x06000324: the clock mode the BIOS last set */
-/* SYS_SETUINT / SYS_GETUINT's table: the user handler the BIOS' own dispatcher would call for a vector. It is apart from
- * the vector table SYS_SETSINT writes: SBL's CD stream library (Saturn Bomberman, 0x060a5398) sets its DMA-end handler with
- * SETSINT(0x4b, 0x060a54c0) and then SETUINT(0x4b, 0). With the two aliased, that 0 wiped the handler, the DMA-end
- * interrupt went to no one, the stream's busy byte never cleared, the STAGE START jingle never finished and the round never
- * began (no movement, timer stuck at 6:00, no battle music: 2026-11-17). */
-static u32 g_uint[0x80];
+/* For SCU interrupts the kit dispatches the user handler directly from work RAM. Keep the system
+ * override separate: clearing it restores normal dispatch (Saturn Bomberman, DMA-end 0x4b). */
+static u32 g_system[0x80];
+
+/* SYS_SETSINT / SYS_GETSINT use VBR + 4*Num. The BIOS accepts extended indices, including
+ * 0x94 for the slave startup address (Sega Saturn Technical Bulletins, Using Two CPUs).
+ * Bit 8 lets the master address the slave table. Never fold these onto master vectors. */
+static int scu_dispatched(u32 vec)
+{
+    return !sat_cpu_id() && ((vec >= 0x40 && vec <= 0x4d) || (vec >= 0x50 && vec <= 0x5f));
+}
+
+static u32 system_slot(u32 vec)
+{
+    return (sat_cpu_id() ? 0x06000400u : 0x06000000u) + 4u * vec;
+}
 
 static u32 set_scu_vector(u32 vec, u32 handler, u32 c, u32 d)
 {
@@ -29,19 +39,20 @@ static u32 get_scu_vector(u32 vec, u32 b, u32 c, u32 d)
     (void)d;
     return rd32(0x06000000u + 4u * (vec & 0xffu));
 }
-static u32 set_user_vector(u32 vec, u32 handler, u32 c, u32 d)
+static u32 set_system_vector(u32 vec, u32 handler, u32 c, u32 d)
 {
     (void)c;
     (void)d;
-    g_uint[vec & 0x7fu] = handler;
+    if (scu_dispatched(vec)) g_system[vec] = handler;
+    else wr32(system_slot(vec), handler);
     return 0;
 }
-static u32 get_user_vector(u32 vec, u32 b, u32 c, u32 d)
+static u32 get_system_vector(u32 vec, u32 b, u32 c, u32 d)
 {
     (void)b;
     (void)c;
     (void)d;
-    return g_uint[vec & 0x7fu];
+    return scu_dispatched(vec) ? g_system[vec] : rd32(system_slot(vec));
 }
 static u32 set_clock(u32 mode, u32 b, u32 c, u32 d)
 {
@@ -51,6 +62,17 @@ static u32 set_clock(u32 mode, u32 b, u32 c, u32 d)
     g_clock = mode;
     wr32(0x06000324u, mode);
     return 0;
+}
+/* SYS_CHGUIPR. The retail BIOS copies the 32 user interrupt priority
+ * entries into its work area, with interrupts masked during the copy. */
+static u32 set_priorities(u32 table, u32 b, u32 c, u32 d)
+{
+    (void)b;
+    (void)c;
+    (void)d;
+    /* BIOS-internal reads must not trigger a guest polling turn mid-copy. */
+    for (u32 i = 0; i < 128; i += 4) wr32(0x06000a80u + i, sat_dma_rd32(table + i));
+    return 0x06000b00u;
 }
 static u32 set_scu_mask(u32 mask, u32 b, u32 c, u32 d)
 {
@@ -75,9 +97,9 @@ typedef struct {
     SatNative fn;
 } Service;
 static const Service k_services[] = {
-    {0x06000300u, set_scu_vector},  {0x06000304u, get_scu_vector}, {0x06000310u, set_user_vector},
-    {0x06000314u, get_user_vector},  {0x06000320u, set_clock},      {0x06000340u, set_scu_mask},
-    {0x06000344u, change_scu_mask},
+    {0x06000300u, set_scu_vector},  {0x06000304u, get_scu_vector}, {0x06000310u, set_system_vector},
+    {0x06000314u, get_system_vector}, {0x06000320u, set_clock},     {0x06000340u, set_scu_mask},
+    {0x06000344u, change_scu_mask}, {0x06000280u, set_priorities},
 };
 enum { N = sizeof k_services / sizeof k_services[0] };
 
@@ -90,10 +112,10 @@ SatNative sat_bios_native(u32 addr)
 void sat_bios_init(void)
 {
     for (u32 i = 0; i < N; i++) wr32(k_services[i].slot, ROM + 4u * i);
-    for (u32 i = 0; i < 0x80u; i++) g_uint[i] = 0;
+    for (u32 i = 0; i < 0x80u; i++) g_system[i] = 0;
     wr32(0x06000324u, 0xffffffffu);
     sat_bup_init();
     (void)g_clock;
 }
 
-void sat_bios_state(SatSt *io) { sat_st(io, &g_clock, 4), sat_st(io, g_uint, sizeof g_uint); }
+void sat_bios_state(SatSt *io) { sat_st(io, &g_clock, 4), sat_st(io, g_system, sizeof g_system); }

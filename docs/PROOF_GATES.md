@@ -468,7 +468,7 @@ The same blind spot hides Draw_TexturedRect below: a vertex UV goes to the calle
 - **Known misses:** a value deeper in a passed struct (only the slot at the passed address counts), and the 13
   functions whose asm flow is not followed (jump tables or unknown jumps: 8 `unused_xf`/`ctx`, 5 others).
 
-## 8. Open gaps (not built)
+## Open gaps (not built)
 
 **The asm uninitialized-stack check still counts a frame address passed to a call as the whole frame written
 (2026-10-19).** `uninit_stack` (meta.json) cannot see 8c06fc14's fault, because the read happens in the callee
@@ -617,3 +617,67 @@ the blocks, but adds no vectors.
 - **Feed weak harnesses to the watcher.** The watcher takes only oracle skips today. `matched_low_coverage` and
   `weak_harness` functions could become a second, lower-priority queue for hints (`range`, `ptr`) that separate
   the surviving mutant.
+
+## 8. Multi-Level Runtime & Scene QA Suite (16-Tool Automated Verification Ladder)
+
+A function can pass its vectors while a scene loses a sound, a draw or a peer. Start with a
+repeatable checkpoint. Run [qa_sweep.py](../tools/qa_sweep.py) through the
+[job registry](TOOLS.md#multi-level-qa-sweep) with `--game ID --tier fast` for anchors,
+`--tier full` for all scenes or `--scene ID` to isolate one. Check `QA_REPORT.md` and
+`qa_report.json` alongside the captures. Verify the intended level was reached.
+`SKIP` means the run lacked inputs. `PARTIAL` means some evidence was unavailable.
+Neither counts as a pass. A 2D scene can legitimately mark the wide-world check `N/A`.
+
+The 16 tools comprise five scene modules, seven save modules and four comparison and diagnosis
+tools. `qa_sweep.py` runs scenes, `qa_promote.py` imports inputs, `qa_baselines.py` manages
+references, `qa_gates.py` scores captures and `qa_report.py` publishes the results.
+
+### Turn an F9 report into a scene
+
+Run `py -3.12 tools/promote_scene.py DUMP.json --game ID --scene NAME --world` for a 3D
+checkpoint. Add `--fast` for an anchor. The importer keeps the dump and recording or state
+under `.work/qa-inputs` and writes a digest-checked manifest under `tests/qa_scenes`.
+The recording wins when both exist. Supply audible buses in `stems`. Import independent
+[stock captures](REFERENCE_EMULATORS.md) with `qa_baselines.py` and record their source.
+Promotion establishes reproducible input. It grants no fidelity verdict.
+
+### Read the gates in order
+
+| Gate | Evidence and failure condition |
+|---|---|
+| 1 · Mix and stems | Compare duration, RMS and mid/high tilt against reference audio. Flag unmatched silence of at least 10 ms and excess ceiling or soft-knee hits. Mute each audible bus against an enabled control. An unchanged mix or total silence fails. |
+| 2A · Native frame | Compare like-sized RGB at the nominated tick. The default limit is 0.5% changed pixels beyond the noise threshold. N64 scenes compare against an [ares-64](REFERENCE_EMULATORS.md) capture instead. Both are area-averaged to 320×240 and scored with the scene's `ares` RGB MAE and luma SSIM limits. A reference that ares-64 did not produce fails, so the port's own scalar renderer can never serve as the answer key. |
+| 2B · Wide world | Inspect each wing of a 16:9 or 16:10 render. Less than 5% nonblack coverage on either side suggests a retained 4:3 scissor. A scene with `"wide_seam": true` must also pass `gfx_oracle.py --check-wide-seam` (no backdrop bleed or boundary seam). |
+| 2C · Flicker | Look across 12 frames for A/B/A pixel reversals above 0.5%. Inspect the offending triple. |
+| 2D · Add-ons off | Require an inactive add-on mask and zero guest hooks. Missing hook telemetry leaves the check partial. |
+| 3 · Frame time | Require `make_ms` p99 at most 16.67 ms, worst frame within the scene stall limit (default 50 ms), and zero interpreter fallback. |
+| 4 · Lockstep | Compare confirmed hashes on scripted Xbox or Dreamcast peers. Xbox uses 2560×1600 at 1× MSAA against 1280×720 at 2×. Any desync, resync or unequal final hash fails. |
+| 5A · Repeated loads | Compare three loads for working-set, handle, temporary-file and available GPU resource growth. Distinguish in-process reloads, verified Dreamcast restores and cold process peaks. Cold peaks cannot establish in-process leak freedom. |
+| 5B · Boundary perturbation | Exercise the host clock on one peer only and require the same guest state as the control. |
+
+**Gate 5B, Determinism Leak Skeleton.** Build with `DP_QA_BOUNDARY`. The runner sets
+`DP_BOUNDARY_PERTURB=clock` on the second peer to add 17 seconds modulo 60 before guest time
+replaces the host input. Confirm the clock marker appears on that peer alone. A difference
+after replacement identifies a host dependency. Preserve the first mismatch even after recovery.
+A missing hook or unsupported peer transport leaves coverage partial. Replay and state imports
+need a separate scripted scene to exercise these peer gates.
+
+### Expand coverage and isolate a failure
+
+The seven-part save suite starts at [save_sweep.py](../tools/save_sweep.py). Validate authentic
+donors and the save grammar with `save_sweep_schema.py`. Inspect the plan with
+`validate --generate-diverse --dry-run` before synthesis. `save_sweep_diverse.py` selects legal combinations and
+`save_sweep_seal.py` restores declared checksums. Run a baseline before mutations.
+`save_sweep_telemetry.py` classifies isolated replays, `save_sweep_png.py` builds contact sheets
+and `save_sweep_report.py` reports coverage. Reproduce a failure by mutation ID with `--only`.
+
+- Use `port/tools/gfx_oracle.py` for matched frames, seams and center crops. For a draw error,
+  replay the capture with `port/tools/gpu_oracle.py` and bisect against reference prefixes.
+- Use `port/tools/audio_oracle.py` for duration, onset, pitch, levels and spectral differences.
+- Use `tools/causal_probe.py` to compare branches from a checkpoint, rank divergent fields and
+  test a candidate writer by intervention. A correlated write alone cannot establish cause.
+
+Run `py -3.12 -m unittest tests/test_qa_sweep_plants.py` to exercise the CLI against a controlled
+producer. The plants include a louder crowd, dropout, dead mute, clipped wings, flicker,
+add-on leakage, frame delays, divergent peers, resource growth and a leaking boundary return.
+Check that each trips its assigned gate. This validates the detector, independently of game coverage.

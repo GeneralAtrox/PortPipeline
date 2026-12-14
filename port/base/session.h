@@ -10,6 +10,12 @@ int session_option(const char *arg, const char *value); /* --replay FILE, --reco
 void session_mark(const char *word);                    /* a word a recording keeps: what this play had on */
 int session_marked(const char *word);                   /* the recording being replayed has that word */
 int session_load(const char *path);                     /* a recording to replay; 0 if it cannot be read */
+/* Opt in before the first local read. Translate each NpGame.confirmed
+ * record to HostPads, then call session_confirmed_pads once with its original
+ * guest VBlank. Disable on leave. No speculative reads enter the recording. */
+void session_netplay_inputs(int enabled);
+int session_inputs_deferred(void);
+void session_confirmed_pads(u32 vb, u32 present, HostPad pads[HOST_PADS], s8 sticks[HOST_PADS][2]);
 void session_pad(HostPad *pad);                         /* each pad read: recorded, or replaced by the replay's */
 int session_pad_other(int player, HostPad *pad, s8 rs[2], int connected); /* after session_pad: player 0..7 (1..8)'s
                           * right stick rs, and player 1..7's pad (player 0's is session_pad's, pad unused): recorded,
@@ -27,6 +33,19 @@ u32 session_clock(int kind, u32 v, u32 nominal);        /* a value the machine t
 int session_clock_replay(int kind);                     /* a replay is giving the recording's values of that stream */
 int session_clock_peek(int kind, u32 nth, u32 nominal, u32 *v); /* the stream's value nth after the next (0: the next), not
                           * taken: 1, or 0 if none */
+/* A prefix of the recording. Includes the delta encoders' previous values. */
+typedef struct SessionCursor {
+    u32 len[5], bytes, reads, marks, events, clock[SESSION_CLOCK_KINDS];
+    int full, marked, clive;
+    s32 timer;
+    HostPad last, other[8];
+    u8 connected[8];
+    s8 sticks[8][2];
+    PgNativeMouse mouse;
+} SessionCursor;
+void session_cursor(SessionCursor *c);
+void session_truncate(const SessionCursor *c);
+int session_write_prefix(const char *path, const char *header, const SessionCursor *c, u32 vb);
 u32 session_reads(void);                                /* pad reads so far */
 int session_replaying(void);
 int session_write(const char *path, const char *header); /* the recording so far; 0 on failure or if cut short */

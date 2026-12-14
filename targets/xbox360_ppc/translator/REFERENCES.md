@@ -32,9 +32,9 @@ model for this code.
   layout and operand order were then confirmed against the reference disassembler's output on every code word of
   Too Human (see "Reference tools").
 
-## DecompPipeline's own Xbox 360 target: the output form and the judge model (the user's own code)
+## PortPipeline's own Xbox 360 target: the output form and the judge model (the user's own code)
 
-These live in DecompPipeline (first on its branch `xbox360-ppc`). They were read only; nothing was
+These live in PortPipeline (first on its branch `xbox360-ppc`). They were read only; nothing was
 edited.
 
 - `targets/xbox360_ppc/runtime/tc_rt.h`: the raw-C API the output is written against. That means the

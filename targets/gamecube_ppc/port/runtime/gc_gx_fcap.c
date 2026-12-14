@@ -44,14 +44,11 @@ static int uses_indirect(void)
     return 0;
 }
 
-static const char *unhandled(int indirect, int ztex, int fog_range)
+static const char *unhandled(int indirect, int ztex)
 {
-    static char json[96];
-    if (!(indirect || ztex || fog_range)) return "";
-    snprintf(json, sizeof json, ",\"gx_unhandled\":[%s%s%s]", indirect ? "\"indirect TEV\"" : "",
-             ztex ? (indirect ? ",\"Z-texture\"" : "\"Z-texture\"") : "",
-             fog_range ? (indirect || ztex ? ",\"fog range\"" : "\"fog range\"") : "");
-    return json;
+    if (indirect && ztex) return ",\"gx_unhandled\":[\"indirect TEV\",\"Z-texture\"]";
+    if (indirect) return ",\"gx_unhandled\":[\"indirect TEV\"]";
+    return ztex ? ",\"gx_unhandled\":[\"Z-texture\"]" : "";
 }
 
 static u64 program_hash(int indirect, int ztex, int fog_range)
@@ -109,10 +106,10 @@ static void textures(char *json, size_t cap)
         char sha[65];
         int n;
         if (!(order & 64u) || (seen & (1u << map))) continue;
-        gx_tex_digest(map, sha);
-        n = snprintf(json + at, cap - at, "%s{\"slot\":%u,\"fmt\":\"%s\",\"w\":%u,\"h\":%u,\"mips\":1,"
+        u32 levels = gx_tex_digest(map, sha);
+        n = snprintf(json + at, cap - at, "%s{\"slot\":%u,\"fmt\":\"%s\",\"w\":%u,\"h\":%u,\"mips\":%u,"
                      "\"wrap\":[\"%s\",\"%s\"],\"filter\":\"%s/%s\",\"sha256\":\"%s\"}",
-                     at ? "," : "", map, fmt[f], w, h, wrap[mode & 3u], wrap[mode >> 2 & 3u],
+                     at ? "," : "", map, fmt[f], w, h, levels, wrap[mode & 3u], wrap[mode >> 2 & 3u],
                      mode & 128u ? "linear" : "point", mode & 16u ? "linear" : "point", sha);
         if (n < 0 || (size_t)n >= cap - at) { json[at] = 0; gx_fcap_ok = 0; return; }
         at += (size_t)n;
@@ -135,6 +132,8 @@ void gx_fcap_draw(u32 prim, u32 count, const GxVtx *v, const D3D11_VIEWPORT *vp,
     int indirect = uses_indirect(), ztex = (g_gx.bp[0xF5] >> 2 & 3u) != 0;
     int fog_range = (g_gx.bp[0xF1] >> 21) && (g_gx.bp[0xE8] & 1024u);
     char tex[2300];
+    const u32 *fog = g_gx.bp + 0xE8; /* raw BP E8..F2, including inactive state */
+    if (prim == GX_DRAW_LINES || prim == GX_DRAW_LINESTRIP) c = 0;
     textures(tex, sizeof tex);
     fcap_rec("\"k\":\"draw\",\"pass_id\":%u,\"prim\":%u,\"vtx_count\":%u,\"target\":{\"w\":%u,\"h\":%u,\"fmt\":\"rgba8\"},"
              "\"viewport\":[%.9g,%.9g,%.9g,%.9g,%.9g,%.9g],\"scissor\":[%ld,%ld,%ld,%ld],"
@@ -142,14 +141,16 @@ void gx_fcap_draw(u32 prim, u32 count, const GxVtx *v, const D3D11_VIEWPORT *vp,
              "\"src_a\":\"%s\",\"dst_a\":\"%s\",\"op_a\":\"%s\",\"logic_op\":\"%s\"},"
              "\"depth\":{\"enable\":%s,\"write\":%s,\"func\":\"%s\",\"bias\":0},"
              "\"alpha_test\":{\"enable\":%s,\"func\":\"%s:%u:%s:%u\",\"ref\":%u},\"cull\":\"%s\","
-             "\"prog_hash\":\"%016llx\",\"textures\":[%s],\"bbox_px\":[%.9g,%.9g,%.9g,%.9g],\"nan_inf\":%u%s",
+             "\"prog_hash\":\"%016llx\",\"textures\":[%s],\"bbox_px\":[%.9g,%.9g,%.9g,%.9g],\"nan_inf\":%u,"
+             "\"gx_fog_bp\":[%u,%u,%u,%u,%u,%u,%u,%u,%u,%u,%u]%s",
              s_pass, prim, count, GX_EFB_W, GX_EFB_H, finite_or_zero(vp->TopLeftX), finite_or_zero(vp->TopLeftY),
              finite_or_zero(vp->Width), finite_or_zero(vp->Height), finite_or_zero(vp->MinDepth), finite_or_zero(vp->MaxDepth),
              sc->left, sc->top, sc->right, sc->bottom, truth(bm & 1u), (bm & 8u ? 7u : 0u) | (alpha && bm & 16u ? 8u : 0u),
              factors[sf], factors[df], op, factors[sf], factors[df], op, lo, truth(z & 1u), truth(z & 16u), k_cmp[z >> 1 & 7u],
              truth((a >> 16) != 63u), k_cmp[a >> 16 & 7u], a >> 8 & 255u, k_cmp[a >> 19 & 7u], a >> 22 & 3u,
              a & 255u, cull[c], (unsigned long long)program_hash(indirect, ztex, fog_range), tex, b[0], b[1], b[2], b[3], bad,
-             unhandled(indirect, ztex, fog_range));
+             fog[0], fog[1], fog[2], fog[3], fog[4], fog[5], fog[6], fog[7], fog[8], fog[9], fog[10],
+             unhandled(indirect, ztex));
 }
 
 u8 *gx_read_pixels(ID3D11Texture2D *texture, u32 x, u32 y, u32 w, u32 h)
@@ -168,6 +169,7 @@ u8 *gx_read_pixels(ID3D11Texture2D *texture, u32 x, u32 y, u32 w, u32 h)
     d.Usage = D3D11_USAGE_STAGING, d.BindFlags = 0, d.CPUAccessFlags = D3D11_CPU_ACCESS_READ, d.MiscFlags = 0;
     d.MipLevels = 1;
     gfx_lock();
+    if (texture == g_gxd.efb || texture == g_gxd.depth) gx_submit_flush();
     if (SUCCEEDED(ID3D11Device_CreateTexture2D(g_gfx.dev, &d, NULL, &stage))) {
         int depth = d.Format == DXGI_FORMAT_D24_UNORM_S8_UINT;
         ID3D11DeviceContext_CopySubresourceRegion(g_gfx.ctx, (ID3D11Resource *)stage, 0, 0, 0, 0,

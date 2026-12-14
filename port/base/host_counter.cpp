@@ -98,7 +98,7 @@ void counter_attach(void *hwnd, void *bar)
 {
     g_hwnd = static_cast<HWND>(hwnd);
     g_bar = static_cast<HMENU>(bar);
-    if (!AppendMenuW(g_bar, MF_OWNERDRAW | MF_DISABLED, kItem, nullptr)) port_log("host: no frame-rate counter on the menu bar\n");
+    if (!bar_on() && !AppendMenuW(g_bar, MF_OWNERDRAW | MF_DISABLED, kItem, nullptr)) port_log("host: no frame-rate counter on the menu bar\n");
 }
 
 void counter_show(bool on, double shown_fps, double game_hz, unsigned target_hz)
@@ -132,7 +132,7 @@ bool counter_message(void *hwnd_ptr, unsigned msg, uintptr_t wp, intptr_t lp, in
     switch (msg) {
     case kRefresh:
         // changing the item makes the bar measure it again (the text's width changes); then the bar is drawn again
-        ModifyMenuW(g_bar, kItem, MF_BYCOMMAND | MF_OWNERDRAW | MF_DISABLED, kItem, nullptr);
+        if (!bar_on()) ModifyMenuW(g_bar, kItem, MF_BYCOMMAND | MF_OWNERDRAW | MF_DISABLED, kItem, nullptr);
         if (GetMenu(hwnd)) DrawMenuBar(hwnd);
         host::bar_redraw(); // the Phangrade title bar's reading (host_bar.cpp)
         *result = 0;

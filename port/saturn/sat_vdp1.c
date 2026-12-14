@@ -19,7 +19,7 @@ typedef struct {
     u16 colr;
     int gouraud;
     const u8 *tex; /* NULL: a flat colour (polygons and lines) */
-    int tw, th, hflip, vflip;
+    int tw, th, hflip, vflip, scaled;
 } Draw;
 
 /* The list's state as one band walks it: each band (base/bands.h) walks the whole list in order and writes only its own
@@ -61,6 +61,7 @@ static int mine(int x, int y)
 {
     if (sat_replay_v1_bytes() || sat_replay_v1_interlace())
         return (u32)x < sat_replay_v1_width() && (u32)y < sat_replay_v1_height() &&
+               (y >> sat_replay_v1_interlace()) >= g_by0 && (y >> sat_replay_v1_interlace()) <= g_by1 &&
                (!sat_replay_v1_interlace() || (y & 1) == sat_replay_v1_parity());
     int r = (y + ((x + g_ox) >> g_sh)) & 255;
     return x >= -g_ox && y >= 0 && r >= g_by0 && r <= g_by1;
@@ -134,7 +135,7 @@ static int outside(const Draw *d, int x0, int y0, int x1, int y1)
     u32 clipm = (d->pmod >> 9) & 3u;
     if (g_scan || x1 < -g_ox || y1 < 0 || x0 > g_sysx || y0 > g_sysy) return 1;
     /* none of this band's rows (no wrap): a polygon line's no-hole pixel can land one past its box, so one row more */
-    if (x1 + 1 + g_ox <= (g_ox ? 1023 : 511) && y1 + 1 <= 255 && (y1 + 1 < g_by0 || y0 - 1 > g_by1)) return 1;
+    if (!sat_replay_v1_interlace() && x1 + 1 + g_ox <= (g_ox ? 1023 : 511) && y1 + 1 <= 255 && (y1 + 1 < g_by0 || y0 - 1 > g_by1)) return 1;
     return clipm == 2u && (x1 < g_ux0 || y1 < g_uy0 || x0 > g_ux1 || y0 > g_uy1);
 }
 
@@ -148,7 +149,7 @@ static void span(const Draw *d, int x0, int y0, int x1, int y1, int v, u16 g0, u
     if (outside(d, imin(x0, x1), imin(y0, y1), imax(x0, x1), imax(y0, y1))) return;
     walk_start(&wx, x0, x1 - x0, den);
     walk_start(&wy, y0, y1 - y0, den);
-    walk_start(&wu, 0, d->tw, steps);
+    walk_texture(&wu, d->tw, steps, d->scaled);
     int no_end = (d->pmod >> 7) & 1; /* end codes off: a texel cannot end the line, so another band's can be passed by */
     for (int i = 0; i < steps; i++, walk_next(&wx), walk_next(&wy), walk_next(&wu)) {
         int x = wx.at, y = wy.at, c;
@@ -212,7 +213,7 @@ static void poly_line(const Draw *d, int x0, int y0, int x1, int y1, u16 g0, u16
 static void quad(const Draw *d, const Pt *p)
 {
     int n = imax(imax(iabs(p[3].x - p[0].x), iabs(p[3].y - p[0].y)), imax(iabs(p[2].x - p[1].x), iabs(p[2].y - p[1].y))) + 1;
-    int steps = d->tex ? imax(n, d->th) : n;
+    int steps = d->tex && !d->scaled ? imax(n, d->th) : n;
     if (outside(d, imin(imin(p[0].x, p[1].x), imin(p[2].x, p[3].x)), imin(imin(p[0].y, p[1].y), imin(p[2].y, p[3].y)),
                 imax(imax(p[0].x, p[1].x), imax(p[2].x, p[3].x)), imax(imax(p[0].y, p[1].y), imax(p[2].y, p[3].y)))) return;
     int sc = steps > 1 ? steps - 1 : 1;
@@ -221,7 +222,7 @@ static void quad(const Draw *d, const Pt *p)
     walk_start(&ly, p[0].y, p[3].y - p[0].y, sc);
     walk_start(&rx, p[1].x, p[2].x - p[1].x, sc);
     walk_start(&ry, p[1].y, p[2].y - p[1].y, sc);
-    walk_start(&wv, 0, d->tex ? d->th : 0, steps > 0 ? steps : 1);
+    walk_texture(&wv, d->tex ? d->th : 0, steps, d->scaled);
     if (!d->tex) lx.left = ly.left = rx.left = ry.left = sc / 2; /* to the nearest: two polygons walk a shared edge the same way round */
     for (int i = 0; i < steps; i++, walk_next(&lx), walk_next(&ly), walk_next(&rx), walk_next(&ry), walk_next(&wv)) {
         int v = wv.at;
@@ -313,6 +314,7 @@ static void draw_cmd(u32 cmd, u32 ctrl)
         d.th = (int)(size & 0xffu);
         d.hflip = (ctrl >> 4) & 1u;
         d.vflip = (ctrl >> 5) & 1u;
+        d.scaled = 1;
         if (zp == 0) {
             x0 = xa;
             y0 = ya;
@@ -376,7 +378,6 @@ static void draw_cmd(u32 cmd, u32 ctrl)
     default: break;
     }
 }
-
 /* The list's state at its top (sat_vdp1_list.c walks it): the whole screen, no user clip, the origin at 0,0. */
 void sat_v1_begin(u8 *fb)
 {

@@ -9,6 +9,7 @@
 #define SECTOR_BYTES 2352u
 #define REPEAT_FOREVER 15u
 
+#include "dc_rewind_region.h"
 static struct {
     int playing, paused, ended;
     u32 lba, sectors; /* the span played */

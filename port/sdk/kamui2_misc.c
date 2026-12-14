@@ -20,6 +20,7 @@
 #define SLOT_LINES 11
 #define FOG_ENTRIES 128u
 #define VTX_TYPE_PACKED 0 /* the background plane's vertex type: x, y, 1/w at 4..12, packed ARGB at 0x18 */
+#define VTX_TYPE_FLOAT 1  /* the same position, four normalized ARGB floats at 0x10 */
 #define LINES_NTSC 480u
 #define LINES_PAL_BASE 496u /* PAL line mode 0; each mode up to 4 adds 16 lines */
 #define LINES_PAL_STEP 16u
@@ -205,13 +206,21 @@ u32 Km_SetBackgroundPlane(void *plane, s32 flags)
     const u8 *const *v = plane;
     f32 xyz[3][3];
     u32 argb[3];
-    if (flags != VTX_TYPE_PACKED) {
+    if (!v) return (u32)K2_ERROR;
+    if (flags != VTX_TYPE_PACKED && flags != VTX_TYPE_FLOAT) {
         pvr_todo("kamui2: background plane of vertex type %d", flags);
         return K2_OK;
     }
     for (u32 i = 0; i < 3u; i++) {
+        if (!v[i]) return (u32)K2_ERROR;
         memmove(xyz[i], v[i] + 4, sizeof xyz[i]);
-        memmove(&argb[i], v[i] + 0x18, sizeof argb[i]);
+        if (flags == VTX_TYPE_FLOAT) {
+            f32 c[4];
+            memmove(c, v[i] + 0x10, sizeof c);
+            argb[i] = pvr_pack_argb(c[0], c[1], c[2], c[3]);
+        } else {
+            memmove(&argb[i], v[i] + 0x18, sizeof argb[i]);
+        }
     }
     pvr_set_background(xyz, argb);
     return K2_OK;

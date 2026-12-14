@@ -8,11 +8,14 @@
  * stalled when every read finished at once. The SDK's DVD library runs translated over this.
  *
  * Nearest existing: targets/gamecube_ppc/tools/gcdisc.py (reads the same ISO/CISO layout offline: header, DOL, FST). */
+#include "gc_rewind_internal.h"
 #include <windows.h>
 #include <string.h>
 #include <math.h>
+#include <stdlib.h>
 #include "gc.h"
 #include "base.h"
+#include "gc_gx_fcap.h"
 
 static HANDLE s_iso = INVALID_HANDLE_VALUE;
 static u8 s_header[0x440];
@@ -112,14 +115,35 @@ static int load(u32 addr, u64 off, u32 len)
     return 1;
 }
 
+/* A loader and its payload may have identical entry points. Check the whole
+ * selected executable before using the build's addresses or loading sections. */
+extern const u32 gc_dol_offset, gc_dol_size;
+extern const char gc_dol_hash[];
+
+static int verify_payload(void)
+{
+    char hash[65];
+    void *data = malloc(gc_dol_size);
+    int ok = data && gc_dvd_read(gc_dol_offset, data, gc_dol_size) &&
+             gx_sha256(data, gc_dol_size, hash) && !strcmp(hash, gc_dol_hash);
+    free(data);
+    if (!ok) port_log("boot: selected DOL at %08x failed SHA-256 verification\n", gc_dol_offset);
+    return ok;
+}
+
 int gc_dvd_boot(void)
 {
     u8 dol[0x100];
     u32 dol_off = be32(s_header + 0x420), fst_off = be32(s_header + 0x424), fst_size = be32(s_header + 0x428);
     u32 fst_max = be32(s_header + 0x42C), fst_addr, bi2;
+    if (gc_dol_size) {
+        if (!verify_payload()) return 0;
+        dol_off = gc_dol_offset;
+    }
     if (!gc_dvd_read(dol_off, dol, sizeof dol)) return 0;
     for (u32 k = 0; k < 18; k++) {
         u32 off = be32(dol + 4 * k), addr = be32(dol + 0x48 + 4 * k), size = be32(dol + 0x90 + 4 * k);
+        if (size && gc_dol_size && (off > gc_dol_size || size > gc_dol_size - off)) return 0;
         if (size && !load(addr, (u64)dol_off + off, size)) return 0;
     }
     if (be32(dol + 0xE0) != gc_entry) {
@@ -233,4 +257,11 @@ void gc_dvd_report(void)
 {
     port_log("dvd: %u commands, %u reads, %llu bytes, %.1f s of drive time\n", s_cmds, s_reads, (unsigned long long)s_bytes,
              (double)s_wait_tb / GC_TB_HZ);
+}
+
+u64 gc_dvd_deadline(void) { return s_rd.busy ? s_rd.due : ~0ull; }
+
+void gc_state_dvd(GcState *s)
+{
+    GC_FIELD(s_rd);
 }

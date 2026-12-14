@@ -1,7 +1,7 @@
 # ppc-translate
 
 GameCube (Gekko / PowerPC 750CL) machine code to C. It writes one C function per original function, in
-DecompPipeline's GameCube raw-C form (`tc_rt.h`), so DP's own judge can check the C against the original. Our
+PortPipeline's GameCube raw-C form (`tc_rt.h`), so DP's own judge can check the C against the original. Our
 own code throughout: see [REFERENCES.md](REFERENCES.md).
 
 ## Results on Skies of Arcadia (`main.dol`)

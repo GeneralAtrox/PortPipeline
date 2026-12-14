@@ -15,7 +15,17 @@ static u8 s_seen[0x10000];
 
 void xb_trap(XbCpu *c, u32 addr, u32 kind)
 {
-    (void)c;
+    if (kind == 0x2du) {
+        /* Debug print takes a counted ANSI_STRING in ECX. No interactive debugger. */
+        if (c->eax == 1u) {
+            u32 n = rd16(c->ecx), p = rd32(c->ecx + 4u);
+            const u8 *text = xbp_ram(p, n);
+            if (text && n) port_log("debug: %.*s", (int)n, (const char *)text);
+            c->eax = 0;
+            return;
+        }
+        xbp_stop("int 2d", "the title requested an interactive debugger service", addr);
+    }
     xbp_stop(kind == 3 ? "int3" : "hlt", "the title stopped itself here (a debug break or a halt)", addr);
 }
 
@@ -52,4 +62,10 @@ void xb_port_out(u32 port, u32 bits, u32 v)
     port &= 0xffffu;
     s_out++;
     if (!s_seen[port]) s_seen[port] = 1, port_log("io: first write of port %04x (%u bits, %08x) ignored\n", port, bits, v);
+}
+
+#include "xbp_rewind_internal.h"
+void rw_cpu(RwState *s)
+{
+    RW(s_tsc_last);
 }

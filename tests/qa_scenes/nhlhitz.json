@@ -1,0 +1,48 @@
+{
+  "game": "nhlhitz",
+  "title": "NHL Hitz 2003",
+  "console": "xbox",
+  "net": true,
+  "scenes": [
+    {
+      "id": "title",
+      "frame": 1860,
+      "fast": true,
+      "world": false,
+      "input": "START@100+3,START@200+3,START@300+3,START@400+3,START@500+3,START@600+3,START@700+3,START@800+3,START@900+3,START@1000+3,START@1100+3,START@1200+3,START@1300+3,START@1400+3,START@1500+3,START@1600+3,START@1700+3,START@1800+3"
+    },
+    {
+      "id": "menu",
+      "frame": 2010,
+      "fast": false,
+      "world": false,
+      "input": "START@100+3,START@200+3,START@300+3,START@400+3,START@500+3,START@600+3,START@700+3,START@800+3,START@900+3,START@1000+3,START@1100+3,START@1200+3,START@1300+3,START@1400+3,START@1500+3,START@1600+3,START@1700+3,START@1800+3,START@1900+3"
+    },
+    {
+      "id": "level_1",
+      "frame": 4800,
+      "fast": false,
+      "world": true,
+      "input": "START@100+3,START@200+3,START@300+3,START@400+3,START@500+3,START@600+3,START@700+3,START@800+3,START@900+3,START@1000+3,START@1100+3,START@1200+3,START@1300+3,START@1400+3,START@1500+3,START@1600+3,START@1700+3,START@1800+3,START@1900+3,A@2250,A@2920,A@3200,A@3450",
+      "stems": [
+        "music",
+        "sfx",
+        "voices"
+      ]
+    },
+    {
+      "id": "arena",
+      "frame": 6100,
+      "fast": false,
+      "world": true,
+      "input": "START@100+3,START@200+3,START@300+3,START@400+3,START@500+3,START@600+3,START@700+3,START@800+3,START@900+3,START@1000+3,START@1100+3,START@1200+3,START@1300+3,START@1400+3,START@1500+3,START@1600+3,START@1700+3,START@1800+3,START@1900+3,A@2250,A@2920,A@3200,A@3450,A@5010"
+    },
+    {
+      "id": "cutscene",
+      "frame": 1750,
+      "fast": false,
+      "world": false,
+      "input": "START@500"
+    }
+  ]
+}

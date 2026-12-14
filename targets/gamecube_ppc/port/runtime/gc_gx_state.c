@@ -3,6 +3,7 @@
  *
  * The vertex layout (CP 0x50 VCD_LO, 0x60 VCD_HI, 0x70/0x80/0x90 + n VAT A/B/C) is the GameCube's documented format:
  * each attribute is absent, direct (its components in the table's format), or an 8- or 16-bit index into an array. */
+#include "gc_rewind_internal.h"
 #include <windows.h>
 #include <intrin.h>
 #include <stdlib.h>
@@ -14,6 +15,7 @@ GxState g_gx;
 static u32 s_bp_count[256];
 u32 gx_bp_count(u32 reg) { return s_bp_count[reg & 0xFFu]; }
 static u32 s_cp_writes, s_xf_writes, s_bp_writes, s_draw_done, s_tokens;
+static u32 s_pe_pending;
 
 void gx_cp_write(u32 reg, u32 v)
 {
@@ -58,15 +60,17 @@ void gx_bp_write(u32 v)
     s_bp_count[reg]++;
     switch (reg) {
     case 0x45u:
+        gx_submit_boundary();
         s_draw_done++;
-        gc_reg_set(0x100Au, gc_reg(0x100Au, 2) | 0x08u, 2);
+        s_pe_pending |= 0x08u;
         if (gc_reg(0x100Au, 2) & 0x02u) gc_irq_raise_later(GC_PI_PE_FINISH);
         break;
     case 0x47u: case 0x48u:
+        gx_submit_boundary();
         s_tokens++;
         gc_reg_set(0x100Eu, val & 0xFFFFu, 2);
         if (reg == 0x47u) {
-            gc_reg_set(0x100Au, gc_reg(0x100Au, 2) | 0x04u, 2);
+            s_pe_pending |= 0x04u;
             if (gc_reg(0x100Au, 2) & 0x01u) gc_irq_raise_later(GC_PI_PE_TOKEN);
         }
         break;
@@ -91,17 +95,16 @@ void gx_load_indx(u32 which, u32 v)
     for (u32 i = 0; i < n; i++) gx_xf_write(xa + i, (u32)p[4 * i] << 24 | (u32)p[4 * i + 1] << 16 | (u32)p[4 * i + 2] << 8 | p[4 * i + 3]);
 }
 
-/* PE's interrupt register (0xcc00100a): bit 0 token and bit 1 finish enables; bits 2 and 3 their status, cleared by
- * writing them. Each cause holds PI's while both its status and enable are set. */
+/* PE control (0xcc00100a) exposes the enables in bits 0 and 1. Bits 2 and 3 are write-only
+ * acknowledgements. Keep the pending signals separate so the SDK's read-modify-write in
+ * the token handler cannot also acknowledge a draw finish queued behind that token. */
 int gc_pe_write(u32 off, u32 v, int size)
 {
-    u32 s;
     if (off != 0x100Au || size != 2) return 0;
-    s = gc_reg(0x100Au, 2);
-    s = (s & 0x0Cu & ~(v & 0x0Cu)) | (v & ~0x0Cu & 0xFFFFu);
-    gc_reg_set(0x100Au, s, 2);
-    gc_irq_level(GC_PI_PE_TOKEN, (s & 0x05u) == 0x05u);
-    gc_irq_level(GC_PI_PE_FINISH, (s & 0x0Au) == 0x0Au);
+    s_pe_pending &= ~v;
+    gc_reg_set(0x100Au, v & ~0x0Cu, 2);
+    gc_irq_level(GC_PI_PE_TOKEN, (s_pe_pending & 0x04u) && (v & 0x01u));
+    gc_irq_level(GC_PI_PE_FINISH, (s_pe_pending & 0x08u) && (v & 0x02u));
     return 1;
 }
 
@@ -115,7 +118,7 @@ static u32 color_size(u32 fmt)
 /* One attribute's bytes: mode 0 absent, 1 direct, 2 an 8-bit index, 3 a 16-bit index */
 static u32 attr(u32 mode, u32 direct) { return mode == 0 ? 0 : mode == 1 ? direct : mode - 1u; }
 
-u32 gx_vertex_size(u32 vat)
+static u32 vertex_size(u32 vat)
 {
     static const struct { u8 cnt, fmt, which; } tex[8] = {{21, 22, 0}, {0, 1, 1}, {9, 10, 1}, {18, 19, 1}, {27, 28, 1}, {5, 6, 2},
                                                           {14, 15, 2}, {23, 24, 2}};
@@ -136,8 +139,31 @@ u32 gx_vertex_size(u32 vat)
     return size;
 }
 
+/* A primitive can visit the decoder twice (header, complete payload). Consecutive
+ * strips also reuse the layout. Compare the actual words so replay state restores
+ * and redundant CP writes require no special invalidation. */
+u32 gx_vertex_size(u32 vat)
+{
+    static struct Layout { u32 lo, hi, a, b, c, size; } cache[8];
+    struct Layout *prev = &cache[vat & 7u];
+    const u32 *cp = g_gx.cp;
+    vat &= 7u;
+    if (prev->lo != cp[0x50] || prev->hi != cp[0x60] || prev->a != cp[0x70 + vat] ||
+        prev->b != cp[0x80 + vat] || prev->c != cp[0x90 + vat]) {
+        prev->lo = cp[0x50], prev->hi = cp[0x60], prev->a = cp[0x70 + vat];
+        prev->b = cp[0x80 + vat], prev->c = cp[0x90 + vat];
+        prev->size = vertex_size(vat);
+    }
+    return prev->size; /* the zero-initialized descriptor contains no attributes */
+}
+
 void gx_state_report(void)
 {
     port_log("gx state: %u CP, %u XF, %u BP writes; %u draw-done signals, %u tokens\n", s_cp_writes, s_xf_writes, s_bp_writes,
              s_draw_done, s_tokens);
+}
+
+void gc_state_gx_state(GcState *s)
+{
+    GC_FIELD(g_gx); GC_FIELD(s_bp_count); GC_FIELD(s_pe_pending);
 }

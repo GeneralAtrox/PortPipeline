@@ -15,7 +15,7 @@ copied from any third-party tool, and nothing was ported line by line.
   Also the fctiw upper word, the single-precision behaviour of fres / frsqrte, and the 750CL-only
   instructions (dcbz_l and the supervisor set).
 
-## DecompPipeline's own GameCube target (the output form and the judge model; the user's own code)
+## PortPipeline's own GameCube target (the output form and the judge model; the user's own code)
 
 `<projects>/DecompPipeline/targets/gamecube_ppc/`:
 

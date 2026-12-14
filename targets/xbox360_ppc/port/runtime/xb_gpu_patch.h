@@ -64,6 +64,17 @@ static ID3D11DomainShader *patch_domain_shader(HostShader *h, const XbShader *s,
     if (!s->hlsl || !strstr(s->hlsl, quad ? "[domain(\"quad\")]" : "[domain(\"tri\")]"))
         xb_stop("d3d_tess", "domain program does not match the patch fetches", s->addr);
     if (h->patch_ds) return h->patch_ds;
+#ifdef XB_D3D_STATES_3529
+    /* shader_for has checked the table index. Builds without DXBC retain
+     * the same source compiler fallback as the vertex and pixel stages. */
+    extern const unsigned xb_domain_code[][2];
+    const unsigned *loc = xb_domain_code[s - xb_shader_table];
+    if (loc[1]) {
+        HRESULT created = ID3D11Device_CreateDomainShader(s_dev, xb_shader_dxbc + loc[0], loc[1], 0, &h->patch_ds);
+        if (FAILED(created)) gpu_fail("create precompiled patch domain shader", created);
+        return h->patch_ds;
+    }
+#endif
     size_t n = strlen(s->hlsl) + sizeof define;
     char *src = malloc(n);
     if (!src) xb_stop("d3d_tess", "cannot allocate the quad domain source", s->addr);
@@ -103,7 +114,7 @@ void xb_gpu_draw_patches(unsigned prim, unsigned first, unsigned count, unsigned
     input.vs = s_patch_vs;
     input.vertex_texture = vs->vertex_texture;
     GeometrySpan empty = {0};
-    draw_bind(0, &input, ps, psd, empty, 0, prim);
+    draw_bind(0, &input, ps, psd, empty, 0, prim, NULL);
     ID3D11ShaderResourceView *rows_view = draw_srv_upload(&s_patch_rows, DXGI_FORMAT_R32G32B32A32_FLOAT, 16, count * stride, rows);
     const u32 draw[4] = {stride, first, 0, 0};
     ID3D11Buffer *cb = draw_words(draw);

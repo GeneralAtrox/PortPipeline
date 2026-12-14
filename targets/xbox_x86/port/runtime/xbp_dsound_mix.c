@@ -5,23 +5,54 @@
  * that waits on it (a movie's clock, a streaming loop refilling behind it) sees the console's pace. A voice not
  * looping stops at its end and goes back to the start; a looping one goes round its loop region. What the device has
  * room for is heard (at most 200 ms queued); the rest of a long catch-up moves the voices on but is not queued.
+ * A --headless or --no-window run opens no sound device: the mix still runs, so the counts and --audio-pcm are the same.
  *
  * Nearest existing: port/saturn/sat_audio.c (a console's mix put to the base's output). */
 #include <string.h>
 #include "xbp_dsound.h"
+#include "xbp_net.h"
+#include "xbp_rewind_internal.h"
 #include "audio_out.h"
+#include "audio_stems.h"
+#include "present.h"
 
 #define OUT_RATE 48000u
 #define CHUNK 2400u                    /* frames mixed at a time: 50 ms */
-#define QUEUE_MAX (OUT_RATE / 5u * 4u) /* bytes the device may hold: 200 ms of 16-bit stereo */
+#define QUEUE_MAX (OUT_RATE / 5u)       /* cap catch-up at 200 ms of frames */
+#define QUEUE_TARGET (OUT_RATE / 20u)   /* three display ticks of scheduling margin */
 
+void rw_listener(RwState *s);
+void rw_streams(RwState *s);
 static XdsVoice s_v[XDS_VOICES];
 static AudioOut *s_out;
+static FILE *s_pcm_file;
 static int s_opened, s_live;
 static u64 s_t0, s_done, s_heard, s_dropped, s_loud, s_plays, s_mixed;
 static u32 s_peak, s_made, s_full;
-static s32 s_acc[CHUNK * 2u];
+static s32 s_acc[CHUNK * 2u], s_send[CHUNK * 2u];
 static s16 s_pcm[CHUNK * 2u];
+
+static int stream, spatial, flat, effects;
+
+void xds_stems_begin(void)
+{
+    audio_stems_begin();
+    stream = audio_stem_register("dsound_stream", "Streaming audio", AUDIO_ADVANCED);
+    spatial = audio_stem_register("dsound_3d", "Positional sounds", AUDIO_ADVANCED);
+    flat = audio_stem_register("dsound_2d", "Non-positional clips", AUDIO_ADVANCED);
+    effects = audio_stem_register("dsound_fx", "One-shot effects", AUDIO_ADVANCED);
+}
+
+int xds_pcm_open(const char *path)
+{
+    return !fopen_s(&s_pcm_file, path, "wb");
+}
+
+static void capture_pcm(u32 frames)
+{
+    if (s_pcm_file && fwrite(s_pcm, sizeof(s16) * 2u, frames, s_pcm_file) != frames)
+        xbp_stop("audio_capture", "could not write mixed PCM", frames);
+}
 
 static const s16 k_step[89] = {
     7,     8,     9,     10,    11,    12,    13,    14,    16,    17,    19,    21,    23,    25,    28,    31,    34,    37,
@@ -59,6 +90,12 @@ XdsVoice *xds_voice_new(u32 obj, u32 wfx, u32 data, u32 size)
             XdsVoice *v = &s_v[i];
             memset(v, 0, sizeof *v);
             v->obj = obj, v->data = data, v->size = size, v->ref = 1u, v->gain = 1.0f;
+            v->speaker[0] = v->speaker[1] = v->headroom = 1.0f;
+            v->pending.minimum = v->pending.outside = 1.0f;
+            v->pending.direct = v->pending.room = 1.0f;
+            v->pending.inside_angle = v->pending.outside_angle = 360;
+            v->pending.axis.z = 1.0f;
+            v->current = v->pending;
             xds_format(v, wfx);
             wr32(obj + 0x84u, i + 1u);
             s_made++;
@@ -66,6 +103,12 @@ XdsVoice *xds_voice_new(u32 obj, u32 wfx, u32 data, u32 size)
         }
     if (!s_full++) port_log("dsound: more than %u buffers at once; the rest are silent\n", XDS_VOICES);
     return NULL;
+}
+
+void xds_commit(void)
+{
+    for (u32 i = 0; i < XDS_VOICES; i++)
+        if (s_v[i].obj) s_v[i].current = s_v[i].pending;
 }
 
 void xds_voice_free(XdsVoice *v)
@@ -86,8 +129,10 @@ void xds_play(XdsVoice *v, int looping)
 {
     if (!s_opened) {
         s_opened = 1;
-        if ((s_out = audio_out_open(OUT_RATE)) != NULL) audio_out_start(s_out);
-        port_log("dsound: sound output %s (48 kHz stereo)\n", s_out ? "open" : "NOT open: voices move on silently");
+        if (!g_gfx.headless && (s_out = audio_out_open(OUT_RATE)) != NULL) audio_out_start(s_out);
+        port_log("dsound: sound output %s (48 kHz stereo)\n", s_out             ? "open"
+                                                              : g_gfx.headless ? "headless: no sound device"
+                                                                               : "NOT open: voices move on silently");
     }
     if (!v->playing) s_plays++;
     v->playing = 1u, v->looping = looping != 0;
@@ -117,7 +162,9 @@ static void adpcm_block(XdsVoice *v, const u8 *p)
     for (u32 ch = 0; ch < nch; ch++) {
         s32 pred = (s16)(p[4u * ch] | p[4u * ch + 1u] << 8), idx = p[4u * ch + 2u] > 88u ? 88 : p[4u * ch + 2u];
         const u8 *d = p + 4u * v->ch;
-        for (u32 k = 0; k < 64u; k++) {
+        /* The header predictor is frame zero. The last high nibble is padding. */
+        v->blk[ch] = (s16)pred;
+        for (u32 k = 0; k < 63u; k++) {
             u32 byte = d[(k / 8u * v->ch + ch) * 4u + k % 8u / 2u], nib = (k & 1u) ? byte >> 4 : byte & 15u;
             s32 step = k_step[idx], diff = step >> 3;
             if (nib & 4u) diff += step;
@@ -127,7 +174,7 @@ static void adpcm_block(XdsVoice *v, const u8 *p)
             pred = pred < -32768 ? -32768 : pred > 32767 ? 32767 : pred;
             idx += k_index[nib & 7u];
             idx = idx < 0 ? 0 : idx > 88 ? 88 : idx;
-            v->blk[k * 2u + ch] = (s16)pred;
+            v->blk[(k + 1u) * 2u + ch] = (s16)pred;
         }
     }
     for (u32 k = 0; nch == 1u && k < 64u; k++) v->blk[k * 2u + 1u] = v->blk[k * 2u];
@@ -151,16 +198,50 @@ static void frame_at(XdsVoice *v, const u8 *p, u32 f, s32 *l, s32 *r)
     *l = a, *r = b;
 }
 
+/* DirectSound supplies no dialogue or song tags. Classify a continuously
+ * refilled loop by its channel layout. Non-spatial, voice-rate mono clips
+ * of at least a second are likely speech. Positional sounds stay on SFX.
+ * One-shot effects can be adjusted independently of looped ambience. */
+static f32 stem_gain(const XdsVoice *v, u32 total)
+{
+    int ring = v->stream || (v->looping && v->partial);
+    int speech = v->ch == 1 && (ring || (!v->looping && v->rate <= 24000u && total >= v->rate));
+    int bus = v->spatial ? AUDIO_SFX : speech ? AUDIO_VOICES : ring ? AUDIO_MUSIC : AUDIO_SFX;
+    f32 gain = audio_stem_gain(AUDIO_MASTER) * audio_stem_gain(bus);
+    gain *= audio_stem_gain(ring ? stream : v->spatial ? spatial : flat);
+    if (!v->looping && bus == AUDIO_SFX) gain *= audio_stem_gain(effects);
+    return gain;
+}
+
 static void mix_voice(XdsVoice *v, u32 n)
 {
     u32 total = v->align ? frames(v) : 0, ls = bytes_frame(v, v->loop_start), le = total;
-    u64 step = ((u64)(v->freq ? v->freq : v->rate) << 32) / OUT_RATE;
+    f32 left, right, send;
+    u64 step = ((u64)xds_rate(v, &left, &right, &send) << 32) / OUT_RATE;
     const u8 *p = total ? xbp_ram(v->data, v->size) : NULL;
-    s32 g = (s32)(v->gain * 256.0f + 0.5f), l, r;
+    f32 gain = v->gain * v->headroom * (audio_stems_active() ? stem_gain(v, total) : 1.0f);
+    /* Hitz layers stereo PCM arena loops with overlapping mono 3D
+     * effects. The latter have no default voice headroom and dominate
+     * the rink mix. Reserve 6 dB on these two paths only. Music and
+     * commentary use non-spatial ADPCM rings, sometimes refilled by
+     * direct memory writes rather than a partial Lock. */
+    if (!v->stream && !v->partial && v->rate == 22050 &&
+        ((v->spatial && v->ch == 1) || (v->looping && v->tag == 1 && v->ch == 2)) &&
+        !strcmp(xbp_game_id, "4D57000B"))
+        gain *= 0.5f;
+    s32 gl = (s32)(gain * left * 256.0f + 0.5f), gr = (s32)(gain * right * 256.0f + 0.5f), l, r;
+    s32 wet = (s32)(gain * send * 256.0f + 0.5f);
     if (v->looping && v->loop_len) le = ls + bytes_frame(v, v->loop_len) < total ? ls + bytes_frame(v, v->loop_len) : total;
     if (ls >= le) ls = 0;
     v->blk_at = 0; /* the title may have written the buffer since */
     for (u32 k = 0; k < n && v->playing; k++, v->pos += step) {
+        while (v->stream && v->playing && v->pos >> 32 >= total) {
+            v->pos -= (u64)total << 32;
+            xds_complete(v, 0);
+            total = le = frames(v);
+            p = total ? xbp_ram(v->data, v->size) : NULL;
+        }
+        if (!v->playing) break;
         if (v->pos >> 32 >= (v->looping ? le : total)) {
             if (!v->looping || le <= ls) {
                 v->playing = 0, v->pos = 0;
@@ -168,39 +249,88 @@ static void mix_voice(XdsVoice *v, u32 n)
             }
             v->pos = ((u64)ls << 32) + (v->pos - ((u64)le << 32)) % ((u64)(le - ls) << 32);
         }
-        if (!p || !g) continue;
-        frame_at(v, p, (u32)(v->pos >> 32), &l, &r);
-        s_acc[2u * k] += l * g / 256, s_acc[2u * k + 1u] += r * g / 256;
+        if (!p || !(gl | gr | wet)) continue;
+        u32 at = (u32)(v->pos >> 32), fraction = (u32)v->pos >> 16;
+        frame_at(v, p, at, &l, &r);
+        if (fraction && (at + 1u < le || v->looping)) {
+            s32 next_l, next_r;
+            frame_at(v, p, at + 1u < le ? at + 1u : ls, &next_l, &next_r);
+            l += (s32)((s64)(next_l - l) * fraction / 65536);
+            r += (s32)((s64)(next_r - r) * fraction / 65536);
+        }
+        if (wet) s_send[2u * k] += l * wet / 256, s_send[2u * k + 1u] += r * wet / 256;
+        s_acc[2u * k] += l * gl / 256, s_acc[2u * k + 1u] += r * gr / 256;
     }
+}
+
+/* Leave quiet signals alone. A linked peak limiter avoids hard clipping when
+ * several voices coincide, preserving the stereo image and releasing in 80 ms. */
+static f32 s_level = 1.0f;
+static void limit_pair(s32 *pair)
+{
+    s32 l = pair[0] < 0 ? -pair[0] : pair[0], r = pair[1] < 0 ? -pair[1] : pair[1];
+    s32 peak = l > r ? l : r;
+    s_level += (1.0f - s_level) / (OUT_RATE * 0.08f);
+    if ((f32)peak * s_level > 32000.0f) s_level = 32000.0f / (f32)peak;
+    pair[0] = (s32)((f32)pair[0] * s_level);
+    pair[1] = (s32)((f32)pair[1] * s_level);
+}
+
+/* A pump may deliver as little as 5 ms, less than one device callback. Start
+ * a new sound with a bounded lead, then steer against device clock drift.
+ * Never drop an entire chunk just because its tail crosses the latency cap. */
+static void queue_pcm(u32 n)
+{
+    static const s16 silence[QUEUE_TARGET * 2u] = {0};
+    u32 queued = audio_out_queued(s_out) / 4u;
+    if (!s_live && queued < QUEUE_TARGET) {
+        audio_out_put(s_out, silence, (QUEUE_TARGET - queued) * 4u);
+        queued = QUEUE_TARGET;
+    }
+    audio_out_steer(s_out, queued, QUEUE_TARGET);
+    u32 room = queued < QUEUE_MAX ? QUEUE_MAX - queued : 0;
+    u32 take = n < room ? n : room;
+    if (take) audio_out_put(s_out, s_pcm, take * 4u);
+    s_heard += take;
+    s_dropped += n - take;
 }
 
 static void mix(u32 n)
 {
     u32 live = 0;
+    memset(s_send, 0, sizeof(s32) * 2u * n);
     memset(s_acc, 0, sizeof(s32) * 2u * n);
     for (u32 i = 0; i < XDS_VOICES; i++)
         if (s_v[i].obj && s_v[i].playing) live++, mix_voice(&s_v[i], n);
-    s_mixed += n;
+    if (!xbp_state_loading) s_mixed += n;
     if (!live) {
+        if (s_pcm_file && !xbp_state_loading) {
+            memset(s_pcm, 0, sizeof(s16) * 2u * n);
+            capture_pcm(n);
+        }
         if (s_out && s_live) audio_out_rest(s_out);
+        s_level = 1.0f;
         s_live = 0;
         return;
     }
-    s_live = 1;
     for (u32 k = 0; k < n; k++) {
         u32 loud = 0;
+        xds_room(s_acc + 2u * k, s_send + 2u * k);
+        limit_pair(s_acc + 2u * k);
         for (u32 c = 0; c < 2u; c++) {
             s32 x = s_acc[2u * k + c];
-            x = x < -32768 ? -32768 : x > 32767 ? 32767 : x;
             s_pcm[2u * k + c] = (s16)x;
             loud = (u32)(x < 0 ? -x : x) > loud ? (u32)(x < 0 ? -x : x) : loud;
         }
+        if (xbp_state_loading) continue; /* Advance the limiter without reporting inaudible samples. */
         s_peak = loud > s_peak ? loud : s_peak;
         if (loud > 256u) s_loud++;
     }
-    if (!s_out) return;
-    if (audio_out_queued(s_out) + n * 4u <= QUEUE_MAX) audio_out_put(s_out, s_pcm, n * 4u), s_heard += n;
-    else s_dropped += n;
+    if (xbp_state_loading) return;
+    capture_pcm(n);
+    if (xbp_net_catching_up()) return; /* replay cursors, prime only when live */
+    if (s_out) queue_pcm(n);
+    s_live = 1;
 }
 
 void xds_pump(void)
@@ -217,8 +347,32 @@ void xds_pump(void)
 
 void xds_mix_report(void)
 {
+    if (s_pcm_file) {
+        if (fclose(s_pcm_file)) port_log("dsound: PCM capture flush failed\n");
+        s_pcm_file = NULL;
+    }
     u32 missing = 0, gaps = s_out ? audio_out_gaps(s_out, &missing) : 0;
     port_log("dsound mix: %u voices made, %llu plays; %.1f s mixed, %.1f s with sound (peak %u), %.1f s heard, %.1f s not "
              "queued; output %s, %u gaps\n", s_made, s_plays, (double)s_mixed / OUT_RATE, (double)s_loud / OUT_RATE, s_peak,
-             (double)s_heard / OUT_RATE, (double)s_dropped / OUT_RATE, s_out ? "open" : "none", gaps);
+             (double)s_heard / OUT_RATE, (double)s_dropped / OUT_RATE, s_out ? "open" : g_gfx.headless ? "headless: no sound device" : "none", gaps);
 }
+
+/* A slot transfer may take longer than the output queue. Treat it as a
+ * deliberate pause, then prime from the next mix instead of draining dry. */
+void xbp_audio_pause(void)
+{
+    if (s_out) audio_out_rest(s_out);
+    s_live = 0;
+}
+
+void rw_audio(RwState *s)
+{
+    rw_listener(s);
+    RW(s_v); rw_streams(s); RW(s_t0); RW(s_done); RW(s_level);
+    if (s->load) {
+        if (s_out) audio_out_clear(s_out);
+        s_live = 0; /* prime the device from the restored cursors */
+    }
+}
+
+u64 rw_pcm_frames(void) { return s_mixed; }

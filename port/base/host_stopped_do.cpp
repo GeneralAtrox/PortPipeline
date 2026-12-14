@@ -9,6 +9,8 @@
 #include <shellapi.h>
 #include "host.h"
 #include "host_internal.hpp"
+#include "scene_json.h"
+#include <cstdlib>
 
 namespace {
 
@@ -50,33 +52,11 @@ bool is_ours(const std::wstring &a)
            a == L"--stopped-window";
 }
 
-// The log's last lines (at most 80, from its last 48 KB), read while the stopped run still holds it open.
-std::wstring log_tail()
+std::string utf8(const std::wstring &s)
 {
-    HANDLE f = CreateFileW(g_log.c_str(), GENERIC_READ, FILE_SHARE_READ | FILE_SHARE_WRITE | FILE_SHARE_DELETE, nullptr,
-                           OPEN_EXISTING, 0, nullptr);
-    if (f == INVALID_HANDLE_VALUE) return L"(the log could not be read)\r\n";
-    LARGE_INTEGER size{};
-    GetFileSizeEx(f, &size);
-    LONGLONG from = size.QuadPart > 49152 ? size.QuadPart - 49152 : 0;
-    LARGE_INTEGER at{};
-    at.QuadPart = from;
-    SetFilePointerEx(f, at, nullptr, FILE_BEGIN);
-    std::string bytes(static_cast<size_t>(size.QuadPart - from), '\0');
-    DWORD got = 0;
-    ReadFile(f, bytes.data(), static_cast<DWORD>(bytes.size()), &got, nullptr);
-    CloseHandle(f);
-    bytes.resize(got);
-    size_t cut = bytes.size(), lines = 0;
-    while (cut > 0 && lines <= 80)
-        if (bytes[--cut] == '\n') lines++;
-    if (lines > 80) bytes.erase(0, cut + 1);
-    std::wstring out;
-    for (char c : bytes) {
-        if (c == '\n' && (out.empty() || out.back() != L'\r')) out += L'\r';
-        out += static_cast<unsigned char>(c) < 0x80 ? static_cast<wchar_t>(c) : L'?';
-    }
-    return out;
+    char buf[4096];
+    port_utf8(s.c_str(), buf, sizeof buf);
+    return buf;
 }
 
 } // namespace
@@ -99,13 +79,31 @@ bool stopped_retry_first() { return words().retry; }
 
 bool stopped_copy(void *hwnd)
 {
-    std::wstring t = L"The game \"" + (g_title.empty() ? std::wstring(L"Phangrade") : g_title) +
-                     L"\" stopped inside its Phangrade window, and the player was shown: \"" + words().says +
-                     L"\" Read the reason and the log below, find the cause, and say what to fix.\r\n\r\nTechnical reason: " +
-                     g_tech + L"\r\nLog: " + g_log + L"\r\n\r\nThe log's last lines:\r\n" + log_tail();
+    if (host_headless()) return false;
+    Json j{};
+    std::string log = utf8(g_log), kind = utf8(g_kind);
+    json_put(&j, "{\"format\":\"dcport_scene_dump_v1\",\"schema_rev\":2,\"task\":");
+    json_str(&j, utf8(g_title).c_str(), 256);
+    json_put(&j, ",\"problem\":");
+    json_str(&j, utf8(g_tech).c_str(), 512);
+    json_put(&j, ",\"capture\":{\"log\":");
+    json_str(&j, log.c_str(), 1024);
+    json_put(&j, "}");
+    u32 basic = j.n;
+    scene_last_crash(&j, log.c_str(), kind.c_str());
+    if (j.n > 5780) j.n = basic;
+    json_put(&j, "}");
+    wchar_t *body = port_wide(j.p);
+    free(j.p);
+    if (!body) return false;
+    std::wstring t = L"Investigate this stopped game using the log and crash recording.\r\n\r\n";
+    t += body;
+    free(body);
     HGLOBAL mem = GlobalAlloc(GMEM_MOVEABLE, (t.size() + 1) * sizeof(wchar_t));
     if (!mem) return false;
-    std::memcpy(GlobalLock(mem), t.c_str(), (t.size() + 1) * sizeof(wchar_t));
+    void *dst = GlobalLock(mem);
+    if (!dst) { GlobalFree(mem); return false; }
+    std::memcpy(dst, t.c_str(), (t.size() + 1) * sizeof(wchar_t));
     GlobalUnlock(mem);
     bool ok = false;
     if (OpenClipboard(static_cast<HWND>(hwnd))) {

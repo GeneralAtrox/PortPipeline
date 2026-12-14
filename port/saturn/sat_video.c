@@ -22,6 +22,7 @@
 #include "sat_screen.h"
 #include "sat_cd.h"
 #include "sat_gpu.h"
+#include "sat_display.h"
 #include "host.h"
 
 static int g_headless, g_shot_pending;
@@ -79,8 +80,12 @@ void sat_video_init(void)
     if (sat_v2p_wanted()) sat_gpu_warm();
     if (dev && !cpu_present_open())
         port_log("video: no window; the run goes on without a picture\n");
-    else if (dev)
-        cpu_present_thread_start(!g_headless && !host_fixed_clock()); /* a play run's frames are shown by a thread of their own */
+    else if (dev) {
+        /* A requested display capture needs this exact blank, including the
+         * presenter overlays. The asynchronous presenter can skip a post. */
+        int capture = (sat_display.enabled || sat_display.resolution) && (g_shot_pending || g_dump_n);
+        cpu_present_thread_start(!g_headless && !host_fixed_clock() && !capture);
+    }
 }
 
 /* Picture pacing, for judging stutter on the real clock: the wall time between presents (buckets, ms) and how many
@@ -179,6 +184,13 @@ int sat_gpu_batch(void)
 }
 void sat_gpu_batch_end(int taken) { if (taken) gfx_batch(0); }
 
+static int write_picture(const char *path, const u32 *pic, u32 *w, u32 *h)
+{
+    if ((sat_display.resolution || sat_display.enabled) && !g_headless && !cpu_present_threaded() &&
+        sat_display_png(path, w, h)) return 1;
+    return sat_png_write(path, pic, *w, *h);
+}
+
 void sat_present(void)
 {
     LARGE_INTEGER t0, t1, t2;
@@ -206,6 +218,13 @@ void sat_present(void)
     }
     pw = sat_frame_w, ph = sat_frame_h;
     scr = sat_screen_make(&pic, &pw, &ph); /* a kit screen is up (sat_screen.c): its picture, -1 not made yet */
+    if (scr) {
+        if (scr > 0 && (!g_headless || g_work_on)) sat_screen_post(sat_vblank_count());
+    } else if (sat_inb_live()) {
+        sat_inb_post(); /* shown a blank later, after the in-between frames (sat_inb.c) */
+    } else if (!g_headless || g_work_on) {
+        sat_wide_post(sat_frame, sat_frame_w, sat_frame_h, sat_vblank_count());
+    }
     if (g_shot_pending && sat_vblank_count() >= g_shot_vb) {
         char path[300];
         snprintf(path, sizeof path, g_shot_every ? "%s_%05u.png" : "%s", g_shot_path, sat_vblank_count());
@@ -213,14 +232,16 @@ void sat_present(void)
         g_shot_vb += g_shot_every;
         sat_vdp_report();
         if (!scr) sat_v2g_shot(&pic, &pw, &ph); /* the GPU's picture at its size (sat_v2g.c), or sat_frame */
-        if (sat_png_write(path, pic, pw, ph))
-            port_log("shot: %s (%ux%u) at vertical blank %u\n", path, pw, ph, sat_vblank_count());
+        u32 dw = pw, dh = ph;
+        if (write_picture(path, pic, &dw, &dh))
+            port_log("shot: %s (%ux%u) at vertical blank %u\n", path, dw, dh, sat_vblank_count());
     }
     if (g_dump_next < g_dump_n && sat_vblank_count() >= g_dump_at[g_dump_next]) {
         char path[300];
         snprintf(path, sizeof path, "%s/frame_%06u.png", g_dump_dir, g_dump_at[g_dump_next++]);
         if (!scr) sat_v2g_shot(&pic, &pw, &ph);
-        if (sat_png_write(path, pic, pw, ph)) port_log("dump: %s (%ux%u) at vertical blank %u\n", path, pw, ph, sat_vblank_count());
+        u32 dw = pw, dh = ph;
+        if (write_picture(path, pic, &dw, &dh)) port_log("dump: %s (%ux%u) at vertical blank %u\n", path, dw, dh, sat_vblank_count());
         if (sat_text_shot_k()) snprintf(path, sizeof path, "%s/frame_%06u_clear.png", g_dump_dir, g_dump_at[g_dump_next - 1]), sat_text_png(path, pic, pw, ph);
         if (g_dump_ram) {
             FILE *f;
@@ -230,13 +251,6 @@ void sat_present(void)
                 port_log("dump: %s (work RAM) at vertical blank %u\n", path, sat_vblank_count());
             }
         }
-    }
-    if (scr) {
-        if (scr > 0 && (!g_headless || g_work_on)) sat_screen_post(sat_vblank_count());
-    } else if (sat_inb_live()) {
-        sat_inb_post(); /* shown a blank later, after the in-between frames (sat_inb.c) */
-    } else if (!g_headless || g_work_on) {
-        sat_wide_post(sat_frame, sat_frame_w, sat_frame_h, sat_vblank_count());
     }
     sat_gpu_batch_end(bt);
     if (own) play_stats_draw(0);

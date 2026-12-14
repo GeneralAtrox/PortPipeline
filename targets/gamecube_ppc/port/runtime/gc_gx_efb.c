@@ -9,12 +9,18 @@
  * 0x40 lets it, to BP 0x4f/0x50's colour (alpha and red, green and blue) at the format's precision and BP 0x51's depth.
  *
  * Nearest existing: targets/xbox360_ppc/port/runtime/xb_gpu_resolve.h (the Xbox 360's EDRAM resolves). */
+#include "gc_rewind_internal.h"
 #include <windows.h>
 #include <string.h>
 #include "gc_gx_fcap.h"
 #include "base.h"
 #include "host.h"
+#include "gc_gx_display.h"
 
+#ifndef GC_GPU_REPLAY
+void gx_shot_between(u32 frame);
+extern void (*gc_vi_present_pending)(void);
+#endif
 static u32 s_xfb, s_tex_copies, s_clears;
 static ID3D11BlendState *s_clear_blend[4];
 static ID3D11DepthStencilState *s_clear_depth[2];
@@ -25,9 +31,15 @@ void gx_efb_clear(int all)
     float col[4] = {(f32)(ar & 0xFFu) / 255.0f, (f32)(gb >> 8 & 0xFFu) / 255.0f, (f32)(gb & 0xFFu) / 255.0f, (f32)(ar >> 8 & 0xFFu) / 255.0f};
     if (!g_gxd.ready) return;
     gfx_lock();
+    gx_submit_flush();
     if (all || (g_gx.bp[0x41] >> 3 & 1u) || (g_gx.bp[0x41] >> 4 & 1u)) ID3D11DeviceContext_ClearRenderTargetView(g_gfx.ctx, g_gxd.efb_rtv, col);
     if (all || (g_gx.bp[0x40] >> 4 & 1u))
         ID3D11DeviceContext_ClearDepthStencilView(g_gfx.ctx, g_gxd.dsv, D3D11_CLEAR_DEPTH, (f32)(g_gx.bp[0x51] & 0xFFFFFFu) / 16777215.0f, 0);
+    if (gx_display_rt) {
+        if (all || (g_gx.bp[0x41] & 24u)) ID3D11DeviceContext_ClearRenderTargetView(g_gfx.ctx, gx_display_rt, col);
+        if (all || (g_gx.bp[0x40] & 16u))
+            ID3D11DeviceContext_ClearDepthStencilView(g_gfx.ctx, gx_display_depth, D3D11_CLEAR_DEPTH, (f32)(g_gx.bp[0x51] & 0xffffffu) / 16777215.0f, 0);
+    }
     gfx_unlock();
     s_clears++;
     if (g_fcap_on) gx_fcap_clear(all);
@@ -75,6 +87,7 @@ static void clear_rect(u32 x, u32 y, u32 w, u32 h)
     vp.TopLeftX = (f32)x, vp.TopLeftY = (f32)y, vp.Width = (f32)w, vp.Height = (f32)h;
     vp.MinDepth = vp.MaxDepth = (f32)(g_gx.bp[0x51] & 0xFFFFFFu) / 16777215.0f;
     gfx_lock();
+    gx_submit_invalidate();
     clear_states(mask, z);
     ID3D11DeviceContext_OMSetRenderTargets(c, 1, &g_gxd.efb_rtv, g_gxd.dsv);
     ID3D11DeviceContext_OMSetBlendState(c, s_clear_blend[mask], col, 0xFFFFFFFFu);
@@ -90,8 +103,67 @@ static void clear_rect(u32 x, u32 y, u32 w, u32 h)
     ID3D11DeviceContext_PSSetShaderResources(c, 0, 1, &g_gxd.white);
     ID3D11DeviceContext_PSSetSamplers(c, 0, 1, &g_gxd.blit_samp);
     ID3D11DeviceContext_Draw(c, 3, 0);
+    if (gx_display_rt) {
+        gx_display_rect(&vp, NULL);
+        ID3D11DeviceContext_OMSetRenderTargets(c, 1, &gx_display_rt, gx_display_depth);
+        ID3D11DeviceContext_RSSetViewports(c, 1, &vp);
+        ID3D11DeviceContext_Draw(c, 3, 0);
+        if (gx_between_active()) {
+            ID3D11DeviceContext_OMSetRenderTargets(c, 1, &gx_between_rt, gx_between_depth);
+            ID3D11DeviceContext_Draw(c, 3, 0);
+        }
+    }
     ID3D11DeviceContext_PSSetShaderResources(c, 0, 1, &none);
     gfx_unlock();
+}
+
+#include "gc_gx_reference.h"
+
+/* Native XFB capture uses the BP scanline filter and shared chroma per pair.
+ * BT.601 coefficients and rounding follow Dolphin SWEfbInterface and TextureDecoder.
+ * The 1x1 white texture used for EFB clears must always bypass conversion. */
+const char gx_blit_hlsl[] =
+    "cbuffer B : register(b0) { float4 rect; uint4 copy; };\n"
+    "Texture2D t : register(t0); SamplerState s : register(s0);\n"
+    "struct VO { float4 pos : SV_Position; float2 uv : TEXCOORD0; };\n"
+    "VO vs_main(uint id : SV_VertexID) { VO o; float2 p = float2((id << 1) & 2, id & 2);\n"
+    "  o.pos = float4(p * float2(2, -2) + float2(-1, 1), 0, 1); o.uv = rect.xy + p * rect.zw; return o; }\n"
+    "int3 texel(int2 p) { return int3(round(t.Load(int3(p, 0)).rgb * 255)); }\n"
+    "int3 yuv(int2 p, int2 lo, int2 hi) {\n"
+    "  int3 rgb = texel(int2(p.x,max(lo.y,p.y-1))) * int(copy.x) + texel(p) * int(copy.y)\n"
+    "           + texel(int2(p.x,min(hi.y,p.y+1))) * int(copy.z);\n"
+    "  rgb = min(255, rgb >> 6);\n"
+    "  int r = rgb.r, g = rgb.g, b = rgb.b;\n"
+    "  return (int3(66*r+129*g+25*b, -38*r-74*g+112*b, 112*r-94*g-18*b) + 128) >> 8;\n"
+    "}\n"
+    "float4 ps_main(VO i) : SV_Target { float2 d; t.GetDimensions(d.x, d.y); float2 h = 0.5 / d;\n"
+    "  if (copy.w != 0 && d.x > 1) {\n"
+    "    int2 lo = int2(round(rect.xy*d)), hi = lo + int2(round(rect.zw*d)) - 1;\n"
+    "    int2 p = clamp(int2(i.uv*d),lo,hi);\n"
+    "    int odd = (p.x-lo.x) & 1; p.x -= odd;\n"
+    "    int3 mid = yuv(p,lo,hi), right = yuv(int2(min(hi.x,p.x+1),p.y),lo,hi);\n"
+    "    int3 left = yuv(int2(max(lo.x,p.x-1),p.y),lo,hi);\n"
+    "    float2 uv = float2((left.yz + 2*mid.yz + right.yz) >> 2);\n"
+    "    float y = 1.164 * (odd != 0 ? right.x : mid.x);\n"
+    "    float3 rgb = y + float3(1.596*uv.y,-0.392*uv.x-0.813*uv.y,2.017*uv.x);\n"
+    "    return float4(floor(clamp(rgb,0,255))/255,1);\n"
+    "  }\n"
+    "  return float4(t.Sample(s, clamp(i.uv, rect.xy + h, rect.xy + rect.zw - h)).rgb, 1); }\n";
+
+/* GC_XFB_COPY=1 keeps the guest filter. 'chroma' matches a reference with
+ * deflicker removal. Leave ordinary RGB presentation and scaled targets alone. */
+static void xfb_coefficients(u32 *c, int native)
+{
+    int mode = gx_reference_mode();
+    u32 a = g_gx.bp[0x53], b = g_gx.bp[0x54];
+    c[0] = (a & 63u) + ((a >> 6) & 63u);
+    c[1] = ((a >> 12) & 63u) + ((a >> 18) & 63u) + (b & 63u);
+    c[2] = ((b >> 6) & 63u) + ((b >> 12) & 63u);
+    if (mode == 2) {
+        c[1] += c[0] + c[2];
+        c[0] = c[2] = 0;
+    }
+    c[3] = native && mode && (g_gx.bp[0x52] & 0x4000u);
 }
 
 /* Blit the EFB's rectangle into a presentation or capture target. */
@@ -104,9 +176,11 @@ void gx_efb_blit_target(u32 x, u32 y, u32 w, u32 h, ID3D11RenderTargetView *targ
     D3D11_VIEWPORT vp;
     if (!target) return;
     gfx_lock();
+    gx_submit_invalidate();
     if (SUCCEEDED(ID3D11DeviceContext_Map(c, (ID3D11Resource *)g_gxd.blit_cb, 0, D3D11_MAP_WRITE_DISCARD, 0, &m))) {
         f32 *f = (f32 *)m.pData;
         f[0] = (f32)x / GX_EFB_W, f[1] = (f32)y / GX_EFB_H, f[2] = (f32)w / GX_EFB_W, f[3] = (f32)h / GX_EFB_H;
+        xfb_coefficients((u32 *)m.pData + 4, !gx_display_rt && w == r[2] && h == r[3]);
         ID3D11DeviceContext_Unmap(c, (ID3D11Resource *)g_gxd.blit_cb, 0);
     }
     ID3D11DeviceContext_ClearRenderTargetView(c, target, black);
@@ -122,7 +196,8 @@ void gx_efb_blit_target(u32 x, u32 y, u32 w, u32 h, ID3D11RenderTargetView *targ
     ID3D11DeviceContext_VSSetConstantBuffers(c, 0, 1, &g_gxd.blit_cb);
     ID3D11DeviceContext_PSSetShader(c, g_gxd.blit_ps, NULL, 0);
     ID3D11DeviceContext_PSSetConstantBuffers(c, 0, 1, &g_gxd.blit_cb); /* the rectangle the pixel shader clamps to */
-    ID3D11DeviceContext_PSSetShaderResources(c, 0, 1, &g_gxd.efb_srv);
+    ID3D11ShaderResourceView *src = gx_display_rt && target == g_gfx.draw_rtv ? gx_display_resolve() : g_gxd.efb_srv;
+    ID3D11DeviceContext_PSSetShaderResources(c, 0, 1, &src);
     ID3D11DeviceContext_PSSetSamplers(c, 0, 1, &g_gxd.blit_samp);
     ID3D11DeviceContext_Draw(c, 3, 0);
     ID3D11DeviceContext_PSSetShaderResources(c, 0, 1, &none);
@@ -214,6 +289,7 @@ void gx_efb_copy(u32 ctl)
         s_tex_copies++;
         if (ready) {
             gfx_lock();
+            gx_submit_flush();
             gx_tex_efb_copy(dst, ctl, g_gxd.efb, x, y, w, h);
             gfx_unlock();
         }
@@ -227,20 +303,46 @@ void gx_efb_copy(u32 ctl)
     s_xfb++;
     if (ready) {
         u32 rect[4];
-        gfx_screen_rect(g_gfx.draw_w, g_gfx.draw_h, g_gfx.wide_k, g_gfx.tall_k, rect);
+        gfx_screen_rect(g_gfx.draw_w, g_gfx.draw_h, gx_display_rt && gx_proj_hook ? 1.0f : g_gfx.wide_k, g_gfx.tall_k, rect);
+#ifndef GC_GPU_REPLAY
+        gc_vi_present_pending = NULL;
+        if (!gc_state_busy() && gx_between_active()) {
+            gx_submit_boundary();
+            if (gx_between_show(1)) {
+                gx_efb_blit_target(x, y, w, h, g_gfx.draw_rtv, rect);
+                gx_shot_between(s_xfb);
+                present_show();
+                gx_between_show(0);
+                /* The ordinary sample is ready for the next VI. No extra
+                 * input, audio, tick, capture hash or overlay callbacks. */
+                gc_vi_present_pending = present_show;
+            }
+        }
+#endif
         gx_efb_blit_target(x, y, w, h, g_gfx.draw_rtv, rect);
+        if (gx_overlay_count) gx_overlay_draw();
         gx_shot_frame(s_xfb);
     }
     if (gfx_window_pending() && !gfx_open_window()) gc_stop("d3d_host", "the base's window did not open", 0);
     if (g_fcap_on) gx_fcap_xfb(x, y, w, h);
+#ifndef GC_GPU_REPLAY
+    if (gc_state_busy() || gc_vi_present_pending) gfx_pump_mine();
+    else
+#endif
     if (g_gfx.dev) present_show();
     if (ctl >> 11 & 1u) clear_rect(x, y, w, h);
     frame_draws = gx_frame_draws(1);
     if (s_xfb <= 3u || s_xfb % 600u == 0 || verbose) port_log("gx frame %u: %u draws, EFB %ux%u at %u,%u\n", s_xfb, frame_draws, w, h, x, y);
     gx_tex_new_frame();
     gc_tick_end();
+    if (ready && gx_display_pending()) { gfx_lock(); gx_display_begin(); gfx_unlock(); }
 }
 
 u32 gc_gx_frames(void) { return s_xfb; }
 
 void gx_efb_report(void) { port_log("gx EFB: %u frames (copies to the XFB), %u copies to textures, %u clears\n", s_xfb, s_tex_copies, s_clears); }
+
+void gc_state_gx_efb(GcState *s)
+{
+    GC_FIELD(s_xfb);
+}

@@ -1,7 +1,7 @@
 // Pre-analysis options for importing many small SDK library objects: turns off analyzers that FID does not need and
 // that dominate the per-object time and size (data type archives, strings, DWARF, demangling, media, FID itself).
 // Disassembly, functions, references and constant propagation (what FID hashes and relates) stay on.
-//@category DecompPipeline
+//@category PortPipeline
 import ghidra.app.script.GhidraScript;
 import java.util.*;
 

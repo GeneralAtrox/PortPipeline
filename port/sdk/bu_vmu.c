@@ -6,7 +6,8 @@
  * work is done at once on the image, and the progress callback (once per block moved) and the completion callback
  * reach the game at the next vertical blank, or at its next buStat on that drive, which games spin on. Until then
  * the drive is busy. buInit calls the game's init callback before it returns; each card's mount (BUD_OP_MOUNT)
- * completes at the first vertical blank after it, and the card is unknown until then.
+ * completes at the first vertical blank after it. With no workspace buInit instead reports OP_CONNECT
+ * and the card's cache size. The game supplies that workspace later via buMountDisk.
  *
  * Cards: --vmu A1[,B1,..] picks the sockets (default A1; "none": no card). runtime/host.c places the files.
  *
@@ -21,6 +22,7 @@
  * vmu_flash with this module in game.json "sdk". */
 #include "port_config.h"
 #include "game.h"
+#include "dc_vmu.h"
 #include "vmu_flash.h"
 
 #define DRIVES 8
@@ -31,6 +33,10 @@
 #define ERR_FILE_NOT_FOUND ((s32)0xffffff05u)
 #define ERR_EXECFILE_EXIST ((s32)0xffffff09u)
 #define OP_MOUNT 1
+#define OP_UNMOUNT 2
+#define OP_CONNECT 18
+#define CACHE_BLOCKS 15 /* standard 128 KiB VMU, capacity class 0 */
+#define ERR_PARAM ((s32)0xffffff00u)
 #define OP_DELETEFILE 7
 #define OP_DEFRAGDISK 9
 #define OP_SETFILEATTR 0x0a
@@ -45,7 +51,7 @@ typedef s32 (*CompleteFn)(s32 drive, s32 op, s32 status, u32 param);
 typedef s32 (*ProgressFn)(s32 drive, s32 op, s32 count, s32 max);
 
 typedef struct Card {
-    int mounted, pending; /* pending: a request whose callbacks have not reached the game yet */
+    int connected, mounted, pending; /* pending: a request whose callbacks have not reached the game yet */
     s32 op, status;
     u32 moved;            /* blocks the request moved, for the progress callback */
     u32 find;             /* buFindNextFile's next directory entry */
@@ -83,7 +89,7 @@ static s32 request(s32 drive, s32 op, const char *file, s32 status, u32 moved, i
     c->moved = moved;
     if (changed && status == ERR_OK) {
         file_name(name, drive);
-        if (!host_save_write(name, c->image, VMFS_SIZE))
+        if (!dc_vmu_write(name, c->image, VMFS_SIZE))
             port_log("vmu: cannot write %s: the change lasts only until the port exits\n", name);
     }
     return ERR_OK;
@@ -111,6 +117,7 @@ static void deliver(s32 drive)
     Card *c = &g_bu_cards[drive];
     if (!c->pending) return;
     c->pending = 0;
+    if (c->op == OP_UNMOUNT) c->mounted = 0;
     if (c->op == OP_MOUNT) c->mounted = c->status == ERR_OK;
     for (u32 k = 1; g_bu_progress && k <= c->moved; k++) g_bu_progress(drive, c->op, (s32)k, (s32)c->moved);
     if (g_bu_complete) g_bu_complete(drive, c->op, c->status, 0);
@@ -126,15 +133,15 @@ s32 buInit(s32 capacity, s32 drive, void *work, SdkProc func)
 {
     u32 use = maple_card_sockets() & (u32)drive;
     (void)capacity;
-    (void)work;
     for (s32 d = 0; d < DRIVES; d++) {
         Card *c = &g_bu_cards[d];
         char name[16];
         int got;
-        c->mounted = c->pending = 0;
+        c->connected = c->mounted = c->pending = 0;
+        c->status = ERR_OK;
         if (!((use >> d) & 1u)) continue;
         file_name(name, d);
-        got = host_save_read(name, c->image, VMFS_SIZE);
+        got = dc_vmu_read(name, c->image, VMFS_SIZE);
         if (got != 1 || !vmfs_formatted(c->image)) {
             port_log("vmu: %c%d: a blank card%s\n", 'A' + d / 2, 1 + d % 2,
                      got < 0 ? " (not kept: a --fixed-clock run without --save-dir)" : "");
@@ -143,7 +150,8 @@ s32 buInit(s32 capacity, s32 drive, void *work, SdkProc func)
             port_log("vmu: %c%d: its root block fixed (kept at the next save)\n", 'A' + d / 2, 1 + d % 2);
         }
         port_log("vmu: %c%d: %u of %u blocks free\n", 'A' + d / 2, 1 + d % 2, vmfs_free(c->image), VMFS_USER_BLOCKS);
-        request(d, OP_MOUNT, NULL, ERR_OK, 0, 0);
+        c->connected = 1;
+        request(d, work ? OP_MOUNT : OP_CONNECT, NULL, work ? ERR_OK : CACHE_BLOCKS, 0, 0);
     }
     g_bu_running = 1;
     port_add_vblank_task(server, NULL);
@@ -152,6 +160,19 @@ s32 buInit(s32 capacity, s32 drive, void *work, SdkProc func)
         if (init) init();
     }
     return ERR_OK;
+}
+
+s32 buMountDisk(s32 drive, void *work, s32 size)
+{
+    if (!work || size < (s32)(CACHE_BLOCKS * VMFS_BLOCK + 32u)) return ERR_PARAM;
+    if (busy(drive)) return ERR_BUSY;
+    return request(drive, OP_MOUNT, NULL, g_bu_cards[drive].connected ? ERR_OK : ERR_NO_DISK, 0, 0);
+}
+
+s32 buUnmount(s32 drive)
+{
+    if (busy(drive)) return ERR_BUSY;
+    return request(drive, OP_UNMOUNT, NULL, g_bu_cards[drive].mounted ? ERR_OK : ERR_NO_DISK, 0, 0);
 }
 
 s32 buExit(void)
@@ -169,6 +190,13 @@ s32 buStat(s32 drive)
 {
     if (drive >= 0 && drive < DRIVES) deliver(drive);
     return ERR_OK;
+}
+
+/* Unlike buStat this query never advances a pending request. The drive's
+ * result becomes visible when the completion callback can observe it. */
+s32 buGetLastError(s32 drive)
+{
+    return busy(drive) ? ERR_BUSY : g_bu_cards[drive].status;
 }
 
 s32 buSaveFile(s32 drive, const char *fileName, const void *buffer, u32 blocks, const BUS_TIME *time, u32 flag)

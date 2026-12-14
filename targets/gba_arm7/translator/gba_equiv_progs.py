@@ -45,6 +45,10 @@ def p_arm_alu(a):
     for c in range(14):
         a.arm(dp(ADD, c % 11, c % 11, I(1 << c), cond=c), dp(ADD, 0, 1, Rg(c % 11), True, cond=13 - c))
         a.arm(mrs(11), LOG)
+    # A dead comparison and multiply precede a live carry through a zero-count shift.
+    a.arm(dp(CMP, 0, 1, Rg(2), True), mul(6, 2, 3, s=True),
+          dp(CMP, 0, 3, Rg(4), True), dp(MOV, 5, 0, I(0)), dp(MOV, 6, 0, Rs(6, LSL, 5), True),
+          dp(ADC, 7, 7, I(0)), mrs(11), LOG)
     a.arm(bx(14))
 
 
@@ -74,7 +78,9 @@ def p_arm_mem(a):
           block(False, 8, 0x00FE, pre=True, up=False, wb=True), block(True, 8, 0x003C, pre=True, up=True),
           block(False, 8, 0x0106, pre=False, up=False, wb=True), block(True, 8, 0x00C0, pre=False, up=False),
           block(False, 8, 0x0181, pre=False, up=True, wb=True), block(True, 8, 0x0003, pre=True, up=False),
-          swp(5, 6, 8), swp(7, 5, 8, byte=True), block(False, 12, 0x01FF, wb=True), bx(14))
+          swp(5, 6, 8), swp(7, 5, 8, byte=True), block(False, 12, 0x01FF, wb=True),
+          dp(MOV, 8, 0, Rg(15)), mem(True, 0, 8, 1), memh(True, 1, 8, 2, 1),
+          memh(True, 2, 8, 3, 3), mem(True, 3, 8, 0, byte=True), bx(14))
 
 
 def p_arm_flow(a):

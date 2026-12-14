@@ -4,14 +4,21 @@
 #define XB_GAME_NAME "Too Human"
 void xb_th_move_trace_start(void);
 #define XB_GAME_DIAGNOSTICS xb_th_move_trace_start
-/* The game's own XMA driver (829fdbc0 reads register 0x1800, 82a06940 register 0x1818) starts under 82773778. For bring-up only, its registers are
- * plain memory, so the driver runs and decodes nothing: no sound. The play path needs a cut above this driver, as Mega Man 10 has above XACT */
+/* 82a06940 snapshots each hardware context into a 0x60-byte row. 82a06a90
+ * copies the edited rows back via row+0x40, then kicks the decoder at
+ * 82a06b7c. A worker running between these calls can lose its new cursor. */
 #define XB_XMA_WINDOW 1
+#define XB_XMA_SUBMIT 0x82a06a90u
+#define XB_MIX_PARTIAL_RECOVERY 1
 /* The intro logos are WMV3 (Windows Media Video 9) 720p movies in Video\ (MSGS_Logo_whtFadeOut_720p30_5.1AUD, sk_valkrye_logo, Dolby_bumper_argon),
  * decoded by the game's own player into three 8-bit planes (Y 1280x720, U and V 640x360) and drawn by one full-screen quad with this run-time
  * pixel shader. Since a970b91c the translated decoder's planes match Xenia's (40-43 dB, no macroblock off), so the quad shows the movie;
  * XB_MOVIES=0 draws it black, as every build before did */
 #define XB_MOVIE_PS 0xf789b3bbu
+#define XB_TITLE_FADE_PS 0xff842f23u
+#define XB_RECT_CULL_STATE 1
+int xb_title_matte(float alpha);
+#define XB_STALL_SAMPLE_SECONDS 10
 /* xb_flow.c: the screen flow from the game's own markers. Its menus are Anark Gameface scenes (TH1Menu_*.bgf) whose Lua scripts call C
  * functions the game registers by name (each record a 0x40-byte name, then the function: "playmovie" at 83253698). {function, Lua argument
  * logged (0 none), what}: the movie the intro scene plays and stops, the menu's sound events, and its PRINTF lines. Then the text that names
@@ -84,6 +91,10 @@ void xb_th_move_trace_start(void);
     {0x8274f350u, 0x821c65e8u}, /* AddRef(device): first stop 82c37840 under the loader 82c36780; four instructions, +0x3c plus one, returns the count */ \
     {0x8274f368u, 0x8274f368u}, /* Release(device): first stop 82c45d78 on the job thread 82c44ee8; its own case */ \
     {0x82744750u, 0x82744750u}, /* Release(resource): first stop 82c370d8, a kit vertex buffer at zero; its own case keeps the kit's and destroys the game's */ \
+    {0x82754a68u, 0x82754a68u}, /* CreateQuery(device, type 9, one tile) */ \
+    {0x82754b08u, 0x82754b08u}, /* Query::Release */ \
+    {0x82754d58u, 0x82754d58u}, /* Query::Issue */ \
+    {0x82754fd8u, 0x82754fd8u}, /* Query::GetData, single DWORD visibility result */ \
     {0x82754448u, 0x82754448u}, /* GetDisplayMode(device, 0, block *): first stop 82c37248; its own case */ \
     {0x82744860u, 0x821d73f8u}, /* CreateVertexBuffer(length, usage): first stop 82c37248, (0x78, 0); the same 0x20 header as Mega Man 10's, from XMemAlloc */ \
     {0x82744928u, 0x821d8300u}, /* lock a vertex buffer (header, offset, size, flags): first stop 82c37248; 82c373c8 copies 0x78 bytes to what it returns, the data at +0x18 */ \

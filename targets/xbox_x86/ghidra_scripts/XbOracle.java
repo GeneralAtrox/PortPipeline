@@ -1,6 +1,6 @@
 // The slice judge's answer key: runs the ORIGINAL x86 code of each function in Ghidra's p-code emulator
 // (x86:LE:32:default) on the job's vectors and writes what the judge compares. Ghidra is the answer key of every
-// DecompPipeline target; this script is the stand-alone first step towards the kit's own oracle scripts (TcOracle).
+// PortPipeline target; this script is the stand-alone first step towards the kit's own oracle scripts (TcOracle).
 // args: <job.txt> <mem.bin> <expected.txt>
 // Job lines (targets/xbox_x86/tools/slice_translate.py): F addr; I addr kind defined undefined read (the body's
 // instructions and their flag effects; kind 1: a shift by CL, 2: a direct call, 3: an indirect call or jump, 5: a

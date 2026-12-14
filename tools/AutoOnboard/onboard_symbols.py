@@ -8,7 +8,7 @@ sets' names into <project>/.work/onboard/symbols/names.json (git-ignored: extrac
 Folders (each one read, never written): <project>/reference when it exists, then config.local.json "symbol_sets":
 {"xbox360": [folder, ...]}, else the console's shared folder Integrations\\Xbox360\\reference\\symbols for a project
 under Integrations\\Xbox360. A named folder that is not there is a hard error (the Xbox 360 declares symbol sources:
-docs/XBOX360_SYMBOL_SETS.json), and so is no folder at all. Archives (.7z, .zip, .rar) are counted, never unpacked.
+docs/data/XBOX360_SYMBOL_SETS.json), and so is no folder at all. Archives (.7z, .zip, .rar) are counted, never unpacked.
 Rank: same title ID as the game first, then the nearest SDK build, then not a debug build (its code is shaped
 differently). The top MAX_SCORED are matched; a set whose own XEX is retail-encrypted and the key is absent here is
 listed as not scored.
@@ -29,7 +29,7 @@ game's kit is held (onboard_xdklib.py, which wraps run_sets below; a symbol set'
 
 GameCube (GAMECUBE, after the census: names are matched to its Ghidra catalog): the sets are folders of CodeWarrior
 or SN maps with their .dol, or ELFs with a symbol table (the write-up: docs/GAMECUBE_BUILD_VERSIONS.md, its table
-docs/GAMECUBE_SYMBOL_SETS.json), from other games and builds, never this game's own so far. Folders as above, the
+docs/data/GAMECUBE_SYMBOL_SETS.json), from other games and builds, never this game's own so far. Folders as above, the
 shared one being Integrations\\GameCube\\PDBs. Each set folder is looked up in the table by name: one with no function
 names or no code to match by bytes is listed, not scored. Rank: the same game ID, then the nearest Dolphin SDK OS build
 date to the one in main.dol, then a map naming each function's library. The top MAX_SCORED are matched by
@@ -39,7 +39,7 @@ LIB rules), so another game's own names count toward MIN_OWN and are never used 
 
 Nearest existing: targets/xbox360_ppc/tools/pdb_names.py - matches one set a person chose and names everything it
 pairs, with no check that the set is this game's; targets/xbox360_ppc/RESEARCH_SYMBOLS.md and
-docs/XBOX360_SYMBOL_SETS.json describe the sets (title, XDK) with no paths and no matching.
+docs/data/XBOX360_SYMBOL_SETS.json describe the sets (title, XDK) with no paths and no matching.
 """
 import json
 import os
@@ -178,7 +178,7 @@ class X360:
         return sum(1 for f in cat["functions"] if f.get("kind") == "function")
 
 
-GC_TABLE = "docs/GAMECUBE_SYMBOL_SETS.json"
+GC_TABLE = "docs/data/GAMECUBE_SYMBOL_SETS.json"
 GC_FILES = (".elf", ".map", ".dol")
 
 

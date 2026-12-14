@@ -13,84 +13,7 @@
 static u32 s_sl_tex[SURF_CACHE], s_sl_surf[SURF_CACHE];
 static u32 s_backing[XBP_RAM_SIZE >> 12];
 
-/* Bits per pixel and kind of each format code: 0 not a texture format here; swz 1 swizzled, 0 linear; dxt 1/3/5 */
-typedef struct FmtInfo {
-    u8 bpp, swz, dxt;
-} FmtInfo;
-
-static FmtInfo fmt_info(u32 code)
-{
-    FmtInfo f = {0, 0, 0};
-    switch (code) {
-    case 0x00: case 0x01: case 0x0B: case 0x19: f.bpp = 8, f.swz = 1; break;        /* L8 AL8 P8 A8 */
-    case 0x02: case 0x03: case 0x04: case 0x05: case 0x1A: case 0x27: case 0x28: case 0x29: case 0x2C: case 0x2D:
-    case 0x32: case 0x38: case 0x39: f.bpp = 16, f.swz = 1; break;
-    case 0x06: case 0x07: case 0x2A: case 0x2B: case 0x33: case 0x3A: case 0x3B: case 0x3C: f.bpp = 32, f.swz = 1; break;
-    case 0x0C: f.bpp = 4, f.dxt = 1; break;
-    case 0x0E: f.bpp = 8, f.dxt = 3; break;
-    case 0x0F: f.bpp = 8, f.dxt = 5; break;
-    case 0x13: case 0x1B: case 0x1F: f.bpp = 8; break;                               /* LIN_L8 LIN_AL8 LIN_A8 */
-    case 0x10: case 0x11: case 0x16: case 0x17: case 0x1C: case 0x1D: case 0x20: case 0x24: case 0x25: case 0x30:
-    case 0x31: case 0x35: case 0x37: case 0x3D: case 0x3E: f.bpp = 16; break;
-    case 0x12: case 0x1E: case 0x2E: case 0x2F: case 0x36: case 0x3F: case 0x40: case 0x41: f.bpp = 32; break;
-    default: break;
-    }
-    return f;
-}
-
-u32 xbp_res_type(u32 res) { return res ? (rd32(res) >> 16) & 7u : 0xFFu; }
-
-static u32 log2u(u32 v)
-{
-    u32 n = 0;
-    while ((1u << n) < v && n < 15u) n++;
-    return n;
-}
-
-int xbp_tex_info(u32 res, XbpTexInfo *t)
-{
-    u32 fmt, size;
-    FmtInfo fi;
-    memset(t, 0, sizeof *t);
-    if (!res || (xbp_res_type(res) != XR_TEX && xbp_res_type(res) != XR_SURF)) return 0;
-    t->data = rd32(res + 4u) & XBP_RAM_MASK, fmt = rd32(res + 12u), size = rd32(res + 16u);
-    t->fmt = (fmt >> 8) & 0xFFu, t->levels = (fmt >> 16) & 0xFu, t->cube = (fmt >> 2) & 1u;
-    fi = fmt_info(t->fmt);
-    t->bpp = fi.bpp, t->swizzled = fi.swz, t->dxt = fi.dxt;
-    if (size) {
-        t->w = (size & 0xFFFu) + 1u, t->h = ((size >> 12) & 0xFFFu) + 1u, t->pitch = ((size >> 24) + 1u) * 64u;
-    } else {
-        t->w = 1u << ((fmt >> 20) & 0xFu), t->h = 1u << ((fmt >> 24) & 0xFu);
-        t->pitch = t->dxt ? ((t->w + 3u) / 4u) * (t->dxt == 1 ? 8u : 16u) : t->w * t->bpp / 8u;
-    }
-    if (!t->levels) t->levels = 1;
-    return t->bpp != 0;
-}
-
-/* Bytes of level L and the offset of level L from level 0, for a swizzled or block texture */
-static u32 level_bytes(const XbpTexInfo *t, u32 l)
-{
-    u32 w = t->w >> l, h = t->h >> l;
-    if (!w) w = 1;
-    if (!h) h = 1;
-    if (t->dxt) return ((w + 3u) / 4u) * ((h + 3u) / 4u) * (t->dxt == 1 ? 8u : 16u);
-    return w * h * t->bpp / 8u;
-}
-
-static u32 level_offset(const XbpTexInfo *t, u32 l)
-{
-    u32 off = 0;
-    for (u32 i = 0; i < l && i < t->levels; i++) off += level_bytes(t, i);
-    return off;
-}
-
-static u32 level_pitch(const XbpTexInfo *t, u32 l)
-{
-    u32 w = t->w >> l;
-    if (!t->swizzled && !t->dxt) return t->pitch;
-    if (!w) w = 1;
-    return t->dxt ? ((w + 3u) / 4u) * (t->dxt == 1 ? 8u : 16u) : w * t->bpp / 8u;
-}
+#include "xbp_d3d_layout.h"
 
 static u32 contig(u32 bytes)
 {
@@ -131,6 +54,7 @@ static u32 create_texture(u32 w, u32 h, u32 levels, u32 format, u32 rtype)
     if (!w) w = 1;
     if (!h) h = 1;
     if (w > 4096u || h > 4096u) return 0;
+    if (faces == 6u && (w != h || (w & (w - 1u)) || (!fi.swz && !fi.dxt))) return 0;
     if (!fi.bpp) port_log("d3d: a texture in format %02x, not known here\n", format);
     if (fi.swz || fi.dxt || !fi.bpp) {
         lw = log2u(w), lh = log2u(h);
@@ -145,7 +69,7 @@ static u32 create_texture(u32 w, u32 h, u32 levels, u32 format, u32 rtype)
     wr32(tex, COMMON_CREATED | ((u32)XR_TEX << 16) | 1u), wr32(tex + 8u, 0), wr32(tex + 12u, word), wr32(tex + 16u, size);
     wr32(tex + 4u, 0);
     if (xbp_tex_info(tex, &t)) {
-        bytes = size ? t.pitch * t.h : level_offset(&t, t.levels);
+        bytes = size ? t.pitch * t.h : xbp_level_offset(&t, t.levels);
         bytes = ((bytes + 127u) & ~127u) * faces;
     } else {
         bytes = w * h * 4u;
@@ -154,6 +78,21 @@ static u32 create_texture(u32 w, u32 h, u32 levels, u32 format, u32 rtype)
 }
 
 static int h_create_texture2(XbCpu *c, u32 *r) { *r = create_texture(D3A(0), D3A(1), D3A(3), D3A(5), D3A(6)); return 1; }
+
+/* The Xbox wrapper ignores MultiSample and forwards width, height, format
+ * and ppSurface. Use the same physical backing and lifetime as textures. */
+static int h_create_depth(XbCpu *c, u32 *r)
+{
+    u32 out = D3A(4), format = D3A(2);
+    if (!out || !fmt_info(format & 255u).bpp) return *r = 0x8876086Cu, 1;
+    u32 surface = create_texture(D3A(0), D3A(1), 1, format, 3u);
+    if (surface) {
+        wr32(surface, (rd32(surface) & ~0x70000u) | (XR_SURF << 16));
+        wr32(surface + 20u, 0);
+    }
+    wr32(out, surface);
+    return *r = surface ? 0 : 0x8007000Eu, 1;
+}
 
 /* D3DDevice_CreateTexture(Width, Height, Levels, Usage, Format, Pool, ppTexture) */
 static int h_create_texture(XbCpu *c, u32 *r)
@@ -166,14 +105,26 @@ static int h_create_texture(XbCpu *c, u32 *r)
     return 1;
 }
 
-/* Both SDK entry points share the surface for each texture level. */
-static u32 surface_level(u32 tex, u32 l)
+static int h_create_cube(XbCpu *c, u32 *r)
 {
-    u32 k = ((tex >> 4) * 31u + l) % SURF_CACHE, idle = SURF_CACHE, s, w, h;
+    u32 out = D3A(5), edge = D3A(0), tex;
+    if (!out || !edge) return *r = 0x8876086Cu, 1;
+    tex = create_texture(edge, edge, D3A(1), D3A(3), 5u);
+    wr32(out, tex);
+    *r = tex ? 0 : 0x8007000Eu;
+    return 1;
+}
+
+/* Both SDK entry points share the surface for each texture level. */
+static u32 surface_level(u32 tex, u32 face, u32 l)
+{
+    u32 data, k = ((tex >> 4) * 31u + face * 16u + l) % SURF_CACHE, idle = SURF_CACHE, s, w, h;
     XbpTexInfo t;
-    if (!tex || !xbp_tex_info(tex, &t) || !t.data || l >= t.levels) return 0;
+    if (!tex || !xbp_tex_info(tex, &t) || !t.data || l >= t.levels || face >= (t.cube ? 6u : 1u)) return 0;
+    data = t.data + face * xbp_cube_stride(&t) + xbp_level_offset(&t, l);
     for (u32 i = 0; i < SURF_CACHE; i++, k = (k + 1u) % SURF_CACHE) {
-        if (s_sl_tex[k] == tex && s_sl_surf[k] && rd32(s_sl_surf[k] + 20u) == tex && (rd32(s_sl_surf[k] + 12u) >> 28) == l) {
+        if (s_sl_tex[k] == tex && s_sl_surf[k] && rd32(s_sl_surf[k] + 20u) == tex &&
+            rd32(s_sl_surf[k] + 4u) == data) {
             s = s_sl_surf[k];
             if (!(rd32(s) & 0xFFFFu)) wr32(tex, rd32(tex) + 1u);
             wr32(s, rd32(s) + 1u);
@@ -189,8 +140,8 @@ static u32 surface_level(u32 tex, u32 l)
     s = xbp_d3d_object(0x20u), w = t.w >> l, h = t.h >> l;
     if (!w) w = 1;
     if (!h) h = 1;
-    wr32(s, COMMON_CREATED | ((u32)XR_SURF << 16) | 1u), wr32(s + 4u, t.data + level_offset(&t, l)), wr32(s + 8u, 0);
-    wr32(s + 12u, (rd32(tex + 12u) & 0x0000FFFFu) | (1u << 16) | (log2u(w) << 20) | (log2u(h) << 24) | (l << 28));
+    wr32(s, COMMON_CREATED | ((u32)XR_SURF << 16) | 1u), wr32(s + 4u, data), wr32(s + 8u, 0);
+    wr32(s + 12u, (rd32(tex + 12u) & 0x0000FFFBu) | (1u << 16) | (log2u(w) << 20) | (log2u(h) << 24));
     wr32(s + 16u, rd32(tex + 16u)), wr32(s + 20u, tex);
     s_sl_tex[k] = tex, s_sl_surf[k] = s;
     wr32(tex, rd32(tex) + 1u);
@@ -199,7 +150,7 @@ static u32 surface_level(u32 tex, u32 l)
 
 static int h_surface_level2(XbCpu *c, u32 *r)
 {
-    *r = surface_level(D3A(0), D3A(1));
+    *r = surface_level(D3A(0), 0, D3A(1));
     return 1;
 }
 
@@ -207,24 +158,42 @@ static int h_surface_level(XbCpu *c, u32 *r)
 {
     u32 out = D3A(2), s;
     if (!out) return *r = 0x8876086Cu, 1;
-    s = surface_level(D3A(0), D3A(1));
+    s = surface_level(D3A(0), 0, D3A(1));
     wr32(out, s);
     *r = s ? 0 : 0x8876086Cu;
     return 1;
 }
 
-/* D3DTexture_LockRect(this, Level, pLockedRect {Pitch, pBits}, pRect, Flags) */
-static int h_tex_lock(XbCpu *c, u32 *r)
+static int h_cube_surface(XbCpu *c, u32 *r)
 {
-    XbpTexInfo t;
-    u32 l = D3A(1), pr = D3A(3), pitch, bits;
-    if (!xbp_tex_info(D3A(0), &t) || !t.data || l >= t.levels) return *r = 0x8876086Cu, 1;
-    pitch = level_pitch(&t, l), bits = XBP_KSEG | (t.data + level_offset(&t, l));
-    if (pr && !t.swizzled && !t.dxt) bits += rd32(pr + 4u) * pitch + rd32(pr) * (t.bpp / 8u);
-    wr32(D3A(2), pitch), wr32(D3A(2) + 4u, bits);
-    *r = 0;
+    u32 out = D3A(3), s;
+    if (!out) return *r = 0x8876086Cu, 1;
+    s = surface_level(D3A(0), D3A(1), D3A(2));
+    wr32(out, s);
+    return *r = s ? 0 : 0x8876086Cu, 1;
+}
+
+static int h_cube_surface2(XbCpu *c, u32 *r)
+{
+    *r = surface_level(D3A(0), D3A(1), D3A(2));
     return 1;
 }
+
+static int lock_level(u32 tex, u32 face, u32 l, u32 out, u32 pr, u32 *r)
+{
+    XbpTexInfo t;
+    u32 pitch, bits;
+    if (!out || !xbp_tex_info(tex, &t) || !t.data || l >= t.levels || face >= (t.cube ? 6u : 1u))
+        return *r = 0x8876086Cu, 1;
+    pitch = level_pitch(&t, l);
+    bits = XBP_KSEG | (t.data + face * xbp_cube_stride(&t) + xbp_level_offset(&t, l));
+    if (pr && !t.swizzled && !t.dxt) bits += rd32(pr + 4u) * pitch + rd32(pr) * (t.bpp / 8u);
+    wr32(out, pitch), wr32(out + 4u, bits);
+    return *r = 0, 1;
+}
+
+static int h_tex_lock(XbCpu *c, u32 *r) { return lock_level(D3A(0), 0, D3A(1), D3A(2), D3A(3), r); }
+static int h_cube_lock(XbCpu *c, u32 *r) { return lock_level(D3A(0), D3A(1), D3A(2), D3A(3), D3A(4), r); }
 
 /* D3DSurface_LockRect(this, pLockedRect, pRect, Flags) */
 static int h_surf_lock(XbCpu *c, u32 *r)
@@ -232,13 +201,15 @@ static int h_surf_lock(XbCpu *c, u32 *r)
     XbpTexInfo t;
     u32 res = D3A(0), pr = D3A(2), bits;
     if (!xbp_tex_info(res, &t)) return *r = 0x8876086Cu, 1;
-    if (!t.data && (res == g_xd.backbuffer || res == g_xd.depth)) {
+    if (!t.data && (res == g_xd.backbuffer || res == g_xd.depth || xbp_display_surface(res))) {
         t.data = alloc_backing(res, t.pitch * t.h);
         if (!t.data) return *r = 0x8007000Eu, 1;
     }
     if (!t.data) return *r = 0x8876086Cu, 1;
     if (t.swizzled || t.dxt) t.pitch = level_pitch(&t, 0);
     bits = XBP_KSEG | t.data;
+    if (t.fmt == 0x1Eu && (res == g_xd.backbuffer || xbp_display_surface(res)))
+        xbp_gpu_readback(res, bits, t.pitch);
     if (pr && !t.swizzled && !t.dxt) bits += rd32(pr + 4u) * t.pitch + rd32(pr) * (t.bpp / 8u);
     wr32(D3A(1), t.pitch), wr32(D3A(1) + 4u, bits);
     *r = 0;
@@ -251,7 +222,7 @@ static void desc(u32 p, const XbpTexInfo *t, u32 l, u32 type)
     u32 w = t->w >> l, h = t->h >> l;
     if (!w) w = 1;
     if (!h) h = 1;
-    wr32(p, t->fmt), wr32(p + 4u, type), wr32(p + 8u, 0), wr32(p + 12u, l ? level_bytes(t, l) : t->pitch * t->h);
+    wr32(p, t->fmt), wr32(p + 4u, type), wr32(p + 8u, 0), wr32(p + 12u, (l || t->dxt) ? level_bytes(t, l) : t->pitch * t->h);
     wr32(p + 16u, 0x0011u), wr32(p + 20u, w), wr32(p + 24u, h);
 }
 
@@ -393,7 +364,11 @@ static int h_lock_vertex_buffer(XbCpu *c, u32 *r)
 }
 
 static const ResEnt RES[] = {
+    {"D3DDevice_CreateDepthStencilSurface", h_create_depth},
     {"D3DDevice_CreateTexture2", h_create_texture2}, {"D3DDevice_CreateTexture", h_create_texture},
+    {"D3DDevice_CreateCubeTexture", h_create_cube}, {"D3DCubeTexture_GetLevelDesc", h_level_desc},
+    {"D3DCubeTexture_GetCubeMapSurface", h_cube_surface}, {"D3DCubeTexture_GetCubeMapSurface2", h_cube_surface2},
+    {"D3DCubeTexture_LockRect", h_cube_lock}, {"D3D::PixelJar::Lock2DSurface", h_cube_lock},
     {"D3DTexture_GetSurfaceLevel", h_surface_level}, {"D3DTexture_GetSurfaceLevel2", h_surface_level2},
     {"D3DTexture_LockRect", h_tex_lock}, {"D3DSurface_LockRect", h_surf_lock},
     {"D3DTexture_GetLevelDesc", h_level_desc}, {"D3DSurface_GetDesc", h_surf_desc}, {"D3DBaseTexture_GetLevelCount", h_level_count},
@@ -405,7 +380,21 @@ static const ResEnt RES[] = {
 
 int xbp_d3d_res_call(const char *name, XbCpu *c, u32 *ret)
 {
+    if (!strcmp(name, "D3DDevice_GetStreamSource2")) {
+        u32 i = D3A(0) & 15u, vb = g_xd.stream[i];
+        wr32(D3A(1), vb ? g_xd.stride[i] : 0);
+        if (vb) wr32(vb, (rd32(vb) & 0xffff0000u) | ((rd32(vb) + 1u) & 0xffffu));
+        return *ret = vb, 1;
+    }
     for (const ResEnt *e = RES; e->name; e++)
         if (!strcmp(e->name, name)) return e->h(c, ret);
     return -1;
 }
+
+#ifndef XBP_GPU_REPLAY
+#include "xbp_rewind_internal.h"
+void rw_res(RwState *s)
+{
+    RW(s_backing); RW(s_sl_tex); RW(s_sl_surf);
+}
+#endif

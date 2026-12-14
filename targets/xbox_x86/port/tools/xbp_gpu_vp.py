@@ -120,12 +120,18 @@ def run(code, v, consts, viewport=False):
 
 
 def _mac(op, a, b, c):
+    if op in (2, 4, 5, 6, 7, 8):
+        product = np.where((a == 0) | (b == 0), 0, a * b)
+        if op == 2:
+            return product
+        if op == 4:
+            return product + c
     if op in (5, 6, 7):
-        d = (a[:, :3] * b[:, :3]).sum(1) + (a[:, 3] * b[:, 3] if op == 7 else b[:, 3] if op == 6 else 0)
+        d = product[:, :3].sum(1) + (product[:, 3] if op == 7 else b[:, 3] if op == 6 else 0)
         return np.repeat(d[:, None], 4, 1)
     if op == 8:
-        return np.stack([np.ones(len(a), np.float32), a[:, 1] * b[:, 1], a[:, 2], b[:, 3]], 1)
-    table = {1: lambda: a, 2: lambda: a * b, 3: lambda: a + c, 4: lambda: a * b + c, 9: lambda: np.minimum(a, b),
+        return np.stack([np.ones(len(a), np.float32), product[:, 1], a[:, 2], b[:, 3]], 1)
+    table = {1: lambda: a, 3: lambda: a + c, 9: lambda: np.minimum(a, b),
              10: lambda: np.maximum(a, b), 11: lambda: (a < b).astype(np.float32), 12: lambda: (a >= b).astype(np.float32)}
     return table.get(op, lambda: np.zeros_like(a))()
 

@@ -16,6 +16,7 @@
 #include "console.h"
 #include "session.h"
 #include "session_priv.h"
+#include "netplay.h"
 
 enum { EV_TEXT = 1, EV_MOUSE = 2, EV_MENU = 3 };
 #define MOUSE_LEN 29u
@@ -93,7 +94,7 @@ static void replay(u32 read)
 void session_events_read(SessionEvents *live)
 {
     u32 read = session_reads() ? session_reads() - 1u : 0u; /* session_pad has counted this read */
-    if (port_extra_drawing()) return;
+    if (np_silent() || port_extra_drawing()) return;
     g_text_at = g_menu_at = 0;
     if (session_replaying()) {
         memset(&g_tick, 0, sizeof g_tick);
@@ -113,12 +114,11 @@ void session_events_read(SessionEvents *live)
 }
 
 int session_events_replayed(void) { return g_has && session_replaying(); }
-int session_events_any(void) { return g_rec.n != 0; }
 
-int session_events_write(FILE *f)
+int session_events_write(FILE *f, const SessionCursor *c)
 {
-    if (!g_rec.n) return !session_clock_any() || fwrite(&g_rec.n, 4, 1, f) == 1; /* empty: written only before CLOCK */
-    return fwrite(&g_rec.n, 4, 1, f) == 1 && fwrite(g_rec.p, g_rec.n, 1, f) == 1;
+    if (!c->events) return !c->clive || fwrite(&c->events, 4, 1, f) == 1; /* empty: written only before CLOCK */
+    return fwrite(&c->events, 4, 1, f) == 1 && fwrite(g_rec.p, c->events, 1, f) == 1;
 }
 
 int session_events_load(FILE *f)
@@ -179,7 +179,7 @@ u32 session_clock(int kind, u32 v, u32 nominal)
 {
     u32 d, z, n = 0;
     u8 b[5];
-    if (port_extra_drawing() || kind < 0 || kind >= SESSION_CLOCK_KINDS) return v;
+    if ((np_silent() && !session_inputs_deferred()) || port_extra_drawing() || kind < 0 || kind >= SESSION_CLOCK_KINDS) return v;
     if (session_clock_replay(kind)) v = clock_next(&g_cplay[kind], &g_cplay[kind].at, nominal);
     d = v - nominal, z = (d << 1) ^ (0u - (d >> 31));
     do {
@@ -191,17 +191,27 @@ u32 session_clock(int kind, u32 v, u32 nominal)
     return v;
 }
 
-int session_clock_any(void) { return g_clive; }
 
-int session_clock_write(FILE *f)
+void session_events_cursor(SessionCursor *out, const SessionCursor *in)
+{
+    if (out) {
+        out->events = g_rec.n, out->marked = g_marked, out->mouse = g_rec_last, out->clive = g_clive;
+        for (int k = 0; k < SESSION_CLOCK_KINDS; k++) out->clock[k] = g_crec[k].n;
+    } else {
+        g_rec.n = in->events, g_marked = in->marked, g_rec_last = in->mouse, g_clive = in->clive;
+        for (int k = 0; k < SESSION_CLOCK_KINDS; k++) g_crec[k].n = in->clock[k];
+    }
+}
+
+int session_clock_write(FILE *f, const SessionCursor *c)
 {
     u32 total = 4, kinds = SESSION_CLOCK_KINDS;
     int ok = 1;
-    if (!g_clive) return 1;
-    for (int k = 0; k < SESSION_CLOCK_KINDS; k++) total += 4u + g_crec[k].n;
+    if (!c->clive) return 1;
+    for (int k = 0; k < SESSION_CLOCK_KINDS; k++) total += 4u + c->clock[k];
     ok = fwrite(&total, 4, 1, f) == 1 && fwrite(&kinds, 4, 1, f) == 1;
     for (int k = 0; k < SESSION_CLOCK_KINDS && ok; k++)
-        ok = fwrite(&g_crec[k].n, 4, 1, f) == 1 && (!g_crec[k].n || fwrite(g_crec[k].p, g_crec[k].n, 1, f) == 1);
+        ok = fwrite(&c->clock[k], 4, 1, f) == 1 && (!c->clock[k] || fwrite(g_crec[k].p, c->clock[k], 1, f) == 1);
     return ok;
 }
 

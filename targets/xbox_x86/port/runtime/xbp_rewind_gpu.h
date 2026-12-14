@@ -1,0 +1,163 @@
+/* Included from xbp_d3d_gpu.c. The renderer appends targets, never
+ * replacing them. Keep their pixels on the GPU and trim future entries
+ * when branching. MSAA resolves and native-size views are derived. */
+#ifndef XBP_GPU_REPLAY
+#include "xbp_rewind_internal.h"
+
+typedef struct RwGpu {
+    ID3D11Texture2D *frame, *back, *depth, *off[32];
+    unsigned count;
+} RwGpu;
+static RwGpu s_gpu[RW_TOTAL];
+
+/* A repair may reuse a matching local render target. Never compare host
+ * resource pointers, row padding or an unresolved multisampled image. */
+static void net_surface(RwState *s, ID3D11Texture2D *src)
+{
+    D3D11_TEXTURE2D_DESC d;
+    D3D11_MAPPED_SUBRESOURCE map;
+    ID3D11Texture2D *copy = NULL;
+    if (s->failed || !src) return;
+    ID3D11Texture2D_GetDesc(src, &d);
+    if (d.SampleDesc.Count != 1 || d.ArraySize != 1 || d.MipLevels != 1) { s->failed = 1; return; }
+    RW(d.Width); RW(d.Height); RW(d.Format);
+    d.Usage = D3D11_USAGE_STAGING;
+    d.BindFlags = d.MiscFlags = 0;
+    d.CPUAccessFlags = D3D11_CPU_ACCESS_READ;
+    if (FAILED(ID3D11Device_CreateTexture2D(g_gfx.dev, &d, NULL, &copy))) { s->failed = 1; return; }
+    ID3D11DeviceContext_CopyResource(g_gfx.ctx, (ID3D11Resource *)copy, (ID3D11Resource *)src);
+    if (SUCCEEDED(ID3D11DeviceContext_Map(g_gfx.ctx, (ID3D11Resource *)copy, 0, D3D11_MAP_READ, 0, &map))) {
+        if (map.RowPitch < d.Width * 4u) s->failed = 1;
+        for (UINT y = 0; !s->failed && y < d.Height; ++y)
+            rw_bytes(s, (u8 *)map.pData + y * map.RowPitch, d.Width * 4u);
+        ID3D11DeviceContext_Unmap(g_gfx.ctx, (ID3D11Resource *)copy, 0);
+    } else s->failed = 1;
+    ID3D11Texture2D_Release(copy);
+}
+
+void xbp_net_gpu(RwState *s)
+{
+    gfx_lock();
+    if (s_back.ms) s->failed = 1;
+    net_surface(s, s_back.resolved);
+    net_surface(s, s_ds);
+    for (unsigned i = 0; i < 32 && s_targets[i].surface; ++i) {
+        RW(s_targets[i].surface);
+        if (s_targets[i].color.ms) s->failed = 1;
+        net_surface(s, s_targets[i].color.resolved);
+    }
+    gfx_unlock();
+}
+
+static void release_image(ID3D11Texture2D **p)
+{
+    if (*p) ID3D11Texture2D_Release(*p);
+    *p = NULL;
+}
+
+void rw_gpu_drop(unsigned slot)
+{
+    RwGpu *g = &s_gpu[slot];
+    release_image(&g->frame);
+    release_image(&g->back);
+    release_image(&g->depth);
+    for (unsigned i = 0; i < g->count; ++i) release_image(&g->off[i]);
+    g->count = 0;
+}
+
+static void trim_targets(unsigned count)
+{
+    for (unsigned i = count; i < 32 && s_targets[i].surface; ++i) {
+        ColorSurface *c = &s_targets[i].color;
+        if (c->native_rtv) ID3D11RenderTargetView_Release(c->native_rtv);
+        if (c->native_srv) ID3D11ShaderResourceView_Release(c->native_srv);
+        ID3D11RenderTargetView_Release(c->rtv);
+        ID3D11ShaderResourceView_Release(c->srv);
+        release_image(&c->native);
+        release_image(&c->ms);
+        release_image(&c->resolved);
+        memset(&s_targets[i], 0, sizeof s_targets[i]);
+    }
+}
+
+/* Keep the original targets alive until cold replay is verified. */
+static HostTarget previous[32];
+void rw_gpu_branch(int rollback)
+{
+    gfx_lock();
+    if (rollback) {
+        trim_targets(0);
+        memcpy(s_targets, previous, sizeof previous);
+    } else {
+        HostTarget current[32];
+        memcpy(current, s_targets, sizeof current);
+        memcpy(s_targets, previous, sizeof previous);
+        trim_targets(0);
+        memcpy(s_targets, current, sizeof current);
+    }
+    memset(previous, 0, sizeof previous);
+    gfx_unlock();
+}
+
+static void pixels(RwState *s, ID3D11Texture2D **copy, ID3D11Texture2D *live)
+{
+    if (s->failed || !live) return;
+    if (!s->load && !*copy) {
+        D3D11_TEXTURE2D_DESC d;
+        ID3D11Texture2D_GetDesc(live, &d);
+        s->extra += (u64)d.Width * d.Height * d.ArraySize * d.SampleDesc.Count * 4;
+        if (s->extra > rewind_budget() || FAILED(ID3D11Device_CreateTexture2D(g_gfx.dev, &d, NULL, copy))) {
+            s->failed = 1;
+            return;
+        }
+    }
+    ID3D11DeviceContext_CopyResource(g_gfx.ctx, (ID3D11Resource *)(s->load ? live : *copy),
+                                     (ID3D11Resource *)(s->load ? *copy : live));
+}
+
+static void surface(RwState *s, ID3D11Texture2D **copy, ColorSurface *c)
+{
+    pixels(s, copy, c->ms ? c->ms : c->resolved);
+    if (s->load && c->ms) c->dirty = 1;
+}
+
+void rw_gpu(RwState *s)
+{
+    RwGpu *g = &s_gpu[s->slot];
+    if (s->slot == RW_BOOT && !s->load) return;
+    gfx_lock();
+    if (!s_ok || !g_gfx.frame) {
+        s->failed = 1;
+        gfx_unlock();
+        return;
+    }
+    if (s->load) {
+        ID3D11ShaderResourceView *none[8] = {NULL};
+        ID3D11DeviceContext_OMSetRenderTargets(g_gfx.ctx, 0, NULL, NULL);
+        ID3D11DeviceContext_PSSetShaderResources(g_gfx.ctx, 0, 8, none);
+        s_draw_pipeline_bound = s_constants_valid = 0;
+        s_bound_rtv = NULL;
+        s_bound_dsv = NULL;
+        memset(s_bound_srv, 0, sizeof s_bound_srv);
+        s_vpos = RING_V;
+        s_ipos = RING_I;
+        rw_texture_clear();
+        if (s->slot == RW_BOOT) {
+            if (xbp_state_loading) trim_targets(0); /* replay crossed a relaunch */
+            else memcpy(previous, s_targets, sizeof previous);
+            memset(s_targets, 0, sizeof s_targets);
+            gfx_unlock();
+            xbp_gpu_clear(0xF3u, 0xFF000000u, 1.0f, 0);
+            return;
+        }
+        trim_targets(g->count);
+    } else {
+        while (g->count < 32 && s_targets[g->count].surface) ++g->count;
+    }
+    pixels(s, &g->frame, g_gfx.frame);
+    surface(s, &g->back, &s_back);
+    pixels(s, &g->depth, s_ds);
+    for (unsigned i = 0; i < g->count; ++i) surface(s, &g->off[i], &s_targets[i].color);
+    gfx_unlock();
+}
+#endif

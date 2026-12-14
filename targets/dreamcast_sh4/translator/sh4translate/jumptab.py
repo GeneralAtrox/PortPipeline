@@ -180,6 +180,40 @@ def bra_run(tr, slots):
         a = e
 
 
+def relative_extent(tr, a):
+    """Recover a signed byte or halfword switch when the checked index was spilled.
+    Only take a table immediately following a braf whose signed load reaches
+    it unchanged. Every accepted offset must name code already in the body.
+    Unknown offsets still use the computed tail call in the switch default.
+    """
+    from .gconst import reaching_def, wide_const
+    from .translate import R, U32
+    if tr.body is None:
+        return None
+    d = reaching_def(tr, a, R(tr.insns[a].m))
+    x = tr.insns.get(d)
+    if d not in tr.primary or x is None or x.op not in ("mov.b@r0_ld", "mov.w@r0_ld"):
+        return None
+    c0, cm = wide_const(tr, d, "r0"), wide_const(tr, d, R(x.m))
+    if (c0 is None) == (cm is None):
+        return None
+    base = c0 if c0 is not None else cm
+    size = 1 if x.op == "mov.b@r0_ld" else 2
+    sign = 1 << (size * 8 - 1)
+    if base % size or not a + 4 <= base <= a + 16:
+        return None
+    out = []
+    for e in range(base, base + 1024 * size, size):
+        if tr.local(e) or not tr.img.has(e, size) or any(e + j in tr.written for j in range(size)):
+            break
+        disp = tr.img.u16(e) if size == 2 else tr.img.data[e - tr.img.base]
+        target = (a + 4 + (disp ^ sign) - sign) & U32
+        if target & 1 or not tr.local(target) or not tr.img.has(target, 2):
+            break
+        out.append(target)
+    return tuple(out) if len(set(out)) >= 2 else None
+
+
 def extent_table(tr, a):
     """Targets of a `jmp @rN` through an in-code word table whose index no check tr.bound can read bounds: rN is the
     one reaching `mov.l @(r0,rX),rN` with r0 or rX a constant (mova) table address outside the body's code. The
@@ -195,6 +229,8 @@ def extent_table(tr, a):
     from .gconst import reaching_def, wide_const
     from .translate import R, U32, fold_p0
     i = tr.insns[a]
+    if i.op == "braf":
+        return relative_extent(tr, a)
     if i.op != "jmp":
         return None
     d = reaching_def(tr, a, R(i.m))

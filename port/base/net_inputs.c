@@ -1,5 +1,6 @@
-/* See net_inputs.h. A packet: u32 the newest message's sequence number, u8 how many messages, then each one newest first as a
- * u16 length and its bytes. Sequence numbers run for 2^32 messages, two years at 60 a second, so they don't wrap in a session. */
+/* Input sequence and count, followed by explicit sequence, length and
+ * bytes for each record. Include the oldest hole alongside recent inputs.
+ * The reliable copy is still required if the hole has left the send ring. */
 #include <string.h>
 #include "net_inputs.h"
 
@@ -11,29 +12,31 @@ void net_inputs_init(NetInputs *n) { memset(n, 0, sizeof *n); }
 int net_inputs_pack(NetInputs *n, const void *msg, int len, uint8_t *fast, int fast_cap, int *fast_len, uint8_t *sure, int sure_cap, int *sure_len)
 {
     uint32_t seq = n->next_send;
-    int at = 5, count = 0, i;
-    if (len <= 0 || len > NET_INPUT_MSG || fast_cap < 7 + len || sure_cap < 7 + len) return -1;
-    n->sent[seq % NET_INPUT_REPEAT].len = (uint16_t)len;
-    memcpy(n->sent[seq % NET_INPUT_REPEAT].data, msg, (size_t)len);
-    n->next_send = seq + 1;
-    for (i = 0; i < NET_INPUT_REPEAT && (uint32_t)i <= seq; i++) {
-        const NetInputMsg *m = &n->sent[(seq - (uint32_t)i) % NET_INPUT_REPEAT];
-        if (at + 2 + m->len > fast_cap) break;
-        fast[at] = (uint8_t)(m->len >> 8);
-        fast[at + 1] = (uint8_t)m->len;
-        memcpy(fast + at + 2, m->data, m->len);
-        at += 2 + m->len;
+    int at = 5, count = 0;
+    if (len <= 0 || len > NET_INPUT_MSG || fast_cap < 11 + len || sure_cap < 11 + len) return -1;
+    NetInputMsg *current = &n->sent[seq % NET_INPUT_HELD];
+    current->len = (uint16_t)len;
+    memcpy(current->data, msg, (size_t)len);
+    n->next_send++;
+    w32(fast, seq);
+    for (uint32_t i = 0; i <= NET_INPUT_REPEAT; i++) {
+        uint32_t id = i == 1 ? n->acked : i ? seq - i + 1 : seq;
+        if (i == 1 && (id == seq || seq-id >= NET_INPUT_HELD)) continue;
+        if (id > seq || (i > 1 && id <= n->acked)) continue;
+        const NetInputMsg *m = &n->sent[id % NET_INPUT_HELD];
+        if (at + 6 + m->len > fast_cap) continue;
+        w32(fast+at, id);
+        fast[at+4] = (uint8_t)(m->len >> 8);
+        fast[at+5] = (uint8_t)m->len;
+        memcpy(fast+at+6, m->data, m->len);
+        at += 6 + m->len;
         count++;
     }
-    w32(fast, seq);
     fast[4] = (uint8_t)count;
     *fast_len = at;
-    w32(sure, seq);
+    memcpy(sure, fast, (size_t)len + 11);
     sure[4] = 1;
-    sure[5] = (uint8_t)(len >> 8);
-    sure[6] = (uint8_t)len;
-    memcpy(sure + 7, msg, (size_t)len);
-    *sure_len = 7 + len;
+    *sure_len = 11 + len;
     return 0;
 }
 
@@ -42,20 +45,22 @@ void net_inputs_on_packet(NetInputs *n, const uint8_t *packet, int len)
     uint32_t seq;
     int at = 5, count, i;
     if (len < 5) { n->bad++; return; }
-    seq = r32(packet);
     count = packet[4];
-    if (count == 0 || count > NET_INPUT_REPEAT || seq < (uint32_t)count - 1) { n->bad++; return; }
+    if (!count || count > NET_INPUT_REPEAT + 1) { n->bad++; return; }
     /* The whole packet is checked before any of it is believed */
     for (i = 0; i < count; i++) {
         int m;
-        if (at + 2 > len) { n->bad++; return; }
+        if (at + 6 > len) { n->bad++; return; }
+        at += 4;
         m = packet[at] << 8 | packet[at + 1];
         if (m == 0 || m > NET_INPUT_MSG || at + 2 + m > len) { n->bad++; return; }
         at += 2 + m;
     }
     if (at != len) { n->bad++; return; }
     at = 5;
-    for (i = 0; i < count; i++, seq--) {
+    for (i = 0; i < count; i++) {
+        seq = r32(packet+at);
+        at += 4;
         int m = packet[at] << 8 | packet[at + 1];
         if (seq < n->next_recv) {
             n->repeats++;

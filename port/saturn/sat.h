@@ -63,6 +63,18 @@ void sat_task_init(void);               /* finds the pair by their code (after t
 u32 sat_task_run(const SatFn *f, u32 top, const TcArgs *a);
 int sat_task_call(u32 target, const TcArgs *a, u32 *ret);
 void sat_task_cpu_off(int cpu);
+struct SaveStateOut;
+struct SaveStateIn;
+typedef struct { u32 label, site, v[32]; } SatTaskLocal;
+SatTaskLocal *sat_task_local(void);
+extern u32 sat_task_return, sat_task_result;
+u32 sat_task_continue(u32 fn, u32 top, u32 result);
+u32 sat_task_revision(void);
+int sat_task_safe(void);
+int sat_task_save(struct SaveStateOut *out);
+int sat_task_prepare(const struct SaveStateIn *in, u32 depth);
+void sat_task_unwind(void);
+void sat_task_resume(void);
 u32 tc_tail(u32 target, const TcArgs *args);   /* a jump to another function as the last thing a function does */
 u32 tc_call_sp(u32 target, const TcArgs *args, u32 sp);   /* a call from a translated function at r15 = sp: the callee starts there, as on the CPU */
 void sat_sp_at(u32 sp);                                  /* a computed stack move's real sp: the kit's frames and interrupts go below it */
@@ -88,6 +100,14 @@ u32 sat_mem_reads(void);                        /* sat_mem.c: the plain reads co
 void sat_interp_range_option(const char *value); /* --interp-range LO-HI[,LO-HI..]: those translations left to the interpreter (sat_call.c) */
 int sat_fallback_ok(u32 addr);                                      /* code the interpreter may run: work RAM */
 u32 sat_interp(u32 entry, u32 top, const TcArgs *a, int stack_args); /* untranslated code as a function, on the shared CPU state */
+/* A translated trap with an installed handler continues from its actual PC.
+ * This is an exit, so the function epilogue must not overwrite its registers. */
+int sat_default_trapa(u32 vec, u32 pc, u32 sp, u32 sr);
+u32 sat_resume_sh2(u32 pc, u32 sr, u32 pr, u32 mach, u32 macl, const u32 regs[16]);
+#define SAT_RESUME_SH2(pc, sr, pr, mach, macl, ...) do { \
+    const u32 regs_[16] = { __VA_ARGS__ }; \
+    return sat_resume_sh2(pc, sr, pr, mach, macl, regs_); \
+} while (0)
 /* sat_interp with the frame at depth marked interpreted for the sampler (sat_perf.c, sat_interp_depth) */
 u32 sat_interp_marked(u32 cpu, int depth, u32 entry, u32 top, const TcArgs *a, int stack_args);
 /* The calls interpreted code made to interpreted code and has open, per CPU (host-side bookkeeping only, never read by

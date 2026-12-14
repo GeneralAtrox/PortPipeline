@@ -3,6 +3,7 @@
 // changes.
 // Nearest existing: host_counter.cpp and host_copy_button.cpp draw items on the native bar - this draws the whole bar.
 #include "host_bar.hpp"
+#include "host_internal.hpp"
 #include <algorithm>
 #include <cwchar>
 #include <cwctype>
@@ -117,12 +118,16 @@ void layout(HMENU menu, const State &s, int w, unsigned dpi, Layout *l)
     l->w = w;
     l->h = px(dpi, kHeight);
     l->dpi = dpi;
-    int h = l->h, bw = px(dpi, 46);
+    int h = l->h, bw = px(dpi, w < px(dpi, 420) ? 30 : 46);
     l->close = rect(w - bw, 0, w, h);
     l->max = rect(l->close.left - bw, 0, l->close.left, h);
     l->min = rect(l->max.left - bw, 0, l->max.left, h);
-    l->copy = rect(l->min.left - px(dpi, 40), 0, l->min.left - px(dpi, 4), h);
-    int right = l->copy.left;
+    l->copy_label = w >= px(dpi, 560);
+    int copy = l->copy_label ? text_w(dc, f.text, L"Copy Agent Prompt") + px(dpi, 20) : px(dpi, 36);
+    int edge = l->min.left - px(dpi, 4);
+    l->copy = rect(edge - copy, 0, edge, h);
+    l->scrub = rect(l->copy.left - text_w(dc, f.text, L"Scrub") - px(dpi, 18), 0, l->copy.left, h);
+    int right = l->scrub.left;
     l->pill = RECT{};
     if (s.shown[0]) {
         int pw = text_w(dc, f.text, s.shown) + text_w(dc, f.text, L"   ") + text_w(dc, f.text, s.game) + px(dpi, 20);
@@ -150,6 +155,14 @@ void layout(HMENU menu, const State &s, int w, unsigned dpi, Layout *l)
     int x = px(dpi, 10), mk = px(dpi, 16);
     l->mark = rect(x, (h - mk) / 2, x + mk, (h - mk) / 2 + mk);
     x += mk + px(dpi, 10);
+    if (x + total > right) { // compact titles before they can cover the caption buttons
+        l->pill = RECT{};
+        right = l->scrub.left;
+        if (x + total > right) l->mark = RECT{}, x = px(dpi, 5);
+        int n = std::max(1, static_cast<int>(l->titles.size()));
+        int trim = (std::max(0, x + total - right) + n - 1) / n;
+        for (RECT &t : l->titles) t.right -= trim, total -= trim;
+    }
     int room = right - px(dpi, 12) - x - total - px(dpi, 12); // the name gives way to the menus in a narrow window
     int nw = std::min(text_w(dc, f.bold, s.title), room > 0 ? room : 0);
     l->name = rect(x, 0, x + nw, h);
@@ -170,6 +183,7 @@ int hit(const Layout &l, int x, int y)
     if (in(l.close, x, y)) return kClose;
     if (in(l.max, x, y)) return kMax;
     if (in(l.min, x, y)) return kMin;
+    if (in(l.scrub, x, y)) return kScrub;
     if (in(l.copy, x, y)) return kCopy;
     if (in(l.pill, x, y)) return kPillPart;
     if (in(l.mark, x, y)) return kMark;
@@ -193,7 +207,7 @@ void paint(HDC dc, const Layout &l, const State &s)
             round_fill(dc, rect(r.left + px(d, 2), px(d, 4), r.right - px(d, 2), l.h - px(d, 4)), px(d, 6), open ? kPress : kHover);
         text(dc, f.text, l.label[i], r, open || hot ? kText : fg, DT_CENTER);
     }
-    if (s.shown[0]) { // "144 fps   game 60/60", the game's figure red when it runs slow (host_counter.cpp)
+    if (s.shown[0] && l.pill.right > l.pill.left) { // "144 fps   game 60/60", the game's figure red when it runs slow (host_counter.cpp)
         round_fill(dc, l.pill, l.pill.bottom - l.pill.top, kPill);
         RECT r = l.pill;
         r.left += px(d, 10);
@@ -215,7 +229,14 @@ void paint(HDC dc, const Layout &l, const State &s)
         }
         text(dc, f.icons, std::wstring(1, glyph), r, hot && danger ? RGB(255, 255, 255) : fg, DT_CENTER);
     };
-    button(l.copy, kCopy, kGlyphCopy);
+    auto action = [&](RECT r, int part, const wchar_t *label) {
+        if (s.hot == part || s.pressed == part)
+            round_fill(dc, rect(r.left, px(d, 4), r.right, l.h - px(d, 4)), px(d, 6), s.pressed == part ? kPress : kHover);
+        text(dc, f.text, label, r, fg, DT_CENTER);
+    };
+    action(l.scrub, kScrub, L"Scrub");
+    if (l.copy_label) action(l.copy, kCopy, L"Copy Agent Prompt");
+    else button(l.copy, kCopy, kGlyphCopy);
     button(l.min, kMin, kGlyphMin);
     button(l.max, kMax, s.full ? kGlyphWindow : s.maxed ? kGlyphRestore : kGlyphMax);
     button(l.close, kClose, kGlyphClose);
@@ -246,13 +267,20 @@ void read_menu(Level &L, unsigned g_dpi)
         it.checked = (mi.fState & MFS_CHECKED) != 0;
         if (!it.sep) {
             it.label = plain(buf, &it.keys, &it.mnemonic);
+            const auto split = it.label.find(L'\n');
+            if (split != std::wstring::npos) {
+                it.detail = it.label.substr(split + 1);
+                it.label.resize(split);
+                wl = std::max(wl, std::min(px(g_dpi, 500), text_w(dc, fonts(g_dpi).text, it.detail)));
+                wl = std::max(wl, text_w(dc, fonts(g_dpi).bold, it.label));
+            }
             SIZE a{}, b{};
             GetTextExtentPoint32W(dc, it.label.c_str(), static_cast<int>(it.label.size()), &a);
             if (!it.keys.empty()) GetTextExtentPoint32W(dc, it.keys.c_str(), static_cast<int>(it.keys.size()), &b);
             wl = std::max(wl, static_cast<int>(a.cx));
             wk = std::max(wk, static_cast<int>(b.cx));
         }
-        it.h = px(g_dpi, it.sep ? 9 : 28);
+        it.h = px(g_dpi, it.sep ? 9 : it.detail.empty() ? 28 : 48);
         it.y = y;
         y += it.h;
         L.items.push_back(it);
@@ -285,7 +313,14 @@ void draw_menu(HDC out, const Level &L, unsigned g_dpi)
         COLORREF c = it.grey ? kGrey : kText;
         if (it.checked) text(dc, f.icons, std::wstring(1, kGlyphCheck), RECT{px(d, 8), y, px(d, 34), y + it.h}, it.grey ? kGrey : kAccent, DT_CENTER);
         RECT r{px(d, 36), y, L.w - px(d, 30), y + it.h};
-        text(dc, f.text, it.label, r, c, DT_LEFT | DT_END_ELLIPSIS);
+        if (!it.detail.empty()) {
+            RECT detail = r;
+            r.top += px(d, 4);
+            r.bottom = detail.top = y + it.h / 2;
+            detail.bottom -= px(d, 4);
+            text(dc, f.text, it.detail, detail, it.grey ? kGrey : kDim, DT_LEFT | DT_END_ELLIPSIS);
+        }
+        text(dc, it.detail.empty() ? f.text : f.bold, it.label, r, c, DT_LEFT | DT_END_ELLIPSIS);
         if (!it.keys.empty()) text(dc, f.text, it.keys, r, kDim, DT_RIGHT);
         if (it.sub) text(dc, f.icons, std::wstring(1, kGlyphRight), RECT{L.w - px(d, 28), y, L.w - px(d, 8), y + it.h}, kDim, DT_CENTER);
     }

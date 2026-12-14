@@ -10,7 +10,7 @@
 // "kind" is "frame_helper" for the register save/restore families, "import" for the import thunks (TcSetup names
 // both), else "function"; "refuse" is the phase 1 refusal (TcClass), as in catalog_inputs.json.
 // "fpscr_loads" is kept (empty) for the tools that read it.
-//@category DecompPipeline
+//@category PortPipeline
 import ghidra.app.script.GhidraScript;
 import ghidra.program.model.address.*;
 import ghidra.program.model.block.*;

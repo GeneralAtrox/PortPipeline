@@ -7,7 +7,7 @@
 //  0. mirror references: calls and pointers that auto-analysis recorded against 0x0c... (unmapped) are moved to the
 //     0x8c... address, and constant calls through a register holding a mirror address get a call reference
 // Each round creates the new functions, re-runs analysis, and repeats until nothing is added.
-//@category DecompPipeline
+//@category PortPipeline
 import ghidra.app.script.GhidraScript;
 import ghidra.program.model.address.*;
 import ghidra.program.model.listing.*;

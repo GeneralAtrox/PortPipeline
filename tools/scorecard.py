@@ -1,9 +1,9 @@
-"""How far each console is from DecompPipeline's definition of done (docs/DEFINITION_OF_DONE.md): six gates per
+"""How far each console is from PortPipeline's definition of done (docs/DEFINITION_OF_DONE.md): six gates per
 console, each green, amber or red, with every check's number, its target and its source, and the missing pieces named.
 
 usage: python tools/bounded.py 600 python tools/scorecard.py [--console KEY ...] [--projects-dir DIR]
            [--pending REF ...] [--waste-audit FILE] [--spec FILE] [--json FILE]
-  --projects-dir  the folder the spec's roots are relative to (config key projects_dir, else DecompPipeline's parent)
+  --projects-dir  the folder the spec's roots are relative to (config key projects_dir, else PortPipeline's parent)
   --pending REF   also look for a source on these branches (not landed): it then counts as partial, never as done
 Read-only: it writes nothing but --json. A number with no source is "unmeasured", with the missing source named;
 nothing is estimated. Thresholds, stages and roots: tools/scorecard/spec.json. After the gates: the job registry's
@@ -377,7 +377,7 @@ def main(argv=None):
     spec = json.loads(pathlib.Path(a.spec).read_text(encoding="utf-8"))
     pdir = pathlib.Path(a.projects_dir or toolcfg.load(TOOL).get("projects_dir") or TOOL.parent)
     card = scorecard(spec, sd.Sources(TOOL, a.pending), pdir, a.console, a.waste_audit)
-    print(f"DecompPipeline scorecard (docs/DEFINITION_OF_DONE.md); projects {pdir}; pending refs: "
+    print(f"PortPipeline scorecard (docs/DEFINITION_OF_DONE.md); projects {pdir}; pending refs: "
           f"{', '.join(a.pending) or 'none'}")
     print(render(card))
     import jobreg

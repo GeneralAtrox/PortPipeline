@@ -1,4 +1,4 @@
-/* DecompPipeline GameCube PowerPC (Gekko) runtime: the ONLY interface a decompiled function may use.
+/* PortPipeline GameCube PowerPC (Gekko) runtime: the ONLY interface a decompiled function may use.
  *
  * All guest pointers are u32 guest addresses (MEM1 0x80000000..0x817fffff; the uncached view 0xc0000000.. is the
  * same bytes), accessed through the rd and wr functions below. Memory is BIG endian, as on the GameCube: rd32

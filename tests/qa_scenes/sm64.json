@@ -1,0 +1,56 @@
+{
+  "game": "sm64",
+  "title": "Super Mario 64",
+  "console": "n64",
+  "folder": "N64/SuperMario64",
+  "pads": [
+    "580-590:10000000",
+    "750-765:80000000",
+    "3910-3916:80000000",
+    "3980-3986:80000000",
+    "4070-4160:50",
+    "4160-4178:80000050",
+    "4178-4240:50"
+  ],
+  "scenes": [
+    {
+      "id": "title",
+      "frame": 430,
+      "fast": true,
+      "world": false,
+      "ares": {
+        "frame": 546,
+        "mae_max": 4.11,
+        "ssim_min": 0.886
+      }
+    },
+    {
+      "id": "menu",
+      "frame": 730,
+      "fast": false,
+      "world": false
+    },
+    {
+      "id": "level_1",
+      "frame": 4176,
+      "fast": false,
+      "world": true,
+      "stems": [
+        "music",
+        "sfx"
+      ]
+    },
+    {
+      "id": "arena",
+      "frame": 4290,
+      "fast": false,
+      "world": true
+    },
+    {
+      "id": "cutscene",
+      "frame": 1950,
+      "fast": false,
+      "world": false
+    }
+  ]
+}

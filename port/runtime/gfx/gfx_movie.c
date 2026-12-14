@@ -276,20 +276,12 @@ void gfx_movie_draw(void)
 
 /* The movie's current picture over the screen, without choosing a newer one: gfx_movie_draw, and the end of a render
  * under --present-thread (gfx_movie_lay_frame), so a frame the in-between thread shows again has the movie on it. */
-void gfx_movie_lay(void)
+static void blit(ID3D11VertexShader *vs, ID3D11ShaderResourceView *pic, const u32 scr[4], int rgba)
 {
     ID3D11DeviceContext *cx = g_gfx.ctx;
-    ID3D11VertexShader *vs;
-    ID3D11ShaderResourceView *none[3] = {NULL, NULL, NULL}, *pic;
+    ID3D11ShaderResourceView *none[3] = {NULL, NULL, NULL};
     D3D11_VIEWPORT vp;
     float rect[4];
-    u32 scr[4];
-    if (!g_on || !g_gfx.frame_rtv) return;
-    vs = pvr_full_vs();
-    if (!vs) return;
-    pic = g_rgba_on == 2 ? gfx_movie_yuv_picture(vs) : g_rgba_srv; /* converted now if it is new */
-    /* the 640x480 screen: 4:3, in the middle of the frame */
-    gfx_screen_rect(g_gfx.frame_w, g_gfx.frame_h, g_gfx.wide_k, g_gfx.tall_k, scr);
     for (int i = 0; i < 4; i++) rect[i] = (float)scr[i];
     memset(&vp, 0, sizeof vp);
     vp.TopLeftX = rect[0];
@@ -306,7 +298,7 @@ void gfx_movie_lay(void)
     ID3D11DeviceContext_IASetInputLayout(cx, NULL);
     ID3D11DeviceContext_IASetPrimitiveTopology(cx, D3D11_PRIMITIVE_TOPOLOGY_TRIANGLELIST);
     ID3D11DeviceContext_VSSetShader(cx, vs, NULL, 0);
-    if (g_rgba_on) {
+    if (rgba) {
         ID3D11DeviceContext_PSSetShader(cx, g_rgba_ps, NULL, 0);
         ID3D11DeviceContext_PSSetShaderResources(cx, 3, 1, &pic);
     } else {
@@ -318,6 +310,25 @@ void gfx_movie_lay(void)
     ID3D11DeviceContext_Draw(cx, 3, 0);
     ID3D11DeviceContext_PSSetShaderResources(cx, 0, 3, none);
     ID3D11DeviceContext_PSSetShaderResources(cx, 3, 1, none);
+}
+
+int gfx_blit_ready(void) { return rgba_shader() && pvr_full_vs() != NULL; }
+
+void gfx_blit(ID3D11ShaderResourceView *pic)
+{
+    u32 full[4] = {0, 0, g_gfx.frame_w, g_gfx.frame_h};
+    blit(pvr_full_vs(), pic, full, 1);
+}
+
+void gfx_movie_lay(void)
+{
+    u32 scr[4];
+    if (!g_on || !g_gfx.frame_rtv) return;
+    ID3D11VertexShader *vs = pvr_full_vs();
+    if (!vs) return;
+    ID3D11ShaderResourceView *pic = g_rgba_on == 2 ? gfx_movie_yuv_picture(vs) : g_rgba_srv;
+    gfx_screen_rect(g_gfx.frame_w, g_gfx.frame_h, g_gfx.wide_k, g_gfx.tall_k, scr);
+    blit(vs, pic, scr, g_rgba_on);
 }
 
 void gfx_movie_show(const u8 *y, const u8 *cb, const u8 *cr, u32 y_stride, u32 c_stride, u32 w, u32 h)

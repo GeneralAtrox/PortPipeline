@@ -9,6 +9,7 @@
 #include <windows.h>
 #include "sat.h"
 #include "sat_sys.h"
+#include "sat_slave_state.h"
 
 #define PAGES 0x2000u /* 64 KB pages of the 29-bit physical space */
 
@@ -67,60 +68,7 @@ void sat_map(u32 lo, u32 hi, const char *name, SatRead rd, SatWrite wr)
     for (u32 pg = lo >> 16; pg <= (hi - 1u) >> 16; pg++) g_page[pg] = (u8)g_nreg;
 }
 
-/* ---- plain register files: store, return, and log each distinct register's first access */
-#define REGFILE 0x40
-typedef struct {
-    u32 lo;
-    const char *name;
-    u8 mem[0x10000];
-    u8 seen[0x10000 / 4];
-} RegFile;
-static RegFile *g_rf[8];
-static u32 g_rf_lo[8], g_rf_hi[8];
-static int g_nrf;
-
-static RegFile *rf_of(u32 phys)
-{
-    for (int i = 0; i < g_nrf; i++)
-        if (phys >= g_rf_lo[i] && phys < g_rf_hi[i]) return g_rf[i];
-    return NULL;
-}
-
-static u32 rf_read(u32 phys, u32 size)
-{
-    RegFile *f = rf_of(phys);
-    u32 o = (phys - f->lo) & 0xffffu, v = 0;
-    if (!(f->seen[o >> 2] & 1u)) {
-        f->seen[o >> 2] |= 1u;
-        port_log("hw: read %s %08x (%u)\n", f->name, phys, size);
-    }
-    for (u32 i = 0; i < size; i++) v = (v << 8) | f->mem[(o + i) & 0xffffu];
-    return v;
-}
-
-static void rf_write(u32 phys, u32 size, u32 value)
-{
-    RegFile *f = rf_of(phys);
-    u32 o = (phys - f->lo) & 0xffffu;
-    if (!(f->seen[o >> 2] & 2u)) {
-        f->seen[o >> 2] |= 2u;
-        port_log("hw: write %s %08x (%u) = %x\n", f->name, phys, size, value);
-    }
-    for (u32 i = 0; i < size; i++) f->mem[(o + i) & 0xffffu] = (u8)(value >> (8u * (size - 1u - i)));
-}
-
-void sat_map_regs(u32 lo, u32 hi, const char *name)
-{
-    RegFile *f = (RegFile *)calloc(1, sizeof *f);
-    if (!f || g_nrf >= 8) return;
-    f->lo = lo & ~0xffffu;
-    f->name = name;
-    g_rf[g_nrf] = f;
-    g_rf_lo[g_nrf] = lo;
-    g_rf_hi[g_nrf] = hi;
-    g_nrf++;
-    sat_map(lo, hi, name, rf_read, rf_write);
-}
+#include "sat_mem_regs.h"
 
 /* ---- the SH-2's own registers */
 static u32 g_divu_vcr;
@@ -158,12 +106,26 @@ u32 sat_frt_count(void)
     return sat_sys_kept(2, (u32)(sat_clock_ticks(3579545u >> shift) & 0xffffu)) & 0xffffu; /* kept in a real-clock recording (sat_sys.c) */
 }
 
+/* A slave parked in a timer read has already yielded to the master.
+ * When its fiber is recreated, finish that read without a second poll. */
+enum { POLL_NONE, POLL_WAITING, POLL_RESUME };
+static int g_slave_poll;
+int sat_slave_polling(void) { return g_slave_poll == POLL_WAITING; }
+void sat_slave_finish_poll(void) { g_slave_poll = POLL_RESUME; }
+void sat_slave_poll_reset(void) { g_slave_poll = POLL_NONE; }
+
 static u32 oc_read(u32 a, u32 size)
 {
     u32 o = a & 0x1ffu, v = 0;
     if (o >= 0x120u && o < 0x140u) o -= 0x20u; /* the divider repeats at 0x...ff20 */
     if (o >= 0x118u && o < 0x120u) o -= 8u;    /* DVDNTH/DVDNTL are also read at 0x...ff18 and 0x...ff1c */
-    if (o == 0x11u) sat_perf_flag(!(g_oc[0x11] & 0x80u)), sat_poll_hint(8); /* FTCSR: a wait for the other CPU's signal */
+    if (o == 0x11u) {
+        int slave = g_oc == g_ocs[1];
+        sat_perf_flag(!(g_oc[0x11] & 0x80u));
+        if (slave) g_slave_poll = POLL_WAITING;
+        sat_poll_hint(8);
+        if (slave) g_slave_poll = POLL_NONE;
+    }
     if (o == 0x12u) { /* FRC: reading its upper byte latches the lower one, so a byte pair is one count (Robo Pit's movie clock) */
         u32 c = sat_frt_count();
         *(u16 *)(g_oc + 0x12) = bswap16((u16)c);
@@ -326,6 +288,10 @@ u16 rd16(u32 a)
 
 u8 rd8(u32 a)
 {
+    if (a == 0xfffffe11u && g_slave_poll == POLL_RESUME && g_oc == g_ocs[1]) {
+        g_slave_poll = POLL_NONE;
+        return g_oc[0x11];
+    }
     sat_rd_ring[sat_rd_n++ & 7u] = a;
     u32 q = a & 0xdfffffffu;
     if (a & 0x20000000u) sat_poll_hint(256);

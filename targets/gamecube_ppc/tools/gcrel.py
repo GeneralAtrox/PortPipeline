@@ -62,6 +62,7 @@ class Rel:
         self.data, self.name = data, name
         (self.id, _, _, nsec, sec_off, _, _, self.version, self.bss_size, _, imp_off, imp_size) = \
             struct.unpack(">12I", data[:0x30])
+        self.key = self.id
         self.sections = []  # (index, file offset, size, exec, bss)
         for k in range(nsec):
             off, size = struct.unpack(">2I", data[sec_off + 8 * k:sec_off + 8 * k + 8])
@@ -85,7 +86,6 @@ class Rel:
             at += 8
             if typ == R_DOLPHIN_END:
                 return out
-
 
 def reserved_windows(inputs=None, target=None):
     """The [lo, hi) windows no module may cover: TcInputs.java's scratch area and generator heap, target.json's
@@ -125,22 +125,26 @@ class Cursor:
         return a
 
 
-def place(dol, rels, windows, start=None, end=RAM[1]):
-    """{(module id, section index): address} and the code / data runs [(start, [(address, bytes)])]."""
+def place(dol, rels, windows, start=None, end=RAM[1], data_start=None):
+    """{(module key, section index): address} and the code / data runs [(start, [(address, bytes)])]."""
     cur = Cursor(align_up(main_end(dol), 32) if start is None else start, windows, end)
     addr, runs = {}, {"text": [], "data": []}
     for kind, want in (("text", lambda s: s[3]), ("data", lambda s: not s[3] and not s[4]), ("bss", lambda s: s[4])):
-        cur.jumped = True  # each kind starts a run of its own
         # Ghidra's DOL loader rounds a section's end up by a further 32 bytes when it is already aligned and refuses
         # sections closer than that, so a new run starts 32 bytes past the last one's aligned end.
         if kind != "text":
             cur.at = align_up(cur.at, 32) + 32
+        if kind == "data" and data_start is not None:
+            if cur.at > RAM[0]:
+                raise LinkError("translation-only REL text overlaps MEM1")
+            cur = Cursor(data_start, windows, end)
+        cur.jumped = True  # each kind starts a run of its own
         for r in rels:
             for s in r.sections:
                 if not want(s):
                     continue
                 a = cur.take(s[2], r.bss_align if s[4] else r.align, f"{r.name} section {s[0]}")
-                addr[(r.id, s[0])] = a
+                addr[(r.key, s[0])] = a
                 if kind == "bss":
                     continue
                 if cur.jumped:
@@ -187,14 +191,19 @@ def relocate(rels, addr, runs):
     """Apply every module's relocations; per module {"applied", "against_missing": {id: n}, "redirected"} and the
     function entries the relocations show (call targets in the modules' code)."""
     mem = [x for kind in ("text", "data") for run in runs[kind] for x in run]
-    ids = {r.id for r in rels}
-    code = [(addr[(r.id, s[0])], s[2]) for r in rels for s in r.sections if s[3]]
+    ids = {}
+    for r in rels:
+        ids.setdefault(r.id, []).append(r.key)
+    code = [(addr[(r.key, s[0])], s[2]) for r in rels for s in r.sections if s[3]]
     stats, seeds = {}, set()
     for r in rels:
-        st = stats[r.id] = {"applied": 0, "against_missing": {}, "redirected_to_unresolved": 0}
+        st = stats[r.key] = {"applied": 0, "against_missing": {}, "redirected_to_unresolved": 0}
         usec, uoff = r.entries["unresolved"]
-        unresolved = addr.get((r.id, usec), None) if usec else None
+        unresolved = addr.get((r.key, usec), None) if usec else None
         for target, off in r.imports:
+            choices = [r.key] if target == r.id else ids.get(target, [])
+            if len(choices) > 1:
+                raise LinkError(f"{r.name}: ambiguous import of REL module {target}")
             sec, pos = None, 0
             for delta, typ, tsec, addend in r.relocations(off):
                 if typ == R_DOLPHIN_SECTION:
@@ -205,16 +214,17 @@ def relocate(rels, addr, runs):
                     continue
                 if typ == R_DOLPHIN_END:
                     break
-                if sec is None or (r.id, sec) not in addr:
+                if sec is None or (r.key, sec) not in addr:
                     raise LinkError(f"{r.name}: a relocation before any section, or into section {sec}")
-                p = addr[(r.id, sec)] + pos
+                p = addr[(r.key, sec)] + pos
                 if target == 0:
                     v = addend
-                elif target in ids:
-                    if (target, tsec) not in addr:
+                elif choices:
+                    key = choices[0]
+                    if (key, tsec) not in addr:
                         raise LinkError(f"{r.name}: a relocation against module {target} section {tsec}, "
                                         f"which it does not have")
-                    v = addr[(target, tsec)] + addend
+                    v = addr[(key, tsec)] + addend
                 else:
                     st["against_missing"][str(target)] = st["against_missing"].get(str(target), 0) + 1
                     if typ == R_REL24 and unresolved is not None:
@@ -266,26 +276,26 @@ def writable(r):
     return ([max(data, key=lambda s: s[0])] if data else []) + [s for s in r.sections if s[4]]
 
 
-def link(dol, modules, windows, *, start=None, end=RAM[1]):
+def link(dol, modules, windows, *, start=None, end=RAM[1], data_start=None, overlays=None):
     """(linked DOL bytes, link record) of main.dol and [(name, REL bytes)]."""
     rels = sorted((Rel(b, name) for name, b in modules), key=lambda r: r.id)
-    seen = {}
+    variants, seen = (overlays(rels) if overlays else {}), {}
     for r in rels:
-        if r.id == 0 or r.id in seen:
-            raise LinkError(f"{r.name}: module id {r.id} is {'main.dol' if r.id == 0 else seen[r.id]}'s")
-        seen[r.id] = r.name
-    addr, runs = place(dol, rels, windows, start, end)
+        if r.id == 0 or r.key in seen:
+            raise LinkError(f"{r.name}: module id {r.id} is {'main.dol' if r.id == 0 else seen[r.key]}'s")
+        seen[r.key] = r.name
+    addr, runs = place(dol, rels, windows, start, end, data_start)
     stats, seeds = relocate(rels, addr, runs)
     out, placed = write_dol(dol, runs)
     for r in rels:
         for k in ("prolog", "epilog", "unresolved"):
             sec, off = r.entries[k]
-            if sec and (r.id, sec) in addr:
-                seeds.add(addr[(r.id, sec)] + off)
+            if sec and (r.key, sec) in addr:
+                seeds.add(addr[(r.key, sec)] + off)
     lay = gcdisc.layout(dol)["project"]
-    game = lay["game_ranges"] + [[f"{addr[(r.id, s[0])]:08x}", f"{addr[(r.id, s[0])] + s[2]:08x}"]
+    game = lay["game_ranges"] + [[f"{addr[(r.key, s[0])]:08x}", f"{addr[(r.key, s[0])] + s[2]:08x}"]
                                  for r in rels for s in r.sections if s[3]]
-    globs = lay["global_ranges"] + [[f"{addr[(r.id, s[0])]:08x}", f"{addr[(r.id, s[0])] + s[2]:08x}"]
+    globs = lay["global_ranges"] + [[f"{addr[(r.key, s[0])]:08x}", f"{addr[(r.key, s[0])] + s[2]:08x}"]
                                     for r in rels for s in writable(r)]
     record = {
         "main_dol": {"sha256": hashlib.sha256(dol).hexdigest(), "end": f"{main_end(dol):08x}"},
@@ -293,11 +303,12 @@ def link(dol, modules, windows, *, start=None, end=RAM[1]):
         "modules": [{"module_id": r.id, "name": r.name, "sha256": hashlib.sha256(r.data).hexdigest(),
                      "version": r.version, "align": r.align, "bss_align": r.bss_align,
                      "sections": [{"index": s[0], "exec": s[3], "bss": s[4], "size": s[2],
-                                   "addr": f"{addr[(r.id, s[0])]:08x}"} for s in r.sections],
-                     **{k: (f"{addr[(r.id, r.entries[k][0])] + r.entries[k][1]:08x}"
-                            if r.entries[k][0] and (r.id, r.entries[k][0]) in addr else None)
+                                   "addr": f"{addr[(r.key, s[0])]:08x}"} for s in r.sections],
+                     **{k: (f"{addr[(r.key, r.entries[k][0])] + r.entries[k][1]:08x}"
+                            if r.entries[k][0] and (r.key, r.entries[k][0]) in addr else None)
                         for k in ("prolog", "epilog", "unresolved")},
-                     "imports": [m for m, _ in r.imports], "relocations": stats[r.id]} for r in rels],
+                     "imports": [m for m, _ in r.imports], "relocations": stats[r.key],
+                     **({"discriminator": variants[r.key]} if r.key in variants else {})} for r in rels],
         "dol_sections": placed,
         "linked_sha256": hashlib.sha256(out).hexdigest(),
         "project": {"game_ranges": game, "global_ranges": globs},

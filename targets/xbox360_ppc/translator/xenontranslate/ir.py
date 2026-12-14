@@ -53,7 +53,7 @@ class Store:
     def size(self):
         return {"wr8": 1, "wr16": 2, "wr32": 4, "wr64": 8, "wrf32d": 4, "wrf64": 8, "wr16r": 2, "wr32r": 4,
                 "xv_st": 16, "xv_stew": 4, "xv_steh": 2, "xv_steb": 1, "xv_stl": 16, "xv_str": 16, "xv_stv": 16,
-                "tc_sync": 0, "tc_lwsync": 0, "tc_eieio": 0, "tc_lwarx": 4, "tc_ldarx": 8, "tc_stwcx": 4, "tc_stdcx": 8, "tc_stg": 8, "tc_stf": 8}[self.fn]
+                "tc_sync": 0, "tc_lwsync": 0, "tc_eieio": 0, "tc_lwarx": 4, "tc_ldarx": 8, "tc_stwcx": 4, "tc_stdcx": 8, "tc_stg": 8, "tc_stf": 8, "tc_stfpscr": 4}[self.fn]
 
 
 class CallS:

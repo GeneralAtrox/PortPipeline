@@ -9,18 +9,19 @@
  * Nearest existing: targets/xbox360_ppc/port/runtime/xb_gpu.c compiles its blit shaders the same way (D3DCompile); the
  * Xbox 360's draw shaders are the game's own, so there is no generic one there. */
 #include "gc_gx.h"
+#include <string.h>
 #ifdef GC_REPLAY_TESTS
 extern int gx_replay_plant;
 #endif
 
 const char gx_tev_hlsl[] =
-    "cbuffer Tev : register(b0) { uint4 w[27]; };\n"
+    "cbuffer Tev : register(b0) { uint4 w[29]; };\n"
     "struct Varyings { float4 c0 : COLOR0; float4 c1 : COLOR1;\n"
     "                float3 t0 : TEXCOORD0; float3 t1 : TEXCOORD1; float3 t2 : TEXCOORD2; float3 t3 : TEXCOORD3;\n"
     "                float3 t4 : TEXCOORD4; float3 t5 : TEXCOORD5; float3 t6 : TEXCOORD6; float3 t7 : TEXCOORD7; };\n"
     "struct Vertex { float4 pos : POSITION; Varyings v; };\n"
-    "struct VO { float4 pos : SV_Position; Varyings v; };\n"
-    "VO vs_main(Vertex v) { VO o; o.pos = v.pos; o.v = v.v; return o; }\n"
+    "struct VO { float4 pos : SV_Position; float2 clipXW : TEXCOORD8; Varyings v; };\n"
+    "VO vs_main(Vertex v) { VO o; o.pos = v.pos; o.clipXW = v.pos.xw; o.v = v.v; return o; }\n"
     "float2 project(float3 stq) { return stq.z == 0 ? stq.xy : stq.xy / stq.z; }\n"
     "Texture2D t0 : register(t0); Texture2D t1 : register(t1); Texture2D t2 : register(t2); Texture2D t3 : register(t3);\n"
     "Texture2D t4 : register(t4); Texture2D t5 : register(t5); Texture2D t6 : register(t6); Texture2D t7 : register(t7);\n"
@@ -92,13 +93,27 @@ const char gx_tev_hlsl[] =
     "bool atest(uint f, uint a, uint r) {\n"
     "  switch (f) { case 0: return false; case 1: return a < r; case 2: return a == r; case 3: return a <= r;\n"
     "  case 4: return a > r; case 5: return a != r; case 6: return a >= r; default: return true; } }\n"
-    "int3 fog_color(int3 rgb, float depth) {\n"
+    /* Dolphin Software Tev.cpp: K pairs are high half first, scaled by 4/256.
+     * Reconstruct native EFB x from interpolated clip x and w so display scaling
+     * and pillarboxing don't shift the centre of the range table. */
+    "float fog_sample(uint index) {\n"
+    "  uint pair = W(109 + index / 2);\n"
+    "  return float(((index & 1) ? pair : pair >> 12) & 4095) / 64.0; }\n"
+    "int3 fog_color(int3 rgb, float depth, float ndcX) {\n"
     "  uint cf = W(87), mode = cf >> 21;\n"
     "  if (mode == 0) return rgb;\n"
     "  float a = asfloat((W(84) & 0xFFFFF) << 12), c = asfloat((cf & 0xFFFFF) << 12);\n"
     "  uint z24 = (uint)round(saturate(depth) * 16777215.0);\n"
     "  float z = (cf & 0x100000) ? a * depth :\n"
     "    a * 16777215.0 / float(int(W(85)) - int(z24 >> (W(86) & 31)));\n"
+    "  if (W(108) & 1024) {\n"
+    "    float halfWidth = asfloat(W(114));\n"
+    "    float x = floor(ndcX * halfWidth + asfloat(W(115)));\n"
+    "    float offset = (x - (int(W(108) & 1023) - 342)) / halfWidth;\n"
+    "    float index = clamp(9 - abs(offset) * 9, 0, 9);\n"
+    "    uint lo = (uint)index;\n"
+    "    float k = lerp(fog_sample(lo), fog_sample(min(lo + 1, 9u)), frac(index));\n"
+    "    if (k > 0) z *= sqrt(offset * offset + k * k) / k; }\n"
     "  float f = saturate(z - c);\n"
     "  if (mode >= 6) f = 1 - f;\n"
     "  if (mode == 5 || mode == 7) f *= f;\n"
@@ -113,6 +128,11 @@ const char gx_tev_hlsl[] =
     "                   project(i.v.t4), project(i.v.t5), project(i.v.t6), project(i.v.t7) };\n"
     "  float2 dx[8], dy[8]; int4 r[4]; uint n = W(80), cd = 0, ad = 0, s;\n"
     "  [unroll] for (s = 0; s < 8; s++) { dx[s] = ddx(uv[s]); dy[s] = ddy(uv[s]); }\n"
+    "  if (W(91) && i.v.t7.z > 0) {\n"
+    "    float2 lo = i.v.t6.xy;\n"
+    "    if (i.v.t6.z > 0 && uv[0].y >= i.v.t6.z) lo.x += 1.0 / 256.0;\n"
+    "    uv[0] = clamp(uv[0], lo, i.v.t7.xy);\n"
+    "  }\n"
     "  [unroll] for (s = 0; s < 4; s++) r[s] = reg(48, s);\n"
     "  [loop] for (s = 0; s < n; s++) {\n"
     "    uint tr = (W(32 + (s >> 1)) >> ((s & 1) * 12)) & 0xFFF, cw = W(s), aw = W(16 + s);\n"
@@ -134,7 +154,7 @@ const char gx_tev_hlsl[] =
     "  bool p0 = atest((ac >> 16) & 7, ia, ac & 255), p1 = atest((ac >> 19) & 7, ia, (ac >> 8) & 255), ok;\n"
     "  uint lg = (ac >> 22) & 3; ok = lg == 0 ? (p0 && p1) : lg == 1 ? (p0 || p1) : lg == 2 ? (p0 != p1) : (p0 == p1);\n"
     "  if (!ok) discard;\n"
-    "  float4 o = float4(fog_color(result.rgb, i.pos.z), result.a) / 255.0;\n"
+    "  float4 o = float4(fog_color(result.rgb, i.pos.z, i.clipXW.x / i.clipXW.y), result.a) / 255.0;\n"
     "  uint lm = W(83); if (lm == 1) o = 1 - o; else if (lm == 2) o = 1;\n" /* a logic op's source (gc_gx_d3d.c) */
     "  return o; }\n"
     /* target 1: the TEV's alpha, dual-source blended when BP 0x42 writes a constant alpha (W(90), gx_dst_alpha) */
@@ -165,11 +185,20 @@ void gx_tev_constants(u32 *cb)
     cb[81] = g_gx.bp[0xF3];
     cb[82] = gx_tex_views, cb[83] = gx_logic_mode();
     for (u32 i = 0; i < 5; i++) cb[84 + i] = g_gx.bp[0xEEu + i];
-    cb[89] = gx_tex_prec, cb[90] = gx_dst_alpha(), cb[91] = 0;
+    cb[89] = gx_tex_prec, cb[90] = gx_dst_alpha(), cb[91] = (g_gx.xf[0x103f] & 15u) == 1;
     for (u32 c = 0; c < 8; c++) cb[92 + c] = (g_gx.bp[0x30u + 2u * c] & 0xFFFFu) | (g_gx.bp[0x31u + 2u * c] & 0xFFFFu) << 16;
 #ifdef GC_REPLAY_TESTS
     if (gx_replay_plant == 8)
         for (u32 c = 1; c < 8; c++) cb[92 + c] = cb[92]; /* plant: every coordinate scaled by coordinate 0's size */
 #endif
     for (u32 m = 0; m < 8; m++) cb[100 + m] = g_gx.bp[m < 4u ? 0x88u + m : 0xA4u + m];
+    /* Leave inactive state canonical for batching. */
+    memset(cb + 108, 0, 8 * sizeof *cb);
+    if ((cb[87] >> 21) && (g_gx.bp[0xE8] & 1024u) && gx_xf_f(0x101A) != 0.0f) {
+        u32 so = g_gx.bp[0x59];
+        f32 center = gx_xf_f(0x101D) - (f32)(so ? (so & 1023u) * 2u : 342u);
+        memcpy(cb + 108, g_gx.bp + 0xE8, 6 * sizeof *cb);
+        cb[114] = g_gx.xf[0x101A] & 0x7FFFFFFFu;
+        memcpy(cb + 115, &center, sizeof center);
+    }
 }

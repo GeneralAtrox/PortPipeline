@@ -15,11 +15,11 @@ static f32 wf(u32 w)
     return b.f;
 }
 
-static u32 to_byte(f32 v) { return v <= 0.0f ? 0u : v >= 1.0f ? 255u : (u32)(v * 255.0f + 0.5f); }
+static u32 to_byte(f32 v) { return !(v > 0.0f) ? 0u : v >= 1.0f ? 255u : (u32)(v * 255.0f + 0.5f); }
 
-static u32 pack(f32 a, f32 r, f32 g, f32 b) { return to_byte(a) << 24 | to_byte(r) << 16 | to_byte(g) << 8 | to_byte(b); }
+u32 pvr_pack_argb(f32 a, f32 r, f32 g, f32 b) { return to_byte(a) << 24 | to_byte(r) << 16 | to_byte(g) << 8 | to_byte(b); }
 
-static u32 intensity(const f32 face[4], f32 i) { return pack(face[0], face[1] * i, face[2] * i, face[3] * i); }
+static u32 intensity(const f32 face[4], f32 i) { return pvr_pack_argb(face[0], face[1] * i, face[2] * i, face[3] * i); }
 
 /* The vertex parameter type a polygon header selects (the TA's table: colour type, texture, 16-bit UV, two volumes). */
 u32 ta_vertex_type(u32 pcw)
@@ -77,7 +77,7 @@ void ta_poly_header(Parse *p, const u32 *w, int sprite)
         col = (q->pcw >> PCW_COL_SHIFT) & 3u;
         if (col == 2u && ta_header_words(q->pcw) == 16u) {
             read_face(q->face[0], w + 8);
-            read_face(q->face[1], w + 12);
+            read_face(q->face[(q->pcw & PCW_VOLUME) ? 2 : 1], w + 12);
         } else if (col == 2u) {
             read_face(q->face[0], w + 4);
         }
@@ -151,9 +151,11 @@ void ta_polygon_vertex(Parse *p, const u32 *w)
     v.base = 0xffffffffu;
     switch (q->vtype) {
     case 0: v.base = w[6]; break;
-    case 1: v.base = pack(wf(w[4]), wf(w[5]), wf(w[6]), wf(w[7])); break;
+    case 1: v.base = pvr_pack_argb(wf(w[4]), wf(w[5]), wf(w[6]), wf(w[7])); break;
     case 2: v.base = intensity(q->face[0], wf(w[6])); break;
+    case 11: /* two-volume vertices carry area zero in the first block */
     case 3: v.u = wf(w[4]); v.v = wf(w[5]); v.base = w[6]; v.offset = w[7]; break;
+    case 12:
     case 4: uv16(&v, w[4]); v.base = w[6]; v.offset = w[7]; break;
     case 5:
     case 6:
@@ -163,12 +165,14 @@ void ta_polygon_vertex(Parse *p, const u32 *w)
         } else {
             uv16(&v, w[4]);
         }
-        v.base = pack(wf(w[8]), wf(w[9]), wf(w[10]), wf(w[11]));
-        v.offset = pack(wf(w[12]), wf(w[13]), wf(w[14]), wf(w[15]));
+        v.base = pvr_pack_argb(wf(w[8]), wf(w[9]), wf(w[10]), wf(w[11]));
+        v.offset = pvr_pack_argb(wf(w[12]), wf(w[13]), wf(w[14]), wf(w[15]));
         break;
+    case 13:
+    case 14:
     case 7:
     case 8:
-        if (q->vtype == 7u) {
+        if (q->vtype == 7u || q->vtype == 13u) {
             v.u = wf(w[4]);
             v.v = wf(w[5]);
         } else {

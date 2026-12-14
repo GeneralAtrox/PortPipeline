@@ -1,4 +1,4 @@
-/* Replays a DCTA v1 stream through the Dreamcast renderer with the original texture bytes.
+/* Replays a DCTA v1 or v2 stream through the Dreamcast renderer with the original texture bytes.
  * Nearest existing: port/tools/hw_check.py - verifies what the CPU submitted without rendering the pixels. */
 #ifdef PVR_GPU_REPLAY
 #include <ctype.h>
@@ -102,13 +102,24 @@ static int read_pass(PvrPass *pass, const u8 **cursor, size_t *left)
 
 static int unpack_stream(const u8 *bytes, size_t size, PvrPackHeader *h, PvrPass *passes)
 {
-    if (size < sizeof *h) return 0;
-    memcpy(h, bytes, sizeof *h);
-    if (memcmp(h->magic, "DCTA", 4) || h->version != 1u || h->pass_count > PVRX_MAX_PASSES ||
+    size_t header_size = DCTA_V1_SIZE;
+    size_t common = offsetof(PvrPackHeader, regs) + offsetof(PvrState, fog_vertex);
+    if (size < header_size) return 0;
+    memcpy(h, bytes, common);
+    if (h->version == 1u) {
+        h->regs.fog_vertex = h->regs.fog_color;
+        h->regs.clamp_min = 0;
+        h->regs.clamp_max = 0xffffffffu;
+        memcpy((u8 *)h + offsetof(PvrPackHeader, palette_format), bytes + common, header_size - common);
+    } else if (h->version == 2u && size >= sizeof *h) {
+        header_size = sizeof *h;
+        memcpy(h, bytes, header_size);
+    } else return 0;
+    if (memcmp(h->magic, "DCTA", 4) || h->pass_count > PVRX_MAX_PASSES ||
         h->palette_format > 3u || h->regs.clip[0] > h->regs.clip[2] || h->regs.clip[1] > h->regs.clip[3] ||
         h->regs.clip[2] >= 640u || h->regs.clip[3] >= 480u) return 0;
-    bytes += sizeof *h;
-    size -= sizeof *h;
+    bytes += header_size;
+    size -= header_size;
     for (u32 i = 0; i < h->pass_count; i++)
         if (!read_pass(&passes[i], &bytes, &size)) return 0;
     return size == 0;
@@ -120,7 +131,7 @@ static u8 *load_stream(const char *dir, PvrPackHeader *header, PvrPass *passes)
     u8 *data = NULL;
     long n;
     if (!f) return NULL;
-    if (!fseek(f, 0, SEEK_END) && (n = ftell(f)) >= (long)sizeof *header && !fseek(f, 0, SEEK_SET)) {
+    if (!fseek(f, 0, SEEK_END) && (n = ftell(f)) >= (long)DCTA_V1_SIZE && !fseek(f, 0, SEEK_SET)) {
         data = malloc((size_t)n);
         if (data && (fread(data, 1, (size_t)n, f) != (size_t)n || !unpack_stream(data, (size_t)n, header, passes))) {
             free(data);

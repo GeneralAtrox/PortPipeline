@@ -12,7 +12,7 @@
 #include <stdio.h>
 #include "xb_rt.h"
 
-#define XBP_RAM_SIZE 0x04000000u
+#include "xbp_ram_fast.h"
 #define XBP_RAM_MASK 0x03FFFFFFu
 #define XBP_KSEG 0x80000000u        /* the kernel's view of physical memory */
 #define XBP_STACK_TOP 0x03E00000u   /* the main thread's stack (1 MB below it) */
@@ -49,6 +49,7 @@ enum { XBP_LIBC_NONE, XBP_LIBC_MEMMOVE, XBP_LIBC_STRCPY, XBP_LIBC_STRSTR, XBP_LI
 /* gen/tables.c (gen_xbox_x86.py) */
 extern const XbpFn xbp_fn_table[];
 extern const u32 xbp_fn_count;
+const XbpFn *xbp_find_fn(u32 target);
 extern void (*const xbp_kernel_fns[XBP_KORD_MAX])(XbCpu *c); /* code exports by ordinal (xb_kernel_stubs.c) */
 extern const char *const xbp_kernel_names[XBP_KORD_MAX];
 extern const u16 xbp_kdata[];                                /* the kernel's data exports' ordinals */
@@ -57,7 +58,6 @@ extern const char xbp_game_id[], xbp_game_name[];
 extern const u32 xbp_entry, xbp_xbe_timestamp, xbp_image_base, xbp_image_size;
 
 /* ---- xbp_mem.c ---- */
-extern u8 *xbp_mem;
 int xbp_mem_init(void);
 u8 *xbp_ram(u32 addr, u32 len); /* host bytes at a title or kernel address; NULL if not all in RAM */
 void xbp_mem_report(void);
@@ -75,6 +75,8 @@ void xbp_thread_slice(void); /* xbp_thread.c: the running thread's time slice en
 void xbp_thread_preempt(void); /* a higher priority thread that became ready runs now */
 XbCpu *xbp_cur_cpu(void);
 u64 xbp_now_ms(void);
+extern int xbp_deterministic_clock;
+u64 xbp_system_time(void); /* 100 ns units since 1601 */
 void xbp_threads_run(u32 entry); /* the boot thread at entry, then every thread until all end */
 u32 xbp_thread_new(u32 sysr, u32 start, u32 ctx, u32 stack_size, u32 tls_size, int suspended);
 u32 xbp_thread_resume(u32 handle);  /* the suspend count before */
@@ -82,6 +84,7 @@ void xbp_thread_ref(u32 kthread, int add);
 u32 xbp_thread_suspend(u32 handle); /* the suspend count before; the running thread stops here */
 s32 xbp_thread_priority(u32 kthread, s32 value, int set); /* the base priority before */
 void xbp_thread_yield(int kind, u64 wake_ms, u32 wait_on);
+void xbp_thread_pace(u64 wake_ms); /* Present's wait for its scanout: other threads run, this one is first again at wake */
 void xbp_thread_progress(void);
 __declspec(noreturn) void xbp_thread_exit(void);
 void xbp_thread_report(void);
@@ -96,6 +99,7 @@ __declspec(noreturn) void xbp_longjmp(XbCpu *c); /* xbp_sj.c */
 /* ---- xbp_main.c ---- */
 __declspec(noreturn) void xbp_stop(const char *kind, const char *detail, u32 value);
 void xbp_tick_end(void); /* a frame was shown: the base's per-frame work and the pace */
+void xbp_make_end(void); /* the picture is ready, before host presentation */
 u32 xbp_frame_number(void);
 
 /* ---- xbp_xbe.c ---- */
@@ -159,7 +163,7 @@ void xbp_disc_io_counts(u32 *reads, u64 *bytes);
 
 /* ---- xbp_kernel_hdd.c: the hard disk over a host folder ---- */
 int xbp_hdd_path(const char *full);
-u32 xbp_hdd_open(const char *full, u32 ph, u32 iosb, u32 disp, u32 opts);
+u32 xbp_hdd_open(const char *full, u32 access, u32 ph, u32 iosb, u32 disp, u32 opts);
 void xbp_hdd_close(XbpObj *o);
 u32 xbp_hdd_rw(XbCpu *c, XbpObj *o, int write);
 u32 xbp_hdd_query(XbCpu *c, XbpObj *o);

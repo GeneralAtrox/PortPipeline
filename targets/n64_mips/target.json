@@ -1,0 +1,50 @@
+{
+  "cpu": "VR4300",
+  "platform": "Nintendo 64",
+  "ghidra_language": "MIPS:BE:64:n64_fr0",
+  "ghidra_loader": "BinaryLoader",
+  "load_address": "0x80000400",
+  "calling_convention": "o32",
+  "abi": {
+    "int_args": ["a0", "a1", "a2", "a3"],
+    "float_args": ["f12", "f14"],
+    "extra_inputs_allowed": ["t0", "t1", "t2", "t3", "gp"],
+    "callee_saved": ["s0","s1","s2","s3","s4","s5","s6","s7","gp","sp","s8","ra"],
+    "returns": {"int":"v0", "int64":["v1","v0"], "float":"f0"},
+    "entry_sp": "80700000",
+    "return_sentinel": "80fffff0"
+  },
+  "n32": {
+    "int_args": ["a0","a1","a2","a3","t0","t1","t2","t3"],
+    "float_args": ["f12","f13","f14","f15","f16","f17","f18","f19"],
+    "stack_stride": 8,
+    "fr": 1
+  },
+  "abis": ["o32", "n32"],
+  "endian": "big",
+  "gpr_bits": 64,
+  "address_bits": 32,
+  "memory": {
+    "ram": ["0x80000000", "0x80800000"],
+    "uncached": ["0xa0000000", "0xa0800000"],
+    "rcp": ["0xa4000000", "0xa4900000"],
+    "cart": ["0xb0000000", "0xbfc00000"],
+    "stack": ["0x80600000", "0x80701000"],
+    "mmio": [["0xa4000000", "0xa4900000"]],
+    "scratch": ["0x80701000", "0x80740000"]
+  },
+  "catalog_fixups": false,
+  "vectors_dev": 48,
+  "vectors_hidden": 48,
+  "min_valid_vectors": 48,
+  "locked_scripts": [
+    "TcSetup.java", "TcCatalog.java", "TcBase.java", "TcFlow.java", "TcFixups.java",
+    "TcSwitchBody.java", "TcSwitchPass.java", "TcOracle.java", "TcPrepare.java"
+  ],
+  "translator": {
+    "name": "mips-translate",
+    "command": ["{python}", "{target}/translate.py", "--repo", "{repo}", "--binary", "{binary}",
+                "--addr", "{addr}", "--meta", "{meta}", "--out", "{out}"],
+    "timeout_s": 120
+  }
+}

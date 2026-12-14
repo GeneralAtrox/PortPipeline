@@ -4,18 +4,20 @@
  *
  * Nearest existing: targets/gamecube_ppc/runtime/tc_rt.c (the judge's memory: MEM1 only, hardware reads fault, every
  * store logged); this one answers the hardware and keeps no log. */
+#include "gc_rewind_internal.h"
 #include <windows.h>
 #include <intrin.h>
 #include <stdlib.h>
 #include <string.h>
 #include "gc.h"
 #include "base.h"
+#pragma intrinsic(_byteswap_ushort, _byteswap_ulong, _byteswap_uint64)
 
 u8 *gc_mem1, *gc_aram;
 static u8 s_lc[GC_LC_SIZE];
 static volatile LONG64 s_mmio_reads, s_mmio_writes;
-static u32 s_watch = 1u, s_watch_hits, s_watch_from; /* GC_WATCH=ADDR (hex): each store to that word is logged with the call
-                                                      * stack (GC_WATCH_FROM=FRAME: from that frame) */
+u32 gc_mem_watch_word = 1u; /* GC_WATCH=ADDR (hex): log stores to that word with the call stack */
+static u32 s_watch_hits, s_watch_from; /* GC_WATCH_FROM=FRAME: from that frame */
 
 static void watch(u32 a, u32 v)
 {
@@ -24,7 +26,7 @@ static void watch(u32 a, u32 v)
         gc_trace_dump();
     }
 }
-#define WATCH(a, v) if (((a) & 0x3FFFFFFCu) == s_watch) watch(a, v) /* any mirror: cached, uncached, physical */
+#define WATCH(a, v) if (((a) & 0x3FFFFFFCu) == gc_mem_watch_word) watch(a, v) /* any mirror */
 /* A store into MEM1 under a kept EFB copy: the game's own bytes there, which the copy's write-back must keep */
 static __forceinline void EFB_DIRTY(const u8 *p, u32 n)
 {
@@ -38,20 +40,29 @@ void gc_mem_dma(u32 a, u32 n, const char *who)
     u8 *d = gc_ram(a, n);
     u32 o = a & 0x3FFFFFFFu;
     if (d) EFB_DIRTY(d, n);
-    if (s_watch != 1u && s_watch - o < n && gc_frame_number() >= s_watch_from && s_watch_hits++ < 64) {
-        u8 *p = gc_ram(s_watch, 4);
-        port_log("watch: %s %08x+%x -> %08x now %08x (frame %u)\n", who, a, n, s_watch, p ? _byteswap_ulong(*(u32 *)p) : 0u, gc_frame_number());
+    if (gc_mem_watch_word != 1u && gc_mem_watch_word - o < n && gc_frame_number() >= s_watch_from && s_watch_hits++ < 64) {
+        u8 *p = gc_ram(gc_mem_watch_word, 4);
+        port_log("watch: %s %08x+%x -> %08x now %08x (frame %u)\n", who, a, n, gc_mem_watch_word,
+                 p ? _byteswap_ulong(*(u32 *)p) : 0u, gc_frame_number());
         gc_trace_dump();
     }
 }
 
+static u8 *guest_pages(size_t size)
+{
+    const DWORD flags = MEM_RESERVE | MEM_COMMIT;
+    u8 *p = VirtualAlloc(NULL, size, flags | MEM_WRITE_WATCH, PAGE_READWRITE);
+    if (!p) p = VirtualAlloc(NULL, size, flags, PAGE_READWRITE);
+    return p;
+}
+
 int gc_mem_init(void)
 {
-    gc_mem1 = (u8 *)VirtualAlloc(NULL, GC_MEM1_SIZE, MEM_RESERVE | MEM_COMMIT, PAGE_READWRITE);
-    gc_aram = (u8 *)VirtualAlloc(NULL, GC_ARAM_SIZE, MEM_RESERVE | MEM_COMMIT, PAGE_READWRITE);
+    gc_mem1 = guest_pages(GC_MEM1_SIZE);
+    gc_aram = guest_pages(GC_ARAM_SIZE);
     {
         const char *w = getenv("GC_WATCH");
-        if (w) s_watch = (u32)strtoul(w, NULL, 16) & 0x3FFFFFFCu;
+        if (w) gc_mem_watch_word = (u32)strtoul(w, NULL, 16) & 0x3FFFFFFCu;
         char from[16];
         if (GetEnvironmentVariableA("GC_WATCH_FROM", from, sizeof from)) s_watch_from = (u32)atoi(from);
     }
@@ -60,22 +71,21 @@ int gc_mem_init(void)
 
 u8 *gc_ram(u32 a, u32 n)
 {
-    if (a - 0x81800000u < 0x00800000u && gc_rel_section_count) a = gc_rel_addr(a);
+    if (gc_rel_virtual(a) && gc_rel_section_count) a = gc_rel_addr(a);
     /* 0x80.. cached, 0xc0.. uncached, 0x00.. physical (what the DMA registers hold): the same bytes */
     u32 o = a >= 0xC0000000u ? a - 0xC0000000u : a >= 0x80000000u ? a - 0x80000000u : a;
     if (o < GC_MEM1_SIZE && n <= GC_MEM1_SIZE - o) return gc_mem1 + o;
     return NULL;
 }
 
-static u8 *at(u32 a, u32 n)
+static __forceinline u8 *at(u32 a, u32 n)
 {
-    u32 o = a - 0x80000000u;
-    if (o < GC_MEM1_SIZE && n <= GC_MEM1_SIZE - o) return gc_mem1 + o;
-    o = a - 0xC0000000u;
-    if (o < GC_MEM1_SIZE && n <= GC_MEM1_SIZE - o) return gc_mem1 + o;
+    /* Cached and uncached MEM1 differ only in bit 30. All callers use a fixed width. */
+    u32 o = (a & ~0x40000000u) - 0x80000000u;
+    if (o <= GC_MEM1_SIZE - n) return gc_mem1 + o;
     o = a - 0xE0000000u;
-    if (o < GC_LC_SIZE && n <= GC_LC_SIZE - o) return s_lc + o;
-    if (a - 0x81800000u < 0x00800000u && gc_rel_section_count) return gc_ram(a, n);
+    if (o <= GC_LC_SIZE - n) return s_lc + o;
+    if (gc_rel_virtual(a) && gc_rel_section_count) return gc_ram(a, n);
     return NULL;
 }
 
@@ -109,27 +119,40 @@ static void io_write(u32 a, u32 v, int size)
         return;
     }
     if (!mmio(a)) gc_stop("fault", "write outside guest memory", a);
-    InterlockedIncrement64(&s_mmio_writes);
+    ++s_mmio_writes;
     gc_mmio_write(a & 0xFFFFu, v, size);
+}
+
+/* Keep the common MEM1 loads as leaf functions. The locked cache, relocated
+ * addresses and devices still use the same checked slow path. */
+static __declspec(noinline) u32 read_other(u32 a, int size)
+{
+    const u8 *p = at(a, (u32)size);
+    if (!p) return io_read(a, size);
+    if (size == 4) return _byteswap_ulong(*(const u32 *)p);
+    if (size == 2) return _byteswap_ushort(*(const u16 *)p);
+    return *p;
 }
 
 u8 rd8(u32 a)
 {
-    u8 *p = at(a, 1);
-    return p ? *p : (u8)io_read(a, 1);
+    u32 o = (a & ~0x40000000u) - 0x80000000u;
+    return o < GC_MEM1_SIZE ? gc_mem1[o] : (u8)read_other(a, 1);
 }
 
 u16 rd16(u32 a)
 {
-    u8 *p = at(a, 2);
-    return p ? _byteswap_ushort(*(u16 *)p) : (u16)io_read(a, 2);
+    u32 o = (a & ~0x40000000u) - 0x80000000u;
+    return o <= GC_MEM1_SIZE - 2u ? _byteswap_ushort(*(u16 *)(gc_mem1 + o)) : (u16)read_other(a, 2);
 }
 
-u32 rd32(u32 a)
+static __forceinline u32 load_word(u32 a)
 {
-    u8 *p = at(a, 4);
-    return p ? _byteswap_ulong(*(u32 *)p) : io_read(a, 4);
+    u32 o = (a & ~0x40000000u) - 0x80000000u;
+    return o <= GC_MEM1_SIZE - 4u ? _byteswap_ulong(*(u32 *)(gc_mem1 + o)) : read_other(a, 4);
 }
+
+u32 rd32(u32 a) { return load_word(a); }
 
 u64 rd64(u32 a)
 {
@@ -141,7 +164,7 @@ u64 rd64(u32 a)
 f32 rdf32(u32 a)
 {
     union { u32 w; f32 f; } v;
-    v.w = rd32(a);
+    v.w = load_word(a);
     return v.f;
 }
 
@@ -152,28 +175,63 @@ f64 rdf64(u32 a)
     return v.f;
 }
 
-void wr8(u32 a, u8 v)
+static __declspec(noinline) void write_other(u32 a, u32 v, int size)
 {
     WATCH(a, v);
-    u8 *p = at(a, 1);
-    if (p) *p = v, EFB_DIRTY(p, 1);
-    else io_write(a, v, 1);
+    u8 *p = at(a, (u32)size);
+    if (!p) {
+        io_write(a, v, size);
+        return;
+    }
+    if (size == 4) *(u32 *)p = _byteswap_ulong(v);
+    else if (size == 2) *(u16 *)p = _byteswap_ushort((u16)v);
+    else *p = (u8)v;
+    EFB_DIRTY(p, (u32)size);
+}
+
+/* A linked FIFO store is as frequent as a RAM store in geometry loops.
+ * Keep it out of the general address resolver, including for watched writes. */
+static __forceinline void store_other(u32 a, u32 v, int size)
+{
+    if (a - 0xCC008000u < 0x1000u) {
+        WATCH(a, v);
+        ++s_mmio_writes;
+        gc_wgp_write(v, size);
+    } else write_other(a, v, size);
+}
+
+/* A tracked MEM1 store has the same address and byte order. Mark it after the
+ * write without resolving the address a second time through the device path. */
+static __forceinline int ram_store(u32 o, u32 size)
+{
+    return o <= GC_MEM1_SIZE - size && (o & ~3u) != gc_mem_watch_word;
+}
+
+void wr8(u32 a, u8 v)
+{
+    u32 o = (a & ~0x40000000u) - 0x80000000u;
+    if (ram_store(o, 1)) {
+        gc_mem1[o] = v;
+        if (gc_efb_pages[o >> 12]) gx_tex_efb_dirty(o, 1);
+    } else store_other(a, v, 1);
 }
 
 void wr16(u32 a, u16 v)
 {
-    WATCH(a, v);
-    u8 *p = at(a, 2);
-    if (p) *(u16 *)p = _byteswap_ushort(v), EFB_DIRTY(p, 2);
-    else io_write(a, v, 2);
+    u32 o = (a & ~0x40000000u) - 0x80000000u;
+    if (ram_store(o, 2)) {
+        *(u16 *)(gc_mem1 + o) = _byteswap_ushort(v);
+        if (gc_efb_pages[o >> 12]) gx_tex_efb_dirty(o, 2);
+    } else store_other(a, v, 2);
 }
 
 void wr32(u32 a, u32 v)
 {
-    WATCH(a, v);
-    u8 *p = at(a, 4);
-    if (p) *(u32 *)p = _byteswap_ulong(v), EFB_DIRTY(p, 4);
-    else io_write(a, v, 4);
+    u32 o = (a & ~0x40000000u) - 0x80000000u;
+    if (ram_store(o, 4)) {
+        *(u32 *)(gc_mem1 + o) = _byteswap_ulong(v);
+        if (gc_efb_pages[o >> 12]) gx_tex_efb_dirty(o, 4);
+    } else store_other(a, v, 4);
 }
 
 void wr64(u32 a, u64 v)
@@ -196,7 +254,17 @@ void wrf32(u32 a, f32 value)
     wr32(a, v.w);
 }
 
-void wrf32d(u32 a, f64 value) { wr32(a, ppc_single_bits(value)); }
+void wrf32d(u32 a, f64 value)
+{
+    /* stfs selects bits, without rounding. Only the subnormal exponent
+     * interval needs the variable shift in the shared PPC helper. */
+    u64 bits;
+    memcpy(&bits, &value, sizeof bits);
+    u32 exp = (u32)(bits >> 52) & 0x7FFu;
+    u32 word = (u32)(bits >> 32) & 0xC0000000u;
+    word |= (u32)(bits >> 29) & 0x3FFFFFFFu;
+    wr32(a, exp - 874u <= 22u ? ppc_single_bits(value) : word);
+}
 
 void wrf64(u32 a, f64 value)
 {
@@ -223,4 +291,9 @@ void gc_mem_report(void)
     port_log("hw accesses: %lld register reads, %lld register writes; EFB %lld peeks, %lld pokes (dropped); %lld reads by a "
              "physical address (first %08x)\n", (long long)s_mmio_reads, (long long)s_mmio_writes, (long long)s_efb_peeks,
              (long long)s_efb_pokes, (long long)s_low_reads, s_low_first);
+}
+
+void gc_state_mem(GcState *s)
+{
+    GC_FIELD(s_lc);
 }

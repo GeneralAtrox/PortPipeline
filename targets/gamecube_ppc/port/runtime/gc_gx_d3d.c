@@ -7,7 +7,7 @@
  *     logic ops (all three in gc_gx_logic.c); BP 0x43 bit 6 (Z before texturing) draws with an early-depth shader, so
  *     a fragment the alpha test rejects still writes depth, as Flipper's does;
  *   - the TEV shader (gc_gx_tev.c) with each enabled stage's texture map bound (gc_gx_texcache.c).
- * Not done: lines and points, fog range adjustment, indirect textures, the bounding box, z-textures.
+ * Not done: line texture offsets, points, indirect textures, the bounding box, z-textures.
  *
  * Nearest existing: targets/xbox360_ppc/port/runtime/xb_gpu.c (Xbox 360 draws onto the same base device). */
 #define COBJMACROS
@@ -15,11 +15,12 @@
 struct ID3D10Effect;
 #include <d3dcompiler.h>
 #include <math.h>
+#include <stdlib.h>
 #include <string.h>
 #include "gc_gx_fcap.h"
 #include "base.h"
+#include "gc_gx_display.h"
 
-#define RING_BYTES (16u << 20)
 #define MAX_VTX 65536u
 
 GxDev g_gxd;
@@ -30,8 +31,8 @@ static ID3D11Buffer *s_vb, *s_cb;
 static ID3D11RasterizerState *s_rs[3];
 static ID3D11ShaderResourceView *s_white;
 static ID3D11SamplerState *s_white_samp;
-static u32 s_ring_at, s_draws[8], s_skipped, s_frame_draws, s_triangles, s_vertices;
-static u64 s_vertex_bytes;
+static u32 s_draws[8], s_skipped, s_frame_draws, s_triangles, s_vertices;
+static u64 s_vertex_bytes, s_clipped;
 static GxIn s_in[MAX_VTX];
 static GxVtx s_out[MAX_VTX];
 
@@ -74,16 +75,7 @@ ID3D10Blob *gx_compile_tev(const char *entry, const char *profile)
     return SUCCEEDED(hr) ? code : NULL;
 #endif
 }
-static const char k_blit[] =
-    "cbuffer B : register(b0) { float4 rect; };\n"
-    "Texture2D t : register(t0); SamplerState s : register(s0);\n"
-    "struct VO { float4 pos : SV_Position; float2 uv : TEXCOORD0; };\n"
-    "VO vs_main(uint id : SV_VertexID) { VO o; float2 p = float2((id << 1) & 2, id & 2);\n"
-    "  o.pos = float4(p * float2(2, -2) + float2(-1, 1), 0, 1); o.uv = rect.xy + p * rect.zw; return o; }\n"
-    "float4 ps_main(VO i) : SV_Target { float2 d; t.GetDimensions(d.x, d.y); float2 h = 0.5 / d;\n"
-    "  return float4(t.Sample(s, clamp(i.uv, rect.xy + h, rect.xy + rect.zw - h)).rgb, 1); }\n";
-/* (the copy's rectangle is filtered only from its own texels: scaled to a larger frame, its last row would otherwise
- * blend with the EFB's row below it, a dark line under the logos at 2560x1600) */
+extern const char gx_blit_hlsl[];
 static int make_buffer(UINT bytes, UINT bind, ID3D11Buffer **b)
 {
     D3D11_BUFFER_DESC d;
@@ -157,20 +149,23 @@ int gx_dev_ready(void)
          SUCCEEDED(ID3D11Device_CreateInputLayout(g_gfx.dev, il, _countof(il), ID3D10Blob_GetBufferPointer(vs), ID3D10Blob_GetBufferSize(vs), &s_il));
     ID3D10Blob_Release(vs), ID3D10Blob_Release(ps), ID3D10Blob_Release(pse);
     memset(&rd, 0, sizeof rd);
+    rd.MultisampleEnable = TRUE; /* shared triangle state also covers the multisampled display pass */
     rd.FillMode = D3D11_FILL_SOLID, rd.DepthClipEnable = TRUE, rd.ScissorEnable = TRUE;
     for (u32 i = 0; ok && i < sizeof cull / sizeof cull[0]; i++) {
         rd.CullMode = cull[i];
         ok = SUCCEEDED(ID3D11Device_CreateRasterizerState(g_gfx.dev, &rd, &s_rs[i]));
     }
-    ok = ok && make_buffer(RING_BYTES, D3D11_BIND_VERTEX_BUFFER, &s_vb) &&
-         make_buffer(GX_TEV_CB_WORDS * 4u, D3D11_BIND_CONSTANT_BUFFER, &s_cb) && make_buffer(16, D3D11_BIND_CONSTANT_BUFFER, &g_gxd.blit_cb) &&
-         make_targets() && make_white() && gfx_shaders(k_blit, "gx_blit", &g_gxd.blit_vs, &g_gxd.blit_ps);
+    ok = ok && make_buffer(GX_RING_BYTES, D3D11_BIND_VERTEX_BUFFER, &s_vb) &&
+         make_buffer(GX_TEV_CB_WORDS * 4u, D3D11_BIND_CONSTANT_BUFFER, &s_cb) && make_buffer(32, D3D11_BIND_CONSTANT_BUFFER, &g_gxd.blit_cb) &&
+         make_targets() && make_white() && gfx_shaders(gx_blit_hlsl, "gx_blit", &g_gxd.blit_vs, &g_gxd.blit_ps);
     if (!ok) {
         port_log("gx: the device side could not be set up; draws are counted only\n");
         return 0;
     }
     gx_logic_init();
+    gx_submit_init(s_vb, s_cb, s_il, s_vs);
     g_gxd.failed = 0, g_gxd.ready = 1;
+    gx_display_begin();
     gx_efb_clear(1);
     port_log("gx: drawing on Direct3D 11 into a %ux%u EFB\n", GX_EFB_W, GX_EFB_H);
     return 1;
@@ -201,6 +196,8 @@ static void view(D3D11_VIEWPORT *vp, D3D11_RECT *sc, int *flip_x, int *flip_y)
 static u32 triangles(u32 prim, u32 n, u32 *idx)
 {
     u32 k = 0;
+    if (prim == GX_DRAW_LINES) return 6u * (n / 2u);
+    if (prim == GX_DRAW_LINESTRIP) return n ? 6u * (n - 1u) : 0u;
     if (prim == GX_DRAW_QUADS || prim == GX_DRAW_QUADS2)
         for (u32 i = 0; i + 3 < n; i += 4) idx[k++] = i, idx[k++] = i + 1, idx[k++] = i + 2, idx[k++] = i, idx[k++] = i + 2, idx[k++] = i + 3;
     else if (prim == GX_DRAW_TRIANGLES)
@@ -212,49 +209,84 @@ static u32 triangles(u32 prim, u32 n, u32 *idx)
     return k;
 }
 
-static void bind(u32 cull)
+static void bind(u32 cull, u32 count, int clipped)
 {
-    ID3D11DeviceContext *c = g_gfx.ctx;
-    ID3D11RenderTargetView *rt = gx_logic_rtv && gx_logic_on(g_gx.bp[0x41]) ? gx_logic_rtv : g_gxd.efb_rtv;
-    ID3D11BlendState *blend;
-    float factor[4];
+    GxPipeline state;
+    u64 key = 0;
+    u32 words[GX_TEV_CB_WORDS];
+    state.rt = gx_logic_rtv && gx_logic_on(g_gx.bp[0x41]) ? gx_logic_rtv : g_gxd.efb_rtv;
     int early = g_gx.bp[0x43] >> 6 & 1u;
-    ID3D11ShaderResourceView *srv[8];
-    ID3D11SamplerState *smp[8];
-    D3D11_MAPPED_SUBRESOURCE m;
-    UINT stride = sizeof(GxVtx), off = 0;
     u32 stages = (g_gx.bp[0x00] >> 10 & 15u) + 1u, done = 0;
-    for (u32 i = 0; i < 8; i++) srv[i] = s_white, smp[i] = s_white_samp;
-    gx_tex_views = gx_tex_prec = 0;
+    for (u32 i = 0; i < 8; i++) state.srv[i] = s_white, state.smp[i] = s_white_samp;
+    gx_tex_views = gx_tex_prec = gx_tex_solid = 0;
+    if (gx_display_rt) memset(gx_display_maps, 0, sizeof gx_display_maps);
     for (u32 s = 0; s < stages; s++) {
         u32 tr = g_gx.bp[0x28u + s / 2u] >> (s & 1u ? 12 : 0), map = tr & 7u;
         ID3D11ShaderResourceView *v;
         if (!(tr >> 6 & 1u) || (done >> map & 1u)) continue;
+        v = gx_tex_bind(map, &state.smp[map], !done && (gx_draw_skip_hook || gx_scene_hook) ? &key : NULL);
         done |= 1u << map;
-        if ((v = gx_tex_bind(map, &smp[map])) != NULL) srv[map] = v;
-        if (!smp[map]) smp[map] = s_white_samp;
+        if (v) state.srv[map] = v;
+        if (!state.smp[map]) state.smp[map] = s_white_samp;
     }
-    if (SUCCEEDED(ID3D11DeviceContext_Map(c, (ID3D11Resource *)s_cb, 0, D3D11_MAP_WRITE_DISCARD, 0, &m))) {
-        gx_tev_constants((u32 *)m.pData);
-        ID3D11DeviceContext_Unmap(c, (ID3D11Resource *)s_cb, 0);
-    }
-    ID3D11DeviceContext_OMSetRenderTargets(c, 1, &rt, g_gxd.dsv);
-    blend = gx_blend_state(factor);
-    ID3D11DeviceContext_OMSetBlendState(c, blend, factor, 0xFFFFFFFFu);
-    ID3D11DeviceContext_OMSetDepthStencilState(c, gx_depth_state(), 0);
+    /* Even a fully clipped draw can reinterpret a pending EFB texture.
+     * Finish all texture lookups before eliding host pipeline work. */
+    if (clipped) return;
+    if (gx_display_rt || gx_draw_skip_hook || gx_scene_hook) gx_display_prepare(s_out, count, key);
+    gx_tev_constants(words);
+    state.blend = gx_blend_state(state.factor);
+    state.depth = gx_depth_state();
 #ifdef GC_REPLAY_TESTS
     if (gx_replay_plant == 2) cull = 0;
 #endif
-    ID3D11DeviceContext_RSSetState(c, s_rs[cull]);
-    ID3D11DeviceContext_IASetInputLayout(c, s_il);
-    ID3D11DeviceContext_IASetPrimitiveTopology(c, D3D11_PRIMITIVE_TOPOLOGY_TRIANGLELIST);
-    ID3D11DeviceContext_IASetVertexBuffers(c, 0, 1, &s_vb, &stride, &off);
-    ID3D11DeviceContext_VSSetShader(c, s_vs, NULL, 0);
-    ID3D11DeviceContext_PSSetShader(c, rt == gx_logic_rtv ? (early && gx_logic_ps_early ? gx_logic_ps_early : gx_logic_ps) : early ? s_ps_early : s_ps,
-                                    NULL, 0);
-    ID3D11DeviceContext_PSSetConstantBuffers(c, 0, 1, &s_cb);
-    ID3D11DeviceContext_PSSetShaderResources(c, 0, 8, srv);
-    ID3D11DeviceContext_PSSetSamplers(c, 0, 8, smp);
+    state.raster = s_rs[cull];
+    state.ps = early ? s_ps_early : s_ps;
+    if (state.rt == gx_logic_rtv) state.ps = early && gx_logic_ps_early ? gx_logic_ps_early : gx_logic_ps;
+    gx_submit_bind(&state, words);
+}
+
+/* GX line width is in sixths of an EFB pixel. Widen along the minor screen
+ * axis, scaling each endpoint by its own clip W to keep width independent
+ * of perspective. Two triangles per segment also keep strips independent
+ * across adjacent batched draws. */
+static void lines(GxVtx *out, u32 n, u32 step, const D3D11_VIEWPORT *vp)
+{
+    f32 width = (f32)(g_gx.bp[0x22] & 255u) / 6.0f;
+    for (u32 i = 0; n; i += step, n -= 6u, out += 6) {
+        GxVtx a = s_out[i], b = s_out[i + 1u];
+        f32 wa = a.pos[3], wb = b.pos[3];
+        f32 dx = (a.pos[0] * wb - b.pos[0] * wa) * vp->Width;
+        f32 dy = (a.pos[1] * wb - b.pos[1] * wa) * vp->Height;
+        u32 axis = fabsf(dx) >= fabsf(dy) ? 1u : 0u;
+        f32 extent = axis ? vp->Height : vp->Width;
+        f32 delta = extent > 0.0f ? width / extent : 0.0f;
+        if (g_fcap_on) {
+            gx_xf_snap(&a, vp->TopLeftX, vp->TopLeftY, vp->Width, vp->Height);
+            gx_xf_snap(&b, vp->TopLeftX, vp->TopLeftY, vp->Width, vp->Height);
+        }
+        GxVtx c = b, d = a;
+        a.pos[axis] -= delta * wa, b.pos[axis] -= delta * wb;
+        c.pos[axis] += delta * wb, d.pos[axis] += delta * wa;
+        out[0] = a, out[1] = b, out[2] = c;
+        out[3] = a, out[4] = c, out[5] = d;
+    }
+}
+
+static void expand(GxVtx *out, const u32 *idx, u32 n, const D3D11_VIEWPORT *vp, u32 prim)
+{
+    if (prim == GX_DRAW_LINES || prim == GX_DRAW_LINESTRIP) {
+        lines(out, n, prim == GX_DRAW_LINES ? 2u : 1u, vp);
+        return;
+    }
+    if (!g_fcap_on) {
+        for (u32 i = 0; i < n; i++) out[i] = s_out[idx[i]];
+        return;
+    }
+    for (u32 i = 0; i < n; i++) {
+        GxVtx v = s_out[idx[i]]; /* capture retains XF's unsnapped positions */
+        gx_xf_snap(&v, vp->TopLeftX, vp->TopLeftY, vp->Width, vp->Height);
+        out[i] = v;
+    }
 }
 
 void gx_draw(u32 prim, u32 vat, u32 count, const u8 *data, u32 bytes)
@@ -262,8 +294,7 @@ void gx_draw(u32 prim, u32 vat, u32 count, const u8 *data, u32 bytes)
     static u32 idx[MAX_VTX * 3u];
     D3D11_VIEWPORT vp;
     D3D11_RECT sc;
-    D3D11_MAPPED_SUBRESOURCE m;
-    u32 n, need, cull = g_gx.bp[0x00] >> 14 & 3u;
+    u32 n, cull = g_gx.bp[0x00] >> 14 & 3u;
     int fx, fy;
     s_draws[(prim >> 3) & 7u]++;
     s_vertices += count;
@@ -284,12 +315,12 @@ void gx_draw(u32 prim, u32 vat, u32 count, const u8 *data, u32 bytes)
         s_skipped++;
         return;
     }
-    need = n * (u32)sizeof(GxVtx);
-    if (need > RING_BYTES) {
+    if (n > GX_RING_BYTES / sizeof(GxVtx)) {
         if (g_fcap_on) gx_fcap_skip(prim, count, "vertex buffer overflow", 0);
         s_skipped++;
         return;
     }
+    if (prim == GX_DRAW_LINES || prim == GX_DRAW_LINESTRIP) cull = 0;
     gx_vtx_decode(vat, count, data, s_in);
     view(&vp, &sc, &fx, &fy);
     for (u32 i = 0; i < count; i++) {
@@ -298,24 +329,46 @@ void gx_draw(u32 prim, u32 vat, u32 count, const u8 *data, u32 bytes)
         if (fy) s_out[i].pos[1] = -s_out[i].pos[1];
     }
     if (gx_trace_on()) gx_trace_data = data, gx_trace_draw(prim, vat, count, s_in, s_out);
+    /* A strip reuses each interior vertex up to three times. Snap once before expanding. */
+    if (!g_fcap_on)
+        for (u32 i = 0; i < count; i++) gx_xf_snap(&s_out[i], vp.TopLeftX, vp.TopLeftY, vp.Width, vp.Height);
     gfx_lock();
-    if (s_ring_at + need > RING_BYTES) s_ring_at = 0;
-    if (SUCCEEDED(ID3D11DeviceContext_Map(g_gfx.ctx, (ID3D11Resource *)s_vb, 0, s_ring_at ? D3D11_MAP_WRITE_NO_OVERWRITE : D3D11_MAP_WRITE_DISCARD, 0, &m))) {
-        GxVtx *o = (GxVtx *)((u8 *)m.pData + s_ring_at);
-        for (u32 i = 0; i < n; i++) {
-            GxVtx v = s_out[idx[i]]; /* snapped for the rasterizer only: the draw's records keep XF's positions */
-            gx_xf_snap(&v, vp.TopLeftX, vp.TopLeftY, vp.Width, vp.Height);
-            o[i] = v;
-        }
-        ID3D11DeviceContext_Unmap(g_gfx.ctx, (ID3D11Resource *)s_vb, 0);
-        bind(cull);
-        if (g_fcap_on) gx_fcap_draw(prim, count, s_out, &vp, &sc);
-        ID3D11DeviceContext_RSSetViewports(g_gfx.ctx, 1, &vp);
-        ID3D11DeviceContext_RSSetScissorRects(g_gfx.ctx, 1, &sc);
-        ID3D11DeviceContext_Draw(g_gfx.ctx, n, s_ring_at / (u32)sizeof(GxVtx));
-        s_ring_at += need;
+    if (gx_submit_batch_enabled && !g_fcap_on && n <= GX_BATCH_VERTICES) {
+        int clipped = 0;
+#ifndef GC_GPU_REPLAY
+        if (prim <= GX_DRAW_TRIFAN && !gx_display_rt && !gx_draw_skip_hook && !gx_scene_hook && !gx_pack_on)
+            clipped = gx_outside(s_out, count, &vp, &sc);
+#endif
+        bind(cull, count, clipped);
+        if (clipped) { s_clipped++; gfx_unlock(); return; }
+        gx_submit_view(&vp, &sc);
+        expand(gx_submit_batch(n), idx, n, &vp, prim);
+        if (gx_display_rt) gx_display_batch(n);
         s_triangles += n / 3u;
-    } else if (g_fcap_on) gx_fcap_skip(prim, count, "vertex buffer map failed", 0);
+    } else {
+        gx_submit_flush();
+        GxVtx *mapped = gx_submit_map(n);
+        if (mapped) {
+            expand(mapped, idx, n, &vp, prim);
+            gx_submit_unmap();
+            bind(cull, count, 0);
+            if (g_fcap_on) gx_fcap_draw(prim, count, s_out, &vp, &sc);
+            gx_submit_view(&vp, &sc);
+            gx_submit_draw(n);
+            if (gx_display_rt) {
+                GxVtx *copy = (GxVtx *)malloc(n * sizeof *copy);
+                if (copy) {
+                    expand(copy, idx, n, &vp, prim);
+                    gx_xf_display(copy, copy, n);
+                    gx_display_draw(copy, n, gx_logic_rtv && gx_logic_on(g_gx.bp[0x41]) ? gx_logic_rtv : g_gxd.efb_rtv, &vp, &sc);
+                    free(copy);
+                }
+            }
+            s_triangles += n / 3u;
+        } else if (g_fcap_on) {
+            gx_fcap_skip(prim, count, "vertex buffer map failed", 0);
+        }
+    }
     gfx_unlock();
 }
 
@@ -335,6 +388,8 @@ void gx_d3d_report(void)
     for (unsigned i = 0; i < 8; i++)
         if (s_draws[i]) n += sprintf_s(line + n, sizeof line - n, " %s %u", prim[i], s_draws[i]);
     port_log("%s\n", line);
+    if (s_clipped) port_log("gx: %llu fully clipped draws omitted\n", (unsigned long long)s_clipped);
+    gx_submit_report();
     gx_efb_report();
     gx_tex_report();
 }

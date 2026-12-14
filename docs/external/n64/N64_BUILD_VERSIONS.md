@@ -2,7 +2,7 @@
 
 A lookup table of 66 Nintendo 64 ROM images: which libultra (SDK) release each was linked against, which compiler family built the game code, and which graphics microcode it carries. Every row was produced unattended by [N64 Decomp Kit](https://github.com/TheGh0stShip/N64-Decomp-Kit) from the ROM alone, with no symbols or source. No ROM content is included: only titles, IDs, hashes and version facts.
 
-The presentation is inspired by DecompPipeline's public build-version references for [Xbox 360](https://github.com/GeneralAtrox/DecompPipeline/blob/master/docs/XBOX360_BUILD_VERSIONS.md) and [GameCube](https://github.com/GeneralAtrox/DecompPipeline/blob/master/docs/GAMECUBE_BUILD_VERSIONS.md). The N64 evidence and conclusions below were produced independently from the surveyed ROMs using the methods documented here.
+The presentation is inspired by PortPipeline's public build-version references for [Xbox 360](https://github.com/GeneralAtrox/PortPipeline/blob/master/docs/XBOX360_BUILD_VERSIONS.md) and [GameCube](https://github.com/GeneralAtrox/PortPipeline/blob/master/docs/GAMECUBE_BUILD_VERSIONS.md). The N64 evidence and conclusions below were produced independently from the surveyed ROMs using the methods documented here.
 
 **Scope.** These are the 66 titles the kit has surveyed so far, not the whole library, and mostly USA releases. Unlike symbol-set reports for later consoles, N64 retail ROMs carry almost no debug information, so most of this is recovered from the code itself. Read the legend before relying on a column.
 

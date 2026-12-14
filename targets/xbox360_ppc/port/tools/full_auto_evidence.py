@@ -87,6 +87,16 @@ def turn(start, end):
     return (end - start + 180) % 360 - 180
 
 
+def replay_screenshots(folder, frame, stop):
+    """The generated replay command must capture the displayed frame, including at --stop-at."""
+    png, bmp = folder / f"frame_{frame:06}.png", folder / f"shot_{frame:05}.bmp"
+    final = folder / f"frame_{stop:06}.png"
+    if not all(p.is_file() for p in (png, bmp, final)):
+        return False
+    a, b, last = (Image.open(p).convert("RGB") for p in (png, bmp, final))
+    return a.size == b.size == last.size and compare(a, b)["differing"] == 0
+
+
 def assess(out, logs, verdict):
     checks = verdict["checks"]
     runs = verdict["replays"]
@@ -112,6 +122,7 @@ def assess(out, logs, verdict):
                         "fingerprint error": errors, "tolerance": tolerance}
 
     idle, drive = (out / mode / "shots" for mode in ("idle", "drive"))
+    checks["replay screenshots"] = {"ok": all(replay_screenshots(folder, 6080, STOP_AT) for folder in (idle, drive))}
     a, b = (speed_mph(d / "shot_06080.bmp") for d in (idle, drive))
     delta = b - a if a is not None and b is not None else None
     checks["throttle"] = {"ok": delta is not None and delta >= 5 and

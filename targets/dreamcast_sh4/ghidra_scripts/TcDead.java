@@ -31,7 +31,7 @@
 //
 // Script args: 0 output file (one line per created function: entry, round, reason, body bytes); 1 (optional) the
 // catalog_overrides file. Runs on the master after TcPools, before TcOrphans (core/ghidra.py).
-//@category DecompPipeline
+//@category PortPipeline
 import ghidra.app.cmd.disassemble.DisassembleCommand;
 import ghidra.app.script.GhidraScript;
 import ghidra.app.util.PseudoDisassembler;

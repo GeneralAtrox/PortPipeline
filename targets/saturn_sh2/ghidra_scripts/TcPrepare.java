@@ -17,7 +17,7 @@
 // The oracle runs the ORIGINAL machine code in Ghidra's p-code emulator (patched
 // SuperH4:LE:32:tcfix language). Calls leaving the function are not executed: the
 // target and argument registers are recorded and a scripted value is returned in r0/fr0.
-//@category DecompPipeline
+//@category PortPipeline
 import ghidra.app.decompiler.*;
 import ghidra.app.emulator.EmulatorHelper;
 import ghidra.app.script.GhidraScript;

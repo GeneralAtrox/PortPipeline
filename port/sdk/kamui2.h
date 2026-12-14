@@ -19,7 +19,7 @@ typedef struct K2Surface {
     u32 pixel_format; /* textures: the TCW pixel format bits (27..29) */
     u32 width, height;
     u32 size;         /* bytes */
-    u32 flags;        /* textures: the TCW's mip-map, VQ, scan-order and stride bits (0xc6000000) */
+    u32 flags;        /* textures: TCW flags (0xc6000000), palette marker (0x8000) and TSP sizes (0x3f) */
     u32 address;      /* textures: the byte offset in texture memory ("pSurface") */
 } K2Surface;
 

@@ -3,7 +3,9 @@
  * first, each nibble a signed step of the running quantiser (from 127, clamped to 127..24576). */
 #include <math.h>
 #include <string.h>
-#include "aica.h"
+#include "aica_arm.h"
+#include "audio_stems.h"
+#include "dc_mix.h"
 
 #define RAM_MASK (AICA_RAM_SIZE - 1u)
 #define FRAC_ONE 0x10000u
@@ -24,7 +26,7 @@ typedef struct {
     s32 signal, quant;
     int loop_kept;        /* ADPCM: loop_signal and loop_quant hold the decoder as it stands at loop_start */
     s32 loop_signal, loop_quant;
-    float gain_l, gain_r;
+    float gain_l, gain_r, stem;
     u32 level, pan;
     u32 release;          /* key off: output frames of the release left (0: keyed on) */
     u32 delay;            /* output frames of the next mix before a key on within the blank */
@@ -33,6 +35,8 @@ typedef struct {
     int looped;           /* the voice has passed its loop end, or reached its end (the chip's LP flag) */
 } Voice;
 
+#include "dc_rewind.h"
+#include "dc_rewind_region.h"
 static Voice g_voice[AICA_VOICES];
 static u8 *g_ram;
 static int g_ram_tried;
@@ -40,9 +44,11 @@ static float g_cd_gain[4] = {1.0f, 0.0f, 0.0f, 1.0f}; /* CD left to L and R, CD 
 static u32 g_cd_level[2] = {15, 15}, g_cd_pans[2] = {31, 15}; /* CD left to the left only, right to the right */
 static u64 g_mixed; /* output frames mixed */
 static int g_cd_muted;
+static int g_limit_mix;
 static AicaKeyLog g_key_log;
 static u32 g_next_frames = 735u;
 static AicaEnvFn g_env;
+static void (*g_end)(u32);
 static AicaSliceFn g_slice;
 static u32 g_slice_frames;
 /* Catch-up mixing (aica_catchup): a voice read mid-blank first mixes the blank up to that point, into g_pre, so the
@@ -54,6 +60,7 @@ static u32 g_pre_n;
 static void mix_frames(s16 *stereo, u32 frames);
 
 void aica_next_frames(u32 frames) { g_next_frames = frames; }
+void aica_limit_mix(int on) { g_limit_mix = on; }
 
 void aica_catchup(int on) { g_catchup = on; }
 
@@ -81,7 +88,7 @@ void aica_key_log_off(u32 v)
     if (g_key_log && v < AICA_VOICES) g_key_log(v, g_mixed, 0, 0, 0, 0, 0);
 }
 
-void aica_envelope_hook(AicaEnvFn fn) { g_env = fn; }
+void aica_envelope_hook(AicaEnvFn fn, void (*end)(u32)) { g_env = fn; g_end = end; }
 
 void aica_voice_envelope(u32 v, int own)
 {
@@ -235,7 +242,7 @@ void aica_voice_play(u32 v, u32 start, int loop, u32 loop_start, u32 end)
     if (g_slice) {
         p->delay = 0;
     } else { /* a key on mid-blank: the chip starts it there (counted from what catch-up mixing has not mixed yet) */
-        u32 at = frames_at(port_vblank_phase(0));
+        u32 at = frames_at(dc_sound_phase());
         p->delay = at > g_pre_n ? at - g_pre_n : 0u;
     }
     p->looped = 0;
@@ -243,6 +250,22 @@ void aica_voice_play(u32 v, u32 start, int loop, u32 loop_start, u32 end)
     p->dpos = 0xffffffffu; /* not decoded: the first fetch starts the decoder */
     p->loop_kept = 0;
     if (!p->playing) return;
+    /* A ring in streaming ADPCM mode, or two synchronised hard-panned
+     * looping buffers, is the driver's music stream. A single looping
+     * sample (engine noise, ambience) stays on the effects bus. */
+    p->stem = audio_stem_gain(AUDIO_SFX);
+    if (audio_stems_active()) {
+        if (p->format == AICA_ADPCM_STREAM) p->stem = audio_stem_gain(AUDIO_MUSIC);
+        if (p->loop && (p->pan & 15u) >= 13u) {
+            for (Voice *q = g_voice; q < g_voice + AICA_VOICES; ++q)
+                if (q->playing && q->loop && q->format == p->format && q->step == p->step &&
+                    q->end == p->end && q->loop_start == p->loop_start && q->pos == p->pos &&
+                    (q->pan & 15u) >= 13u && ((p->pan ^ q->pan) & 16u)) {
+                    p->stem = q->stem = audio_stem_gain(AUDIO_MUSIC);
+                    break;
+                }
+        }
+    }
     if (g_key_log) g_key_log(v, g_mixed, 1, p->level, p->pan, p->step, p->end);
     p->cur = fetch(p, p->pos, 0);
     p->next = following(p);
@@ -298,12 +321,10 @@ static void voice_mix(Voice *p, float *acc, u32 n)
     for (; i < n && p->playing; i++) {
         float s = (float)p->cur + (float)(p->next - p->cur) * (float)p->frac * (1.0f / FRAC_ONE);
         if (p->own_env) {
-            float g = g_env((u32)(p - g_voice));
-            if (g < 0.0f) { /* the envelope's release has ended */
+            if (!g_env((u32)(p - g_voice), &p->gain_l, &p->gain_r)) { /* the envelope's release has ended */
                 p->playing = 0;
                 break;
             }
-            s *= g;
         } else if (p->release) {
             s *= p->env;
             p->env *= RELEASE_STEP;
@@ -312,6 +333,7 @@ static void voice_mix(Voice *p, float *acc, u32 n)
                 break;
             }
         }
+        if (p->stem != 1.0f) s *= p->stem;
         acc[2 * i] += s * p->gain_l;
         acc[2 * i + 1] += s * p->gain_r;
         for (p->frac += p->step; p->frac >= FRAC_ONE && p->playing; p->frac -= FRAC_ONE) {
@@ -320,6 +342,7 @@ static void voice_mix(Voice *p, float *acc, u32 n)
                 if (!p->loop) {
                     p->playing = 0;
                     p->pos = p->end;
+                    if (p->own_env && g_end) g_end((u32)(p - g_voice));
                     break;
                 }
                 p->pos = p->loop_start;
@@ -354,10 +377,14 @@ static void mix_frames(s16 *stereo, u32 frames)
             for (u32 v = 0; v < AICA_VOICES; v++)
                 if (g_voice[v].playing) voice_mix(&g_voice[v], acc, n);
         cdda_read(cd, n);
+        float music = audio_stem_gain(AUDIO_MUSIC);
         if (g_cd_muted) memset(cd, 0, sizeof(s16) * 2u * n);
         for (u32 i = 0; i < n; i++) {
-            float l = acc[2 * i] + cd[2 * i] * g_cd_gain[0] + cd[2 * i + 1] * g_cd_gain[2];
-            float r = acc[2 * i + 1] + cd[2 * i] * g_cd_gain[1] + cd[2 * i + 1] * g_cd_gain[3];
+            float left = cd[2 * i] * music, right = cd[2 * i + 1] * music;
+            float l = acc[2 * i] + left * g_cd_gain[0] + right * g_cd_gain[2];
+            float r = acc[2 * i + 1] + left * g_cd_gain[1] + right * g_cd_gain[3];
+            if (g_slice) aica_chan_output(&l, &r);
+            if (g_slice || g_limit_mix) dc_limit_stereo(&l, &r);
             stereo[2 * i] = (s16)(l < -32768.0f ? -32768.0f : l > 32767.0f ? 32767.0f : l);
             stereo[2 * i + 1] = (s16)(r < -32768.0f ? -32768.0f : r > 32767.0f ? 32767.0f : r);
         }

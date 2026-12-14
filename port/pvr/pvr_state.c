@@ -9,6 +9,7 @@
 #include "pvr_fcap.h"
 
 PvrState g_pvr = {
+    .clamp_max = 0xffffffffu,
     .fog_color = 0xff000000u,
     .bg_argb = {0xff000000u, 0xff000000u, 0xff000000u},
     .clip = {0, 0, 639, 479},
@@ -121,6 +122,19 @@ void pvr_set_fog_color(u32 argb)
 {
     will_set();
     g_pvr.fog_color = argb;
+}
+
+void pvr_set_fog_vertex(u32 argb)
+{
+    will_set();
+    g_pvr.fog_vertex = argb;
+}
+
+void pvr_set_color_clamp(u32 minimum, u32 maximum)
+{
+    will_set();
+    g_pvr.clamp_min = minimum;
+    g_pvr.clamp_max = maximum;
 }
 
 void pvr_set_fog_density(u32 reg)

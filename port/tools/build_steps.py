@@ -11,7 +11,7 @@ last row into its verdict (tools/AutoOnboard/onboard_dc_boot.py, "gen s", "compi
 Nearest existing: tools/jobreg.py records a whole job's seconds, not its steps; the boot-build review's tb.py (a wrapper
 in .work, not kit code) did this from outside. build.py itself recorded no seconds.
 
-vcpkg_share: a fresh build folder's configure reuses one vcpkg installed tree (DecompPipeline/.work/vcpkg_installed/<key>)
+vcpkg_share: a fresh build folder's configure reuses one vcpkg installed tree (PortPipeline/.work/vcpkg_installed/<key>)
 instead of a manifest install of its own (5-6 s and 36 MB a folder, laptop2 2026-11-29).
 """
 import hashlib

@@ -22,7 +22,7 @@
 // stays a tail call (a callee). A case inside another function's body is not taken (bodies would overlap): it is
 // reported, and the oracle's guard (TcOracle) refuses the function if a vector runs it. Repeats until stable (a case
 // may hold another switch), then analyzes the changes (call references of the new code).
-//@category DecompPipeline
+//@category PortPipeline
 import ghidra.app.cmd.function.CreateFunctionCmd;
 import ghidra.app.script.GhidraScript;
 import ghidra.program.model.address.*;

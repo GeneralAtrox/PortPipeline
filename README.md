@@ -1,17 +1,20 @@
-# DecompPipeline
+# PortPipeline
 
 Turns a game's machine code into C that behaves exactly like the original, one function at a time, and builds that
 C into a native port.
 
+Start with the **[Porting Wiki](docs/README.md)** for setup, console playbooks, verification and performance.
+
 - **Translator first.** Each CPU's translator writes C for every function. A judge runs the original code in an
   emulator and the C on the same inputs, and gives one verdict: PASS or FAIL. Locked-down agents only fix what fails.
   No particular agent program is needed: without one, each fix is a job folder any agent or person can take.
-- **Targets:** Dreamcast SH-4, Saturn SH-2, GameCube PowerPC, Original Xbox x86, Xbox 360 PowerPC (`targets/`).
+- **Targets:** Dreamcast SH-4, Saturn SH-2, GameCube PowerPC, Original Xbox x86, Xbox 360 PowerPC,
+  [Nintendo 64 VR4300](docs/N64_TARGET.md) and [Mega Drive / Genesis 68000](targets/genesis_m68k/README.md).
 - **Port kit:** `port/` builds a game's C as a native program ([port/README.md](port/README.md)).
 - **No game data here.** Each game is its own workspace folder.
 
 ### Extra tooling
-- **Console frontends (`console frontends/`):** standalone Dreamcast and Saturn BIOS/system menu frontends ([console frontends/README.md](console%20frontends/README.md)).
+- **Console frontends (`console frontends/`):** standalone Dreamcast and Saturn BIOS/system menu frontends.
 - **Game Monitor (`tools/GameMonitor/`):** local web UI for multi-machine and cloud Linux batch queues, S3 disc/result sync, cost guards, and idle auto-stop.
 - **AutoOnboard (`tools/AutoOnboard/`):** end-to-end disc-to-C onboarding (`autoonboard.py`), remote Linux/Windows worker setup (`machine_setup.py`), and coverage-only batch runs.
 - **Ghidra Query (`tools/ghidra_query.py`):** paged JSON queries (`info`, `funcs`, `callers`, `callees`, `xrefs`, `strings`, `decompile`) against a warm `TcServe` Ghidra server.

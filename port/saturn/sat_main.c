@@ -6,7 +6,7 @@
  *   port.exe --disc <image.cue> [--image FILE] [--entry-sr HEX] [--seconds N] [--log FILE] [--save FILE | --save-dir DIR] [--cdrate N]
  *            (no --image: the code image is made from the disc, game.json image_files, sat_image.c; else game.json image)
  *            [--fixed-clock 1]  (virtual time: the vertical blank comes by the machine's own count, so a run repeats exactly)
- *            [--headless] [--fast] [--frames N] [--dump-ram on] [--wav FILE | --audio-dump FILE] [--shot VB FILE] [--shot-every N] [--shot-max N]
+ *            [--headless] [--fast] [--frames N] [--dump-ram on] [--wav FILE | --wav-mix FILE] [--audio-stem ID=GAIN|mute] [--list-audio-stems] [--shot VB FILE] [--shot-every N] [--shot-max N]
  *            [--input NAME@V[+N],..] [--replay FILE.ptrec] [--record off] [--scene-dump-at V] [--stop-at V]
  *            [--ground-shadows under|original] [--cd-fast-loads on|off] [--in-between on|off]   (play runs: under, on, on; checks: original, off, none)
  *            [--twin-stick on|off]   (game.json twin_stick: in fights the right stick turns; on in unscripted runs)
@@ -23,10 +23,10 @@
  *            [--ladder-test-rank N]  (a test: SELECT ENEMY's list built as if the player were rank N, sat_ladder.c)
  *            [--online-note WHY] [--join-address ADDRESS]  (why a match ended, shown once; JOIN GAME's first address)
  *            [--menu-panel original|shader] (game.json menu_panel: the menus' dark panel drawn by the presenter, sat_panel.c; shader in play runs)
- *            [--net on|off|HOST[:PORT]]   (the Online menu's saved choice: host, play alone, join)
+ *            [--net-players 2|3|4]   (default from the game add-ons)
  *            [--net-host PORT|on | --net-join HOST[:PORT]] [--net-delay N] [--net-wait on|off] [--net-hash-every N]
- *            [--net-pace on|off] [--net-test-*]   (online play for two, game.json netplay: sat_net.h)
- *            [--aspect fit|4:3|16:9|21:9] [--volume 0..100] [--window ...]   (the base's: window, input, session, log)
+ *            [--net-pace on|off] [--net-test-*]   (online play for 2-4, game.json netplay: sat_net.h)
+ *            [--addons on|off] [--addon NAME=on|off] [--list-addons] [--aspect auto|W:H] [--internal-res auto|Nx|WxH] [--volume 0..100] [--window ...]   (the base's: window, input, session, log)
  *            [--fast-forward 2x|3x|4x|max] [--fast-forward-toggle on|off] [--fast-forward-test VB+N]   (the base's, base/speed.c)
  *            [--bands N]   (VDP2 composed in N bands at once, base/bands.c; 0 as the cores, at most 4; 1 one thread)
  *            [--v1-bands on|off]   (VDP1 drawn in those bands too, each band its own rows; off: one thread)
@@ -34,7 +34,6 @@
  *            [--layers HEX] [--peek A,..] [--v1dump N] [--profile] [--sample] [--trace ...] [--cd-log N[@VB]]   (bring-up aids)
  * An option nobody knows is skipped, so the saved settings of a newer base never stop an older kit. */
 #include <setjmp.h>
-#include <stdarg.h>
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
@@ -46,6 +45,7 @@
 #include "sat_part.h"
 #include "sat_game.h"
 #include "sat_scsp.h"
+#include "sat_stems.h"
 #include "sat_m68k.h"
 #include "sat_vdp.h"
 #include "sat_gpu.h"
@@ -61,6 +61,8 @@
 #include "autoload.h"
 #include "sat_net.h"
 #include "save_state.h"
+#include "path_utf8.h"
+#include "sat_display.h"
 
 extern jmp_buf sat_state_jb; /* sat_state.c: where a save state's load leaves everything to */
 
@@ -86,6 +88,7 @@ void port_exit(const char *why, int code)
     if (InterlockedExchange(&g_exiting, 1)) return;
     port_log("exit: %s (%d) after %u vertical blanks\n", why, code, sat_vblank_count());
     sat_net_end();
+    if (code != PORT_EXIT_WATCHDOG) port_addons_shutdown();
     sat_game_end();
     sat_level_end();
     sat_menus_end();
@@ -136,6 +139,7 @@ static DWORD WINAPI game_thread(LPVOID unused)
         sat_state_ready();
         sat_call(SAT_ENTRY_SP, SAT_ENTRY_FN, 0, 0, 0, 0);
     } else {
+        port_addons_reset();
         sat_state_resume(); /* a save state was loaded: its frames run on from where it was made (sat_state.c) */
     }
     port_exit("the entry function returned", PORT_EXIT_FAILED); /* a Saturn game never returns: a fault, kept as one */
@@ -220,7 +224,6 @@ static int kit_option(const char *a, const char *v, KitRun *r)
             if (*s == ',') s++;
         }
     }
-    else if (!strcmp(a, "--wav") || !strcmp(a, "--audio-dump")) sat_audio_wav(v);
     else if (!strcmp(a, "--shot-every")) r->shot_every = (u32)atoi(v);
     else if (!strcmp(a, "--shot-max")) sat_shot_max = (u32)atoi(v);
     else if (!strcmp(a, "--trace")) sat_set_trace((u32)atoi(v));
@@ -294,12 +297,19 @@ int port_main(int argc, char **argv)
     char what[600];
     int code;
     HANDLE th;
+    int original;
+    port_utf8_argv(&original);
+    if (!sat_stems_begin() || !sat_display_register()) return 2;
     host_set_args(argc, argv);
 #ifdef SAT_FALLBACK_DEFAULT
     sat_fallback_option(SAT_FALLBACK_DEFAULT); /* game.json "fallback": a launcher passes no flags; --fallback still wins */
 #endif
     for (int i = 1, used; i < argc; i += used) {
         const char *a = argv[i], *v = i + 1 < argc ? argv[i + 1] : NULL;
+        used = sat_stems_option(a, v);
+        if (!used) used = sat_display_option(a, v, i <= argc - original);
+        if (used < 0) return 2;
+        if (used) continue;
         if ((used = input_live_option(a, v)) != 0) continue; /* offered first: it owns --fast-until */
         if (!strcmp(a, "--shot") && i + 2 < argc) { /* VB FILE */
             run.shot_vb = (u32)atoi(argv[i + 1]);
@@ -321,10 +331,11 @@ int port_main(int argc, char **argv)
             used = 1; /* unknown: skipped */
         }
     }
+    if (port_addons_list_requested() || sat_stems_finish()) return 0;
     port_log_open(run.log);
     game_log_start();
     if ((code = load_image(&buf, &n, what, sizeof what)) != 0) return code;
-    sat_net_start(buf, n); /* online play: a joiner takes the host's settings and save here */
+    sat_net_start(buf, n); /* prepare room settings before the game starts */
     host_phangrade_start();
     sat_mem_init();
     sat_sys_init();
@@ -336,39 +347,41 @@ int port_main(int argc, char **argv)
     sat_vdp_init();
     sat_scsp_init();
     sat_cd_init(g_cue);
-    sat_cdda_enable(!run.headless && !run.fast && !host_fixed_clock() && !g_audio_off);
-    sat_audio_enable(!run.headless && !run.fast && !host_fixed_clock() && !g_audio_off);
-    if (sat_v1_ground_shadows < 0) sat_v1_ground_shadows = !run.headless && !run.fast && !host_fixed_clock(); /* a play run */
-    fast_loads_start(!run.headless && !run.fast && !host_fixed_clock());
-    port_speed_allow(!run.fast && !host_fixed_clock() && !run.det && !sat_net_on()); /* fast forward: the real clock, never online (base/speed.c) */
-    sat_smpc_clock_start(!run.headless && !run.fast && !host_fixed_clock() && !run.det && !sat_net_on());
-    sat_movie_start(!run.headless && !run.fast && !host_fixed_clock(), !g_audio_off);
-    sat_logos_start(!run.headless && !run.fast && !host_fixed_clock() && !run.det);
-    sat_part_start();
-    {
-        int play_run = !run.headless && !run.fast && !host_fixed_clock() && !run.det;
-        port_options_start(play_run); /* the options' values, their notes where the game kept its own (game_options.c) */
-        sat_game_start(play_run);     /* the game's hooks (sat_hooks.h) */
+    int realtime = !run.headless && !run.fast && !host_fixed_clock();
+    int enhancements = realtime && !sat_addons_retail();
+    int play_run = enhancements && !run.det;
+    int stock_replay = SAT_G(addon_defaults) && sat_addons_retail() && session_replaying();
+    sat_cdda_enable(realtime && !g_audio_off);
+    sat_audio_enable(realtime && !g_audio_off);
+    sat_display_start(play_run, run.headless || host_fixed_clock() || sat_net_on());
+    if (sat_v1_ground_shadows < 0) sat_v1_ground_shadows = enhancements;
+    if (!stock_replay) fast_loads_start(enhancements);
+    port_speed_allow(!run.fast && !host_fixed_clock() && !run.det && !sat_net_on());
+    sat_smpc_clock_start(realtime && !run.det && !sat_net_on());
+    port_options_start(play_run);
+    if (!stock_replay) {
+        sat_movie_start(enhancements, !g_audio_off);
+        sat_logos_start(play_run);
+        sat_part_start();
+        sat_game_start(play_run);
+        sat_menus_start(play_run);
+        sat_panel_start(play_run);
+        sat_level_start();
     }
-    sat_menus_start(!run.headless && !run.fast && !host_fixed_clock() && !run.det);
-    sat_panel_start(!run.headless && !run.fast && !host_fixed_clock() && !run.det);
-    sat_level_start();
 #ifdef SAT_TWIN_STICK
-    {
-        static const PortTwinStick twin = SAT_TWIN_STICK;
-        port_twin_start(&twin);
-    }
+    static const PortTwinStick twin = SAT_TWIN_STICK;
+    port_twin_start(&twin);
 #else
     port_twin_start(NULL);
 #endif
-    sat_bup_auto_load(!run.headless && !run.fast && !host_fixed_clock());
-    sat_net_started();
+    if (!stock_replay) sat_bup_auto_load(enhancements);
     sat_video_options(run.headless, run.shot_vb, run.shot_path, run.shot_every);
     sat_load(SAT_IMAGE_BASE, buf, n);
     sat_task_init();
-    sat_state_register(); /* save states, unless the game runs KRNL tasks (sat_state.c) */
+    sat_state_register();
     free(buf);
     sat_bios_init();
+    sat_net_started();
 #ifdef SAT_BOOT_DIR
     { /* the boot ROM's hand-over to the game's file system (sat_cd.c): the loader the image replaced started there */
         int fid = sat_cd_boot_dir(SAT_BOOT_DIR);

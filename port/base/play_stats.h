@@ -33,6 +33,7 @@ extern int g_play_stats; /* 1 on, -1 off, 0 not decided yet (the first hook deci
 
 void play_stats_wait_slow(int begin);
 void play_stats_tick_slow(double ms);
+int play_stats_drawing(void);
 void play_stats_draw_slow(int enter);
 void play_stats_shown_slow(void);
 extern void *g_play_by[2]; /* who showed the frame (gfx_show's caller, and gfx_present's), for the first late gaps' lines */

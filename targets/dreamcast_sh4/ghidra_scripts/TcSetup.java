@@ -6,7 +6,7 @@
 //  - script arguments LO-HI (hex, end exclusive): ranges of a combined image (main binary + overlays at their load
 //    addresses) that are only padding. They become uninitialized like the RAM past the image, so reading them is an
 //    oracle input, exactly as for a single binary.
-//@category DecompPipeline
+//@category PortPipeline
 import ghidra.app.script.GhidraScript;
 import ghidra.program.model.address.*;
 import ghidra.program.model.lang.Register;

@@ -5,10 +5,12 @@ Nearest existing: xbp_d3d_fcap.c, which records the candidate's D3D11 draws.
 
 import hashlib
 import struct
+import zlib
+from pathlib import Path
 
 import numpy as np
 
-from xbp_gpu_raster import BPP, LINEAR
+from xbp_gpu_raster import BPP, LINEAR, PACKED_YUV
 
 _BLEND = dict(enumerate(("src_color", "inv_src_color", "src_alpha", "inv_src_alpha", "dst_alpha",
                          "inv_dst_alpha", "dst_color", "inv_dst_color", "src_alpha_sat"), 0x300))
@@ -35,7 +37,7 @@ def _blend(simple):
 
 def _textures(ref):
     resource = ref.tex[0]
-    if not resource:
+    if not resource or (ref.combiner and ref.combiner[54] & 31 not in (1, 6, 7, 9)):
         return []
     addr, fmt, size = (ref.rd32(resource + offset) for offset in (4, 12, 16))
     code, levels = fmt >> 8 & 255, max(fmt >> 16 & 15, 1)
@@ -45,6 +47,8 @@ def _textures(ref):
         w, h = 1 << (fmt >> 20 & 15), 1 << (fmt >> 24 & 15)
     if code in (0x0C, 0x0E, 0x0F):
         count = ((w + 3) // 4) * ((h + 3) // 4) * (8 if code == 0x0C else 16)
+    elif code in PACKED_YUV:
+        count = ((size >> 24) + 1) * 64 * h
     else:
         bpp = BPP.get(LINEAR.get(code, code))
         if bpp is None or (code == 0x0B and not ref.pal[0]):
@@ -100,3 +104,41 @@ def present(rows, frame, image):
                  pct_over_1=0, nan_inf=0)
     record(rows, "copy", kind="present", dst_png="pass_000.png", w=w, h=h, stats=stats)
     record(rows, "present", w=w, h=h, frame=frame)
+
+
+def write_png(path, rgba):
+    h, w = rgba.shape[:2]
+    raw = b"".join(b"\0" + rgba[y].tobytes() for y in range(h))
+    chunk = lambda t, d: struct.pack(">I", len(d)) + t + d + struct.pack(">I", zlib.crc32(t + d))  # noqa: E731
+    Path(path).write_bytes(b"\x89PNG\r\n\x1a\n" + chunk(b"IHDR", struct.pack(">2I5B", w, h, 8, 6, 0, 0, 0)) +
+                           chunk(b"IDAT", zlib.compress(raw)) + chunk(b"IEND", b""))
+
+
+def read_png(path):
+    """An 8-bit RGBA PNG as (h, w, 4) uint8 (all five row filters)."""
+    data, at, idat = Path(path).read_bytes(), 8, b""
+    while at < len(data):
+        n, kind = struct.unpack(">I4s", data[at:at + 8])
+        if kind == b"IHDR":
+            w, h = struct.unpack(">2I", data[at + 8:at + 16])
+        idat += data[at + 8:at + 8 + n] if kind == b"IDAT" else b""
+        at += 12 + n
+    raw, out, prev = zlib.decompress(idat), np.zeros((h, w * 4), np.uint8), np.zeros(w * 4, np.int64)
+    for y in range(h):
+        f, row = raw[y * (w * 4 + 1)], np.frombuffer(raw, np.uint8, w * 4, y * (w * 4 + 1) + 1).astype(np.int64)
+        if f == 0:
+            cur = row
+        elif f == 2:
+            cur = (row + prev) & 255
+        elif f == 1:
+            cur = np.cumsum(row.reshape(w, 4), 0).reshape(-1) & 255
+        else:
+            cur = np.zeros(w * 4, np.int64)
+            for x in range(w * 4):
+                a, c, b = (cur[x - 4] if x >= 4 else 0), (prev[x - 4] if x >= 4 else 0), prev[x]
+                p = a + b - c
+                pa, pb, pc = abs(p - a), abs(p - b), abs(p - c)
+                pred = (a + b) // 2 if f == 3 else a if pa <= pb and pa <= pc else b if pb <= pc else c
+                cur[x] = (row[x] + pred) & 255
+        out[y], prev = cur, cur
+    return out.reshape(h, w, 4)

@@ -49,7 +49,7 @@
 // non-instruction address (or "pool: <why>"), the references to the entry, and the 16 words from the entry.
 // "fix" removes those functions and clears their instructions, so the bytes are undefined again (TcSeed.create no
 // longer seeds such code). Runs on the master before every TcCatalog (core/ghidra.py), like TcSwitch.
-//@category DecompPipeline
+//@category PortPipeline
 import ghidra.app.cmd.function.CreateFunctionCmd;
 import ghidra.app.script.GhidraScript;
 import ghidra.program.model.address.*;
@@ -57,10 +57,8 @@ import ghidra.program.model.listing.*;
 import ghidra.program.model.symbol.*;
 import java.io.*;
 import java.util.*;
-
 public class TcPrune extends GhidraScript {
     static final int MAX_STRAIGHT = 64;
-
     /** The first address the straight-line code from `entry` falls into that is no instruction, or null. `last`
      *  receives the last instruction of that code. */
     static Address runsIntoNonCode(Listing listing, Address entry, Instruction[] last) {
@@ -76,7 +74,6 @@ public class TcPrune extends GhidraScript {
         }
         return null;
     }
-
     boolean slotless;  // needsNonCode's answer is a missing delay slot: no reference to the entry can make that run
 
     /** The first address the code from `entry` needs that is no instruction (see the header), or null. */

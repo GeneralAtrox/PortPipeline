@@ -19,7 +19,7 @@ public class TcFold extends MemoryBank {
     // not reproduce (Power Stone 2 8c052cbe, Spawn 8c07cfe0: a pointer from the inputs). Recorded only: the run goes
     // on as before, and TcAlign leaves a valid vector that made one out of the harness (Result.misaligned).
     long misaligned = -1;
-    boolean misWrite, stepping;
+    boolean misWrite, stepping, collecting;
 
     // gi: r8..r14 at entry (TcOracle.entryGi), where the queues' state at entry comes from (TcSq.begin).
     TcFold(MemoryBank in, TcSq sq, long[] gi) {
@@ -52,7 +52,7 @@ public class TcFold extends MemoryBank {
             return size;
         }
         long f = TcBase.fold(offset);
-        if (!stopOnUninitialized && f < TcBase.P4_OCA_HI && f + size > TcBase.P4_OCA_LO) {
+        if (!collecting && !stopOnUninitialized && f < TcBase.P4_OCA_HI && f + size > TcBase.P4_OCA_LO) {
             java.util.Arrays.fill(res, 0, size, (byte) 0);  // an empty cache's tags (above)
             return size;
         }

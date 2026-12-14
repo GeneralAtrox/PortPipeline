@@ -1,5 +1,5 @@
 """The junk-RAM pass's fit-only C run (config "judge_junk_fit_only", default on; DP_JUNK_FIT_ONLY=0 turns it off and
-the C runs every vector, as before). The user's decision (2026-12-01, docs/PERFORMANCE_CHECKLIST_SWEEP.md E-J1).
+the C runs every vector, as before). The user's decision (2026-12-01, docs/archive/PERFORMANCE_CHECKLIST_SWEEP.md E-J1).
 
 The junk oracle (core/junk_ram.oracle) marks "fault" the vectors where the original's junk run faulted or did not
 finish; they are never judged. Run anyway, the C can run away where the original did and hang to check_timeout_s

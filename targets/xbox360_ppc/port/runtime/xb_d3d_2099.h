@@ -41,9 +41,89 @@ static u32 fvf_decl(u32 g)
     return (u32)out;
 }
 
+/* Type 9 queries with a single DWORD result. The later layout has byte
+ * issue state at +0x10 and a separate fence at +0x18 (82754d58).
+ * XDK 2099 keeps a word of state and the fence at +0x14.
+ * The native query replaces the SDK's per-tile visibility result buffers. */
+static int entry_occlusion_query(u32 target, const TcArgs *a, u64 *r3)
+{
+    u32 query = (u32)a->r[0], arg = (u32)a->r[1];
+    u32 device, refs;
+    u64 samples = 0;
+    int later = target == 0x82754a68u || target == 0x82754b08u || target == 0x82754d58u || target == 0x82754fd8u;
+    if (target == 0x820d0548u || target == 0x82754a68u) {   /* create an occlusion query (device) */
+        device = query;
+        query = xb_alloc_block(later ? 0x9cu : 0x94u, 16u);
+        if (!query) { *r3 = 0; return 1; }
+        wr32(query, device);
+        wr32(query + 4u, 9u);
+        wr32(query + 0xcu, 1u);
+        if (later) {
+            wr8(query + 0x10u, 1u);
+            wr32(query + 0x94u, 1u);
+            wr32(query + 0x98u, 1u);
+        } else wr32(query + 0x10u, 1u);
+        *r3 = query;
+        return 1;
+    }
+    if (rd32(query + 4u) != 9u) return 0;
+    device = rd32(query);
+    switch (target) {
+    case 0x82754b08u:
+    case 0x820d0608u:   /* Release */
+        refs = rd32(query + 0xcu) - 1u;
+        wr32(query + 0xcu, refs);
+        if (!refs) {
+            xb_gpu_query_release(query);
+            xb_free_block(query);
+        }
+        *r3 = refs;
+        return 1;
+    case 0x82754d58u:
+    case 0x820d07e0u:   /* Issue: BEGIN (2) takes precedence over END (1) */
+        if (arg & 2u) {
+            xb_gpu_query_issue(query, 1);
+            if (later) wr8(query + 0x10u, 2u);
+            else wr32(query + 0x10u, 2u);
+        } else if (arg & 1u) {
+            xb_gpu_query_issue(query, 0);
+            if (later) {
+                wr8(query + 0x10u, 1u);
+                wr8(query + 0x14u, rd8(query + 0x14u) & 0x7fu);
+                wr32(query + 0x18u, rd32(device + 0x2a9cu));
+            } else {
+                wr32(query + 0x10u, 1u);
+                wr32(query + 0x14u, rd32(device + 0x289cu));
+            }
+        }
+        *r3 = 0;
+        return 1;
+    case 0x82754fd8u:
+    case 0x820d0968u:   /* GetData: a single DWORD and S_FALSE while pending */
+        if (!guest_readable(arg, 4)) xb_stop("d3d_query", "unreadable occlusion result buffer", arg);
+        if (later ? (rd8(device + 0x2abdu) & 2u) : (rd8(device + 0x28c1u) & 4u)) {
+            wr32(arg, 1u);
+            *r3 = 0;
+        } else if (xb_gpu_query_result(query, &samples)) {
+            wr32(arg, samples > UINT_MAX ? UINT_MAX : (u32)samples);
+            *r3 = 0;
+        } else {
+            wr32(arg, 1u);
+            *r3 = 1;
+        }
+        if (later && !*r3) wr8(query + 0x14u, rd8(query + 0x14u) | 0x80u);
+        return 1;
+    default:
+        return 0;
+    }
+}
+
 static int entry_2099(u32 target, const TcArgs *a, u64 *r3)
 {
     switch (target) {
+    case 0x82754a68u: case 0x82754b08u: case 0x82754d58u: case 0x82754fd8u:
+    case 0x820d0548u: case 0x820d0608u: case 0x820d07e0u: case 0x820d0968u:
+        return entry_occlusion_query(target, a, r3);
     case 0x820d92d0: {   /* XDK 2099 device start (device, D3DPRESENT_PARAMETERS *): Kameo's 820ec830 allocates 0x5080 bytes (820ccd38), sets +0x5050 and calls
                           * it; non-zero is success, then the game keeps the device at 82766abc. The body stores the device through the holder word (820d9330),
                           * sets up the ring through Vd imports (820ce270), fills the state tables (820d8c88) and makes the back buffer and depth surface.

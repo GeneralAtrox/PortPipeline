@@ -1,6 +1,6 @@
 # Dance Central 3 decompilation, kept as an Xbox 360 reference
 
-Read-only reference extracted for DecompPipeline's Xbox 360 target. Nothing here was run or built from the source.
+Read-only reference extracted for PortPipeline's Xbox 360 target. Nothing here was run or built from the source.
 Generated tables come from `.work/ref-dc3/gen.py` (kept outside git; the logic is described under "Data files").
 
 | | |

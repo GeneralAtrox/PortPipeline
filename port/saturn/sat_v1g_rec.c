@@ -94,7 +94,8 @@ static void quad_rec(const int *sx, const int *sy, const u32 *g, int flat, u32 p
     n = imax(cheb(x[3] - x[0], y[3] - y[0]), cheb(x[2] - x[1], y[2] - y[1])) + 1;
     dtl = imin(cheb(x[3] - x[0], y[3] - y[0]), cheb(x[2] - x[1], y[2] - y[1]));
     r->kind = flat, r->tex = tex, r->tw = tw, r->th = th;
-    r->steps = flat ? n : imax(n, th), r->sc = imax(r->steps - 1, 1), r->l0 = flat ? r->sc / 2 : 0, r->nearl = 3 * r->sc / imax(dtl, 1) + 3;
+    r->steps = flat || (ctrl & 15u) == 1u ? n : imax(n, th);
+    r->sc = imax(r->steps - 1, 1), r->l0 = flat ? r->sc / 2 : 0, r->nearl = 3 * r->sc / imax(dtl, 1) + 3;
     mnx = imin(imin(x[0], x[1]), imin(x[2], x[3])), mxx = imax(imax(x[0], x[1]), imax(x[2], x[3]));
     mny = imin(imin(y[0], y[1]), imin(y[2], y[3])), mxy = imax(imax(y[0], y[1]), imax(y[2], y[3]));
     ext = imax(mxx - mnx, mxy - mny);
@@ -108,6 +109,7 @@ static void quad_rec(const int *sx, const int *sy, const u32 *g, int flat, u32 p
     s0 = short_lines(c0, c1, r->steps, r->sc), s1 = short_lines(c1, c0, r->steps, r->sc);
     all = sliver || tiny || thin || o == 0 || !convex(x, y) || s0 + s1 >= r->steps || imax(s0, s1) > 0xffff;
     r->flags = ((ctrl >> 4) & 1u) | ((ctrl >> 4) & 2u) | (gour ? 4u : 0u) | (all ? 8u : 0u) | (o > 0 ? 16u : 0u);
+    if ((ctrl & 15u) == 1u) r->flags |= 128u; /* scaled sprite */
     r->ends = all ? 0 : s0 | s1 << 16;
     if (!flat && !(pmod & 0x80u) && ((pmod >> 3) & 7u) != 5u) r->flags |= 64u; /* end codes on */
     r->g01 = g[0] | g[1] << 16, r->g23 = g[2] | g[3] << 16;

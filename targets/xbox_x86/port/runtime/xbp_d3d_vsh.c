@@ -3,12 +3,16 @@
  * instructions use c[-38] and c[-37]; for programs using those reserved
  * constants, the host applies the viewport after interpreting the program. */
 #include <windows.h>
+#include <emmintrin.h>
 #include <math.h>
 #include <stdlib.h>
 #include <string.h>
 #include "xbp_d3d.h"
 #include "base.h"
+#include "frame_capture.h"
+#include "xbp_display.h"
 #include "xbp_d3d_vsh_index.h"
+#include "xbp_d3d_lighting.h"
 
 #define HANDLE0 XBP_VSH_HANDLE0
 #define F(w, bit, n) ((ins[w] >> (bit)) & ((1u << (n)) - 1u))
@@ -98,8 +102,14 @@ void xbp_vsh_fetch(u32 type, const u8 *p, f32x *o)
     }
 }
 
+static __forceinline s32 vp_constant_index(const u32 *ins, s32 a0)
+{
+    s32 ci = (s32)F(1, 13, 8) + (F(3, 1, 1) ? a0 : 0);
+    return ci;
+}
+
 /* XbpVshIn a (0), b (1) or c (2) of an instruction: a temporary, the vertex register or a constant, swizzled, negated */
-static void src(const u32 *ins, u32 which, f32x r[16][4], f32x v[16][4], s32 a0, int viewport, f32x *o)
+static __forceinline void src(const u32 *ins, u32 which, f32x r[16][4], f32x v[16][4], s32 a0, int viewport, f32x *o)
 {
     static const f32x zero[4] = {0, 0, 0, 0};
     static const f32x one[4] = {1, 1, 1, 1};
@@ -111,43 +121,66 @@ static void src(const u32 *ins, u32 which, f32x r[16][4], f32x v[16][4], s32 a0,
     if (mux == 1u) s = r[reg];
     else if (mux == 2u) s = v[F(1, 9, 4)];
     else if (mux == 3u) {
-        s32 ci = (s32)F(1, 13, 8) + (F(3, 1, 1) ? a0 : 0);
+        s32 ci = vp_constant_index(ins, a0);
         if (viewport && (ci == 58 || ci == 59)) s = ci == 58 ? one : zero;
         else s = ci >= 0 && ci < 192 ? g_xbp_vc[ci] : zero;
     } else s = zero;
+    if (sw == 0x1bu || sw == 0 || sw == 0x55u || sw == 0xaau || sw == 0xffu) {
+        __m128 value = sw == 0x1bu ? _mm_loadu_ps(s) : _mm_set1_ps(s[sw & 3u]);
+        if (neg) value = _mm_xor_ps(value, _mm_set1_ps(-0.0f));
+        _mm_storeu_ps(o, value);
+        return;
+    }
     for (u32 k = 0; k < 4u; k++) {
         f32x x = s[(sw >> (6u - 2u * k)) & 3u];
         o[k] = neg ? -x : x;
     }
 }
 
-static void put(f32x *d, const f32x *s, u32 mask)
+static __forceinline void put(f32x *d, const f32x *s, u32 mask)
 {
+    if (mask == 15u) { memcpy(d, s, 16); return; }
     for (u32 k = 0; k < 4u; k++)
         if (mask & (8u >> k)) d[k] = s[k];
 }
 
-static void mac(u32 op, const f32x *a, const f32x *b, const f32x *c, f32x *m, s32 *a0)
+/* Preserve the NV2A zero rule even for 0 * infinity. Keep dot products
+ * in the original evaluation order and never contract MAD into an FMA. */
+static __forceinline __m128 vp_mul(__m128 x, __m128 y)
 {
-    f32x d;
-    for (u32 k = 0; k < 4u; k++) {
-        switch (op) {
-        case 1: m[k] = a[k]; break;
-        case 2: m[k] = a[k] * b[k]; break;
-        case 3: m[k] = a[k] + c[k]; break;
-        case 4: m[k] = a[k] * b[k] + c[k]; break;
-        case 9: m[k] = a[k] < b[k] ? a[k] : b[k]; break;
-        case 10: m[k] = a[k] > b[k] ? a[k] : b[k]; break;
-        case 11: m[k] = a[k] < b[k] ? 1.0f : 0.0f; break;
-        case 12: m[k] = a[k] >= b[k] ? 1.0f : 0.0f; break;
-        default: break;
-        }
+    __m128 zero = _mm_setzero_ps();
+    __m128 mask = _mm_or_ps(_mm_cmpeq_ps(x, zero), _mm_cmpeq_ps(y, zero));
+    return _mm_andnot_ps(mask, _mm_mul_ps(x, y));
+}
+
+static __forceinline void mac(u32 op, const f32x *a, const f32x *b, const f32x *c, f32x *m, s32 *a0)
+{
+    __m128 x = _mm_loadu_ps(a), y, result;
+    if (op == 1u) { _mm_storeu_ps(m, x); return; }
+    if (op == 3u) { _mm_storeu_ps(m, _mm_add_ps(x, _mm_loadu_ps(c))); return; }
+    if (op == 13u) { *a0 = (s32)floorf(a[0]); return; }
+    if (op > 13u) return;
+    y = _mm_loadu_ps(b);
+    switch (op) {
+    case 2: result = vp_mul(x, y); break;
+    case 4: result = _mm_add_ps(vp_mul(x, y), _mm_loadu_ps(c)); break;
+    case 5: case 6: case 7: {
+        f32x d[4];
+        _mm_storeu_ps(d, vp_mul(x, y));
+        result = _mm_set1_ps(d[0] + d[1] + d[2] + (op == 7u ? d[3] : op == 6u ? b[3] : 0));
+        break;
     }
-    if (op >= 5u && op <= 7u) {
-        d = a[0] * b[0] + a[1] * b[1] + a[2] * b[2] + (op == 7u ? a[3] * b[3] : op == 6u ? b[3] : 0);
-        m[0] = m[1] = m[2] = m[3] = d;
-    } else if (op == 8u) m[0] = 1, m[1] = a[1] * b[1], m[2] = a[2], m[3] = b[3];
-    else if (op == 13u) *a0 = (s32)floorf(a[0]);
+    case 8:
+        _mm_storeu_ps(m, vp_mul(x, y));
+        m[0] = 1; m[2] = a[2]; m[3] = b[3];
+        return;
+    case 9: result = _mm_min_ps(x, y); break;
+    case 10: result = _mm_max_ps(x, y); break;
+    case 11: result = _mm_and_ps(_mm_cmplt_ps(x, y), _mm_set1_ps(1)); break;
+    case 12: result = _mm_and_ps(_mm_cmpge_ps(x, y), _mm_set1_ps(1)); break;
+    default: return;
+    }
+    _mm_storeu_ps(m, result);
 }
 
 static void ilu(u32 op, const f32x *c, f32x *l)
@@ -184,9 +217,10 @@ static void run(const XbpVsh *s, f32x v[16][4], f32x out[13][4], int viewport)
     for (u32 i = 0; i < s->n; i++) {
         const u32 *ins = s->code[i];
         u32 mo = F(1, 21, 4), io = F(1, 25, 3), mm = F(3, 24, 4), rr = F(3, 20, 4), im = F(3, 16, 4), om = F(3, 12, 4);
-        src(ins, 0, r, v, a0, viewport, a);
-        src(ins, 1, r, v, a0, viewport, b);
-        src(ins, 2, r, v, a0, viewport, c);
+        /* Only ADD, MAD and the paired ILU read C. MOV, ADD and ARL ignore B. */
+        if (mo) src(ins, 0, r, v, a0, viewport, a);
+        if (mo >= 2u && mo != 3u && mo <= 12u) src(ins, 1, r, v, a0, viewport, b);
+        if (io || mo == 3u || mo == 4u) src(ins, 2, r, v, a0, viewport, c);
         memset(m, 0, sizeof m), memset(l, 0, sizeof l);
         if (mo) mac(mo, a, b, c, m, &a0);
         if (io) ilu(io, c, l);
@@ -257,25 +291,8 @@ void xbp_vsh_push_vertex(const XbpVsh *program, f32x v[16][4], const f32x *matri
     place(outputs, out, program || composite, 0);
 }
 
-static void trace(const XbpVsh *s, u32 prim, u32 n, u32 count)
-{
-    static int left = -1;
-    char v[16] = {0};
-    if (left < 0) left = GetEnvironmentVariableA("XBP_TRACE_DRAWS", v, sizeof v) ? atoi(v) : 0;
-    if (left <= 0) return;
-    left--;
-    port_log("vsh draw: shader %08x (%u insns, %s), prim %u, %u vertices, %u drawn, tex0 %08x (fmt %08x)\n", g_xd.vshader, s->n,
-             s->std ? "viewport step" : "screen space", prim, n, count, g_xd.tex[0], g_xd.tex[0] ? rd32(g_xd.tex[0] + 12u) : 0);
-    for (u32 i = 0; i < n && i < 4u; i++)
-        port_log("  v%u: pos %g %g %g %g colour %08x uv %g %g\n", i, s_out[i].p[0], s_out[i].p[1], s_out[i].p[2], s_out[i].p[3],
-                 s_out[i].c, s_out[i].uv[0], s_out[i].uv[1]);
-    for (u32 i = 0; i < 4u; i++)
-        port_log("  c%u: %g %g %g %g\n", i, g_xbp_vc[i][0], g_xbp_vc[i][1], g_xbp_vc[i][2], g_xbp_vc[i][3]);
-    for (u32 i = 0; i < s->n; i++)
-        port_log("  insn %u: %08x %08x %08x %08x\n", i, s->code[i][0], s->code[i][1], s->code[i][2], s->code[i][3]);
-    for (u32 k = 0; k < 16u; k++)
-        if (s->in[k].used) port_log("  v%u from stream %u +%u type %02x\n", k, s->in[k].stream, s->in[k].offset, s->in[k].type);
-}
+#include "xbp_d3d_vsh_trace.h"
+#include "xbp_d3d_vsh_batch.h"
 
 /* n vertices from `first` of the streams (or of `up`, stream 0's data, at up_stride), drawn as prim */
 void xbp_vsh_draw(u32 prim, u32 first, u32 n, const u8 *up, u32 up_stride, const u16 *idx, u32 count)
@@ -286,7 +303,7 @@ void xbp_vsh_draw(u32 prim, u32 first, u32 n, const u8 *up, u32 up_stride, const
     u32 vertices;
     int viewport;
     f32x v[16][4], out[13][4], wvp[16];
-    if (!s || !n) return;
+    if (!s || !n || s->n > INSN_MAX) return;
     vertices = idx ? remap_vertices(idx, count, n) : n;
     if (!vertices) return;
     if (vertices > s_out_cap) {
@@ -314,7 +331,17 @@ void xbp_vsh_draw(u32 prim, u32 first, u32 n, const u8 *up, u32 up_stride, const
     }
     viewport = s->std && !(g_xd.constant_mode & 0x10u);
     if (!s->n) xbp_d3d_wvp(wvp);
-    for (u32 i = 0; i < vertices; i++) {
+    int tracing = trace_enabled();
+    u32 batch = s->n && vertices >= 4u && vp_batchable(s) ? vertices : 0;
+    if (batch) {
+        XbpVshBatch job = {s, base, stride, idx ? s_input_vertex : NULL, viewport};
+        if (!tracing && !g_fcap_on && g_xbp_max_draw == ~0u && !xbp_display.horplus) {
+            xbp_d3d_submit(prim, NULL, vertices, idx ? s_draw_indices : NULL, count, !viewport, &job);
+            return;
+        }
+        xbp_vsh_fill(&job, s_out, batch);
+    }
+    for (u32 i = batch; i < vertices; i++) {
         u32 vertex = idx ? s_input_vertex[i] : i;
         memset(out, 0, sizeof out);
         out[3][0] = out[3][1] = out[3][2] = out[3][3] = 1.0f;
@@ -326,65 +353,19 @@ void xbp_vsh_draw(u32 prim, u32 first, u32 n, const u8 *up, u32 up_stride, const
         if (s->n) run(s, v, out, viewport);
         else {
             for (u32 k = 0; k < 4u; k++) out[0][k] = v[0][0] * wvp[k] + v[0][1] * wvp[4u + k] + v[0][2] * wvp[8u + k] + wvp[12u + k];
-            memcpy(out[3], v[3], 16), memcpy(out[4], v[4], 16);
-            for (u32 tex = 0; tex < 4u; tex++) memcpy(out[9u + tex], v[9u + tex], sizeof out[9]);
+            fixed_vertex(s, v, out);
             out[5][0] = xbp_fog_coordinate(v[0], v[4][3], v[5][0]);
         }
         place(out, &s_out[i], s->n != 0, viewport);
     }
-    trace(s, prim, vertices, count);
-    xbp_d3d_submit(prim, s_out, vertices, idx ? s_draw_indices : NULL, count, s->n && !viewport);
+    if (tracing) trace(s, prim, vertices, count);
+    xbp_d3d_submit(prim, s_out, vertices, idx ? s_draw_indices : NULL, count, s->n && !viewport, NULL);
 }
 
-static void set_consts(s32 reg, u32 src, u32 n)
-{
-    static u32 told;
-    if (told < 40u && GetEnvironmentVariableA("XBP_TRACE_DRAWS", NULL, 0)) {
-        u32 w0 = rd32(src), w1 = rd32(src + 4u);
-        f32x f0, f1;
-        memcpy(&f0, &w0, 4), memcpy(&f1, &w1, 4);
-        told++, port_log("vsh constants %d x%u: %g %g ...\n", reg, n, f0, f1);
-    }
-    for (u32 i = 0; i < n; i++) {
-        s32 at = reg + (s32)i;
-        if (at >= 0 && at < 192) {
-            xbp_block_mark_constant((u32)at);
-            for (u32 k = 0; k < 4u; k++) {
-                u32 w = rd32(src + 16u * i + 4u * k);
-                memcpy(&g_xbp_vc[at][k], &w, 4);
-            }
-        }
-    }
-}
+#include "xbp_d3d_vsh_constants.h"
 
-static int h_c1(XbCpu *c, u32 *r) { set_consts((s32)c->ecx, c->edx, 1); *r = 0; return 1; }
-static int h_c4(XbCpu *c, u32 *r) { set_consts((s32)c->ecx, c->edx, 4); *r = 0; return 1; }
-static int h_cn_fast(XbCpu *c, u32 *r) { set_consts((s32)c->ecx, c->edx, D3A(0) / 4u); *r = 0; return 1; }
-static int h_cn(XbCpu *c, u32 *r) { set_consts((s32)D3A(0) + 96, D3A(1), D3A(2)); *r = 0; return 1; }
-static int h_select(XbCpu *c, u32 *r) { if (D3A(0)) g_xd.vshader = D3A(0); *r = 0; return 1; }
-static int h_nothing(XbCpu *c, u32 *r) { (void)c; *r = 0; return 1; }
-
-/* D3DDevice_GetVertexShaderConstant(slot, pConstantData, ConstantCount) */
-static int h_get(XbCpu *c, u32 *r)
-{
-    for (u32 i = 0; i < D3A(2); i++) {
-        s32 at = (s32)D3A(0) + (s32)i;
-        for (u32 k = 0; k < 4u; k++) {
-            u32 w = 0;
-            if (at >= 0 && at < 192) memcpy(&w, &g_xbp_vc[at][k], 4);
-            wr32(D3A(1) + 16u * i + 4u * k, w);
-        }
-    }
-    *r = 0;
-    return 1;
-}
-
-typedef struct VshEnt {
-    const char *name;
-    int (*h)(XbCpu *c, u32 *r);
-} VshEnt;
-
-static const VshEnt VSH[] = {
+const XbpD3dEntry xbp_vsh_entries[] = {
+    {"D3DDevice_GetVertexShaderSize", h_shader_size},
     {"D3DDevice_CreateVertexShader", h_create}, {"D3DDevice_SetVertexShaderConstant1", h_c1},
     {"D3DDevice_SetVertexShaderConstant4", h_c4}, {"D3DDevice_SetVertexShaderConstantNotInlineFast", h_cn_fast},
     {"D3DDevice_SetVertexShaderConstantNotInline", h_cn_fast}, {"D3DDevice::SetVertexShaderConstant", h_cn},
@@ -393,7 +374,20 @@ static const VshEnt VSH[] = {
 
 int xbp_d3d_vsh_call(const char *name, XbCpu *c, u32 *ret)
 {
-    for (const VshEnt *e = VSH; e->name; e++)
+    for (const XbpD3dEntry *e = xbp_vsh_entries; e->name; e++)
         if (!strcmp(e->name, name)) return e->h(c, ret);
     return -1;
 }
+
+#ifndef XBP_GPU_REPLAY
+#include "xbp_rewind_internal.h"
+void rw_shaders(RwState *s)
+{
+    u32 count = g_xbp_nvsh; /* immutable programs, append only */
+    RW(g_xbp_nvsh); RW(g_xbp_vc);
+    while (count > g_xbp_nvsh) {
+        free(g_xbp_vsh[--count]);
+        g_xbp_vsh[count] = NULL;
+    }
+}
+#endif

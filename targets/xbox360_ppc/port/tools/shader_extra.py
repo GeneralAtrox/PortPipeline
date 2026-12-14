@@ -12,6 +12,7 @@ Nearest existing: targets/xbox360_ppc/port/tools/shader_convert.py - the convert
 import json
 import struct
 
+from shader_memexport import MX_FLUSH, MX_FN  # re-exported for shader_convert
 from shader_decode import MADE, Unsupported, alu_fields, fetch_fields
 
 DIMS = ("1d", "2d", "3d")
@@ -19,69 +20,13 @@ TEX_DECL = {"1d": "Texture1D", "2d": "Texture2D", "3d": "Texture3D"}
 SIZE = {"1d": "xb_tsz1(tex%d)", "2d": "xb_tsz(tex%d)", "3d": "xb_tsz3(tex%d)"}
 SIZE_FN = {"xb_tsz1(": "float xb_tsz1(Texture1D t) { uint w; t.GetDimensions(w); return (float)w; }",
            "xb_tsz3(": "float3 xb_tsz3(Texture3D t) { uint w, h, d; t.GetDimensions(w, h, d); return float3(w, h, d); }"}
-MX_FLUSH = "    xb_mx_flush(xb_eA, xb_eM0, xb_eM1, xb_eM2, xb_eM3, xb_eM4, xb_mxw); xb_mxw = 0u;"
-# Formats written (ColorFormat): 6 8_8_8_8, 7 2_10_10_10, 25 16_16, 26 16_16_16_16, 31 16_16_FLOAT, 32 16_16_16_16_FLOAT, 36 32_FLOAT,
-# 37 32_32_FLOAT, 38 32_32_32_32_FLOAT; any other writes nothing, as Xenia. Number format (s.z bits 16..18): 0 unsigned fraction, 1 signed
-# fraction, 2 unsigned integer, 3 signed integer. Byte order (s.z bits 0..2): 1 8in16, 2 8in32, 3 16in32, 4 8in64, 5 8in128.
-MX_FN = r"""RWByteAddressBuffer xb_mx : register(u4);
-void xb_mx_record(uint at, uint v)
-{
-    uint bytes, i;
-    xb_mx.GetDimensions(bytes);
-    xb_mx.InterlockedAdd(0u, 1u, i);
-    if (i < (bytes - 8u) / 8u) xb_mx.Store2(8u + 8u * i, uint2(at & 0x1FFFFFFCu, v));
-}
-uint xb_mx_sw(uint v, uint e)
-{
-    if (e == 1u) return ((v & 0x00FF00FFu) << 8) | ((v >> 8) & 0x00FF00FFu);
-    if (e == 2u || e >= 4u) return (v << 24) | ((v & 0xFF00u) << 8) | ((v >> 8) & 0xFF00u) | (v >> 24);
-    if (e == 3u) return (v << 16) | (v >> 16);
-    return v;
-}
-uint xb_mx_c(float v, uint nf, uint b)
-{
-    uint m = (1u << b) - 1u;
-    if (nf == 1u) return (uint)(int)round(clamp(v, -1.0, 1.0) * (float)(m >> 1)) & m;
-    if (nf == 2u) return (uint)v & m;
-    if (nf == 3u) return (uint)(int)v & m;
-    return (uint)round(saturate(v) * (float)m) & m;
-}
-void xb_mx_w(uint at, uint4 d, uint n, uint e)
-{
-    [unroll] for (uint k = 0u; k < 4u; k++)
-        if (k < n) {
-            uint j = (e == 4u && n >= 2u) ? (k ^ 1u) : (e == 5u && n == 4u) ? (k ^ 3u) : k;
-            xb_mx_record(at + 4u * j, xb_mx_sw(d[k], e));
-        }
-}
-void xb_mx_put(float4 ea, float4 v, uint k)
-{
-    uint4 s = asuint(ea);
-    uint e = s.z & 7u, f = (s.z >> 8) & 63u, nf = (s.z >> 16) & 7u, i = (s.y & 0x7FFFFFu) + k, at = (s.x & 0x3FFFFFFFu) << 2;
-    if (((s.z >> 19) & 1u) != 0u && (f == 6u || f == 7u || f == 26u || f == 32u || f == 38u)) v = v.zyxw;
-    if (f == 6u) xb_mx_w(at + 4u * i, uint4(xb_mx_c(v.x, nf, 8u) | (xb_mx_c(v.y, nf, 8u) << 8) | (xb_mx_c(v.z, nf, 8u) << 16) | (xb_mx_c(v.w, nf, 8u) << 24), 0, 0, 0), 1u, e);
-    else if (f == 7u) xb_mx_w(at + 4u * i, uint4(xb_mx_c(v.x, nf, 10u) | (xb_mx_c(v.y, nf, 10u) << 10) | (xb_mx_c(v.z, nf, 10u) << 20) | (xb_mx_c(v.w, nf, 2u) << 30), 0, 0, 0), 1u, e);
-    else if (f == 25u) xb_mx_w(at + 4u * i, uint4(xb_mx_c(v.x, nf, 16u) | (xb_mx_c(v.y, nf, 16u) << 16), 0, 0, 0), 1u, e);
-    else if (f == 26u) xb_mx_w(at + 8u * i, uint4(xb_mx_c(v.x, nf, 16u) | (xb_mx_c(v.y, nf, 16u) << 16), xb_mx_c(v.z, nf, 16u) | (xb_mx_c(v.w, nf, 16u) << 16), 0, 0), 2u, e);
-    else if (f == 31u) xb_mx_w(at + 4u * i, uint4(f32tof16(v.x) | (f32tof16(v.y) << 16), 0, 0, 0), 1u, e);
-    else if (f == 32u) xb_mx_w(at + 8u * i, uint4(f32tof16(v.x) | (f32tof16(v.y) << 16), f32tof16(v.z) | (f32tof16(v.w) << 16), 0, 0), 2u, e);
-    else if (f == 36u) xb_mx_w(at + 4u * i, asuint(v), 1u, e);
-    else if (f == 37u) xb_mx_w(at + 8u * i, asuint(v), 2u, e);
-    else if (f == 38u) xb_mx_w(at + 16u * i, asuint(v), 4u, e);
-}
-void xb_mx_flush(float4 ea, float4 m0, float4 m1, float4 m2, float4 m3, float4 m4, uint w)
-{
-    if ((w & 1u) != 0u) xb_mx_put(ea, m0, 0u);
-    if ((w & 2u) != 0u) xb_mx_put(ea, m1, 1u);
-    if ((w & 4u) != 0u) xb_mx_put(ea, m2, 2u);
-    if ((w & 8u) != 0u) xb_mx_put(ea, m3, 3u);
-    if ((w & 16u) != 0u) xb_mx_put(ea, m4, 4u);
-}"""
 
 
 def literal_registers(c, values):
     """Later containers can upload several disjoint ranges from the prefix, including low constants."""
     data = c["container"]
+    if c.get("literal_indices"):
+        return dict(zip(c["literal_indices"], values, strict=True))
     fallback = dict(enumerate(values, 256 - len(values)))
     if not values or data[:3] != b"\x10\x2a\x11":
         return fallback

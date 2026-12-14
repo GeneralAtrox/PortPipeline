@@ -25,7 +25,7 @@
 // ...", then one line per script and round that changed anything (round, script, entries made, removed, bodies
 // changed, code bytes decoded, cleared, references added less deleted) and under it the entries ("+", "-", "~").
 // 2 the bound on rounds. Runs on the master in place of the list, before TcBodyCheck and TcCatalog.
-//@category DecompPipeline
+//@category PortPipeline
 import ghidra.app.script.GhidraScript;
 import ghidra.program.model.address.*;
 import ghidra.program.model.listing.*;

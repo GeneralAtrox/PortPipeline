@@ -1,7 +1,7 @@
 """Xbox 360 XDK static libraries (.lib): archive members, big-endian PowerPC COFF objects, and each function's code with
 the fields the linker fills in.
 
-DecompPipeline's own reader, written from the Microsoft PE/COFF specification (archive format, object header, section
+PortPipeline's own reader, written from the Microsoft PE/COFF specification (archive format, object header, section
 table, symbol table, relocations, the import and anonymous object headers); no third-party code. The library files are
 data: they are parsed, never run. The headers are little endian, the code big endian.
 

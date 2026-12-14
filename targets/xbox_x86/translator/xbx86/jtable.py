@@ -87,7 +87,7 @@ def _table(ws, w, ins, lo, hi, *, port=False):
             if p.mn == "cmp" and p.ops[0] == track and p.ops[1][0] == "i":
                 n = p.ops[1][1] + (1 if branch == "ja" else 0)
                 break
-            if p.mn == "cmp" and p.ops[0] == track and p.ops[1][0] == "r" and p.ops[1][2] == 32 and p.ops[1][1] not in (4, 5):
+            if p.mn == "cmp" and p.ops[0] == track and p.ops[1][0] == "r" and p.ops[1][2] == 32 and p.ops[1][1] != 4:
                 if equal_edge is not None:
                     return None
                 return ("reg", p.addr, p.ops[1][1], branch, list(chain), bytes_at)  # walk() proves the register
@@ -107,9 +107,9 @@ def _table(ws, w, ins, lo, hi, *, port=False):
     return targets
 
 
-def _targets(ws, w, ins, lo, hi, n, chain, bytes_at):
+def _targets(ws, w, ins, lo, hi, n, chain, bytes_at, first=0):
     o = ins.ops[0]
-    if n is None or not 0 < n <= 1024:
+    if n is None or not 0 <= first < n <= 1024:
         return None
     byte_end = None
     if bytes_at is not None:
@@ -121,7 +121,7 @@ def _targets(ws, w, ins, lo, hi, n, chain, bytes_at):
     off = o[4] - ws.base
     if not 0 <= off <= len(ws.buf) - 4 * n:
         return None
-    targets = sorted(set(struct.unpack_from("<%dI" % n, ws.buf, off)))
+    targets = sorted(set(struct.unpack_from("<%dI" % (n - first), ws.buf, off + first * 4)))
     if not all(lo <= t < hi for t in targets):
         return None
     w.chains[ins.addr] = chain + [ins.addr]
@@ -184,7 +184,8 @@ TOP, KEEP = "top", "keep"
 LOOPS = ("loop", "loope", "loopne")
 IMPLICIT = {"cdq": (2,), "cwd": (2,), "cwde": (0,), "cbw": (0,), "mul": (0, 2), "div": (0, 2), "idiv": (0, 2),
             "rdtsc": (0, 2), "cpuid": (0, 1, 2, 3), "cmpxchg": (0,), "lahf": (0,), "xlat": (0,), "call": (0, 1, 2),
-            "loop": (1,), "loope": (1,), "loopne": (1,)}  # call: the registers the calling convention gives the callee
+            "loop": (1,), "loope": (1,), "loopne": (1,), "leave": (5,), "enter": (5,)}
+# call: the registers the calling convention gives the callee; leave and enter write ebp without naming it
 STRING = ("movs", "stos", "lods", "scas", "cmps", "ins", "outs")
 NOWRITE = ("cmp", "test", "push", "bt", "nop", "ret", "call")
 
@@ -202,7 +203,7 @@ def _effect(p, r):
         if k == 0 and not (mn[0] == "j" or mn in NOWRITE):
             if mn == "mov" and o[2] == 32 and p.ops[1][0] == "i":
                 return p.ops[1][1] & 0xFFFFFFFF
-            return 0 if mn in ("xor", "sub") and len(p.ops) > 1 and p.ops[1] == o else TOP
+            return 0 if mn in ("xor", "sub") and o[2] == 32 and len(p.ops) > 1 and p.ops[1] == o else TOP
         if k > 0 and mn in ("xchg", "xadd", "cmpxchg"):
             return TOP
     return KEEP
@@ -223,6 +224,11 @@ def _succ(p):
 
 def _guarded_dispatch(w, start, branch, dispatch):
     """An unsigned branch into the dispatch must independently bound its index."""
+    if branch.mn == "je" and branch.ops[0] == ("j", dispatch):
+        # Optional selector: if the object is absent the index stays zero,
+        # otherwise a subsequent unsigned comparison guards the loaded value.
+        index = w.insns[dispatch].ops[0][2]
+        return const_at(w, start, branch.addr, index) == 0
     if branch.mn not in ("jb", "jbe") or branch.ops[0] != ("j", dispatch) or branch.addr in w.labels:
         return False
     cmp = _prev(w, branch.addr)
@@ -269,6 +275,25 @@ def valid_chain(w, start, dispatch, chain):
                for p in w.insns.values() if p.addr not in (chain[0], equal_edge))
 
 
+def _popped_constant(w, start, pop):
+    """An immediate pushed before POP, possibly across stores above the pushed word."""
+    p = pop
+    while p.addr != start and p.addr not in w.labels:
+        p = _prev(w, p.addr)
+        if p is None:
+            break
+        if p.mn == "push" and p.ops[0][0] == "i" and p.ops[0][2] == 32:
+            return p.ops[0][1]
+        if p.mn in ("sar", "shr", "shl", "xor", "add") and p.ops[0][0] == "r" and _reg(p.ops[0]) != 4:
+            continue
+        if p.mn != "mov":
+            break
+        d = p.ops[0]
+        if d[:4] != ("m", 4, None, 1) or len(d) != 6 or not 4 <= d[4] <= 0x7fffffff:
+            break
+    return TOP
+
+
 def const_at(w, start, at, r):
     """The constant register r holds on entry to the walked instruction at `at` on every path from start, else None."""
     state, work = {start: TOP}, [start]
@@ -277,6 +302,8 @@ def const_at(w, start, at, r):
         if p is None:
             continue
         e = _effect(p, r)
+        if p.mn == "pop" and p.ops[0] == ("r", r, 32) and r != 4:
+            e = _popped_constant(w, start, p)
         out = state[p.addr] if e == KEEP else e
         for t in _succ(p):
             if t not in w.insns:

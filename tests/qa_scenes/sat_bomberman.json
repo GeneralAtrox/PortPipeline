@@ -1,0 +1,22 @@
+{
+  "game": "sat_bomberman",
+  "title": "Saturn Bomberman",
+  "console": "saturn",
+  "catalogue": "saturnbomberman",
+  "scenes": [
+    {
+      "id": "title",
+      "frame": 2600,
+      "fast": true,
+      "world": false,
+      "input": "START@2001+6"
+    },
+    {
+      "id": "menu",
+      "frame": 3400,
+      "fast": true,
+      "world": false,
+      "input": "START@2001+6,START@2700+6"
+    }
+  ]
+}

@@ -7,6 +7,7 @@ Nearest existing: Kit.want, one process, which took about 4 s a function on the 
 last 13,000); tools/readable_tx.py's pool runs model calls and has no per-process Kit.
 """
 import concurrent.futures
+import os
 import time
 
 _kit = None
@@ -30,8 +31,8 @@ def translate_all(kit, jobs, todo=None):
     whose C shows a translator change's old form, which one process took over 90 minutes for in Too Human)."""
     kit.open()                      # builds the analyses' caches once, before any worker reads them
     if todo is None:
-        have = kit.have()
-        todo = [a for a in sorted(kit.ws.bodies) if a not in have and not kit.replaced(a)]
+        from xb_catalog import pending
+        todo = pending(kit, os.environ.get("XB_CATALOG_PROJECT"))
     size = {a: f.get("size", 0) for a, f in kit.ws.catalog.items()}
     print(f"{len(todo)} to translate, {jobs} workers", flush=True)
     t0 = last = time.time()
@@ -44,6 +45,7 @@ def translate_all(kit, jobs, todo=None):
                 times.write(f"{secs:.1f}\t{addr:08x}\t{size.get(addr, 0)}\t{why or 'written'}\n")
                 if why is None:
                     written += 1
+                    kit.state["failed"].pop(f"{addr:08x}", None)
                 else:
                     failed += 1
                     kit.state["failed"][f"{addr:08x}"] = why

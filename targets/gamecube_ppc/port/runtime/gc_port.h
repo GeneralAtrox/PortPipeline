@@ -67,7 +67,13 @@ extern const int gc_dsp_zelda;
 
 typedef struct GcRelSection {
     u32 module, index, address, size, executable;
+    u32 variant_index, variant_size; /* the executable section that distinguishes overlays sharing a guest ID */
 } GcRelSection;
+
+static inline int gc_rel_virtual(u32 address)
+{
+    return address - 0x7E800000u < 0x01800000u || address - 0x81800000u < 0x06800000u;
+}
 
 extern const GcRelSection gc_rel_sections[];
 extern const unsigned gc_rel_section_count;

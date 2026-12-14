@@ -1,0 +1,48 @@
+{
+  "game": "skies",
+  "title": "Skies of Arcadia Legends",
+  "console": "gamecube",
+  "catalogue": "arcadia",
+  "scenes": [
+    {
+      "id": "title",
+      "frame": 1500,
+      "fast": true,
+      "world": false,
+      "input": "START@300+5,START@900+5"
+    },
+    {
+      "id": "menu",
+      "frame": 1740,
+      "fast": false,
+      "world": false,
+      "input": "START@300+5,START@900+5,START@1500+5,A@1650+6,A@1800+6,A@2100+6,A@2700+6,START@3600+6"
+    },
+    {
+      "id": "level_1",
+      "frame": 4500,
+      "fast": false,
+      "world": true,
+      "input": "START@300+5,START@900+5,START@1500+5,A@1650+6,A@1800+6,A@2100+6,A@2700+6,START@3600+6",
+      "stems": [
+        "music",
+        "sfx",
+        "voices"
+      ]
+    },
+    {
+      "id": "arena",
+      "frame": 6000,
+      "fast": false,
+      "world": true,
+      "input": "START@300+5,START@900+5,START@1500+5,A@1650+6,A@1800+6,A@2100+6,A@2700+6,START@3600+6,A@4800+6"
+    },
+    {
+      "id": "cutscene",
+      "frame": 3180,
+      "fast": false,
+      "world": false,
+      "input": "START@300+5,START@900+5,START@1500+5,A@1650+6,A@1800+6,A@2100+6,A@2700+6,START@3600+6"
+    }
+  ]
+}

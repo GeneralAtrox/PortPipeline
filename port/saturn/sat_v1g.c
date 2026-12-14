@@ -19,6 +19,7 @@
 #include "sat_vdp.h"
 #include "sat_gpu.h"
 #include "work_count.h"
+#include "sat_display.h"
 
 enum { MAXREC = 32768 };
 typedef struct { int kmap[4], kmisc[4]; float krt[4]; int kfill[4]; } Konst;
@@ -150,8 +151,9 @@ static int targets(u32 sw, u32 h, int ox)
     u32 r[4];
     int c = sat_v1g_scale_get();
     memset(&m, 0, sizeof m);
-    if (c == 3 && g_gfx.frame_w && g_gfx.frame_h) {
-        gfx_screen_rect(g_gfx.frame_w, g_gfx.frame_h, g_gfx.wide_k, g_gfx.tall_k, r);
+    int custom = !g_check && sat_display_target(sw, h, &r[2], &r[3]);
+    if (custom || (c == 3 && g_gfx.frame_w && g_gfx.frame_h)) {
+        if (!custom) gfx_screen_rect(g_gfx.frame_w, g_gfx.frame_h, g_gfx.wide_k, g_gfx.tall_k, r);
         m.nx = (int)r[2], m.dx = (int)sw, m.ny = (int)r[3], m.dy = (int)h;
         if (m.nx < m.dx || m.ny < m.dy) m.nx = m.dx = m.ny = m.dy = 1; /* never under the Saturn's own size */
     } else {
@@ -336,25 +338,7 @@ void sat_v1g_erase(const u8 *fb, u32 data, u32 x0, u32 y0, u32 x1, u32 y1)
     gfx_unlock();
 }
 
-void sat_v1g_save(const u8 *fb)
-{
-    int i = fb == sat_v1_fb[0] ? 0 : 1;
-    if (!g_rt[2].tex) return;
-    gfx_lock();
-    ID3D11DeviceContext_CopyResource(g_gfx.ctx, (ID3D11Resource *)g_rt[2].tex, (ID3D11Resource *)g_rt[i].tex);
-    g_saved_valid = g_rt[i].valid, g_rt[2].stale = g_rt[i].stale, g_rt[2].ahead = g_rt[i].ahead;
-    gfx_unlock();
-}
-
-void sat_v1g_restore(const u8 *fb)
-{
-    int i = fb == sat_v1_fb[0] ? 0 : 1;
-    if (!g_rt[2].tex) return;
-    gfx_lock();
-    ID3D11DeviceContext_CopyResource(g_gfx.ctx, (ID3D11Resource *)g_rt[i].tex, (ID3D11Resource *)g_rt[2].tex);
-    g_rt[i].valid = g_saved_valid, g_rt[i].stale = g_rt[2].stale, g_rt[i].ahead = g_rt[2].ahead;
-    gfx_unlock();
-}
+#include "sat_v1g_state.h"
 
 /* --vdp1 check (scale 1): target i against the CPU's framebuffer, the first differing dots logged with the list's vertical
  * blank (--v1dump that number lists its commands); once per list */

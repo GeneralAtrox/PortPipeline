@@ -1,6 +1,6 @@
 # What this target consulted
 
-DecompPipeline is the user's own work. Every file in this target was written for DP. Nothing below was copied:
+PortPipeline is the user's own work. Every file in this target was written for DP. Nothing below was copied:
 code, tables and wording were all written fresh from the description each source gives. Third-party tools were
 read to learn facts and to cross-check results only.
 

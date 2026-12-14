@@ -158,6 +158,22 @@ void port_vram_sync(void)
     g_st.sync_ticks += (u64)(t1.QuadPart - t0.QuadPart);
 }
 
+/* The 32-bit alias is independent storage. Once used, retain its merged
+ * image as well. The common 64-bit-only case never scans a second 8 MB. */
+u8 *dc_vram_shadow(void) { return g_st.pages32 ? (u8 *)g_shadow : NULL; }
+
+void dc_vram_restore(void)
+{
+    if (!g_st.pages32) return;
+    u32 v = g_mapped[V32_P2] ? V32_P2 : V32_P1;
+    void *p = (void *)(uintptr_t)k_view[v];
+    DWORD old;
+    if (VirtualProtect(p, VRAM_SIZE, PAGE_READWRITE, &old)) {
+        memcpy(p, g_shadow, VRAM_SIZE);
+        reclose(v, 0, VPAGES);
+    }
+}
+
 /* At exit: what guest code stored in video memory. */
 void guest_vram_report(void)
 {

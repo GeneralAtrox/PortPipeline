@@ -32,6 +32,7 @@ typedef struct {
     jmp_buf jb;
 } TxJmpSite;
 
+#include "dc_rewind_region.h"
 static TxJmpSite g_site[SITES];
 static u32 g_nsite, g_next, g_back_sp, g_back_value;
 static u64 g_arm_count;

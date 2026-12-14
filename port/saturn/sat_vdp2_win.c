@@ -8,7 +8,7 @@
  * its horizon through window 0 and moves the sky sideways through NBG1's line scroll.
  * A picture wider than the screen (sat_wide.c): a window reaching the screen's left or right edge reaches the wide edge.
  * Not yet: the sprite window (its layers are drawn as if the sprite window bit were 0), the colour calculation and
- * rotation parameter windows, vertical cell scroll, double-density interlace: each is logged once when a game turns it on.
+ * rotation parameter windows, vertical cell scroll: each is logged once when a game turns it on.
  *
  * Nearest existing: sat_vdp2_rot.c - RBG0's coordinates beside the composer the same way; sat_vdp2.c is at the kit's
  * file size limit. */
@@ -53,7 +53,6 @@ void sat_win_setup(void)
     u32 tvmd = R(0);
     memset(&g_w, 0, sizeof g_w);
     g_w.hires = (tvmd & 2u) != 0;
-    if (!sat_v1g_replay && ((tvmd >> 6) & 3u) == 3u) once(1, "double-density interlace for windows and line scroll");
     for (int d = 0; d < 2; d++) {
         u32 o = 0xc0u + 8u * (u32)d, lo = 0xd8u + 4u * (u32)d;
         g_w.xs[d] = R(o) & 0x3ffu;
@@ -94,7 +93,7 @@ void sat_win_line(SatWinLine *l, u32 y, const SatPlane *p)
         if (xs >= 0x380u) xs = 0; /* Mednafen's: a start past the line is 0, an end past it an empty window */
         if (xe >= 0x380u) xs = 2u, xe = 0;
         if (!g_w.hires) xs >>= 1, xe >>= 1;
-        if (y < g_w.ys[d] || y > g_w.ye[d] || xe < xs) {
+        if (sat_replay_v2_line(y) < g_w.ys[d] || sat_replay_v2_line(y) > g_w.ye[d] || xe < xs) {
             l->xs[d] = 0x80000000u; /* no window: no dot of a widened line (from -256) reaches it */
             l->xw[d] = 0;
         } else {
@@ -116,7 +115,7 @@ void sat_win_line(SatWinLine *l, u32 y, const SatPlane *p)
                 a += 4u;
             }
             if (g_w.ls[n] & 4u) {
-                l->scy[n] = (((vw(a) & 0x7ffu) << 8) | (vw(a + 2u) >> 8)) + p[n].scy + (y & ((1u << lss) - 1u)) * p[n].zy;
+                l->scy[n] = (((vw(a) & 0x7ffu) << 8) | (vw(a + 2u) >> 8)) + p[n].scy + (sat_replay_v2_line(y) & ((1u << lss) - 1u)) * p[n].zy;
                 a += 4u;
             }
             if (g_w.ls[n] & 8u) l->zx[n] = ((vw(a) & 7u) << 8) | (vw(a + 2u) >> 8);

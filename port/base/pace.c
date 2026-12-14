@@ -56,6 +56,8 @@ void pace_nap_until(u64 deadline_us, int extra)
 #define SLICE_US 10000u
 static PortSpeedClock g_game;
 static u64 g_pumped;
+static int g_guest;
+static u64 tick_time(u32 hz) { return g_guest ? port_guest_ticks(hz) : host_ticks(hz); }
 
 static int normal(void)
 {
@@ -65,8 +67,8 @@ static int normal(void)
 }
 static u64 game_ticks(u32 hz)
 {
-    if (normal()) return host_ticks(hz);
-    return (u64)port_speed_clock(&g_game, (s64)host_ticks(1000000u), 1u) * hz / 1000000u;
+    if (normal()) return tick_time(hz);
+    return (u64)port_speed_clock(&g_game, (s64)tick_time(1000000u), 1u) * hz / 1000000u;
 }
 /* The real time (host_ticks at 1 MHz) to nap toward while the game's clock is short of due (microseconds): due itself at
  * the normal speed (*sliced 0); else what is left of it at the speed now, a slice at most. */
@@ -75,8 +77,11 @@ static u64 real_due(u64 due, int *sliced)
     u64 real, game, left;
     u32 pct;
     *sliced = !normal();
-    if (!*sliced) return due;
-    real = host_ticks(1000000u), game = (u64)port_speed_clock(&g_game, (s64)real, 1u), pct = port_game_speed();
+    if (!*sliced && !g_guest) return due;
+    real = host_ticks(1000000u);
+    game = tick_time(1000000u);
+    if (*sliced) game = (u64)port_speed_clock(&g_game, (s64)game, 1u);
+    pct = g_guest && port_speed_rate() > 1u ? 100u * port_speed_rate() : port_game_speed();
     left = game >= due ? 0u : (due - game) * 100u / (pct ? pct : 100u);
     return real + (left < SLICE_US ? left : SLICE_US);
 }
@@ -122,6 +127,9 @@ void pace_next_tick(u32 hz, PaceIdle idle)
     u64 next, due_us, stalled_at = 0, late = 0;
     u32 ms = 0;
     int sliced;
+    /* Dreamcast and Xbox 360 sample Fast Forward just before this tick. Keep
+     * using the offset clock on release. Saturn divides its own waits already. */
+    if (port_speed_rate() > 1u) g_guest = 1;
     port_speed_gen(); /* logs a new Game speed in a run without a window too */
     if (drop_old < 0) { const char *e = getenv("PACE_DROP_NOW"); drop_old = e && e[0] == '0'; stall_read(); }
     if (g_stall_every && ++g_stall_ticks % g_stall_every == 0) {

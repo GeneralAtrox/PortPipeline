@@ -5,6 +5,7 @@
 #include <string.h>
 #include <windows.h>
 #include "base.h"
+#include "netplay.h"
 #include "console.h"
 #include "session.h"
 #include "perf.h"
@@ -44,7 +45,7 @@ void host_fast_end(void)
     QueryPerformanceCounter(&g_base);
 }
 
-u64 host_ticks(u32 hz)
+static u64 ticks(u32 hz, int guest)
 {
     LARGE_INTEGER now;
     if (g_fixed_clock) {
@@ -55,8 +56,26 @@ u64 host_ticks(u32 hz)
         QueryPerformanceFrequency(&g_freq);
         QueryPerformanceCounter(&g_base);
     }
-    QueryPerformanceCounter(&now);
-    return g_virt * hz / VIRT_HZ + (u64)(now.QuadPart - g_base.QuadPart) * hz / (u64)g_freq.QuadPart;
+    if (guest) now.QuadPart = port_speed_counter();
+    else QueryPerformanceCounter(&now);
+    /* Split before multiplying: a high-frequency guest counter can wrap the
+     * intermediate product during a long accelerated session. */
+    u64 elapsed = (u64)(now.QuadPart - g_base.QuadPart), freq = (u64)g_freq.QuadPart;
+    return g_virt * hz / VIRT_HZ + elapsed / freq * hz + elapsed % freq * hz / freq;
+}
+
+u64 host_ticks(u32 hz) { return ticks(hz, 0); }
+u64 port_guest_ticks(u32 hz) { return ticks(hz, 1); }
+
+static void virtual_time(HostTime *t, u32 secs)
+{
+    t->year = 2000;
+    t->month = 1;
+    t->day = 1;
+    t->hour = (u16)(12u + secs / 3600u % 12u);
+    t->minute = (u16)(secs / 60u % 60u);
+    t->second = (u16)(secs % 60u);
+    t->day_of_week = 6;
 }
 
 static void clock_time(HostTime *t)
@@ -66,13 +85,7 @@ static void clock_time(HostTime *t)
      * a file the game saves in it is stamped as on the console. */
     if ((g_fixed_clock && !g_fast_stretch) || g_fast_until) {
         u32 secs = g_fixed_clock ? (u32)(g_virt / VIRT_HZ) : (u32)host_ticks(1u);
-        t->year = 2000;
-        t->month = 1;
-        t->day = 1;
-        t->hour = (u16)(12u + secs / 3600u % 12u);
-        t->minute = (u16)(secs / 60u % 60u);
-        t->second = (u16)(secs % 60u);
-        t->day_of_week = 6;
+        virtual_time(t, secs);
         return;
     }
     GetLocalTime(&s);
@@ -88,6 +101,19 @@ static void clock_time(HostTime *t)
 void host_local_time(HostTime *t)
 {
     clock_time(t);
+#ifdef DP_QA_BOUNDARY
+    /* Vary the host input before recorded or network time replaces it.
+     * Ordinary builds have no extra reads or branches. */
+    char probe[16];
+    if (GetEnvironmentVariableA("DP_BOUNDARY_PERTURB", probe, sizeof probe) == 5 && !strcmp(probe, "clock")) {
+        static LONG reported;
+        t->second = (u16)((t->second + 17u) % 60u);
+        if (!InterlockedExchange(&reported, 1)) port_log("QA boundary: clock +17 seconds modulo 60\n");
+    }
+#endif
+    /* Peers restore the virtual counter with the guest. Derive the entire RTC from it before
+     * recording or replay, including timestamps written into a newly formatted VMU. */
+    if (g_fixed_clock && np_current()) virtual_time(t, (u32)(g_virt / VIRT_HZ));
     session_time(t); /* recorded, or the replay's */
 }
 
@@ -96,12 +122,12 @@ void host_sleep_ms(u32 ms) { Sleep(ms); }
 /* The pacing loop (the console's wait for its next tick) moves the virtual clock through these. */
 u64 *host_virt_ptr(void) { return &g_virt; } /* port_extra_state saves it around an in-between frame */
 void host_virt_to_tick(void) { g_virt = g_vblank_virt = (g_virt / VIRT_PER_TICK + 1u) * VIRT_PER_TICK; }
-void host_tick_real(void) { g_vblank_virt = host_ticks(VIRT_HZ); }
+void host_tick_real(void) { g_vblank_virt = port_guest_ticks(VIRT_HZ); }
 void host_clear_fixed(void) { g_fixed_clock = 0; }
 
 u32 host_tick_phase(int look)
 {
-    u64 now = look || !g_fixed_clock ? host_ticks(VIRT_HZ) : g_virt;
+    u64 now = look || !g_fixed_clock ? port_guest_ticks(VIRT_HZ) : g_virt;
     u64 d = now > g_vblank_virt ? now - g_vblank_virt : 0u;
     return d >= VIRT_PER_TICK ? 65536u : (u32)(d * 65536u / VIRT_PER_TICK);
 }
@@ -145,7 +171,9 @@ static int save_path(const char *name, char *path, u32 size)
         if (slash) *slash = '\0';
         sprintf_s(g_save_dir, sizeof g_save_dir, "%s\\data\\saves", slash ? exe : "."); /* host/host_data.cpp */
     }
-    return sprintf_s(path, size, "%s\\%s", g_save_dir, name) > 0;
+    size_t n = strlen(name);
+    int isolate = np_current() && (n < 8 || strcmp(name+n-8, ".netplay"));
+    return sprintf_s(path, size, "%s\\%s%s", g_save_dir, name, isolate ? ".netplay" : "") > 0;
 }
 
 static int save_read(const char *name, void *buf, u32 size)
@@ -196,6 +224,7 @@ int host_save_write(const char *name, const void *buf, u32 size)
     HANDLE f;
     DWORD put = 0;
     int ok;
+    if (np_silent()) return 1;
     if (!save_path(name, path, sizeof path)) return -1;
     make_parents(path);
     sprintf_s(tmp, sizeof tmp, "%s.new", path);

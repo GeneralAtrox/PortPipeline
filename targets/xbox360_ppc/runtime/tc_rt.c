@@ -1,4 +1,4 @@
-/* DecompPipeline Xbox 360 runtime implementation: guest memory (big endian) in four regions, loaded like the
+/* PortPipeline Xbox 360 runtime implementation: guest memory (big endian) in four regions, loaded like the
  * oracle's Ghidra program; the write set, the call log and the report (instruction helpers: tc_ppc.c). */
 #include <stdio.h>
 #include <stdlib.h>
@@ -226,7 +226,6 @@ u64 tc_call(u32 target, const TcArgs *args)
     g_ncalls++;
     return rv;
 }
-
 f64 tc_callf(u32 target, const TcArgs *args)
 {
     u64 b = g_ncalls < 16 ? g_frets[g_ncalls] : 0;
@@ -237,13 +236,11 @@ f64 tc_callf(u32 target, const TcArgs *args)
     memcpy(&d, &b, 8);
     return d;
 }
-
 /* The last call's other result: its r3 after a tc_callf, its f1 after a tc_call (the mocked callee sets both). */
 u64 tc_lastr(void)
 {
     return g_ncalls >= 1 && g_ncalls <= 16 ? g_rets[g_ncalls - 1] : 0;
 }
-
 f64 tc_lastf(void)
 {
     u64 b = g_ncalls >= 1 && g_ncalls <= 16 ? g_frets[g_ncalls - 1] : 0;
@@ -251,13 +248,11 @@ f64 tc_lastf(void)
     memcpy(&d, &b, 8);
     return d;
 }
-
 static FILE *open_file(const char *path, const char *mode)
 {
     FILE *f = NULL;
     return fopen_s(&f, path, mode) == 0 ? f : NULL;
 }
-
 static u8 *read_file(const char *path, long *size)
 {
     FILE *f = open_file(path, "rb");
@@ -273,7 +268,6 @@ static u8 *read_file(const char *path, long *size)
     fclose(f);
     return buf;
 }
-
 static int region_init(Region *r, u32 lo, u32 size, int compared)
 {
     r->lo = lo;
@@ -284,7 +278,6 @@ static int region_init(Region *r, u32 lo, u32 size, int compared)
     r->written = (u8 *)calloc(size / 8 + 1, 1);
     return r->mem && r->pristine && r->written;
 }
-
 int tcrt_init(const char *image, const char *code_ranges)
 {
     long size = 0;
@@ -311,7 +304,6 @@ int tcrt_init(const char *image, const char *code_ranges)
     fclose(f);
     return 1;
 }
-
 /* Restores memory to the image: only the bytes the last vector wrote or patched (a full copy of every region only
  * after an overflow of either list), so a vector costs its own writes, not the 20 MB image. */
 void tcrt_reset(void)
@@ -346,7 +338,6 @@ void tcrt_reset(void)
     memset(g_rets, 0, sizeof g_rets);
     memset(g_frets, 0, sizeof g_frets);
 }
-
 void tcrt_poke(u32 addr, const u8 *data, u32 len)
 {
     Region *r = region_of(addr);
@@ -360,19 +351,16 @@ void tcrt_poke(u32 addr, const u8 *data, u32 len)
         g_poverflow = 1;
     }
 }
-
 void tcrt_set_call_returns(const u64 rets[16], const u64 frets[16])
 {
     memcpy(g_rets, rets, sizeof g_rets);
     memcpy(g_frets, frets, sizeof g_frets);
 }
-
 static int cmp_u32(const void *a, const void *b)
 {
     u32 x = *(const u32 *)a, y = *(const u32 *)b;
     return x < y ? -1 : (x > y);
 }
-
 void tcrt_report(FILE *out, u64 r3, u64 f1_bits)
 {
     fprintf(out, "RET %016llx %016llx\n", (unsigned long long)r3, (unsigned long long)f1_bits);

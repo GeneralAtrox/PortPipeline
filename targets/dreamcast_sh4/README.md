@@ -14,6 +14,25 @@ python tools/gdrom.py extract <image> <new_dir>   # the boot file named in IP.BI
 It reproduces Toy Commander's `1GUTH.BIN` byte for byte from both its `.gdi` and its `.cue`. That includes the
 225-sector pregap Redump keeps in every high-density track after the first.
 
+## Dreamcast port controls
+
+Run `port.exe --list-addons` for the game and console entries or `port.exe --list-audio-stems` for the mixer JSON.
+Both commands work without a disc. Use `--addons off` for the original 4:3 frame and unmodified mix.
+A fixed-clock or headless check defaults to 4:3. An interactive run follows the window by default.
+
+- `--aspect auto` follows the output. Select `4:3`, `16:9`, `16:10`, `21:9`, `32:9` or another `W:H` to fit that shape.
+  At wider ratios the renderer keeps the original screen centered and draws the geometry submitted beyond its edges.
+  Game-side culling can leave gaps. A movie stays within its original screen.
+- `--size 1920x1080` sets the headless output. `--internal-resolution 2560x1440` sets the PVR raster dimensions
+  independently. Alternatively, `--render-scale 1.5` multiplies both frame dimensions. The last of these two wins.
+- `--msaa off|2|4|8` requests hardware multisampling. If the device cannot allocate matching color and depth targets,
+  the runtime tries lower sample counts and logs the result. Internal sizing and MSAA supersede the old SSAA prototype.
+- Repeat `--audio-stem ID=GAIN` to set `master`, `music`, `sfx` and `voices`. A gain of 1 preserves the source.
+  Use 0 or `mute` for silence. `--audio-dump mix.wav` records the mix before device volume.
+  The music control covers CDDA, streamed ADPCM, paired stereo loops and ADX music. Other AICA samples use SFX.
+  The voices control covers non-looping mono ADX and Sofdec soundtracks. These are source conventions.
+  Dialogue embedded in an effect or a mixed track stays with that source. CRI boosts stop at decoder full level.
+
 ## Ghidra fixes
 
 Stock Ghidra 12.1.2 emulates some SH-4 instructions wrongly. Every one of these would have produced a wrong expected result.

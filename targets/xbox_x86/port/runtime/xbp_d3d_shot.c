@@ -14,6 +14,10 @@
 #include "present.h"
 #include "base.h"
 #include "frame_capture.h"
+#include "path_utf8.h"
+#ifndef XBP_GPU_REPLAY
+#include "session.h"
+#endif
 
 #define MAX_SHOTS 64u
 static u32 s_want[MAX_SHOTS], s_nwant;
@@ -56,26 +60,23 @@ static u8 *read_frame(u32 *w, u32 *h)
     return out;
 }
 
-void xbp_shot_frame(u32 frame)
+int rw_shot(u32 frame, const char *label, char *digest)
 {
     char dir[600], path[700];
-    const char *log = port_log_path(), *slash;
+    const char *log = port_log_path(), *slash, *back, *forward;
     u32 w, h, lit = 0;
     u64 sum[3] = {0, 0, 0};
     u8 *px;
     size_t n;
-    int want = 0;
-    for (u32 i = 0; i < s_nwant; i++) want |= s_want[i] == frame;
-    if (!want) return;
-    slash = strrchr(log, '\\');
-    if (!slash) slash = strrchr(log, '/');
-    n = slash ? (size_t)(slash - log) : 0;
-    sprintf_s(dir, sizeof dir, "%.*s%sshots", (int)n, log, n ? "\\" : "");
-    CreateDirectoryA(dir, NULL);
-    sprintf_s(path, sizeof path, "%s\\frame_%04u.png", dir, frame);
+    back = strrchr(log, '\\'), forward = strrchr(log, '/');
+    slash = forward && (!back || forward > back) ? forward : back; /* the rightmost of either separator */
+    n = slash ? (size_t)(slash - log) + 1u : 0;
+    sprintf_s(dir, sizeof dir, "%.*sshots", (int)n, log);
+    port_create_directory(dir, NULL);
+    sprintf_s(path, sizeof path, "%s\\%s_%04u.png", dir, label, frame);
     if ((px = read_frame(&w, &h)) == NULL) {
         port_log("shot frame %u: the frame could not be read\n", frame);
-        return;
+        return 0;
     }
     for (u32 i = 0; i < w * h; i++) {
         const u8 *p = px + 4u * i;
@@ -83,9 +84,23 @@ void xbp_shot_frame(u32 frame)
         sum[0] += p[0], sum[1] += p[1], sum[2] += p[2];
     }
     for (u32 i = 0; i < w * h; i++) px[4u * i + 3] = 255; /* the picture, not the target alpha */
+    int written = fcap_write_png(path, w, h, px, w * 4u);
     port_log("shot frame %u: %s %s, %ux%u, %.1f%% not black, mean colour %u,%u,%u\n", frame, path,
-             fcap_write_png(path, w, h, px, w * 4u) ? "written" : "NOT written", w, h, 100.0 * lit / (w * h ? w * h : 1),
+             written ? "written" : "NOT written", w, h, 100.0 * lit / (w * h ? w * h : 1),
              (unsigned)(sum[0] / (w * h)), (unsigned)(sum[1] / (w * h)), (unsigned)(sum[2] / (w * h)));
+    if (digest) {
+        written = written && xbp_sha256(px, (size_t)w * h * 4u, digest);
+#ifndef XBP_GPU_REPLAY
+        sprintf_s(path, sizeof path, "%s\\%s_%04u.ptrec", dir, label, frame);
+        if (!session_write(path, "xbox rewind")) port_log("rewind: recording unavailable at %u\n", frame);
+#endif
+    }
     free(px);
+    return written;
 }
 
+void xbp_shot_frame(u32 frame)
+{
+    for (u32 i = 0; i < s_nwant; ++i)
+        if (s_want[i] == frame) { rw_shot(frame, "frame", NULL); break; }
+}

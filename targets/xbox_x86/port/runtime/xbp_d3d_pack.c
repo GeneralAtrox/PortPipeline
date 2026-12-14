@@ -77,11 +77,14 @@ static void grab(u32 addr, u32 n)
 static void textures(void)
 {
     XbpTexInfo t;
+    if (g_xd.ambient_guest) grab(g_xd.ambient_guest - 92u, 96u);
     if (g_xd.tss_guest) grab(g_xd.tss_guest, sizeof g_xd.tss);
     for (u32 s = 0; s < 4u; s++) {
         u32 res = g_xd.tex[s], pal = g_xd.pal[s];
-        if (!res || !xbp_ram(res, 24u)) continue;
-        grab(res, 24u);
+        if (!xbp_switched(res)) {
+            if (!res || !xbp_ram(res, 24u)) continue;
+            grab(res, 24u);
+        }
         if (xbp_tex_info(res, &t) && (t.data || (res != g_xd.backbuffer && res != g_xd.depth)))
             grab(XBP_KSEG | t.data, xbp_tex_bytes(&t));
         if (t.fmt == 0x0Bu && pal && xbp_ram(pal, 12u)) grab(pal, 12u), grab(XBP_KSEG | (rd32(pal + 4u) & XBP_RAM_MASK), 1024u);
@@ -106,6 +109,8 @@ static void reads(const char *name, const XbCpu *c, const u32 *a)
     if (IS("D3DDevice_CreatePixelShader")) grab(a[0], XBP_PS_DEF_WORDS * sizeof(u32));
     else if (IS("D3DDevice_SetPixelShader") && xbp_ps_definition(a[0])) grab(a[0], 12u + XBP_PS_DEF_WORDS * sizeof(u32));
     else if (IS("D3DDevice_SetPixelShaderConstant") && a[2] <= 8u) grab(a[1], a[2] * 16u);
+    else if (IS("D3DDevice_SetMaterial")) grab(a[0], sizeof(XbpMaterial));
+    else if (IS("D3DDevice_SetLight")) grab(a[1], sizeof(XbpLight));
     else if (IS("D3DDevice_SetTransform")) grab(a[1], 64u);
     else if (IS("D3DDevice_SetViewport")) grab(a[0], 24u);
     else if (IS("D3DDevice_SetVertexShaderConstant1")) grab(c->edx, 16u);
@@ -132,7 +137,7 @@ static void reads(const char *name, const XbCpu *c, const u32 *a)
             if (a[4]) grab(a[4], count * 8u);
         }
     } else if (IS("Direct3D_CreateDevice")) {
-        if (a[4]) grab(a[4], 8u);
+        if (a[4]) grab(a[4], 24u); /* through MultiSampleType and SwapEffect */
     } else if (IS("D3DDevice_DrawVerticesUP")) grab(a[2], a[1] * (a[3] ? a[3] : 64u)), textures();
     else if (IS("D3DDevice_DrawVertices")) streams(a[1], a[2]), textures();
     else if (IS("D3DDevice_DrawIndexedVertices") || IS("D3DDevice_DrawIndexedVerticesUP")) {

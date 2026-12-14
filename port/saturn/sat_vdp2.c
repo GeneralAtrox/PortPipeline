@@ -115,7 +115,7 @@ static __inline void spr_split(u32 w, u32 type, u32 *ppr, u32 *pcc, u32 *pdc)
     case 7: pr = (w >> 12) & 7u; cc = (w >> 9) & 7u; dc = w & 0x1ffu; break;
     default: {
         static const u8 dot[8] = {0x7f, 0x3f, 0x3f, 0x3f, 0xff, 0xff, 0xff, 0xff};
-        if (!sat_v1g_replay) { pr = (w >> 7) & 1u, cc = 0u, dc = w & 0x7fu; break; }
+        if (!sat_v1g_replay && !sat_replay_v1_bytes()) { pr = (w >> 7) & 1u, cc = 0u, dc = w & 0x7fu; break; }
         pr = type == 11u || type == 15u ? 0u : type == 10u || type == 14u ? (w >> 6) & 3u : (w >> 7) & 1u;
         cc = type == 11u || type == 15u ? (w >> 6) & 3u : type == 9u || type == 13u ? (w >> 6) & 1u : 0u;
         dc = w & dot[type & 7u];
@@ -124,10 +124,19 @@ static __inline void spr_split(u32 w, u32 type, u32 *ppr, u32 *pcc, u32 *pdc)
     }
     *ppr = pr, *pcc = cc, *pdc = dc;
 }
+/* With sprite windows enabled, types 2..7 reserve the MSB-only word for the window.
+ * It contributes no RGB even with mixed colour mode enabled. Keep 0x8001 opaque. */
+static __inline int sprite_window_dot(u32 w)
+{
+    u32 type = g_spctl & 15u;
+    return w == 0x8000u && (g_spctl & 0x10u) && type >= 2u && type <= 7u;
+}
+
 /* the colour a VDP1 framebuffer word shows as on the sprite layer (the last compose's registers and colours), 0 none */
 int sat_v2_word_rgb(u32 w, u32 *rgb)
 {
     u32 pr, cc, dc;
+    if (sprite_window_dot(w)) return 0;
     if ((!sat_v1g_replay || (g_spctl & 15u) < 8u) && (g_spctl & 0x20u) && (w & 0x8000u)) return *rgb = sat_rgb555(w), 1;
     spr_split(w, g_spctl & 15u, &pr, &cc, &dc);
     return dc ? (*rgb = sat_cram_rgb(dc + g_spr_craoff), 1) : 0;
@@ -137,6 +146,7 @@ static int spr_dot(const u8 *fb, u32 x, u32 y, u32 *rgb, int *prio, int *ccen, i
     u32 o = (((y << g_spr_sh) + x + g_spr_ox) * 2u) & g_spr_mask;
     u32 w = sat_replay_v1_bytes() ? sat_replay_sprite_word(fb, g_w, x, y) : (u32)fb[o] << 8 | fb[o + 1];
     u32 type = g_spctl & 15u, pr, cc, dc, code, msb;
+    if (sprite_window_dot(w)) return 0;
     if ((!sat_v1g_replay || type < 8u) && (g_spctl & 0x20u) && (w & 0x8000u)) { /* RGB data */
         *rgb = sat_rgb555(w);
         pr = 0;
@@ -314,8 +324,14 @@ void sat_compose(void)
         return;
     }
     for (int i = 0; i < 5; i++) nbg_setup(i);
-    for (int n = g_nact = 0; n < 5; n++)
+    /* Equal priorities, front to back (Sega ST-238-R1, p. 43): sprite, RBG0, NBG0..3.
+     * top() keeps the first equal dot. The GPU consumes this same plane order. */
+    static const int planes[] = {4, 0, 1, 2, 3};
+    g_nact = 0;
+    for (int i = 0; i < 5; i++) {
+        int n = planes[i];
         if (g_n[n].on && g_n[n].prio && ((sat_layer_mask >> (n + 1)) & 1u)) g_act[g_nact++] = n;
+    }
     load_offsets();
     sat_win_setup();
     if (sat_vwatch_lo == 0x25f80000u && sat_vblank_count() == sat_vwatch_vb) sat_v2_dump_regs();

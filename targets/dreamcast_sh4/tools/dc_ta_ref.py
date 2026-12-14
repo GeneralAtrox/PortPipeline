@@ -49,8 +49,10 @@ def sprite_d(a, b, c, dx, dy):
 def _check_polygon(pcw, tsp, list_id):
     if list_id in (1, 3):
         raise Unsupported(f"modifier volume list {list_id}")
-    if pcw & (1 << 6):
-        raise Unsupported("two-volume polygon")
+    # A second material does not participate without modifier volumes.
+    # Lists 1 and 3 are rejected above so the primary material suffices.
+    if pcw & (1 << 6) and ((pcw >> 4) & 3) == FLOAT:
+        raise Unsupported("floating point two-volume polygon")
     if tsp & 0x03000000:
         raise Unsupported("secondary accumulation buffer")
 
@@ -83,8 +85,13 @@ def _vertex(data, at, words, pcw, faces):
     uv = (uv16(words[4]) if pcw & PCW_UV16 else f[4:6]) if textured else (0., 0.)
     colour = (pcw >> 4) & 3
     offset = argb(0)
-    size = PARAM.size
-    if colour == PACKED:
+    dual = bool(pcw & (1 << 6))
+    size = DOUBLE_PARAM.size if dual and textured else PARAM.size
+    if at + size > len(data):
+        raise ValueError("truncated vertex parameter")
+    if dual and not textured:
+        base = argb(words[4]) if colour == PACKED else _rgba(faces[0], f[4])
+    elif colour == PACKED:
         base = argb(words[6])
         if textured:
             offset = argb(words[7])
@@ -121,7 +128,10 @@ def batches(data, list_id, faces):
             clip = _clip(pcw, tiles, (0, 0, 639, 479))
             sprite = (argb(words[4]), argb(words[5])) if tag == SPRITE else None
             if tag == POLYGON and (pcw >> 4) & 3 == INTENSITY:
-                if pcw & PCW_OFFSET:
+                if pcw & (1 << 6):
+                    faces[0] = _floats(data, at + 32, 4)
+                    size = DOUBLE_PARAM.size
+                elif pcw & PCW_OFFSET:
                     faces[:] = [_floats(data, at + 32, 4), _floats(data, at + 48, 4)]
                     size = DOUBLE_PARAM.size
                 else:

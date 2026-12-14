@@ -13,10 +13,16 @@ typedef struct {
     D3D11_VIEWPORT vp;
     ID3D11SamplerState *sm[16];
     ID3D11ShaderResourceView *srv[XB_TEX_SLOTS];
+#ifdef XB_VERTEX_UPLOAD
+    UINT vertex_slots;
+    ID3D11SamplerState *vertex_sampler[16];
+    ID3D11ShaderResourceView *vertex_view[16];
+#endif
     ID3D11RasterizerState *rs;
     ID3D11BlendState *bs;
     float bf[4];
     ID3D11DepthStencilState *ds;
+    UINT vcount[3], pcount[3];
     UINT sref, vstride, voffset, ioffset, vfirst[3], pfirst[3];
     ID3D11InputLayout *il;
     ID3D11Buffer *vb, *ib, *vcb[3], *pcb[3];
@@ -36,6 +42,23 @@ static int set_filter_on(void)
 
 void xb_gpu_filter_reset(void) { memset(&s_sf, 0, sizeof s_sf); }
 
+/* A square viewport can be one tile in a rectangular shadow atlas.
+ * Its origin and extent must use the same scale as the atlas and clears.
+ * Separate square cube faces still use the vertical scale on both axes. */
+static float viewport_scale_x(void)
+{
+    if (s_vp.w != s_vp.h) return s_scale;
+    if (!s_target[0] && s_depth && s_depth->w > s_tgt_w && s_depth->w != s_depth->h) return s_scale;
+    return s_scale_y;
+}
+static float s_scene_x = 1.0f, s_view_x = 1.0f;
+#ifdef XB_D3D_STATES_3529
+static int s_movie_half_pixel;
+#endif
+static float s_hud_x = 1.0f, s_hud_y = 1.0f;
+
+static float s_matte_scale, s_matte_offset;
+
 static void bind_targets(void)
 {
     ID3D11RenderTargetView *rtv[4] = {0, 0, 0, 0};
@@ -54,10 +77,48 @@ static void bind_targets(void)
         static int said;
         if (!said++) port_log("d3d viewport %g %g %g %g, scale %g\n", (double)s_vp.x, (double)s_vp.y, (double)s_vp.w, (double)s_vp.h, (double)s_scale);
     }
-    vp.TopLeftX = s_vp.x * s_scale;
-    vp.TopLeftY = s_vp.y * s_scale;
-    vp.Width = s_vp.w * s_scale;
-    vp.Height = s_vp.h * s_scale;
+    vp.TopLeftX = s_vp.x * viewport_scale_x();
+    vp.TopLeftY = s_vp.y * s_scale_y;
+    vp.Width = s_vp.w * viewport_scale_x();
+    vp.Height = s_vp.h * s_scale_y;
+    /* Square colour reductions use the top left of a larger surface. A fractional
+     * viewport can miss the last row and column of the rounded resolve. At 1600p
+     * SCIV then meters black borders from its 16 -> 4 -> 1 luminance chain. */
+    if (s_target[0] && !s_depth && !s_vp.x && !s_vp.y && s_vp.w == s_vp.h && s_vp.w > 0)
+        vp.Width = vp.Height = (float)square_texels(s_vp.w);
+    if (s_hud_x != 1 || s_hud_y != 1) {
+        vp.TopLeftX += vp.Width * (1 - s_hud_x) * 0.5f;
+        vp.TopLeftY += vp.Height * (1 - s_hud_y) * 0.5f;
+        vp.Width *= s_hud_x;
+        vp.Height *= s_hud_y;
+    }
+#ifdef XB_D3D_STATES_3529
+    /* Cancel the movie quad's half-texel offset at the fitted scale.
+     * Otherwise a row and column of the scene survive beside the matte. */
+    if (s_movie_half_pixel) {
+        vp.TopLeftX += 0.5f * vp.Width / s_game_w;
+        vp.TopLeftY += 0.5f * vp.Height / s_game_h;
+        s_movie_half_pixel = 0;
+    }
+#endif
+#ifdef XB_FIT_SPRITE_VS
+    /* D3D9 sprite corners start at -0.5. Anchor them at the fitted edge on D3D11, including the
+     * first column inside the 21:9 margin. The title never sets a narrower scissor for this layer. */
+    if (s_vs_addr == XB_FIT_SPRITE_VS && (s_hud_x != 1 || s_hud_y != 1)) {
+        vp.TopLeftX += 0.5f * vp.Width / s_game_w;
+        vp.TopLeftY += 0.5f * vp.Height / s_game_h;
+    }
+#endif
+    if (s_view_x != 1) {
+        vp.TopLeftX += vp.Width * (1 - s_view_x) * 0.5f;
+        vp.Width *= s_view_x;
+        s_view_x = 1;
+    }
+    if (s_matte_scale) {
+        vp.TopLeftY += vp.Height * s_matte_offset;
+        vp.Height *= s_matte_scale;
+        s_matte_scale = 0;
+    }
     vp.MinDepth = s_vp.zmin;
     vp.MaxDepth = s_vp.zmax;
     /* Too Human sets its viewports with the depth range 1..0. The host refuses a viewport whose least depth is above its greatest and keeps the one before it, so

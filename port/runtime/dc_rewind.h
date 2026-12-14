@@ -1,0 +1,32 @@
+/* Same-process checkpoints. No stack bytes or host pointers go to disk. */
+#ifndef DC_REWIND_H
+#define DC_REWIND_H
+#include "port.h"
+#include "save_state.h"
+
+typedef struct DcClock { u64 pos, ticks; } DcClock;
+u32 dc_sound_phase(void);
+void dc_clock_capture(DcClock *c);
+void dc_clock_restore(const DcClock *c);
+typedef struct DcStacks DcStacks;
+int dc_coro_init(void);
+void dc_coro_park(void);
+DcStacks *dc_coro_capture(u32 *bytes);
+void dc_coro_release(DcStacks *s);
+void dc_coro_restore(DcStacks *s);
+void dc_rewind_start(void);
+void dc_rewind_boundary(void);
+void dc_rewind_poll(void);
+void dc_state_requests(void);
+int dc_rewind_test(const char *value);
+void dc_rewind_barrier(void);
+void dc_rewind_save(int slot, u64 key);
+int dc_rewind_load(u64 key);
+enum { DC_TALKS = 8 };
+u8 *dc_talk_region(u32 i, u32 *bytes);
+int dc_video_busy(void);
+int dc_maple_writing(void);
+void dc_audio_restored(void);
+u8 *dc_vram_shadow(void);
+void dc_vram_restore(void);
+#endif

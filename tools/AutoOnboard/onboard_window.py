@@ -5,7 +5,7 @@ folder: the window, the launcher's path and the data folder proved before any of
 
 The window is port/shell on the port base's native mode (port/native, base/native_game.h): no console, no disc read,
 nothing emulated. It holds no game, so it is built once per kit version (kit_key: the base, the native kit, the shell and
-their build script) into the DecompPipeline checkout's .work/shell/<key> with port/tools/build_native.py --x86 (32-bit,
+their build script) into the PortPipeline checkout's .work/shell/<key> with port/tools/build_native.py --x86 (32-bit,
 taking the SDL3 the Dreamcast and Saturn builds already installed), and copied into each game's port/build/shell. A
 headless 60-frame run of the copy, into a scratch data folder, is the stage's check.
 

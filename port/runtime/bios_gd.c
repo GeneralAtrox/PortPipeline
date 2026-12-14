@@ -17,7 +17,8 @@
  * - 150 = sector), and GetCmdStat reports it done once, then forgets it. ReqCmd returns 0 until the current request
  * is collected or aborted. A stream is read as the game asks for its
  * pieces. A DMA end call set by G1DmaEnd is made at the game's next ExecServer or GetCmdStat after a DMA read (the
- * console makes it from an interrupt after the read, never inside ReqCmd). Sectors are the 2048-byte data form;
+ * console makes it from an interrupt after the read, never inside ReqCmd); the GD-ROM DMA end interrupt's handlers
+ * (port_gd_dma_irq) are run there first, after each DMA read or stream piece. Sectors are the 2048-byte data form;
  * another form set by ChangeDataType is logged, and reads stay 2048-byte. The sub-channel's audio status byte is
  * cdda.c's: 0x11 playing, 0x12 paused, 0x13 ended, 0x15 none; GetDrvStat says 3 (playing) while it plays. */
 #include <stdlib.h>
@@ -44,8 +45,13 @@ typedef struct {
     u32 lba, pos, left;   /* a stream: its first sector, the next byte, the bytes still to move */
 } Req;
 
+#include "dc_rewind_region.h"
 static Req g_req[REQS];
-static u32 g_next_id = 1, g_dma_fn, g_dma_obj, g_dma_due;
+static u32 g_next_id = 1, g_dma_fn, g_dma_obj, g_dma_due, g_irq_due;
+static PortVblankFn g_irq_fn;
+static void *g_irq_arg;
+
+void port_gd_dma_irq(PortVblankFn fn, void *arg) { g_irq_fn = fn, g_irq_arg = arg; }
 static int g_server_depth;
 
 void port_gdfs_server_scope(int delta) { g_server_depth += delta; }
@@ -153,6 +159,7 @@ static void command(Req *r, u32 cmd, u32 p)
         if (!disc_bytes(lba_of(rd(p, 0)), 0, rd(p, 2), n)) r->state = ST_FAILED;
         else r->bytes = n;
         if (cmd == 17 && g_dma_fn) g_dma_due = 1;
+        if (cmd == 17 && r->state == ST_DONE) g_irq_due = 1;
         host_cd_stop();
         break;
     case 18: /* TOC of a session */
@@ -209,10 +216,15 @@ static void command(Req *r, u32 cmd, u32 p)
     }
 }
 
-/* the DMA end call the game set, once a DMA read has ended (see the file's comment) */
+/* Deliver the DMA interrupt (Shinobi event 0xa40) before the game's DMA end callback.
+ * Clear each pending flag before calling its handler because it may call the drive again. */
 static void dma_end(void)
 {
     PortTcArgs args;
+    if (g_irq_due && g_irq_fn) {
+        g_irq_due = 0;
+        g_irq_fn(g_irq_arg);
+    }
     if (!g_dma_due || !g_dma_fn) return;
     g_dma_due = 0;
     memset(&args, 0, sizeof args);
@@ -244,6 +256,7 @@ static u32 dma_trans(u32 id, u32 p)
     r->pos += n, r->left -= n, r->bytes += n;
     if (!r->left) r->state = ST_DONE;
     if (g_dma_fn) g_dma_due = 1;
+    g_irq_due = 1;
     return 0;
 }
 
@@ -299,7 +312,10 @@ static u32 bios_gd_call(const PortTcArgs *a)
     case 8:
         if ((r = find(r4)) != NULL) r->id = 0;
         return 0;
-    case 9: memset(g_req, 0, sizeof g_req); return 0;
+    case 9:
+        memset(g_req, 0, sizeof g_req);
+        g_dma_due = g_irq_due = 0;
+        return 0;
     case 10:
         if (rd(r5, 3) != SECTOR && bios_first(GD_VEC, 0x20000u | rd(r5, 3)))
             port_log("bios: GD-ROM sector form %u asked for; reads stay 2048-byte\n", rd(r5, 3));

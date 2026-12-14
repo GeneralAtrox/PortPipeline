@@ -24,6 +24,8 @@
 #define TCW_NONTWIDDLED 0x04000000u
 #define TCW_STRIDE 0x02000000u
 #define TCW_FORMAT_SHIFT 27
+#define SURFACE_PALETTE 0x8000u
+#define SURFACE_TCW (TCW_MIPMAP | TCW_VQ | TCW_NONTWIDDLED | TCW_STRIDE)
 #define K2_NOT_ENOUGH_MEMORY 3
 #define VQ_CODEBOOK 2048u
 #define MIP16_LEAD 4u        /* the data's 2 lead bytes, then the 1x1 level at 6, where the texture unit reads it */
@@ -36,6 +38,8 @@ typedef struct Block {
 
 static Block g_blocks[TEX_BLOCKS];
 static u32 g_block_count, g_stride_width;
+static int g_async_copy;
+static u32 g_dma_pending;
 
 /* After an in-between frame puts texture memory back (runtime/frame_extra.c): pvr/ decodes it again. */
 static void vram_undone(void *p, u32 size) { pvr_vram_written((u32)((u8 *)p - pvr_vram()), size); }
@@ -45,6 +49,9 @@ void k2_tex_init(const K2SysConfig *config)
     port_extra_state(g_blocks, sizeof g_blocks);
     port_extra_state(&g_block_count, sizeof g_block_count);
     port_extra_state(&g_stride_width, sizeof g_stride_width);
+    port_extra_state(&g_async_copy, sizeof g_async_copy);
+    g_async_copy = 0;
+    g_dma_pending = 0;
     u32 base = (config->frame_buffer_count ? config->frame_buffer_count : 2u) * FRAME_BUFFER_BYTES;
     u32 size = config->texture_memory_size;
     base = (base + 0xffffu) & ~0xffffu;
@@ -75,21 +82,42 @@ static u32 alloc(u32 size)
     return 0;
 }
 
+/* Adjacent free blocks form a single allocation. The host completes uploads
+ * synchronously, so it can collect immediately on release as well as on demand. */
+static void join_next(u32 i)
+{
+    g_blocks[i].size += g_blocks[i + 1].size;
+    memmove(&g_blocks[i + 1], &g_blocks[i + 2], (g_block_count - i - 2u) * sizeof g_blocks[0]);
+    g_block_count--;
+}
+
+s32 kmGarbageCollectTexture(void)
+{
+    for (u32 i = 0; i + 1u < g_block_count; i++)
+        while (!g_blocks[i].used && i + 1u < g_block_count && !g_blocks[i + 1].used) join_next(i);
+    return K2_OK;
+}
+
+s32 kmGetFreeTextureMem(u32 *size, u32 *max_block)
+{
+    u32 total = 0, largest = 0;
+    for (u32 i = 0; i < g_block_count; i++) {
+        if (g_blocks[i].used) continue;
+        total += g_blocks[i].size;
+        if (g_blocks[i].size > largest) largest = g_blocks[i].size;
+    }
+    if (size) *size = total;
+    if (max_block) *max_block = largest;
+    return K2_OK;
+}
+
 static void release(u32 at)
 {
     for (u32 i = 0; i < g_block_count; i++) {
         if (g_blocks[i].at != at || !g_blocks[i].used) continue;
         g_blocks[i].used = 0;
-        if (i + 1u < g_block_count && !g_blocks[i + 1].used) { /* merge with the next free block */
-            g_blocks[i].size += g_blocks[i + 1].size;
-            memmove(&g_blocks[i + 1], &g_blocks[i + 2], (g_block_count - i - 2u) * sizeof g_blocks[0]);
-            g_block_count--;
-        }
-        if (i > 0 && !g_blocks[i - 1].used) { /* and with the previous one */
-            g_blocks[i - 1].size += g_blocks[i].size;
-            memmove(&g_blocks[i], &g_blocks[i + 1], (g_block_count - i - 1u) * sizeof g_blocks[0]);
-            g_block_count--;
-        }
+        if (i + 1u < g_block_count && !g_blocks[i + 1].used) join_next(i);
+        if (i > 0 && !g_blocks[i - 1].used) join_next(i - 1u);
         return;
     }
 }
@@ -103,7 +131,7 @@ static u32 mip_bytes(u32 edge, u32 bits)
 }
 
 /* Where kmLoadTexture starts a 16-bit twiddled mip chain (flags as kmCreateTextureSurface sets them). */
-static u32 mip16_lead(u32 flags, u32 format) { return flags == TCW_MIPMAP && format < 5u ? MIP16_LEAD : 0u; }
+static u32 mip16_lead(u32 flags, u32 format) { return (flags & SURFACE_TCW) == TCW_MIPMAP && format < 5u ? MIP16_LEAD : 0u; }
 
 /* A small VQ texture's codebook bytes, from Kamui's tables by edge (8 to 64); 0 for other edges (a full codebook). */
 static u32 small_vq_codebook(u32 width, u32 flags)
@@ -112,6 +140,15 @@ static u32 small_vq_codebook(u32 width, u32 flags)
     u32 i = 0;
     while (i < 4u && (8u << i) < width) i++;
     return i < 4u && (8u << i) == width ? bytes[(flags & TCW_MIPMAP) != 0u][i] : 0u;
+}
+
+/* The guest render-state code reads TSP U/V sizes from the low six bits of
+ * the descriptor flags. Keep those and the palette marker out of TCW addresses. */
+static u32 tsp_size(u32 edge)
+{
+    u32 code = 0;
+    while (code < 7u && (8u << code) < edge) code++;
+    return code;
 }
 
 s32 kmCreateTextureSurface(KMSURFACEDESC *surface, u32 width, u32 height, u32 type)
@@ -152,10 +189,25 @@ s32 kmCreateTextureSurface(KMSURFACEDESC *surface, u32 width, u32 height, u32 ty
     s->width = width;
     s->height = height;
     s->size = bytes;
-    s->flags = flags;
+    s->flags = flags | (tsp_size(width) << 3) | tsp_size(height);
+    if (format == 5u || format == 6u) s->flags |= SURFACE_PALETTE;
     s->address = at;
     if (!(flags & TCW_STRIDE)) pvr_pack_surface(flags | s->pixel_format | at >> 3, width, height); /* a library's own copy */
     return K2_OK;
+}
+
+/* Host VRAM copies finish inline. An async transfer stays busy for the entire
+ * surface, including both pieces of a small VQ upload. */
+s32 kmyEnableASyncCopy(s32 enable)
+{
+    if (g_dma_pending) return 0xeeee;
+    g_async_copy = enable != 0;
+    return K2_OK;
+}
+
+s32 kmQueryFinishLastTextureDMA(void)
+{
+    return g_dma_pending ? 0x78 : K2_OK;
 }
 
 static void load(u32 at, const void *data, u32 size)
@@ -173,13 +225,15 @@ s32 kmLoadTexture(KMSURFACEDESC *surface, const void *texture)
     u32 tail = codebook && (s->flags & TCW_MIPMAP) ? SMALL_VQ_MIP_TAIL : 0u;
     if (!texture || !s->size || (codebook && s->size < VQ_CODEBOOK)) return K2_ERROR;
     if (s->address + lead + s->size + tail > PVRX_VRAM_SIZE) return K2_ERROR;
+    if (g_async_copy) ++g_dma_pending;
     if (codebook) {
         load(s->address, texture, codebook);
         load(s->address + VQ_CODEBOOK, (const u8 *)texture + codebook, s->size - VQ_CODEBOOK + tail);
     } else {
         load(s->address + lead, texture, s->size);
     }
-    if (!(s->flags & TCW_STRIDE)) pvr_pack_hint(s->flags | s->pixel_format | s->address >> 3, s->width, s->height, 0);
+    if (g_async_copy) --g_dma_pending;
+    if (!(s->flags & TCW_STRIDE)) pvr_pack_hint((s->flags & SURFACE_TCW) | s->pixel_format | s->address >> 3, s->width, s->height, 0);
     return K2_OK;
 }
 

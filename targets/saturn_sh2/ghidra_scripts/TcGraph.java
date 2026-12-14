@@ -3,7 +3,7 @@
 //
 // Script args: 0 output TSV path
 // Line format: addr<TAB>calls<TAB>fptrs<TAB>globals<TAB>strings   (comma-separated hex; strings '|'-separated)
-//@category DecompPipeline
+//@category PortPipeline
 import ghidra.app.script.GhidraScript;
 import ghidra.program.model.address.*;
 import ghidra.program.model.listing.*;

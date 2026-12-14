@@ -1,32 +1,24 @@
-/* The textures the draws sample, as Direct3D 11 shader resources: each map's BP registers (maps 0..3 at 0x80.., 4..7 at
- * 0xa0..: MODE0 +0x00, IMAGE0 +0x08 (size, format), IMAGE3 +0x14 (address / 32), TLUT +0x18) name a texture in guest
- * memory, decoded once (gc_gx_tex.c) and kept by address, format, size and palette. A kept texture is checked against
- * memory (a hash of its bytes and its palette's) the first time it is used in a frame, and after BP 0x66 says texture
- * memory changed. Only the top level is decoded (no mipmaps).
+/* Cache decoded GX memory textures by address, format, size, mip count and
+ * palette. Recheck image bytes each frame and after a BP 0x66 invalidation.
+ * A TLUT load also invalidates the palette hash within the same frame.
  *
- * An EFB copy to a texture (gc_gx_d3d.c) is kept by its destination address as a GPU copy of the EFB's rectangle: a
- * later draw naming that address samples it, until the guest bytes there change (the game loaded something else): its
- * first 64 bytes are checked at every use, and the whole of what the copy would have written (its size in the copy's
- * format) once a frame, so art loaded over a copy whose first tiles are blank, as the copy's old bytes were, is seen. A
- * copy's tile rows are BP 0x4D's stride apart. Flipper writes a copy into memory; here the bytes under it are kept at
- * copy time, and the copy is written back (efb_writeback, in its format's tiles by gx_efb_encode) only into the
- * 32-byte tiles the game has not stored to since (dirty: every store and device write into a page under a kept copy
- * marks its tiles, gx_tex_efb_dirty; a store of the bytes already there is still the game's), when memory under it is read as a texture: the game replaced some of
- * its tiles, a texture of another size names its address, or a new copy or eviction covers it. Then memory holds what
- * the hardware's would (the copy's tiles and the game's own) and is decoded as any texture. A texture inside a copy at
- * another address is read from memory as it was (as with Dolphin's copies kept as textures only). Its
- * copy format (BP 0x52) is kept as a view the TEV shader applies when it samples the copy (gx_tex_views): an R8 copy
+ * GPU EFB copies are keyed by guest address. Check the first 64 bytes on
+ * each use and the stride-aware footprint once a frame. Before eviction,
+ * overlap or reinterpretation, write back only the 32-byte tiles that
+ * guest stores and DMA haven't touched. The dirty map distinguishes even
+ * stores of identical bytes. The copy format (BP 0x52) is kept as a view the TEV shader applies when it samples the copy (gx_tex_views): an R8 copy
  * read as I8 is its red in every channel, an intensity copy (BP 0x52 bits 15 and 16) its luma, as the hardware's converted
  * bytes would be; the EFB's format when copied (BP 0x43) is kept too: without alpha the copy's alpha is 255, RGBA6 and
- * RGB565 keep their precision (gx_tex_prec). An indexed texture checked this frame is checked again when a TLUT load
- * changed TMEM (gx_tlut_gen), so a palette replaced mid-frame is never sampled stale.
+ * RGB565 keep their precision (gx_tex_prec).
  *
  * Nearest existing: targets/xbox360_ppc/port/runtime/xb_d3d_tex.h (the Xbox 360's texture cache, by fetch constant). */
+#include "gc_rewind_internal.h"
 #include <windows.h>
+#include <intrin.h>
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
-#include "gc_gx.h"
+#include "gc_gx_display.h"
 #include "base.h"
 #include "present.h"
 #include "gc_gx_fcap.h"
@@ -37,36 +29,25 @@
 #define GX_PLANT(n) 0
 #endif
 #define SLOTS 4096u
-#define EFB_SLOTS 64u
+#include "gc_rewind_gpu.h"
 typedef struct Tex {
     u32 addr, fmt, w, h, tlut, used, tgen;
     u32 checked; /* the frame (and invalidation) it was last checked in */
+    int solid;
     u64 hash, phash; /* image and palette bytes */
     ID3D11Texture2D *tex;
     ID3D11ShaderResourceView *srv;
 } Tex;
-typedef struct EfbTex {
-    u32 addr, w, h, view; /* view: copy_view, and bits 4..5 the EFB's format (gx_tex_prec) */
-    u32 real; /* the copy's texture format (BP 0x52 bits 3..6 decoded) */
-    u64 sig; /* the guest bytes at addr when copied: the first 64 */
-    u64 full; /* and the whole footprint, n bytes (0: not known, a copy restored from a pack) */
-    u32 n, checked; /* checked: the frame full was last compared in */
-    u32 seg, row, rows, half, gen; /* a tile row's bytes, the stride between rows (0: not known), rows, scaled down */
-    u32 ctl;  /* BP 0x52 */
-    u8 *dirty; /* a bit per 32-byte tile of its rows the game stored to since; NULL: not known (a pack's) */
-    u32 pg0, pg1; /* the MEM1 pages it is counted on in gc_efb_pages (pg1 0: none) */
-    ID3D11Texture2D *tex;
-    ID3D11ShaderResourceView *srv;
-} EfbTex;
+
 
 static Tex s_tex[SLOTS];
 static EfbTex s_efb[EFB_SLOTS];
-u16 gc_efb_pages[GC_MEM1_SIZE >> 12];
+u64 gc_efb_pages[GC_MEM1_SIZE >> 12];
 static u32 s_frame = 1, s_efb_stale, s_efb_written;
 static u32 s_count, s_epoch = 1, s_decodes, s_rehash, s_bad_fmt, s_bad_mem, s_efb_used, s_efb_made, s_flushes;
 static ID3D11SamplerState *s_samp[256];
 static u8 *s_rgba;
-u32 gx_tex_views, gx_tex_prec;
+u32 gx_tex_views, gx_tex_prec, gx_tex_solid;
 
 /* BP 0x52's copy format (bits 3..6, the real format t / 2 + (t & 1) * 8; bit 15 intensity) as a view of the colour copy:
  * 0 as copied, 1 R, 2 G, 3 B, 4 A in every channel, 5 R with A, 6 luma, 7 luma with A, 8 G with R as alpha, 9 B with G */
@@ -83,8 +64,8 @@ static u32 copy_view(u32 ctl)
 static u64 hash(const u8 *p, u32 n)
 {
     u64 h = 0xCBF29CE484222325ull, w;
-    u32 i = 0;
-    for (; i + 8u <= n; i += 8u) {
+    u32 i;
+    for (i = 0; i + 8u <= n; i += 8u) {
         memcpy(&w, p + i, 8);
         h = (h ^ w) * 0x100000001B3ull;
         h ^= h >> 29;
@@ -99,7 +80,6 @@ static void release(ID3D11Texture2D **t, ID3D11ShaderResourceView **s)
     if (*t) ID3D11Texture2D_Release(*t);
     *s = NULL, *t = NULL;
 }
-
 static void flush(void)
 {
     for (u32 i = 0; i < SLOTS; i++) release(&s_tex[i].tex, &s_tex[i].srv);
@@ -107,7 +87,6 @@ static void flush(void)
     s_count = 0;
     s_flushes++;
 }
-
 void gx_tex_invalidate(void) { s_epoch++; }
 void gx_tex_new_frame(void) { s_epoch++, s_frame++; }
 
@@ -127,30 +106,10 @@ static int make_usage(ID3D11Texture2D **t, ID3D11ShaderResourceView **s, u32 w, 
     }
     return 1;
 }
-
 static int make(ID3D11Texture2D **t, ID3D11ShaderResourceView **s, u32 w, u32 h, const u8 *rgba)
-{
-    return make_usage(t, s, w, h, rgba, 0);
-}
+{ return make_usage(t, s, w, h, rgba, 0); }
 
-/* A sampler for MODE0's low byte: wrap s (bits 0..1), wrap t (2..3), magnification linear (4), minification linear (7) */
-static ID3D11SamplerState *sampler(u32 mode0)
-{
-    static const D3D11_TEXTURE_ADDRESS_MODE wrap[4] = {D3D11_TEXTURE_ADDRESS_CLAMP, D3D11_TEXTURE_ADDRESS_WRAP,
-                                                       D3D11_TEXTURE_ADDRESS_MIRROR, D3D11_TEXTURE_ADDRESS_WRAP};
-    u32 k = mode0 & 0xFFu;
-    if (!s_samp[k]) {
-        D3D11_SAMPLER_DESC d;
-        int mag = k >> 4 & 1u, min = k >> 7 & 1u;
-        memset(&d, 0, sizeof d);
-        d.Filter = mag ? (min ? D3D11_FILTER_MIN_MAG_MIP_LINEAR : D3D11_FILTER_MIN_POINT_MAG_LINEAR_MIP_POINT)
-                       : (min ? D3D11_FILTER_MIN_LINEAR_MAG_MIP_POINT : D3D11_FILTER_MIN_MAG_MIP_POINT);
-        d.AddressU = wrap[k & 3u], d.AddressV = wrap[k >> 2 & 3u], d.AddressW = D3D11_TEXTURE_ADDRESS_CLAMP;
-        d.MaxLOD = D3D11_FLOAT32_MAX, d.ComparisonFunc = D3D11_COMPARISON_NEVER;
-        ID3D11Device_CreateSamplerState(g_gfx.dev, &d, &s_samp[k]);
-    }
-    return s_samp[k];
-}
+#include "gc_gx_mips.h"
 
 static EfbTex *efb_find(u32 addr)
 {
@@ -193,7 +152,7 @@ static u32 efb_end(const EfbTex *e) { return e->addr + (e->rows ? (e->rows - 1u)
 
 static void efb_untrack(EfbTex *e)
 {
-    for (u32 p = e->pg0; p < e->pg1; p++) gc_efb_pages[p]--;
+    for (u32 p = e->pg0; p < e->pg1; p++) gc_efb_pages[p] &= ~(1ull << (e - s_efb));
     free(e->dirty);
     e->dirty = NULL, e->pg0 = e->pg1 = 0;
 }
@@ -225,7 +184,7 @@ static void efb_writeback_range(u32 lo, u32 hi, const EfbTex *keep, const char *
         if (&s_efb[i] != keep && s_efb[i].srv && s_efb[i].dirty && s_efb[i].addr < hi && lo < efb_end(&s_efb[i])) efb_writeback(&s_efb[i], why);
 }
 
-/* A new copy: none of its tiles the game's yet, its pages counted so stores there find it */
+/* Index by page so each store only visits the copies it can overlap. */
 static void efb_track(EfbTex *e)
 {
     u32 end = efb_end(e);
@@ -234,14 +193,23 @@ static void efb_track(EfbTex *e)
     e->dirty = (u8 *)calloc(((size_t)e->rows * e->seg / 32u + 7u) / 8u, 1);
     if (!e->dirty) return;
     e->pg0 = e->addr >> 12, e->pg1 = ((end - 1u) >> 12) + 1u;
-    for (u32 p = e->pg0; p < e->pg1; p++) gc_efb_pages[p]++;
+    for (u32 p = e->pg0; p < e->pg1; p++) gc_efb_pages[p] |= 1ull << (e - s_efb);
 }
 
 void gx_tex_efb_dirty(u32 a, u32 n)
 {
-    for (u32 i = 0; i < EFB_SLOTS; i++) {
+    unsigned long i;
+    u64 slots = gc_efb_pages[a >> 12];
+    for (u32 p = (a >> 12) + 1u; p < ((a + n + 4095u) >> 12); p++) slots |= gc_efb_pages[p];
+    for (; _BitScanForward64(&i, slots); slots &= slots - 1u) {
         EfbTex *e = &s_efb[i];
-        if (!e->dirty || a + n <= e->addr || efb_end(e) <= a) continue;
+        if (a + n <= e->addr || efb_end(e) <= a) continue;
+        /* Contiguous copies need no row division for a single-tile store. */
+        if (n && e->row == e->seg && (a ^ (a + n - 1u)) < 32u) {
+            u32 t = (a - e->addr) >> 5;
+            e->dirty[t >> 3] |= (u8)(1u << (t & 7u));
+            continue;
+        }
         for (u32 p = a < e->addr ? e->addr : a; p < a + n; p = (p | 31u) + 1u) {
             u32 r = (p - e->addr) / e->row, b = (p - e->addr) % e->row, t = (r * e->seg + b) >> 5;
             if (r < e->rows && b < e->seg) e->dirty[t >> 3] |= (u8)(1u << (t & 7u));
@@ -263,7 +231,8 @@ void gx_tex_efb_copy(u32 addr, u32 ctl, void *efb_tex, u32 x, u32 y, u32 w, u32 
             if (!s_efb[i].srv) e = &s_efb[i];
         if (!e && (e = &s_efb[addr / 32u % EFB_SLOTS])->srv) efb_writeback(e, "evicted"); /* full: one goes */
     }
-    if (e->srv && (e->w != w || e->h != h)) release(&e->tex, &e->srv);
+    if (e->srv && (e->shared || e->w != w || e->h != h)) release(&e->tex, &e->srv);
+    e->shared = 0;
     if (!e->srv && !make(&e->tex, &e->srv, w, h, NULL)) return;
     e->addr = addr, e->w = w, e->h = h, e->sig = efb_sig(addr), e->view = copy_view(ctl);
     e->real = (ctl >> 3 & 15u) / 2u + (ctl >> 3 & 1u) * 8u;
@@ -272,22 +241,25 @@ void gx_tex_efb_copy(u32 addr, u32 ctl, void *efb_tex, u32 x, u32 y, u32 w, u32 
     efb_track(e);
     if (gx_trace_on()) port_log("gx: EFB copy %ux%u ctl %06x to %08x in frame %u%c", w, h, ctl, addr, gc_gx_frames(), 10);
     ID3D11DeviceContext_CopySubresourceRegion(g_gfx.ctx, (ID3D11Resource *)e->tex, 0, 0, 0, 0, (ID3D11Resource *)efb_tex, 0, &box);
+    if (gx_display_rt) gx_display_copy((u32)(e - s_efb), &box);
     s_efb_made++;
 }
 
 static u32 map_reg(u32 map, u32 off) { return g_gx.bp[(map < 4u ? 0x80u + map : 0xA0u + map - 4u) + off]; }
 
-ID3D11ShaderResourceView *gx_tex_bind(u32 map, ID3D11SamplerState **samp)
+ID3D11ShaderResourceView *gx_tex_bind(u32 map, ID3D11SamplerState **samp, u64 *key)
 {
     u32 img0 = map_reg(map, 0x08), addr = (map_reg(map, 0x14) & 0xFFFFFFu) << 5, tl = map_reg(map, 0x18);
     u32 w = (img0 & 0x3FFu) + 1u, h = (img0 >> 10 & 0x3FFu) + 1u, fmt = img0 >> 20 & 15u;
     u32 n = gx_tex_bytes(fmt, w, h), pal = fmt == 8u || fmt == 9u || fmt == 10u, tkey = pal ? tl & 0xFFFu : 0u, slot;
     u32 plen = fmt == 8u ? 32u : fmt == 9u ? 512u : 0x8000u, gen = gx_tlut_gen();
-    const u8 *src = gx_mem(addr, n), *tlut = pal ? gx_tmem((tl & 0x3FFu) << 9) : NULL;
+    u32 mode = map_reg(map, 0), lod = map_reg(map, 4), bytes = n;
+    u32 levels = mip_chain(fmt, w, h, mode, lod, &bytes);
+    const u8 *src = gx_mem(addr, bytes), *tlut = pal ? gx_tmem((tl & 0x3FFu) << 9) : NULL;
     EfbTex *e = efb_find(addr);
     Tex *t;
     u64 hs, hp;
-    *samp = sampler(map_reg(map, 0));
+    *samp = base_sampler(mode);
     if (e) {
         int same = e->sig == efb_sig(addr);
         if (same && e->n && e->checked != s_frame) {
@@ -298,13 +270,20 @@ ID3D11ShaderResourceView *gx_tex_bind(u32 map, ID3D11SamplerState **samp)
             s_efb_used++;
             gx_tex_views |= (e->view & 15u) << (4u * map);
             gx_tex_prec |= (e->view >> 4 & 3u) << (2u * map);
+            if (gx_display_rt) gx_display_maps[map] = gx_display_map((u32)(e - s_efb));
             return e->srv;
         }
         s_efb_stale += !same; /* the game wrote over some of it, or reads it at another size: memory holds both */
         efb_writeback(e, same ? "read at another size" : "the game wrote over part of it");
     }
     if (!n) return s_bad_fmt++, NULL;
+    if (!src && bytes != n) src = gx_mem(addr, n), levels = 1;
     if (!src) return s_bad_mem++, NULL;
+    if (levels > 1) {
+        n = bytes;
+        tkey |= levels << 16;
+        *samp = mip_sampler(mode, lod);
+    }
     if (s_count > SLOTS * 3u / 4u) flush();
     slot = (addr >> 5 ^ fmt * 0x9E37u ^ w * 31u ^ h * 131u ^ tkey * 7u) & (SLOTS - 1u);
     for (;; slot = (slot + 1u) & (SLOTS - 1u)) {
@@ -312,33 +291,48 @@ ID3D11ShaderResourceView *gx_tex_bind(u32 map, ID3D11SamplerState **samp)
         if (!t->used || (t->addr == addr && t->fmt == fmt && t->w == w && t->h == h && t->tlut == tkey)) break;
     }
     if (t->used && t->checked == s_epoch) {
-        if (!pal || t->tgen == gen) return t->srv;
+        if (!pal || t->tgen == gen) goto bound;
         t->tgen = gen;
-        if (hash(tlut, plen) * 31u == t->phash) return t->srv; /* this texture's palette did not change */
+        if (hash(tlut, plen) * 31u == t->phash) goto bound;
     }
     hp = pal ? hash(tlut, plen) * 31u : 0u;
     hs = hash(src, n) ^ hp;
     if (t->used) {
         t->checked = s_epoch, t->tgen = gen, t->phash = hp;
-        if (t->hash == hs) return t->srv;
+        if (t->hash == hs) goto bound;
         release(&t->tex, &t->srv);
         s_rehash++;
     } else s_count++;
     if (!s_rgba && (s_rgba = (u8 *)malloc(1024u * 1024u * 4u)) == NULL) return NULL;
     t->used = 1, t->addr = addr, t->fmt = fmt, t->w = w, t->h = h, t->tlut = tkey, t->hash = hs, t->checked = s_epoch;
     t->tgen = gen, t->phash = hp;
+    if (levels > 1) {
+        if (!upload_mips(t, src, levels, tlut, tl >> 10 & 3u)) return NULL;
+        s_decodes++;
+        goto bound;
+    }
     gx_tex_decode(s_rgba, src, fmt, w, h, tlut, tl >> 10 & 3u);
+    /* Compare adjacent decoded texels once per upload, including alpha.
+     * Tiled padding, compression and unused palette entries do not matter.
+     * EFB copies and mip chains are not known to be uniform. */
+    t->solid = !memcmp(s_rgba, s_rgba + 4, 4u * (w * h - 1u));
     s_decodes++;
     if (!make(&t->tex, &t->srv, w, h, s_rgba)) return NULL;
+bound:
+    if (t->solid && t->srv) gx_tex_solid |= 1u << map;
+    if (key && t->srv) *key = t->hash;
     return t->srv;
 }
-
-void gx_tex_digest(u32 map, char hex[65])
+u32 gx_tex_digest(u32 map, char hex[65])
 {
     u32 img = map_reg(map, 8), addr = map_reg(map, 0x14) << 5, tl = map_reg(map, 0x18);
-    u32 fmt = img >> 20 & 15u, n = gx_tex_bytes(fmt, (img & 1023u) + 1u, (img >> 10 & 1023u) + 1u);
+    u32 fmt = img >> 20 & 15u, w = (img & 1023u) + 1u, h = (img >> 10 & 1023u) + 1u;
+    u32 n = gx_tex_bytes(fmt, w, h), bytes = n;
     EfbTex *e = efb_find(addr);
-    const u8 *src = gc_ram(addr, n);
+    u32 levels = e ? 1 : mip_chain(fmt, w, h, map_reg(map, 0), map_reg(map, 4), &bytes);
+    const u8 *src = gc_ram(addr, bytes);
+    if (!src && levels > 1) src = gc_ram(addr, n), levels = 1;
+    else n = bytes;
     u8 *owned = NULL;
     if (e) {
         src = owned = gx_read_pixels(e->tex, 0, 0, e->w, e->h);
@@ -358,6 +352,7 @@ void gx_tex_digest(u32 map, char hex[65])
         strcpy_s(hex, 65, "0000000000000000000000000000000000000000000000000000000000000000");
     }
     free(owned);
+    return levels;
 }
 
 void gx_tex_pack_save(void)
@@ -390,4 +385,15 @@ void gx_tex_report(void)
     port_log("gx textures: %u decoded (%u again after a change), %u kept, %u flushes; %u EFB copies kept, %u draws sampled one, %u found overwritten, %u written back; "
              "%u unknown formats, %u outside memory; %u TLUT loads\n",
              s_decodes, s_rehash, s_count, s_flushes, s_efb_made, s_efb_used, s_efb_stale, s_efb_written, s_bad_fmt, s_bad_mem, gx_tlut_loads());
+}
+
+void gc_state_gx_texcache(GcState *s)
+{
+    GC_FIELD(s_frame); GC_FIELD(s_epoch); GC_FIELD(gc_efb_pages);
+}
+
+EfbTex *gx_rewind_textures(int invalidate)
+{
+    if (invalidate) flush();
+    return s_efb;
 }

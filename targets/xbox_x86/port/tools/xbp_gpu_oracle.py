@@ -25,15 +25,15 @@ MAGIC = b"XBGPU1\0\0"
 sys.path.insert(0, str(PORT / "tools"))
 import build_native  # noqa: E402
 
-KIT = ("xbp_d3d.c", "xbp_d3d_push.c", "xbp_d3d_push_vtx.c", "xbp_d3d_res.c", "xbp_d3d_state.c", "xbp_d3d_draw.c", "xbp_d3d_vsh.c", "xbp_d3d_query.c",
-       "xbp_d3d_block.c", "xbp_d3d_gpu.c", "xbp_d3d_tex.c",
+KIT = ("xbp_display.c", "xbp_d3d.c", "xbp_d3d_push.c", "xbp_d3d_push_vtx.c", "xbp_d3d_res.c", "xbp_d3d_state.c", "xbp_d3d_draw.c", "xbp_d3d_vsh.c", "xbp_d3d_query.c",
+       "xbp_d3d_block.c", "xbp_d3d_gpu.c", "xbp_d3d_tex.c", "xbp_d3d_overlay.c",
        "xbp_d3d_shot.c", "xbp_d3d_fcap.c", "xbp_d3d_pack.c", "xbp_mem.c", "xbp_gpu_replay.c")
 BASE = ("frame_capture.c", "present_device.c", "present.c", "present_aspect.c", "path_utf8.c", "port_log.c", "scene_host.c")
 LIBS = ("d3d11.lib", "dxgi.lib", "dxguid.lib", "d3dcompiler.lib", "bcrypt.lib", "ole32.lib", "windowscodecs.lib", "shell32.lib",
         "user32.lib")
 
 
-def build(exe=DEFAULT_EXE, source=None):
+def build(exe=DEFAULT_EXE, source=None, entry=None):
     """Compile the kit's D3D8 and the base into the replay (/W4 /WX). source: another copy of the runtime folder."""
     exe = Path(exe).resolve()
     run = Path(source).resolve() if source else RUNTIME
@@ -43,9 +43,12 @@ def build(exe=DEFAULT_EXE, source=None):
     paths = [obj, run, PORT / "runtime", PORT / "base", ROOT / "targets/xbox_x86/runtime"]
     flags = ["/nologo", "/W4", "/WX", "/std:c11", "/O2", "/fp:strict", "/MT", "/Gy", "/utf-8", "/DWIN32_LEAN_AND_MEAN",
              "/D_CRT_SECURE_NO_WARNINGS", "/DXBP_GPU_REPLAY", *("/I" + str(p) for p in paths)]
-    sources = [run / n for n in KIT] + [Path(__file__).resolve().parent / "xbp_gpu_replay_host.c"] + [PORT / "base" / n for n in BASE]
+    kit = [Path(entry) if entry and n == "xbp_gpu_replay.c" else run / n for n in KIT]
+    sources = kit + [Path(__file__).resolve().parent / "xbp_gpu_replay_host.c"] + [PORT / "base" / n for n in BASE]
     vc = build_native.vcvars64(64)
-    ok, lines = build_native.cl_step(vc, "compile_xbp", flags + ["/MP8", "/c", "/Fo" + str(obj) + "\\"] + [str(s) for s in sources],
+    # cl_step quotes spaced arguments. A final backslash would escape the closing quote.
+    out_dir = str(obj) + ("\\\\" if " " in str(obj) else "\\")
+    ok, lines = build_native.cl_step(vc, "compile_xbp", flags + ["/MP8", "/c", "/Fo" + out_dir] + [str(s) for s in sources],
                                      exe.parent, 180)
     if not ok:
         raise RuntimeError("\n".join(lines))
@@ -58,7 +61,7 @@ def build(exe=DEFAULT_EXE, source=None):
 
 def replay(exe, pack, out, max_draw=None, timeout=60):
     """Run the replay on WARP; returns (returncode, stderr)."""
-    cmd = [str(Path(exe).resolve()), "--pack", str(pack), "--out", str(out), "--warp"]
+    cmd = [str(Path(exe).resolve()), "--headless", "--pack", str(pack), "--out", str(out), "--warp"]
     if max_draw is not None:
         cmd += ["--max-draw", str(max_draw)]
     env = {**os.environ, "SDL_AUDIODRIVER": "dummy", "SDL_AUDIO_DRIVER": "dummy"}

@@ -1,4 +1,4 @@
-"""Names for a GameCube game from another build's symbols: a set folder (docs/GAMECUBE_SYMBOL_SETS.json) holding an ELF
+"""Names for a GameCube game from another build's symbols: a set folder (docs/data/GAMECUBE_SYMBOL_SETS.json) holding an ELF
 with a symbol table, or a CodeWarrior map with the .dol it describes, matched to the retail workspace's Ghidra catalog
 by code with targets/xbox360_ppc/tools/pdb_names.py's matcher (pair(): exact, shape, string, call and vtable tiers, and
 --verify's callee check with a deliberately wrong pairing), unchanged. tools/AutoOnboard/onboard_symbols.py calls it per set and

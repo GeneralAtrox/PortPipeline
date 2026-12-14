@@ -1,13 +1,13 @@
 # ppc-translate: origin
 
 The GameCube (Gekko) PowerPC translator, the user's own code (every commit by GeneralAtrox), moved into
-DecompPipeline on 2026-10-22 from its own repository:
+PortPipeline on 2026-10-22 from its own repository:
 
 - repository: `<projects>/External/ppc-translate`, branch `master`
 - commit: `5575050` ("Whole-game compile, executable-wide return kinds, README and references"), 3 commits
 
 Taken as committed (`git archive 5575050`), less its `.gitignore` (DP's covers `out/`). Two changes on import: the
-tools and `ppctranslate/workspace.py` found DecompPipeline at a fixed machine path; they now use the checkout this
+tools and `ppctranslate/workspace.py` found PortPipeline at a fixed machine path; they now use the checkout this
 folder is part of; REFERENCES.md (what was consulted; no third-party code) names its folders as `<projects>/...`
 instead of this machine's paths. README.md is unchanged.
 

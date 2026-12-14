@@ -56,6 +56,38 @@ const u8 *console_guest_ptr(u32 addr, u32 size);
 /* An in-between frame or any other console state the dump should name: members appended to the "scene" object, each
  * starting with ",\n    " (see scene_dump.c). May add nothing. */
 struct Json;
+/* Optional, installed once at start. Fill mixer counters and append additional
+ * telemetry members (e.g. ,\"xma\":{...}) with json_* into the supplied buffer. */
+typedef struct ConsoleTelemetry {
+    u64 draws_frame, draws_total, underruns, clipped_samples;
+    double downmix_peak;
+} ConsoleTelemetry;
+extern void (*console_telemetry)(ConsoleTelemetry *stats, struct Json *extra);
+
+/* Optional RAM provider for machines without in-place save states. Called on
+ * the game thread at scene_dump_poll. Tokens belong to the provider until
+ * release. A failed restore leaves the machine unchanged. safe() may be NULL.
+ * Return false across e.g. persistent writes to invalidate older checkpoints. */
+struct RewindUsage;
+typedef struct ConsoleRewindOps {
+    int (*safe)(void);
+    void *(*capture)(u32 vblank);
+    int (*restore)(void *token);
+    void (*release)(void *token);
+    /* Alternative for kits that already own a delta ring and its SessionCursors.
+     * Queue a step within the selected duration on their own safe-point thread. Return 0 if unavailable.
+     * Such kits leave capture, restore and release NULL, and on success call
+     * frame_diag_truncate(restored_vblank) with their session_truncate. */
+    int (*step_back)(int seconds);
+    /* Resolve a scrub selection to a retained frame, optionally queue it.
+     * Some providers count rendered frames separately from guest time. */
+    u32 (*seek)(u32 vb, int queue);
+    u64 (*clock_ms)(void);
+    /* Optional measured costs including provider-owned RAM and GPU copies. */
+    void (*usage)(struct RewindUsage *usage, unsigned seconds);
+    void (*discard)(void); /* release a provider-owned ring on disable */
+} ConsoleRewindOps;
+extern const ConsoleRewindOps *console_rewind_ops;
 void console_scene_extra(struct Json *j);
 /* Arguments the replay command needs beyond the base's (the disc, --vmu, ...): each starts with a space; after is 0
  * before "--replay" and 1 after "--warp" (scene_carry copies this run's option). */

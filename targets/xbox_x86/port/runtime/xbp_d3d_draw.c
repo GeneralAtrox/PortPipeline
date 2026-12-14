@@ -14,6 +14,7 @@
 #include "frame_capture.h"
 
 typedef struct Layout {
+    u32 normal;
     u32 stride, pos_n, rhw, diff, spec, tex, tex_count, tex_sizes; /* diff, tex: byte offsets, or ~0u for none */
 } Layout;
 
@@ -29,7 +30,7 @@ static int fvf_layout(u32 fvf, u32 stride, Layout *l)
     else if (pos == 0x002u) l->pos_n = 3, off = 12;
     else if (pos >= 0x006u && pos <= 0x00Cu) l->pos_n = 3, off = 12u + 4u * ((pos - 0x004u) / 2u);
     else return 0;
-    if (fvf & 0x010u) off += 12u; /* normal */
+    if (fvf & 0x010u) l->normal = off, off += 12u;
     if (fvf & 0x020u) off += 4u;  /* point size */
     if (fvf & 0x040u) l->diff = off, off += 4u;
     if (fvf & 0x080u) l->spec = off, off += 4u;
@@ -77,7 +78,10 @@ static void xform(const Layout *l, const u8 *v, const f32x *m, XbpHv *o)
     } else {
         for (u32 k = 0; k < 4u; k++) o->p[k] = p[0] * m[k] + p[1] * m[4u + k] + p[2] * m[8u + k] + m[12u + k];
     }
-    if (l->diff != ~0u) memcpy(&o->c, v + l->diff, 4);
+    if (!l->rhw && g_xd.lighting == 1u)
+        o->c = xbp_fvf_color(p, l->normal ? v + l->normal : NULL, l->diff != ~0u ? v + l->diff : NULL,
+                             l->spec != ~0u ? v + l->spec : NULL);
+    else if (l->diff != ~0u) memcpy(&o->c, v + l->diff, 4);
     else o->c = 0xFFFFFFFFu;
     o->specular = 0;
     if (l->spec != ~0u) memcpy(&o->specular, v + l->spec, 4);
@@ -87,7 +91,7 @@ static void xform(const Layout *l, const u8 *v, const f32x *m, XbpHv *o)
     memset(o->uv_extra, 0, sizeof o->uv_extra);
     memset(o->tex_z, 0, sizeof o->tex_z);
     for (u32 s = 0; s < 4u; s++) o->tex_q[s] = 1.0f;
-    if (l->tex_count) {
+    if (l->tex_count || !l->rhw) {
         f32x coords[4][4] = {{0,0,0,1}, {0,0,0,1}, {0,0,0,1}, {0,0,0,1}};
         u32 off = l->tex;
         for (u32 k = 0; k < l->tex_count; k++) {
@@ -99,8 +103,12 @@ static void xform(const Layout *l, const u8 *v, const f32x *m, XbpHv *o)
             u32 coord = g_xd.tss[s][XBP_TSS_TEXCOORD] & 0xFFFFu;
             f32x *dst = s ? o->uv_extra[s - 1u] : o->uv;
             if (coord < 4u) {
-                memcpy(dst, coords[coord], 2u * sizeof(f32x));
-                o->tex_z[s] = coords[coord][2], o->tex_q[s] = coords[coord][3];
+                f32x uv[4];
+                memcpy(uv, coords[coord], sizeof uv);
+                if (!l->rhw && ((g_xd.tss[s][XBP_TSS_TEXCOORD] >> 16) || g_xd.tss[s][21]))
+                    xbp_fixed_uv(uv, s, p, l->normal ? v + l->normal : NULL);
+                memcpy(dst, uv, 2u * sizeof(f32x));
+                o->tex_z[s] = uv[2], o->tex_q[s] = uv[3];
             }
         }
     }
@@ -170,7 +178,7 @@ void xbp_d3d_wvp(f32x *o)
 
 /* hv[0..nv) made by a vertex program; idx: count u16 indices into them, or NULL for them in order; pre: the program
  * wrote screen positions (no viewport step), which take the whole back buffer, not the D3D viewport again */
-void xbp_d3d_submit(u32 prim, const XbpHv *hv, u32 nv, const u16 *idx, u32 count, int pre)
+void xbp_d3d_submit(u32 prim, const XbpHv *hv, u32 nv, const u16 *idx, u32 count, int pre, const XbpVshBatch *job)
 {
     u32 ni;
     int topo;
@@ -179,7 +187,7 @@ void xbp_d3d_submit(u32 prim, const XbpHv *hv, u32 nv, const u16 *idx, u32 count
     if (idx)
         for (u32 k = 0; k < ni; k++) s_order[k] = idx[s_order[k]] < nv ? idx[s_order[k]] : 0;
     g_xd.draws++;
-    xbp_gpu_draw(topo, hv, nv, s_order, ni, pre);
+    xbp_gpu_draw(topo, hv, nv, s_order, ni, pre, job);
 }
 
 static int program(void) { return (g_xd.vshader & 1u) != 0; }
@@ -217,7 +225,7 @@ static void draw(u32 prim, const u8 *src, u32 nsrc, const Layout *l, const u16 *
     if (idx)
         for (u32 k = 0; k < ni; k++) s_order[k] = idx[s_order[k]] - lo;
     g_xd.draws++;
-    xbp_gpu_draw(topo, s_hv, hi - lo, s_order, ni, l->rhw != 0);
+    xbp_gpu_draw(topo, s_hv, hi - lo, s_order, ni, l->rhw != 0, NULL);
 }
 
 static const u8 *stream0(u32 first, u32 n, Layout *l)
@@ -368,12 +376,7 @@ static int h_end(XbCpu *c, u32 *r)
     return 1;
 }
 
-typedef struct DrawEnt {
-    const char *name;
-    int (*h)(XbCpu *c, u32 *r);
-} DrawEnt;
-
-static const DrawEnt DRAW[] = {
+const XbpD3dEntry xbp_draw_entries[] = {
     {"D3DDevice_DrawVertices", h_draw}, {"D3DDevice_DrawIndexedVertices", h_draw_indexed}, {"D3DDevice_DrawVerticesUP", h_draw_up},
     {"D3DDevice_DrawIndexedVerticesUP", h_draw_indexed_up},
     {"D3DDevice_Begin", h_begin}, {"D3DDevice_End", h_end}, {"D3DDevice_SetVertexData4f", h_vdata4f},
@@ -381,7 +384,16 @@ static const DrawEnt DRAW[] = {
 
 int xbp_d3d_draw_call(const char *name, XbCpu *c, u32 *ret)
 {
-    for (const DrawEnt *e = DRAW; e->name; e++)
+    for (const XbpD3dEntry *e = xbp_draw_entries; e->name; e++)
         if (!strcmp(e->name, name)) return e->h(c, ret);
     return xbp_d3d_vsh_call(name, c, ret);
 }
+
+#ifndef XBP_GPU_REPLAY
+#include "xbp_rewind_internal.h"
+void rw_draw(RwState *s)
+{
+    RW(s_cur); RW(s_im_n); RW(s_im_prim);
+    if (s_im_n) rw_bytes(s, s_im, sizeof *s_im * s_im_n);
+}
+#endif

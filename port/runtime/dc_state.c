@@ -1,7 +1,5 @@
-/* The Dreamcast's save states (base/save_state.h), replayed from boot. A Saturn state writes the machine down and resumes
- * it in place (its interpreter resumes the open frames); a Dreamcast game is translated to native code whose call stack is
- * the host's (and host fibers, sdk/lib_ctx.c), and the SDK it runs on (Kamui, ADX, GD-ROM, movies) keeps host heap
- * pointers, so nothing can resume an open frame. What the kit already has instead is the session recording (base/session.c):
+/* Dreamcast disk states are portable across runs. The in-process cache (dc_rewind.c) can also resume native stacks
+ * and SDK state while their host addresses remain valid. On a cache miss the file uses the session recording:
  * everything the run took from outside, from boot, which replays the run exactly. So a state is that recording, and a
  * load replays it:
  *   REPLAY   the session recording from boot to the state's vertical blank (session_write: a .ptrec file whole)
@@ -11,7 +9,7 @@
  * counted), before anything that blank reads, so the recording so far ends exactly there. It is refused, and the log
  * says why, when the run keeps no recording (--record off) or it was cut short (past its size limit).
  *
- * A load is a replay: the REPLAY block becomes <data>\states\resume.ptrec and the run takes --replay it --replay-until N:
+ * On a cache miss the REPLAY block becomes <data>\states\resume.ptrec and the run takes --replay it --replay-until N:
  *   - at start (--state-load VB:SLOT or VB:FILE, which the base parses; VB is not used: the replay starts at boot): the
  *     options are set here, before the game starts; a run on the fixed clock (a check) stays on it to the end, a play run
  *     gets --fast-until N and --live-input on, the way Help > Resume before the last crash starts one (host_resume.cpp);
@@ -22,7 +20,7 @@
  * records from boot as any run does, so a state saved after a load holds the whole recording again.
  * The game's own save: while the replay runs in a play run, save files are written to <data>\states\replay-saves, never to
  * the real ones (the replay writes what the recorded run wrote, older than the card now); the real folder is back at N.
- * A load takes as long as replaying the recording on the fixed clock (the log gives the time at the check). */
+ * That fallback takes as long as replaying the recording on the fixed clock. */
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
@@ -33,6 +31,7 @@
 #include "aica_arm.h"
 #include "port_dispatch.h"
 #include "save_state.h"
+#include "dc_rewind.h"
 #include "session.h"
 #include "game_log.h"
 #include "host.h"
@@ -50,6 +49,7 @@ typedef struct {
     u64 h[NPARTS];
 } Check;
 
+static int g_slot;
 static int g_at_point;                 /* a save is only made at dc_state_vblank */
 static int g_resume;                   /* --state-resume 1: the files a play run's load wrote */
 static int g_ignored;                  /* --replay / --replay-until / --fast-until dropped beside a load */
@@ -122,6 +122,13 @@ static void check_make(Check *c, u32 vblank)
     for (u32 i = 0; vram && i < VRAM_PAGES; i++) c->h[P_VRAM + i] = hash64(vram + i * PAGE, PAGE);
 }
 
+u64 dc_net_hash(void)
+{
+    Check now;
+    check_make(&now, port_vblank_count());
+    return hash64(&now, sizeof now);
+}
+
 /* At vertical blank N of a load: the machine against the state's hashes, logged */
 static void check_compare(void)
 {
@@ -176,6 +183,7 @@ static int dc_save(SaveStateOut *o)
     if (!rec) return 0;
     check_make(&c, vb);
     ok = save_state_block(o, "REPLAY", 1, rec, n) && save_state_block(o, "CHECK", 1, &c, sizeof c);
+    if (ok && g_slot < SAVE_STATE_SLOTS) dc_rewind_save(g_slot, hash64(&c, sizeof c) ^ hash64(rec, n));
     free(rec);
     return ok;
 }
@@ -249,6 +257,9 @@ static void resume_start(void)
 
 static int dc_load(const SaveStateIn *in)
 {
+    u32 rn = 0, cn = 0;
+    const u8 *r = save_state_find(in, "REPLAY", 1, &rn), *c = save_state_find(in, "CHECK", 1, &cn);
+    if (r && c && cn == sizeof(Check) && dc_rewind_load(hash64(c, cn) ^ hash64(r, rn))) return 1;
     if (resume_files(in) <= 0) return 0;
     game_log_line("state: a Dreamcast state is replayed from boot: the game starts again with it (--state-resume 1)");
     if (!port_start_again("--state-resume 1")) return 0;
@@ -272,19 +283,35 @@ static const char *dc_identity(void)
 
 static const SaveStateProvider k_provider = {dc_identity, dc_save, dc_load};
 
+/* Only an explicit save followed by a later load of the same slot is
+ * a live slot round trip. File loads keep their boot replay semantics. */
+static int slot_round_trip(void)
+{
+    const char *save = host_arg("--state-save"), *load = host_arg("--state-load");
+    unsigned a, b, x, y;
+    int n = 0, m = 0;
+    return save && load && !host_arg("--replay") && !host_arg("--state-resume") &&
+           (!host_arg("--fixed-clock") || host_arg("--fast-until") || !atoi(host_arg("--fixed-clock"))) &&
+           sscanf_s(save, "%u:%u%n", &a, &x, &n) == 2 && !save[n] &&
+           sscanf_s(load, "%u:%u%n", &b, &y, &m) == 2 && !load[m] && x && x <= SAVE_STATE_SLOTS && x == y && a < b;
+}
+
 int dc_state_option(const char *arg, const char *value)
 {
+    if (value && !strcmp(arg, "--rewind-test")) return dc_rewind_test(value);
     if (!strcmp(arg, "--state-resume") && value) return g_resume = strcmp(value, "0") != 0, 2;
     if (value && (!strcmp(arg, "--replay") || !strcmp(arg, "--replay-until") || !strcmp(arg, "--fast-until")) &&
-        (host_arg("--state-resume") || host_arg("--state-load")))
+        (host_arg("--state-resume") || (host_arg("--state-load") && !slot_round_trip())))
         return g_ignored++, 2;
     return save_state_test_option(arg, value);
 }
 
 void dc_state_start(void)
 {
-    const char *load = save_state_test_load(), *why = NULL;
+    /* A paired same-run slot test exercises the normal menu requests. */
+    const char *load = slot_round_trip() ? NULL : save_state_test_load(), *why = NULL;
     save_state_provider(&k_provider);
+    dc_rewind_start();
     if (g_ignored) port_log("state: %d --replay / --replay-until / --fast-until option(s) ignored: a state load sets them\n", g_ignored);
     if (g_resume) {
         if (load) port_log("state: --state-load %s ignored: --state-resume loads the state the last run wrote\n", load);
@@ -317,8 +344,14 @@ void dc_state_vblank(u32 vblank)
         check_compare();
     }
     save_state_tick(vblank);
+    dc_rewind_boundary();
+}
+
+void dc_state_requests(void)
+{
     if (!save_state_pending) return;
+    g_slot = save_state_pending & 255;
     g_at_point = 1;
-    save_state_poll(); /* a load in a play run starts the game again (dc_load): nothing to resume here */
+    save_state_poll();
     g_at_point = 0;
 }

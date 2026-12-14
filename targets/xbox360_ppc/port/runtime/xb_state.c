@@ -70,30 +70,6 @@ static __declspec(thread) int t_replay;
 
 void xb_state_replaying(int on) { t_replay = on; }
 
-/* The library's setters for render states 40, 44 and 48 keep the device's depth-control word, its own copy of 40 and a dirty bit; the kit's
- * methods do the same, so the game's inline code that saves, changes and restores the word (its depth-only pre-pass) and the draws, which read
- * the word (xb_gpu_draw.h depth_for_draw), see what the console's would. 8274c8c8 keeps z enable off with no depth surface bound (device
- * + XB_DEV_DEPTH_SURFACE); the kit does not: it binds its own depth target, and the slot is written only by calls the kit sees */
-static void depth_word(u32 slot, const TcArgs *a)
-{
-#ifdef XB_DEV_DEPTHCONTROL
-    u32 dev = (u32)a->r[0], v = (u32)a->r[1], w;
-    if (!dev || (slot != 10 && slot != 11 && slot != 12 && slot != 27)) return;
-    w = rd32(dev + XB_DEV_DEPTHCONTROL);
-    if (slot == 10) w = (w & ~2u) | (v ? 2u : 0u), wr32(dev + XB_DEV_ZENABLE, v);
-    else if (slot == 11) w = (w & ~0x70u) | (v & 7u) << 4;
-    else if (slot == 12) w = (w & ~4u) | (v ? 4u : 0u);
-    else w = (w & ~1u) | (v != 0);
-    wr32(dev + XB_DEV_DEPTHCONTROL, w);
-    wr32(dev + 0x10, rd32(dev + 0x10) | XB_DEV_DIRTY_DEPTH);
-#else
-    (void)slot, (void)a;
-#endif
-}
-
-/* The same for the colour write masks (212..224), the colour control (96 alpha test, 104 its comparison, 336 alpha to coverage, 340 its offsets) and
- * the mode control (52 fill modes, 56 cull mode), as the library's setters keep them (xb_game.h). The masks' rule for an unbound target (its bits
- * written 0) is not kept, for the reason the depth word's surface rule is not. The dirty bits are the 64-bit word at +0x10, as the library's ld/std */
 static void dev_dirty(u32 dev, unsigned long long bits)
 {
     unsigned long long d = (unsigned long long)rd32(dev + 0x10) << 32 | rd32(dev + 0x14);
@@ -130,9 +106,34 @@ static void blend_words_3529(u32 dev, u32 slot, u32 value)
     dev_dirty(dev, 0x407u);
 }
 #endif
+/* The SDK saves requested enables separately. RB_DEPTHCONTROL gates them on the bound surface. */
+#ifdef XB_DEV_DEPTHCONTROL
+void xb_depth_surface(u32 dev, u32 surface)
+{
+    wr32(dev + XB_DEV_RT_SLOTS + 16u, surface);
+    u32 z = rd32(dev + XB_DEV_ZENABLE), stencil = rd32(dev + XB_DEV_ZENABLE + 4u);
+    u32 enable = surface ? (z & 1u) << 1 | (stencil & 1u) : 0;
+    wr32(dev + XB_DEV_DEPTHCONTROL, (rd32(dev + XB_DEV_DEPTHCONTROL) & ~3u) | enable);
+    dev_dirty(dev, XB_DEV_DIRTY_DEPTH | 0x20000u);
+}
+#endif
 
 static void dev_words_set(u32 dev, u32 slot, u32 v)
 {
+#ifdef XB_DEV_DEPTHCONTROL
+    if (dev && (slot == 10 || slot == 11 || slot == 12 || slot == 27)) {
+        u32 w = rd32(dev + XB_DEV_DEPTHCONTROL);
+        if (slot == 11) w = (w & ~0x70u) | (v & 7u) << 4;
+        else if (slot == 12) w = (w & ~4u) | (v & 1u) << 2;
+        else {
+            wr32(dev + XB_DEV_ZENABLE + (slot == 10 ? 0u : 4u), v);
+            xb_depth_surface(dev, rd32(dev + XB_DEV_RT_SLOTS + 16u));
+            return;
+        }
+        wr32(dev + XB_DEV_DEPTHCONTROL, w);
+        dev_dirty(dev, XB_DEV_DIRTY_DEPTH);
+    }
+#endif
 #ifdef XB_D3D_STATES_3529
     if (dev && (slot == 15 || slot == 16 || (slot >= 18 && slot <= 23))) blend_words_3529(dev, slot, v);
     if (slot == 76 && dev) {
@@ -195,7 +196,7 @@ void xb_state_init(u32 device)
         u32 s = rs_slot(i);
         wr32(device + RS_SETS + i * 4, METHOD(XB_CLASS_RS, s));
         wr32(device + RS_GETS + i * 4, METHOD(XB_CLASS_RS, s | GET));
-        if (RS_ROWS) s_rs[s] = s_rs_cpu[s] = rd32(RS_ROWS + i * 12 + 8);
+        s_rs[s] = s_rs_cpu[s] = RS_ROWS ? rd32(RS_ROWS + i * 12 + 8) : 0u;
     }
     for (i = 0; i < XB_RS_COUNT; i++) dev_words_set(device, i, s_rs[i]);   /* the words start as the states' defaults say, as the library's device starts them */
     for (i = 0; i < XB_SS_COUNT; i++) {
@@ -285,7 +286,7 @@ void xb_state_recorded(u32 target, u32 entry, const TcArgs *a)
     m = (m - XB_XACT_BASE) >> 2, slot = m & 255;
     if (slot & GET) return;
     if (m >> 8 == XB_CLASS_SS) { if ((u32)a->r[1] < XB_SAMPLERS && slot < XB_SS_COUNT) s_ss_cpu[(u32)a->r[1]][slot] = (u32)a->r[2], ss_fetch_word((u32)a->r[0], (u32)a->r[1], slot, (u32)a->r[2]); }
-    else if (slot < XB_RS_COUNT) s_rs_cpu[slot] = (u32)a->r[1], blend_bit(slot, a), depth_word(slot, a), dev_words(slot, a);
+    else if (slot < XB_RS_COUNT) s_rs_cpu[slot] = (u32)a->r[1], blend_bit(slot, a), dev_words(slot, a);
 }
 
 void xb_blend_packed(u32 value)
@@ -366,7 +367,13 @@ int xb_state_call(u32 target, const TcArgs *a, u64 *r3)
     u32 m = (target - XB_XACT_BASE) >> 2, slot = m & 255;
     if (m >> 8 == XB_CLASS_RS && (slot & GET)) {
         if ((slot & ~GET) >= XB_RS_COUNT) xb_stop("d3d_state", "a render state past the table", slot);
-        *r3 = s_rs_cpu[slot & ~GET];
+        slot &= ~GET, *r3 = s_rs_cpu[slot];
+#ifdef XB_DEV_DEPTHCONTROL
+        u32 dev = (u32)a->r[0];
+        if (dev && (slot == 10 || slot == 27)) *r3 = rd32(dev + XB_DEV_ZENABLE + (slot == 10 ? 0u : 4u));
+        if (dev && slot == 11) *r3 = rd32(dev + XB_DEV_DEPTHCONTROL) >> 4 & 7u;
+        if (dev && slot == 12) *r3 = rd32(dev + XB_DEV_DEPTHCONTROL) >> 2 & 1u;
+#endif
         return 1;
     }
     if (m >> 8 == XB_CLASS_SS && (slot & GET)) {
@@ -386,7 +393,7 @@ int xb_state_call(u32 target, const TcArgs *a, u64 *r3)
          * Individual factors and operations do so only while their state is active. */
         if (slot == 15 || slot == 16 || (s_rs[15] && slot >= 18 && slot <= 23 && (slot < 21 || s_rs[16])))
             s_blend_packed = 0;
-        if (!t_replay) s_rs_cpu[slot] = (u32)a->r[1], blend_bit(slot, a), depth_word(slot, a), dev_words(slot, a);
+        if (!t_replay) s_rs_cpu[slot] = (u32)a->r[1], blend_bit(slot, a), dev_words(slot, a);
     }
     *r3 = 0;
     return 1;

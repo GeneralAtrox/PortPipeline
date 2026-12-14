@@ -2,10 +2,48 @@
  * game found called by most of them (.work/X360_ROLLUP_2026-12-08.md, section 2), each written when a run stopped on it, game-agnostic: no game's
  * address decides an answer. First stops are Full Auto's (XDK 2417) */
 
-/* XamLoaderSetLaunchData / GetLaunchData: the data a title hands the next one it launches (or itself, across a relaunch). Held for this run only */
+#include "host.h"
+#include "present.h"
+#include "session.h"
+
+/* XamLoaderSetLaunchData / GetLaunchData. The host starts a fresh process
+ * on a self-launch. Pass the bytes once, without touching a save or
+ * including guest data in the command line. */
 static unsigned char s_launch[0x400];
 static u32 s_launch_n;
 static int s_launch_set;
+static const char launch_hex[] = "0123456789abcdef";
+
+void xb_launch_init(void)
+{
+    char value[2 * sizeof s_launch + 2];
+    DWORD n = GetEnvironmentVariableA("XB_TITLE_LAUNCH", value, sizeof value);
+    if (!n) return;
+    SetEnvironmentVariableA("XB_TITLE_LAUNCH", NULL);
+    if (n >= sizeof value || !(n & 1) || value[0] != '+') return;
+    for (DWORD i = 1; i < n; i += 2) {
+        const char *hi = strchr(launch_hex, value[i]);
+        const char *lo = strchr(launch_hex, value[i + 1]);
+        if (!hi || !lo) return;
+        s_launch[i / 2] = (unsigned char)((hi - launch_hex) * 16 + (lo - launch_hex));
+    }
+    s_launch_n = n / 2;
+    s_launch_set = 1;
+    port_log("title restart: received %u bytes of launch data\n", s_launch_n);
+}
+
+static int restart_title(void)
+{
+    char value[2 * sizeof s_launch + 2] = "+";
+    for (u32 i = 0; i < s_launch_n; ++i) {
+        value[1 + i * 2] = launch_hex[s_launch[i] >> 4];
+        value[2 + i * 2] = launch_hex[s_launch[i] & 15];
+    }
+    if (s_launch_set && !SetEnvironmentVariableA("XB_TITLE_LAUNCH", value)) return 0;
+    int ok = port_start_again(NULL);
+    SetEnvironmentVariableA("XB_TITLE_LAUNCH", NULL);
+    return ok;
+}
 
 static int krnl3_call(const XbImp *imp, const TcArgs *a, u64 *r3)
 {
@@ -125,7 +163,9 @@ static int krnl3_call(const XbImp *imp, const TcArgs *a, u64 *r3)
         DWORD ms = INFINITE, got;
         if (tp) { s64 t = (s64)rd64(tp); ms = t >= 0 ? 0 : (DWORD)((-t + 9999) / 10000); }
         WS_SIGNAL(s);
-        got = SignalObjectAndWait(s, w, ms, FALSE);
+        if (ms) xb_wait_enter();
+        got = guest_wait(s, 1, &w, FALSE, ms);
+        if (ms) xb_wait_leave();
         if (got == WAIT_FAILED) xb_stop("wait_object", "the host's signal and wait failed", GetLastError());
         if ((u32)a->r[3] && got == WAIT_TIMEOUT && xb_apc_run(a)) { *r3 = STATUS_USER_APC_; return 1; }
         *r3 = got == WAIT_TIMEOUT ? 0x102u : got;
@@ -133,8 +173,101 @@ static int krnl3_call(const XbImp *imp, const TcArgs *a, u64 *r3)
     }
     case 205:     /* NtCancelTimer(handle, u8 *current state): the pair of 250. The host does not tell a timer's state without consuming it, and the
                    * XDK's CancelWaitableTimer passes none: not signalled */
-        *r3 = CancelWaitableTimer(host_handle((u32)a->r[0])) ? 0u : XB_STATUS(0xC0000001u);
+        *r3 = timer_change((u32)a->r[0], NULL, 0) ? 0u : XB_STATUS(0xC0000001u);
         if ((u32)a->r[1]) wr8((u32)a->r[1], 0);
+        return 1;
+    case 132: {   /* KeQuerySystemTime(u64 *out): first stop 821b9130, r3 an 8-byte stack slot the caller reads back with ld (CRT seed) */
+        FILETIME ft;
+        GetSystemTimeAsFileTime(&ft);
+        wr64((u32)a->r[0], ((u64)ft.dwHighDateTime << 32) | ft.dwLowDateTime);
+        return 1;
+    }
+    case 32:      /* FscGetCacheElementCount: PQ2 82833990 scales by 4096. No guest disc cache (see 33). */
+        *r3 = 0;
+        return 1;
+    case 319: {   /* RtlTimeFieldsToTime: PQ2 82839520 checks the low byte before consuming the result. */
+        u32 in = (u32)a->r[0];
+        SYSTEMTIME time = {0};
+        FILETIME ft;
+        time.wYear = rd16(in);
+        time.wMonth = rd16(in + 2);
+        time.wDay = rd16(in + 4);
+        time.wHour = rd16(in + 6);
+        time.wMinute = rd16(in + 8);
+        time.wSecond = rd16(in + 10);
+        time.wMilliseconds = rd16(in + 12);
+        *r3 = SystemTimeToFileTime(&time, &ft) ? 1u : 0u;
+        if (*r3) wr64((u32)a->r[1], ((u64)ft.dwHighDateTime << 32) | ft.dwLowDateTime);
+        return 1;
+    }
+    case 320: {   /* RtlTimeToTimeFields(const u64 *time, TIME_FIELDS *out) */
+        u64 ticks = rd64((u32)a->r[0]);
+        FILETIME ft = {(DWORD)ticks, (DWORD)(ticks >> 32)};
+        SYSTEMTIME time = {0};
+        u32 out = (u32)a->r[1];
+        if (!FileTimeToSystemTime(&ft, &time)) return 0;
+        wr16(out,      time.wYear);
+        wr16(out + 2,  time.wMonth);
+        wr16(out + 4,  time.wDay);
+        wr16(out + 6,  time.wHour);
+        wr16(out + 8,  time.wMinute);
+        wr16(out + 10, time.wSecond);
+        wr16(out + 12, time.wMilliseconds);
+        wr16(out + 14, time.wDayOfWeek);
+        return 1;
+    }
+    case 300: {   /* RtlInitAnsiString(struct { u16 length, u16 room, u32 text } *, text): first stop 821b9da8 under 821b7bf8 (82090000), r3 a stack block */
+        u32 d = (u32)a->r[0], t = (u32)a->r[1], n = 0;
+        if (t) while (rd8(t + n)) n++;
+        wr16(d, (u16)n);
+        wr16(d + 2, (u16)(t ? n + 1 : 0));
+        wr32(d + 4, t);
+        return 1;
+    }
+    case 301: {   /* RtlInitUnicodeString(struct { u16 length, u16 room, u32 text } *, text): as 300, in bytes */
+        u32 d = (u32)a->r[0], t = (u32)a->r[1], n = 0;
+        if (t) while (rd16(t + n * 2)) n++;
+        wr16(d, (u16)(n * 2));
+        wr16(d + 2, (u16)(t ? n * 2 + 2 : 0));
+        wr32(d + 4, t);
+        return 1;
+    }
+    case 309: {   /* RtlNtStatusToDosError(status): first stop 821b9d50 (SetLastError's helper) under 821b8c90, the end of a directory */
+        static ULONG (WINAPI *nt_to_dos)(LONG);
+        switch ((u32)a->r[0]) {
+        case 0x80000006u: *r3 = 18; return 1;    /* ERROR_NO_MORE_FILES */
+        case 0xC0000034u: *r3 = 2; return 1;     /* ERROR_FILE_NOT_FOUND */
+        case 0xC0000008u: *r3 = 6; return 1;     /* ERROR_INVALID_HANDLE */
+        case 0xC0000011u: *r3 = 38; return 1;    /* ERROR_HANDLE_EOF */
+        }
+        if (!nt_to_dos) nt_to_dos = (ULONG (WINAPI *)(LONG))(void *)GetProcAddress(GetModuleHandleA("ntdll.dll"), "RtlNtStatusToDosError");
+        if (!nt_to_dos) return 0;
+        *r3 = nt_to_dos((LONG)(u32)a->r[0]);
+        return 1;
+    }
+    case 323: {   /* RtlUnicodeToMultiByteN(char *out, room, u32 *written, const u16 *in, bytes): first stop in Too Human, 82a45c30 under 82409058 */
+        u32 o = (u32)a->r[0], room = (u32)a->r[1], w = (u32)a->r[2], in = (u32)a->r[3], n = (u32)a->r[4] / 2, i;
+        if (n > room) n = room;
+        for (i = 0; i < n; i++) {
+            u16 c = rd16(in + i * 2);
+            wr8(o + i, c < 256 ? (u8)c : '?');
+        }
+        if (w) wr32(w, n);
+        *r3 = 0;
+        return 1;
+    }
+    case 307: {   /* RtlMultiByteToUnicodeN(u16 *out, room in bytes, u32 *written, const char *in, bytes): the pair of 323 */
+        u32 o = (u32)a->r[0], room = (u32)a->r[1] / 2, w = (u32)a->r[2], in = (u32)a->r[3], n = (u32)a->r[4], i;
+        if (n > room) n = room;
+        for (i = 0; i < n; i++) wr16(o + i * 2, rd8(in + i));
+        if (w) wr32(w, n * 2);
+        *r3 = 0;
+        return 1;
+    }
+    case 405:     /* XexGetModuleHandle(name, HANDLE *out): first stop in Too Human, 82a6eeb0 under 82770830, name 0, the title itself */
+        if ((u32)a->r[0] != 0) xb_stop("import_failed", "XexGetModuleHandle of another module", (u32)a->r[0]);
+        wr32((u32)a->r[1], 0x82000000u);
+        *r3 = 0;
         return 1;
     }
     return 0;
@@ -143,6 +276,29 @@ static int krnl3_call(const XbImp *imp, const TcArgs *a, u64 *r3)
 static int xam2_call(const XbImp *imp, const TcArgs *a, u64 *r3)
 {
     switch (imp->ord) {
+#ifdef XB_TITLE_ID
+    case 310:     /* XNetLogonGetTitleID: PQ2 829c7240 passes r3 on to XContentGetMarketplaceCountsEx as title ID. */
+        *r3 = XB_TITLE_ID;
+        return 1;
+#endif
+    case 520: {   /* XamUserGetDeviceContext: PQ2 829d4ef0 requests the gamepad context, then masks its high nibble.
+                   * Match XamUserGetSigninState's one local user. XUSER_INDEX_ANY is also accepted. */
+        u32 user = (u32)a->r[0];
+        int connected = user == 0 || (user & 0xffu) == 0xffu;
+        wr32((u32)a->r[2], connected ? user : 0u);
+        *r3 = connected ? 0u : (u32)HRESULT_FROM_WIN32(ERROR_DEVICE_NOT_CONNECTED);
+        return 1;
+    }
+    case 653:     /* XNotifyDelayUI: PQ2 82520ac8 and 82520f00. Like PositionUI, no system pop-ups to delay. */
+        *r3 = 0;
+        return 1;
+    case 700:     /* XamShowSigninUI(users, flags): Kameo's leaderboards, 826ceddc (1, 2).
+                   * Dismiss the system panel without changing the local profile or its Live status. */
+        port_log("system screen: sign-in (%u users, flags %x), keeping local profile\n", (u32)a->r[0], (u32)a->r[1]);
+        note_post(9, 1);
+        note_post(9, 0);
+        *r3 = 0;
+        return 1;
     case 400: {   /* XamInputGetCapabilities(user, flags, XINPUT_CAPABILITIES *): Full Auto, first stop under its start-up, (0, 1 = gamepads only, a
                    * stack block). A pad connected as XamInputGetState (401) answers: a gamepad (type 1, sub-type 1) whose every button, trigger, stick
                    * and both motors report full range; the 20-byte record, big endian. Else ERROR_DEVICE_NOT_CONNECTED */
@@ -154,6 +310,26 @@ static int xam2_call(const XbImp *imp, const TcArgs *a, u64 *r3)
         for (i = 8; i < 16; i += 2) wr16(c + i, 0xFFFFu);
         wr16(c + 16, 0xFFFFu), wr16(c + 18, 0xFFFFu);
         *r3 = 0;
+        return 1;
+    }
+    case 420: {   /* XamLoaderLaunchTitle with a name. Full Auto 820d8f28 reboots its own image after leaving the profile. */
+        char name[64];
+        u32 at = (u32)a->r[0];
+        if (!at || a->r[1]) return 0;
+        unsigned i;
+        for (i = 0; i < sizeof name - 1 && rd8(at + i); ++i) name[i] = (char)rd8(at + i);
+        name[i] = 0;
+        if (_stricmp(name, "default.xex")) return 0;
+        port_log("import XamLoaderLaunchTitle requested %s with %u bytes\n", name, s_launch_n);
+        /* The recording ends at this process boundary. Never feed the old
+         * script back to a new process or run a guest-provided path. */
+        if (g_gfx.headless || host_fixed_clock() || session_replaying() || input_scripted())
+            port_exit("the game requested a title restart", 0);
+        if (!restart_title()) {
+            *r3 = XB_STATUS(0x80004005u);
+            return 1;
+        }
+        port_exit("the game restarted its title", 0);
         return 1;
     }
     case 422: {   /* XamLoaderSetLaunchData(data, size): kept for XamLoaderGetLaunchData; 0 is success */
@@ -177,9 +353,26 @@ static int xam2_call(const XbImp *imp, const TcArgs *a, u64 *r3)
         *r3 = (u32)a->r[1] < s_launch_n ? 0xEAu : 0u;   /* ERROR_MORE_DATA when the buffer is smaller than the data */
         return 1;
     }
+    case 503: {   /* XGIUserWriteAchievements. Kameo 8251ea38 passes {count, entries} and
+                   * converts successful submission to ERROR_IO_PENDING for its own caller. */
+        u32 block = (u32)a->r[3], count, entries;
+        if ((u32)a->r[0] != 0xFBu || (u32)a->r[1] != 0xB0008u || (u32)a->r[4] != 8 || !xb_mem_readable(block, 8)) return 0;
+        count = rd32(block);
+        entries = rd32(block + 4);
+        if (!count || count > 0xFFFFFFFFu / 8u || !xb_mem_readable(entries, count * 8u)) return 0;
+        for (u32 i = 0; i < count; i++, entries += 8)
+            port_log("offline achievement: user %u, id %u (local log only)\n", rd32(entries), rd32(entries + 4));
+        xb_overlapped_finish((u32)a->r[2], 0, 0);
+        *r3 = 0;
+        return 1;
+    }
     case 504:     /* XMsgCancelIORequest(overlapped, wait): Kameo, first stop 826c1c70 under 826c2380 (from 822b1ed0 at start-up), r4 1. The kit completes every
                    * request at once (503, 508), so none is pending to cancel: success, as for a request already done */
         *r3 = 0;
+        return 1;
+    case 790:     /* XamSessionCreateHandle(HANDLE *out). The offline runtime has no session service.
+                   * Return an error to the caller before it tries to reference a session object. */
+        *r3 = ERROR_NOT_SUPPORTED;
         return 1;
     case 780:     /* XamVoiceCreate(user, flags, void **voice): Kameo, first stop 826c2380's caller under 822b1ed0 at start-up, user 0, flags 0xf. The port has no
                    * headset or voice device: no voice object and ERROR_DEVICE_NOT_CONNECTED, as the console answers for a pad without a headset */

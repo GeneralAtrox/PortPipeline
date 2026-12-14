@@ -6,6 +6,7 @@ static ID3D11PixelShader *resolve_clamp_shader(void)
             "Texture2D t : register(t0); cbuffer Scale : register(b3) { float4 k; float4 region; };"
             "float4 main(float4 p : SV_Position) : SV_Target {"
             " float4 c = t.Load(int3(p.xy + region.xy, 0));"
+            " if (k.z > 0) c.a = round(saturate(c.a) * 3) / 3;"
             " if (k.y > 0) c = float4(clamp(c.rgb, 0, k.y), saturate(c.a));"
             " return saturate(c * k.x); }";
         ID3DBlob *code = compile(src, "ps_5_0", "clamped resolve");
@@ -79,13 +80,13 @@ static void resolve_region(XbHostTex *src, XbHostTex *dst, int bias, u32 guest, 
                            const D3D11_BOX *box, UINT x, UINT y, unsigned alias_half)
 {
     int clamp = (mode & XB_RESOLVE_CLAMP) != 0, unorm8 = (mode & XB_RESOLVE_UNORM8) != 0;
-    if (!src->depth && src->format == dst->format && !clamp && !unorm8 && (!bias || getenv("XB_RESOLVE_UNSCALED"))) {
+    if (!src->depth && !src->alpha2 && src->format == dst->format && !clamp && !unorm8 && (!bias || getenv("XB_RESOLVE_UNSCALED"))) {
         ID3D11DeviceContext_CopySubresourceRegion(s_ctx, (ID3D11Resource *)dst->tex, 0, x, y, 0, (ID3D11Resource *)src->tex, 0, box);
     } else if (src != dst) {
         const char *flip = src->depth ? getenv("XB_DEPTH_RESOLVE_FLIP") : 0;
         float k[8] = {
             xenos_exp_bias_factor(bias), xb_cogbox_7e3() ? XENOS_7E3_MAX : 0.0f,
-            (float)(src->depth && (flip ? flip[0] == '1' : src->zconv)), (float)unorm8,
+            (float)(src->depth ? (flip ? flip[0] == '1' : src->zconv) : src->alpha2), (float)unorm8,
             (float)box->left - x, (float)box->top - y, alias_half * s_scale, (float)src->w,
         };
         D3D11_VIEWPORT viewport = {(FLOAT)x, (FLOAT)y, (FLOAT)(box->right - box->left), (FLOAT)(box->bottom - box->top), 0, 1};
@@ -137,12 +138,16 @@ void xb_gpu_resolve_box(XbHostTex *src, XbHostTex *dst, int bias, XbResolveMode 
 void xb_gpu_resolve_depth(XbHostTex *src, XbHostTex *dst, u32 guest, unsigned alias_half)
 {
     resolve_overlap(src, dst, 0, guest, XB_RESOLVE_DEFAULT, alias_half);
+#ifdef XB_SHADOW_PACK_VS
+    s_pack_depth = dst;
+    s_pack_frame = s_frames;
+#endif
 }
 
-static UINT resolve_coord(u32 address, UINT limit)
+static UINT resolve_coord(u32 address, UINT limit, float scale)
 {
     int coord = (int)rd32(address);
-    float scaled = coord * s_scale + 0.5f;
+    float scaled = coord * scale + 0.5f;
     return scaled <= 0 ? 0 : scaled >= limit ? limit : (UINT)scaled;
 }
 
@@ -150,14 +155,14 @@ void xb_gpu_resolve_rect(XbHostTex *src, XbHostTex *dst, int bias, u32 guest, Xb
 {
     gpu_init();
     if (!src || !dst || !src->tex || !dst->tex) xb_stop("d3d_resolve", "a resolve with a missing host surface", guest);
-    UINT x = point ? resolve_coord(point, dst->w) : 0;
-    UINT y = point ? resolve_coord(point + 4, dst->h) : 0;
+    UINT x = point ? resolve_coord(point, dst->w, s_scale) : 0;
+    UINT y = point ? resolve_coord(point + 4, dst->h, s_scale_y) : 0;
     D3D11_BOX box = {0, 0, 0, src->w, src->h, 1};
     if (rect) {
-        box.left = resolve_coord(rect, src->w);
-        box.top = resolve_coord(rect + 4, src->h);
-        box.right = resolve_coord(rect + 8, src->w);
-        box.bottom = resolve_coord(rect + 12, src->h);
+        box.left = resolve_coord(rect, src->w, s_scale);
+        box.top = resolve_coord(rect + 4, src->h, s_scale_y);
+        box.right = resolve_coord(rect + 8, src->w, s_scale);
+        box.bottom = resolve_coord(rect + 12, src->h, s_scale_y);
     }
     if (box.right > box.left + dst->w - x) box.right = box.left + dst->w - x;
     if (box.bottom > box.top + dst->h - y) box.bottom = box.top + dst->h - y;
@@ -165,3 +170,77 @@ void xb_gpu_resolve_rect(XbHostTex *src, XbHostTex *dst, int bias, u32 guest, Xb
 }
 
 #include "xb_gpu_resolve_cube.h"
+
+/* A stacked fetch uses the shader's three-coordinate instruction. D3D11
+ * returns zero when a Texture3D declaration receives a Texture2D SRV.
+ * Keep the normal 2D result for 2D fetches, and blit that exact result
+ * into the selected W slice without repeating the resolve's gain/clamp. */
+void xb_gpu_stack_slice(XbHostTex *base, unsigned slice, unsigned count)
+{
+    typedef struct { XbHostTex volume; ID3D11RenderTargetView *views[64]; } Stack;
+    if (!base || !base->tex || !base->srv || slice >= count || count > 64 ||
+        base->w > D3D11_REQ_TEXTURE3D_U_V_OR_W_DIMENSION || base->h > D3D11_REQ_TEXTURE3D_U_V_OR_W_DIMENSION) return;
+    Stack *stack = (Stack *)base->stack;
+    if (!stack) {
+        stack = (Stack *)calloc(1, sizeof *stack);
+        if (!stack) xb_stop("d3d_host", "no memory for a resolved stack", count);
+        base->stack = &stack->volume;
+    }
+    XbHostTex *v = &stack->volume;
+    if (!v->vol || v->w != base->w || v->h != base->h || v->format != base->format || v->vd != count) {
+        for (unsigned i = 0; i < v->vd; ++i)
+            if (stack->views[i]) ID3D11RenderTargetView_Release(stack->views[i]);
+        if (v->srv) ID3D11ShaderResourceView_Release(v->srv);
+        if (v->vol) ID3D11Texture3D_Release(v->vol);
+        memset(stack, 0, sizeof *stack);
+        D3D11_TEXTURE3D_DESC d = {0};
+        d.Width = v->w = base->w;
+        d.Height = v->h = base->h;
+        d.Depth = v->vd = count;
+        d.MipLevels = 1;
+        v->format = base->format;
+        d.Format = (DXGI_FORMAT)v->format;
+        d.BindFlags = D3D11_BIND_SHADER_RESOURCE | D3D11_BIND_RENDER_TARGET;
+        HRESULT hr = ID3D11Device_CreateTexture3D(s_dev, &d, NULL, &v->vol);
+        if (FAILED(hr)) gpu_fail("resolved texture stack", hr);
+        hr = ID3D11Device_CreateShaderResourceView(s_dev, (ID3D11Resource *)v->vol, NULL, &v->srv);
+        if (FAILED(hr)) gpu_fail("resolved stack SRV", hr);
+    }
+    if (!stack->views[slice]) {
+        D3D11_RENDER_TARGET_VIEW_DESC d = {0};
+        d.Format = (DXGI_FORMAT)v->format;
+        d.ViewDimension = D3D11_RTV_DIMENSION_TEXTURE3D;
+        d.Texture3D.FirstWSlice = slice;
+        d.Texture3D.WSize = 1;
+        HRESULT hr = ID3D11Device_CreateRenderTargetView(s_dev, (ID3D11Resource *)v->vol, &d, &stack->views[slice]);
+        if (FAILED(hr)) gpu_fail("resolved stack slice", hr);
+        port_log("d3d resolved stack %ux%u slice %u of %u\n", v->w, v->h, slice, count);
+    }
+    XbHostTex view = {0};
+    view.rtv = stack->views[slice];
+    D3D11_VIEWPORT viewport = {0, 0, (FLOAT)v->w, (FLOAT)v->h, 0, 1};
+    float k[8] = {1};
+    resolve_blit(base, &view, &viewport, k, s_scale_ps);
+}
+
+/* Scaling by a power of two commutes with filtering a linear colour resolve.
+ * Keep the source intact for other slots and subsequent unscaled reads.
+ * Two scratch views per slot let full and reduced sizes alternate without
+ * allocating each draw. Refresh on every bind since resolves reuse storage. */
+XbHostTex *xb_gpu_fetch_scaled(unsigned slot, XbHostTex *src, int exponent)
+{
+    static XbHostTex views[XB_TEX_SLOTS][2];
+    XbHostTex *view = views[slot];
+    float k[8] = {xenos_exp_bias_factor(exponent)};
+    D3D11_VIEWPORT vp = {0, 0, (FLOAT)src->w, (FLOAT)src->h, 0, 1};
+    if (src->cube || src->depth || !src->tex || src->format != DXGI_FORMAT_R16G16B16A16_FLOAT) return src;
+    if (view->tex && (view->w != src->w || view->h != src->h)) view++;
+    if (!view->tex || view->w != src->w || view->h != src->h) {
+        D3D11_TEXTURE2D_DESC d;
+        ID3D11Texture2D_GetDesc(src->tex, &d);
+        release_resolved_view(view);
+        make_resolved_view(view, d, src->w, src->h);
+    }
+    resolve_blit(src, view, &vp, k, s_scale_ps);
+    return view;
+}

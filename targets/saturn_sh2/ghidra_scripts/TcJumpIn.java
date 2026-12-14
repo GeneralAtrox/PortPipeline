@@ -29,7 +29,7 @@
 // Script args: 0 output file (one line per removed entry: entry, the function it joined, the jumps); 1 the game
 // ranges, "lo-hi,lo-hi" in hex; 2 (optional) the catalog_overrides file. Runs on the master after TcOrphans, before
 // TcPrune, TcSwitch and TcCont (core/ghidra.py). Idempotent: a joined entry is no function, so a re-run finds nothing.
-//@category DecompPipeline
+//@category PortPipeline
 import ghidra.app.cmd.function.CreateFunctionCmd;
 import ghidra.app.script.GhidraScript;
 import ghidra.program.model.address.*;

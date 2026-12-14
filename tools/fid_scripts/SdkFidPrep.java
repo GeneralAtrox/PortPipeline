@@ -3,7 +3,7 @@
 // analysis usually create them already; symbols they missed (a routine reached only through a literal-pool
 // pointer, an assembler label) are disassembled and made functions here.
 // Prints one line: FIDPREP <program path> functions=<n> created=<m>
-//@category DecompPipeline
+//@category PortPipeline
 import ghidra.app.cmd.disassemble.DisassembleCommand;
 import ghidra.app.cmd.function.CreateFunctionCmd;
 import ghidra.app.script.GhidraScript;

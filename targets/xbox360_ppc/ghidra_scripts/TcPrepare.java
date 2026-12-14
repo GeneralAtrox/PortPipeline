@@ -13,7 +13,7 @@
 // not executed: the target and argument registers are recorded and scripted values are returned in r3 and f1.
 // After the vectors, the width probes (TcVectors) may widen 32-bit parameters and the result to 64 bits; meta.json
 // is written again with the final signature.
-//@category DecompPipeline
+//@category PortPipeline
 import ghidra.app.decompiler.*;
 import ghidra.program.model.address.*;
 import ghidra.program.model.block.*;

@@ -202,7 +202,7 @@ spot_install() {
     a="/usr/bin/python3 -I $AGENT_DIR/server_agent.py watch --root $ROOT --games $GAMES"
     [ -n "$NOTICE_FILE" ] && a="$a --notice-file $NOTICE_FILE"; [ -n "$NOTICE_URL" ] && a="$a --notice-url $NOTICE_URL"
     rm -f "$ROOT/.work/spot-watch/stop-request"
-    unit "$SPOT_UNIT.service" "DecompPipeline: AWS take-back watcher" "$a" "Restart=on-failure
+    unit "$SPOT_UNIT.service" "PortPipeline: AWS take-back watcher" "$a" "Restart=on-failure
 RestartSec=60
 
 [Install]
@@ -222,9 +222,9 @@ spot_status() {
 }
 idle_on() {
     write_agent
-    unit "$IDLE_UNIT.service" "DecompPipeline: idle shutdown check" "/usr/bin/python3 -I $AGENT_DIR/server_agent.py idle --minutes $1 --root $ROOT --games $GAMES" "Type=oneshot
+    unit "$IDLE_UNIT.service" "PortPipeline: idle shutdown check" "/usr/bin/python3 -I $AGENT_DIR/server_agent.py idle --minutes $1 --root $ROOT --games $GAMES" "Type=oneshot
 TimeoutStartSec=240"
-    printf '[Unit]\nDescription=DecompPipeline: idle shutdown check every 5 minutes\n\n[Timer]\nOnBootSec=5min\nOnUnitActiveSec=5min\n\n[Install]\nWantedBy=timers.target\n' \
+    printf '[Unit]\nDescription=PortPipeline: idle shutdown check every 5 minutes\n\n[Timer]\nOnBootSec=5min\nOnUnitActiveSec=5min\n\n[Install]\nWantedBy=timers.target\n' \
         | $SUDO tee "/etc/systemd/system/$IDLE_UNIT.timer" > /dev/null
     $SUDO systemctl daemon-reload && $SUDO systemctl enable --now "$IDLE_UNIT.timer" > /dev/null 2>&1
     echo "IDLE $(idle_state)"

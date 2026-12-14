@@ -81,6 +81,7 @@ extern u64 g_work_now[];
 #define TCX_SQ_WINDOW(a) 0
 #endif
 extern u8 port_sq_hw[64];
+extern u32 port_tx_call_seq; /* filling the store queue is work, never an idle poll */
 
 typedef union {
     u32 u;
@@ -103,6 +104,7 @@ static __forceinline f32 rdf32(u32 addr)
 static __forceinline void wr8(u32 addr, u8 value)
 {
     if (TCX_SQ_WINDOW(addr)) {
+        port_tx_call_seq++;
         port_sq_hw[addr & 63u] = value;
         return;
     }
@@ -111,6 +113,7 @@ static __forceinline void wr8(u32 addr, u8 value)
 static __forceinline void wr16(u32 addr, u16 value)
 {
     if (TCX_SQ_WINDOW(addr)) {
+        port_tx_call_seq++;
         *(u16 *)(port_sq_hw + (addr & 62u)) = value;
         return;
     }
@@ -119,6 +122,7 @@ static __forceinline void wr16(u32 addr, u16 value)
 static __forceinline void wr32(u32 addr, u32 value)
 {
     if (TCX_SQ_WINDOW(addr)) {
+        port_tx_call_seq++;
         *(u32 *)(port_sq_hw + (addr & 60u)) = value;
         return;
     }

@@ -27,8 +27,11 @@ void pvr_vram_written(u32 offset, u32 size); /* the decoded-texture cache drops 
 /* pvr_state.c: what the SDK sets between scenes */
 void pvr_set_fog_table(const u16 entries[128]); /* FOG_TABLE: each entry two 8-bit densities */
 void pvr_set_fog_color(u32 argb);               /* FOG_COL_RAM */
+void pvr_set_fog_vertex(u32 argb);
+void pvr_set_color_clamp(u32 minimum, u32 maximum);
 void pvr_set_fog_density(u32 reg);              /* FOG_DENSITY: mantissa << 8 | exponent */
 void pvr_set_background(const f32 xyz[3][3], const u32 argb[3]); /* the background plane: 3 vertices, colours */
+u32 pvr_pack_argb(f32 a, f32 r, f32 g, f32 b); /* normalized TA vertex channels */
 void pvr_set_clip(u32 x0, u32 y0, u32 x1, u32 y1); /* global tile clip, in pixels (inclusive) */
 void pvr_set_clip_opens_frame(int on); /* a clip below 640x480 is a share of the whole frame: a wipe that ends at the frame's edges */
 void pvr_set_stride(u32 width);                    /* TEXT_CONTROL: the row width of stride textures, texels */

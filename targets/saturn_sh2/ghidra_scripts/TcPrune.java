@@ -17,7 +17,7 @@
 // non-instruction address (or "pool: <why>"), the references to the entry, and the 16 words from the entry.
 // "fix" removes those functions and clears their instructions, so the bytes are undefined again (TcSeed.create no
 // longer seeds such code). Runs on the master before every TcCatalog (core/ghidra.py), like TcSwitch.
-//@category DecompPipeline
+//@category PortPipeline
 import ghidra.app.script.GhidraScript;
 import ghidra.program.model.address.*;
 import ghidra.program.model.listing.*;

@@ -14,6 +14,7 @@
  *
  * Nearest existing: targets/xbox360_ppc/port/runtime/xb_call.c (the Xbox 360 kit's interrupt-free guest threads); the
  * console's own exception path is what is mirrored here. */
+#include "gc_rewind_internal.h"
 #include <windows.h>
 #include <setjmp.h>
 #include <string.h>
@@ -112,10 +113,36 @@ static u32 pending(void)
     return gc_reg(0x3000u, 4) & gc_reg(0x3004u, 4) & 0x3FFFu & ~s_storm_mask;
 }
 
+static u64 deadline(void)
+{
+    u64 at = gc_vi_deadline(), ai = gc_ai_next_tb(), dvd = gc_dvd_deadline();
+    if (ai < at) at = ai;
+    if (dvd < at) at = dvd;
+    if (s_dec_armed && (s64)(s_dec_at - at) < 0) at = s_dec_at;
+    return at;
+}
+
+static u32 s_jumps;
+
+/* A busy wait can call SDK functions instead of using an empty loop.
+ * At a regular call poll, move time only as far as the next device event.
+ * Guest instructions, IRQ delivery and GX submission still run normally. */
+static void poll_wait(void)
+{
+    if (!s_ee || s_frame || s_later || s_dec_due || pending() || !gc_call_repeating()) return;
+    u64 now = gc_wall_time(), at = deadline();
+    if ((s64)(at - now) > 0) {
+        gc_timebase_advance(at - now);
+        s_jumps++;
+    }
+}
+
 /* 1 if an interrupt was taken */
 int gc_irq_poll(void)
 {
     u32 p;
+    if (!gc_irq_ready && port_speed_rate() > 4u && !gc_state_busy() && !host_fixed_clock() && !gc_rewind_test_clock)
+        poll_wait();
     gc_irq_ready = 0;
     if (s_later && gc_call_count() >= s_later_due) {
         u32 c = s_later;
@@ -123,9 +150,13 @@ int gc_irq_poll(void)
         gc_irq_raise(c);
     }
     if (s_later) gc_irq_ready = 1;
-    gc_vi_update();
-    gc_ai_update();
-    if (s_dec_armed && (s64)(gc_timebase() - s_dec_at) >= 0) s_dec_armed = 0, s_dec_due = 1;
+    /* A device poll before all four deadlines changes nothing. Keep the
+     * interrupt lines and deferred callbacks live on every guest call. */
+    if (gc_rewind_test_clock || host_fixed_clock() || gc_state_poll_due(deadline())) {
+        gc_vi_update();
+        gc_ai_update();
+        if (s_dec_armed && (s64)(gc_timebase() - s_dec_at) >= 0) s_dec_armed = 0, s_dec_due = 1;
+    }
     if (!s_ee || s_frame) return 0;
     if ((p = pending()) != 0) {
         unsigned long bit;
@@ -160,12 +191,23 @@ void gc_spin(void)
     s_spins++;
     if (s_later) s_later_due = 0;
     if (gc_irq_poll() || !s_ee) return;
-    now = gc_timebase();
-    at = gc_vi_next_tb();
-    if (gc_ai_next_tb() < at) at = gc_ai_next_tb();
-    if (s_dec_armed && (s64)(s_dec_at - at) < 0) at = s_dec_at;
+    if (gc_rewind_test_clock || host_fixed_clock()) {
+        now = gc_timebase();
+        at = gc_vi_next_tb();
+        if (gc_ai_next_tb() < at) at = gc_ai_next_tb();
+        if (s_dec_armed && (s64)(s_dec_at - at) < 0) at = s_dec_at;
+        if ((s64)(at - now) > 0) gc_timebase_advance(at - now);
+        return;
+    }
+    if (gc_state_busy()) return;
+    now = gc_wall_time();
+    at = deadline();
     speed = port_speed();
-    pct = speed == 1u ? port_game_speed_paced() : speed == PORT_SPEED_FREE ? 100u : speed * 100u;
+    if (speed == PORT_SPEED_FREE) {
+        if ((s64)(at - now) > 0) gc_timebase_advance(at - now);
+        return;
+    }
+    pct = speed == 1u ? port_game_speed_paced() : speed * 100u;
     wait_ms = (s64)(at - now) > 0 ? (at - now) * 100000u / (GC_TB_HZ * (u64)pct) : 0;
     if (wait_ms >= 2) {
         s_sleeps++;
@@ -173,7 +215,10 @@ void gc_spin(void)
         pace_sleep_us((wait_ms - 1u) * 1000u);
         if (pct != 100u) gfx_pump_mine();
     } else {
-        host_sleep_ms(0);
+        /* The nearest deadline now includes DVD. Avoid spinning on a
+         * sub-millisecond remainder until the next interrupt. */
+        if ((s64)(at - now) > (s64)(GC_TB_HZ / 1000000u) && pct == 100u) pace_sleep_us((at - now) * 1000000u / GC_TB_HZ);
+        else host_sleep_ms(0);
     }
 }
 
@@ -196,7 +241,9 @@ void gc_irq_role(u32 role, const TcArgs *a, GcRet *o)
     switch (role) {
     case GC_ROLE_IRQ_OFF: s_ee = 0; break;
     case GC_ROLE_IRQ_ON: gc_irq_set_enabled(1); break;
-    case GC_ROLE_IRQ_RESTORE: gc_irq_set_enabled(a->r[0] != 0); break;
+    case GC_ROLE_IRQ_RESTORE:
+        gc_irq_set_enabled(a->r[0] != 0);
+        break;
     case GC_ROLE_MTDEC: gc_dec_set(a->r[0]); o->kind = 0; break;
     case GC_ROLE_MFDEC: o->r3 = gc_dec_get(); break;
     default: break;
@@ -213,4 +260,12 @@ void gc_irq_report(void)
     sprintf_s(line + n, sizeof line - n, "; decrementer x%u; spins %u (%u slept); EE %d; handler active %d; masked %04x",
               s_dec_taken, s_spins, s_sleeps, s_ee, s_frame != NULL, s_storm_mask);
     port_log("%s\n", line);
+    if (s_jumps) port_log("irq: %u status waits advanced to the next deadline\n", s_jumps);
+}
+
+void gc_state_irq(GcState *s)
+{
+    GC_FIELD(gc_irq_ready); GC_FIELD(s_frame); GC_FIELD(s_ee); GC_FIELD(s_later); GC_FIELD(s_later_due);
+    GC_FIELD(s_dec_at); GC_FIELD(s_dec_armed); GC_FIELD(s_dec_due); GC_FIELD(s_storm_mask); GC_FIELD(s_storm_n);
+    GC_FIELD(s_storm_last);
 }

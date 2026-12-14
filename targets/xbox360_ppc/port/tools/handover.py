@@ -1,4 +1,4 @@
-"""Xbox 360 side of the register hand-over check (core/handover.py, docs/HANDOVER_CHECK.md): the record of every function
+"""Xbox 360 side of the register hand-over check (core/handover.py): the record of every function
 in gen/, from the translator's own lifted blocks, and what each emitted gen/fn_ADDR.c stores, loads and calls.
 
 usage: py -3.12 handover.py export --ws WS --gen OUT/gen --to DIR [--jobs N] [--game too_human]
@@ -117,7 +117,7 @@ def record(blocks, saves=False):
             elif name == "Assign":
                 uses = s.e.vars()
                 if CR_ALL <= uses:       # mfcr: the whole condition register into an integer; which field is then
-                    uses = uses - CR_ALL  # picked out is not followed, so it is no read of any (HANDOVER_CHECK.md)
+                    uses = uses - CR_ALL  # picked out is not followed, so it is no read of any
                 if entry and any(u.startswith(HANDED) for u in uses):
                     continue
                 out.append(["e" if entry else "a", s.dst, sorted(u for u in uses if not u.startswith("tcr"))])

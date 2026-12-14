@@ -16,6 +16,27 @@
 #include "prof.h"
 #include "work_count.h"
 
+/* A title can adapt its parsed screen-space triangles to a wide frame.
+ * Leave the guest's command stream and the original 4:3 scene untouched. */
+#ifdef _MSC_VER
+void pvr_game_wide(PvrScene *scene, f32 width);
+void pvr_default_wide(PvrScene *scene, f32 width) { (void)scene; (void)width; }
+#ifdef _M_IX86
+#pragma comment(linker, "/alternatename:_pvr_game_wide=_pvr_default_wide")
+#else
+#pragma comment(linker, "/alternatename:pvr_game_wide=pvr_default_wide")
+#endif
+#else
+__attribute__((weak)) void pvr_game_wide(PvrScene *scene, f32 width) { (void)scene; (void)width; }
+#endif
+
+/* Optional per-title blend adjustment. Never mutate the command buffer:
+ * it can be parsed again for capture or interpolation. */
+typedef u32 (*TspFilter)(const u32 *words, u32 available);
+extern TspFilter const dc_filter_tsp;
+TspFilter const dc_no_filter = NULL;
+#pragma comment(linker, "/alternatename:_dc_filter_tsp=_dc_no_filter")
+
 static void parse_list(Parse *p, u32 start, u32 end)
 {
     const u32 *w = (const u32 *)(uintptr_t)start, *stop = (const u32 *)(uintptr_t)end;
@@ -39,6 +60,16 @@ static void parse_list(Parse *p, u32 start, u32 end)
             if ((size_t)(stop - w) < words) {
                 pvr_todo("ta: truncated parameter (list %u)", p->list);
                 return;
+            }
+            if (dc_filter_tsp) {
+                u32 tsp = dc_filter_tsp(w, (u32)(stop - w));
+                if (tsp != w[2]) {
+                    u32 header[2 * SLOT_WORDS];
+                    memcpy(header, w, words * sizeof *w);
+                    header[2] = tsp;
+                    ta_poly_header(p, header, 0);
+                    break;
+                }
             }
             ta_poly_header(p, w, 0);
             break;
@@ -149,6 +180,8 @@ void ta_parse(PvrScene *s, const PvrPass *passes, u32 count)
     prof_scene(p.headers, s->nvtx / 3u);
     work_add(WC_SCENE_HEADERS, p.headers);
     work_add(WC_SCENE_TRIANGLES, s->nvtx / 3u);
+    f32 width = port_widescreen();
+    if (width > 1.0f) pvr_game_wide(s, width);
     pvr_parts_from(s);
     if (scenes++ % STATS_EVERY == 0)
         port_log("ta: scene %u (vblank %u): %u pass(es), %u headers, %u vertices, %u batches, %u triangles\n",

@@ -13,11 +13,12 @@
  *
  * Nearest existing: targets/xbox360_ppc/port/runtime/console_x360.c (xb_pads_poll: the same sample through
  * host_actions, given to XInput); the Dreamcast kit's maple bus answers its own pads the same way. */
+#include "gc_rewind_internal.h"
 #include <string.h>
 #include "gc.h"
+#include "gc_hook.h"
 #include "base.h"
 
-enum { ACT_A, ACT_B, ACT_X, ACT_Y, ACT_START, ACT_Z, ACT_L, ACT_R, ACT_UP, ACT_DOWN, ACT_LEFT, ACT_RIGHT }; /* console_gc.c */
 /* The controller's button bits in a response's high word (bits 16..28), by action */
 static const u32 k_bits[12] = {0x01000000u, 0x02000000u, 0x04000000u, 0x08000000u, 0x10000000u, 0x00100000u,
                                0x00400000u, 0x00200000u, 0x00080000u, 0x00040000u, 0x00010000u, 0x00020000u};
@@ -32,18 +33,28 @@ void gc_si_sample(void)
     s8 rx = 0, ry = 0;
     u32 held, hi = 0x00800000u;
     u8 l, r;
+    if (gc_state_busy() && gc_state_pad(&s_hi, &s_lo)) return;
     (void)host_pads_read(pad);
     host_pad_right_stick(0, &rx, &ry);
     b = pad[0];
     b.x = b.y = 0; /* the stick reaches the game as the stick, not also as the D-pad */
     held = host_actions(&b);
+    if (gc_panel_hook && !gc_state_busy() && gc_panel_hook(held)) {
+        s_hi = 0x00808080u;
+        s_lo = 0x80800000u;
+        gc_state_pad(&s_hi, &s_lo);
+        return;
+    }
+    if (gc_confirm_hook && gc_confirm_hook()) held |= GC_PAD_A;
     for (u32 i = 0; i < 12; i++)
         if (held >> i & 1u) hi |= k_bits[i];
-    l = held >> ACT_L & 1u ? (pad[0].l ? pad[0].l : 255u) : 0u; /* analog while the host trigger is held */
-    r = held >> ACT_R & 1u ? (pad[0].r ? pad[0].r : 255u) : 0u;
+    l = held & GC_PAD_L ? (pad[0].l ? pad[0].l : 255u) : 0u; /* analog while the host trigger is held */
+    r = held & GC_PAD_R ? (pad[0].r ? pad[0].r : 255u) : 0u;
+    if (gc_stick_hook) gc_stick_hook(&pad[0].x, &pad[0].y);
     s_hi = hi | (u32)axis(pad[0].x, 0) << 8 | axis(pad[0].y, 1);
     s_lo = (u32)axis(rx, 0) << 24 | (u32)axis(ry, 1) << 16 | (u32)l << 8 | r;
     if (held) s_pressed++;
+    gc_state_pad(&s_hi, &s_lo);
 }
 
 /* SI's cause: a transfer done (TCINT with TCINTMSK) or a polled response waiting (RDSTINT with RDSTINTMSK) */
@@ -145,4 +156,9 @@ int gc_si_read(u32 off, int size, u32 *v)
 void gc_si_report(void)
 {
     port_log("si: %u commands, %u polls, %u responses read, %u frames with a button held\n", s_cmds, s_polls, s_reads, s_pressed);
+}
+
+void gc_state_si(GcState *s)
+{
+    GC_FIELD(s_hi); GC_FIELD(s_lo);
 }

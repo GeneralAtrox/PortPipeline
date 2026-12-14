@@ -34,6 +34,7 @@ typedef struct XbCpu {
     u32 ftop, fempty;           /* top of the x87 stack; a bit per empty physical register */
 #ifdef XBP_PORT
     u32 irq_disabled;           /* inverted EFLAGS.IF, so a zero-initialized port CPU starts with interrupts enabled */
+    u32 eflags_id;              /* EFLAGS.ID, toggled by guest CPUID capability probes */
 #endif
 } XbCpu;
 

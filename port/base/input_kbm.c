@@ -1,18 +1,10 @@
 /* The keyboard and mouse layout (player 1): which key or mouse input presses which button of the host pad, before the
  * pad is recorded (input.c read_keyboard calls input_kbm_read once per read). host.h input_kbm_*.
  *
- *   Sources: keys by name (input_key_code: SDL's names, plus UP DOWN LEFT RIGHT RETURN KP_ENTER SPACE ESCAPE BACKSPACE
- *   TAB LSHIFT RSHIFT LCTRL RCTRL LALT), and the mouse: MOUSELEFT, MOUSERIGHT, MOUSEMIDDLE (a middle click: pressed and
- *   let go without moving the mouse), WHEELUP and WHEELDOWN (one press per notch).
- *   Targets, joined by '+': the host pad's buttons (A B X Y START UP DOWN LEFT RIGHT LB RB L3 R3 BACK GUIDE RSUP RSDOWN
- *   RSLEFT RSRIGHT), LT and RT (the trigger fully pressed), LSUP LSDOWN LSLEFT LSRIGHT (the left stick).
- *   The layout: the kit's (below; game.json "arrows": "stick" drops the arrows' d-pad), or the game's whole own table
- *   (game.json "keys": PORT_KEYS), then the player's changes (Input > Keyboard and mouse, kept in the settings as
- *   kbm-<source>, which come back as --kbm-<source> TARGETS). A source with no target does nothing.
- *   Stick keys: game.json "key_ramp" N (PORT_KEY_RAMP) takes a held key N reads to reach full deflection (0: at once).
- *   The middle button held while the mouse moves turns the right stick (mouse look, kept after the button is let go;
- *   a middle click centres it). The pad then carries HOST_PAD_MOUSE_LOOK, so a recording replays it.
- *
+ * Sources are SDL names, sc-N codes for newly assigned keys and the seven mouse inputs. The kit or game supplies
+ * the defaults. A kbm-<source> setting replaces its target list (host buttons and stick directions joined by '+').
+ * Keep the original names when a newly captured scancode matches an existing source, so old settings still apply.
+ * A middle drag controls the right stick unless look is disabled or that button has its own binding.
  * A replay or a check reads none of this (input_live). --kbm-inject drives it for a test instead of the real devices
  * (input_kbm_inject.c). Mouse steer, the mouse turning the left stick while a game asks, is input_kbm_steer.c; the
  * menu pointer, the mouse picking a menu's entries while a game says one is up, input_kbm_pointer.c.
@@ -43,10 +35,10 @@
  * Q or Left Shift the L trigger and W or Space the R trigger, E/R LB/RB. */
 static const char k_kit_keys[] = "Z=A,X=B,A=X,S=Y,RETURN=START,KP_ENTER=START," ARROW_KEYS
                                  "I=UP,K=DOWN,J=LEFT,L=RIGHT,Q=LT,W=RT,LSHIFT=LT,SPACE=RT,E=LB,R=RB";
-static const char *const k_mouse[] = {"MOUSELEFT", "MOUSERIGHT", "MOUSEMIDDLE", "WHEELUP", "WHEELDOWN"};
-enum { M_LEFT = -1, M_RIGHT = -2, M_MIDDLE = -3, M_WHEEL_UP = -4, M_WHEEL_DOWN = -5 };
+static const char *const k_mouse[] = {"MOUSELEFT", "MOUSERIGHT", "MOUSEMIDDLE", "WHEELUP", "WHEELDOWN", "MOUSEX1", "MOUSEX2"};
+enum { M_LEFT = -1, M_RIGHT = -2, M_MIDDLE = -3, M_WHEEL_UP = -4, M_WHEEL_DOWN = -5, M_X1 = -6, M_X2 = -7 };
 
-#define MAX_SOURCES 48
+#define MAX_SOURCES 520
 #define STICK_TARGETS SCRIPT_LS
 #define PULSE_ON 2  /* reads a wheel notch or a middle click holds its target */
 #define PULSE_OFF 2 /* reads let go before the next notch, so the game sees each one */
@@ -55,13 +47,17 @@ enum { M_LEFT = -1, M_RIGHT = -2, M_MIDDLE = -3, M_WHEEL_UP = -4, M_WHEEL_DOWN =
 #define LOOK_PER_PIXEL 0.4f /* of the right stick's 127: about 320 pixels to full */
 
 static const struct {
-    const char *name;
+    const char *name, *label;
     u32 bit; /* 0: input_name_bit(name) */
 } k_targets[] = {
-    {"none", 0}, {"A", 0}, {"B", 0}, {"X", 0}, {"Y", 0}, {"START", 0}, {"UP", 0}, {"DOWN", 0}, {"LEFT", 0}, {"RIGHT", 0},
-    {"LT", SCRIPT_L}, {"RT", SCRIPT_R}, {"LSUP", SCRIPT_LS_UP}, {"LSDOWN", SCRIPT_LS_DOWN}, {"LSLEFT", SCRIPT_LS_LEFT},
-    {"LSRIGHT", SCRIPT_LS_RIGHT}, {"LB", 0}, {"RB", 0}, {"L3", 0}, {"R3", 0}, {"BACK", 0}, {"GUIDE", 0},
-    {"RSUP", 0}, {"RSDOWN", 0}, {"RSLEFT", 0}, {"RSRIGHT", 0},
+    {"none", "None", 0}, {"A", "A", 0}, {"B", "B", 0}, {"X", "X", 0}, {"Y", "Y", 0}, {"START", "Start", 0},
+    {"UP", "D-pad up", 0}, {"DOWN", "D-pad down", 0}, {"LEFT", "D-pad left", 0}, {"RIGHT", "D-pad right", 0},
+    {"LT", "Left trigger", SCRIPT_L}, {"RT", "Right trigger", SCRIPT_R},
+    {"LSUP", "Left stick up", SCRIPT_LS_UP}, {"LSDOWN", "Left stick down", SCRIPT_LS_DOWN},
+    {"LSLEFT", "Left stick left", SCRIPT_LS_LEFT}, {"LSRIGHT", "Left stick right", SCRIPT_LS_RIGHT},
+    {"LB", "Left bumper", 0}, {"RB", "Right bumper", 0}, {"L3", "Left stick click", 0}, {"R3", "Right stick click", 0},
+    {"BACK", "Select / Back", 0}, {"GUIDE", "Home / Guide", 0}, {"RSUP", "Right stick up", 0}, {"RSDOWN", "Right stick down", 0},
+    {"RSLEFT", "Right stick left", 0}, {"RSRIGHT", "Right stick right", 0}, {"SHARE", "Share", 0},
 };
 #define N_TARGETS (sizeof k_targets / sizeof k_targets[0])
 
@@ -75,7 +71,7 @@ static Source g_src[MAX_SOURCES];
 static unsigned g_n;
 static int g_ready;
 
-static int g_button[3];          /* left, middle, right held */
+static int g_button[5];
 static float g_mid_moved;        /* the middle button's travel since it went down */
 static int g_wheel_queue[2], g_wheel_pulse[2], g_click_pending, g_click_pulse;
 static float g_look[2];          /* the mouse look, -127..127 each way */
@@ -96,7 +92,7 @@ int kbm_same(const char *a, const char *b) { return same(a, b); }
 
 static int mouse_code(const char *name)
 {
-    for (int i = 0; i < 5; i++)
+    for (int i = 0; i < 7; i++)
         if (same(name, k_mouse[i])) return -1 - i;
     return 0;
 }
@@ -140,6 +136,7 @@ static Source *add(const char *name, size_t len)
     if ((s = find(word)) != NULL) return s;
     code = mouse_code(word);
     if (!code) code = input_key_code(word);
+    for (unsigned i = 0; i < g_n; i++) if (code == g_src[i].code) return &g_src[i];
     if (!code || g_n >= MAX_SOURCES) {
         port_log("input: keyboard and mouse: no key called \"%s\"\n", word);
         return NULL;
@@ -175,7 +172,7 @@ static void ready(void)
 #else
     load_layout(k_kit_keys);
 #endif
-    for (int i = 0; i < 5; i++) add(k_mouse[i], strlen(k_mouse[i])); /* every game can give the mouse a target */
+    for (int i = 0; i < 7; i++) add(k_mouse[i], strlen(k_mouse[i])); /* every game can give the mouse a target */
 }
 
 int input_kbm_option(const char *arg, const char *value)
@@ -197,11 +194,11 @@ int input_kbm_option(const char *arg, const char *value)
 /* ---- the mouse, from the window's events (host_window.cpp) or the injection ---- */
 void input_kbm_mouse_button(int which, int down)
 {
-    if (which < 0 || which > 2) return;
-    if (kbm_game_mouse()) { /* the game's own (input_kbm_mouse.c), not the layout's */
-        kbm_game_button(which, down);
-        return;
-    }
+    static const char *const names[] = {"MOUSELEFT", "MOUSEMIDDLE", "MOUSERIGHT", "MOUSEX1", "MOUSEX2"};
+    if ((unsigned)which >= 5) return;
+    ready();
+    Source *s = find(names[which]);
+    if (kbm_game_mouse() && which < 3 && !s->now) { kbm_game_button(which, down); return; }
     if (which == 1 && down && !g_button[1]) g_mid_moved = 0.0f;
     if (which == 1 && !down && g_button[1] && g_mid_moved < CLICK_SLOP) {
         g_click_pending = 1; /* a click: the look comes back to the middle */
@@ -213,11 +210,11 @@ void input_kbm_mouse_button(int which, int down)
 void input_kbm_mouse_motion(float dx, float dy)
 {
     float was;
-    if (kbm_game_mouse()) {
-        kbm_game_motion(dx, dy);
-        return;
-    }
-    if (!g_button[1]) { /* the middle button up: mouse steer's, if it is on */
+    float scale = (float)input_kbm_steer_get(KBM_STEER_SENSITIVITY) / 5.0f;
+    float x = dx * (input_kbm_steer_get(KBM_INVERT_X) ? -scale : scale);
+    float y = dy * (input_kbm_steer_get(KBM_STEER_INVERT) ? -scale : scale);
+    if (kbm_game_mouse()) { kbm_game_motion(x, y); return; }
+    if (!g_button[1] || !input_kbm_steer_get(KBM_LOOK) || find("MOUSEMIDDLE")->now) { /* the middle button up: mouse steer's, if it is on */
         kbm_steer_motion(dx, dy);
         return;
     }
@@ -226,7 +223,7 @@ void input_kbm_mouse_motion(float dx, float dy)
     if (g_mid_moved < CLICK_SLOP) return;
     if (was < CLICK_SLOP) return; /* the slop itself does not turn */
     for (int a = 0; a < 2; a++) {
-        g_look[a] += (a ? dy : dx) * LOOK_PER_PIXEL;
+        g_look[a] += (a ? y : x) * LOOK_PER_PIXEL;
         if (g_look[a] > 127.0f) g_look[a] = 127.0f;
         if (g_look[a] < -127.0f) g_look[a] = -127.0f;
     }
@@ -235,7 +232,8 @@ void input_kbm_mouse_motion(float dx, float dy)
 void input_kbm_mouse_wheel(int notches)
 {
     int d = notches > 0 ? 0 : 1, n = notches > 0 ? notches : -notches;
-    if (kbm_game_mouse()) {
+    ready();
+    if (kbm_game_mouse() && !find(k_mouse[3 + d])->now) {
         kbm_game_wheel(notches);
         return;
     }
@@ -245,9 +243,9 @@ void input_kbm_mouse_wheel(int notches)
 
 void input_kbm_focus_lost(void)
 {
-    g_button[0] = g_button[1] = g_button[2] = 0;
+    memset(g_button, 0, sizeof g_button);
     g_wheel_queue[0] = g_wheel_queue[1] = 0;
-    g_click_pending = 0;
+    g_click_pending = g_click_pulse = g_wheel_pulse[0] = g_wheel_pulse[1] = 0;
     g_unfocused = 1;
     kbm_pointer_forget();
     input_kbm_game_release();
@@ -257,15 +255,22 @@ void input_kbm_focus_gained(void) { g_unfocused = 0; }
 void input_kbm_menu_open(int open)
 {
     g_menu_open = open != 0;
-    if (open) input_kbm_game_release();
+    if (open) {
+        memset(g_button, 0, sizeof g_button);
+        g_look[0] = g_look[1] = 0;
+        g_click_pending = g_click_pulse = g_wheel_pulse[0] = g_wheel_pulse[1] = 0;
+        g_wheel_queue[0] = g_wheel_queue[1] = 0;
+        input_kbm_game_release();
+    }
 }
 void input_kbm_text_mode(int on) { g_text = on != 0; }
 int input_kbm_menu_is_open(void) { return g_menu_open; }
 int kbm_window_ok(void) { return !g_unfocused && !g_menu_open; }
 int input_kbm_capture_wanted(void)
 {
+    if (!input_kbm_steer_get(KBM_CAPTURE)) return 0;
     if (kbm_game_mouse()) return input_kbm_game_look() && kbm_window_ok(); /* the game's look keeps it; its pointer never */
-    return kbm_window_ok() && (g_button[1] || kbm_steer_active());
+    return kbm_window_ok() && ((g_button[1] && input_kbm_steer_get(KBM_LOOK) && !find("MOUSEMIDDLE")->now) || kbm_steer_active());
 }
 
 /* A wheel notch or a click: its target held PULSE_ON reads, then let go PULSE_OFF. */
@@ -299,6 +304,7 @@ void input_kbm_read(const bool *keys, KbmPad *out)
         int ml = kbm_injected_held("MOUSELEFT", vb), mr = kbm_injected_held("MOUSERIGHT", vb);
         if (kbm_game_mouse()) input_kbm_mouse_button(0, ml), input_kbm_mouse_button(2, mr); /* the game's: by its edges */
         else g_button[0] = ml, g_button[2] = mr;
+        g_button[3] = kbm_injected_held("MOUSEX1", vb), g_button[4] = kbm_injected_held("MOUSEX2", vb);
     }
     wheel[0] = pulse(&g_wheel_pulse[0], &g_wheel_queue[0]);
     wheel[1] = pulse(&g_wheel_pulse[1], &g_wheel_queue[1]);
@@ -308,10 +314,13 @@ void input_kbm_read(const bool *keys, KbmPad *out)
         const Source *s = &g_src[i];
         int held;
         u32 bits = 0;
+        if (!s->now) continue;
         switch (s->code) {
         case M_LEFT: held = mouse_left; break;
         case M_RIGHT: held = g_button[2]; break;
-        case M_MIDDLE: held = click; break;
+        case M_MIDDLE: held = g_button[1] || click; break;
+        case M_X1: held = g_button[3]; break;
+        case M_X2: held = g_button[4]; break;
         case M_WHEEL_UP: held = wheel[0]; break;
         case M_WHEEL_DOWN: held = wheel[1]; break;
         default: held = g_text ? 0 : keys ? keys[s->code] : kbm_injected_held(s->name, vb); break; /* the field's */
@@ -347,19 +356,10 @@ void input_kbm_read(const bool *keys, KbmPad *out)
     if (g_button[1] || click) out->any = 1;
 }
 
-/* ---- Input > Keyboard and mouse ---- */
-unsigned input_kbm_count(void)
-{
-    ready();
-    return g_n;
-}
-
-const char *input_kbm_name(unsigned i)
-{
-    ready();
-    return i < g_n ? g_src[i].name : "";
-}
-
+/* ---- Controls ---- */
+unsigned input_kbm_count(void) { ready(); return g_n; }
+const char *input_kbm_name(unsigned i) { ready(); return i < g_n ? g_src[i].name : ""; }
+const char *input_kbm_target_label(unsigned t) { return t < N_TARGETS ? k_targets[t].label : ""; }
 unsigned input_kbm_target_count(void) { return (unsigned)N_TARGETS; }
 const char *input_kbm_target_name(unsigned t) { return t < N_TARGETS ? k_targets[t].name : ""; }
 u32 input_kbm_get(unsigned i)
@@ -375,11 +375,14 @@ void input_kbm_toggle(unsigned i, unsigned t)
     g_src[i].now = t ? g_src[i].now ^ (1u << t) : 0u;
 }
 
-void input_kbm_reset(void)
+int input_kbm_code(unsigned i) { return i < g_n ? g_src[i].code : 0; }
+
+void input_kbm_reset_device(int mouse)
 {
     ready();
-    for (unsigned i = 0; i < g_n; i++) g_src[i].now = g_src[i].dflt;
+    for (unsigned i = 0; i < g_n; i++) if ((g_src[i].code < 0) == mouse) g_src[i].now = g_src[i].dflt;
 }
+void input_kbm_reset(void) { input_kbm_reset_device(0); input_kbm_reset_device(1); }
 
 const char *input_kbm_text(unsigned i, char *buf, size_t cap)
 {

@@ -1,14 +1,5 @@
-/* sat_net_setup.c: online play's options and start (sat_net.h). The link; the digest that keeps two different copies apart
- * (the build and the code image); and what a joiner takes from the host before its game starts: the settings that change
- * the game (fast disc loads, auto-load, the part choice, the delay and the desync check) and the host's save, which the
- * joiner keeps in a copy beside its own (SAVE.netplay) and never writes into its own. Settings that change only the picture
- * or the sound (shadows, widescreen, in-between frames, volume) stay each player's. A build without game.json "netplay"
- * takes the options and says it has no online play. The Online menu (base/host_online.cpp) saves --net; a match tells it
- * what this run is and locks the entries that would change the game. A match is a play run: sat_net_idle draws the
- * in-between frames while a copy waits.
- *
- * Nearest existing: sat_main.c's fast_loads_start and the notes session.c keeps (the same settings, carried into a replay
- * instead of to another player). */
+/* Room setup. Initialise the registry and state provider before np_start.
+ * Both launch options and the live overlay use the same adapter. */
 #include <windows.h>
 #include <bcrypt.h>
 #include <stdio.h>
@@ -21,6 +12,15 @@
 #include "sat_part.h"
 #include "sat_game.h"
 #include "sat_net.h"
+/* A game can override the shared room defaults in game.json. */
+#ifndef SAT_NETPLAY
+#define SAT_NETPLAY 1
+#define SAT_NET_PORT 29720
+#define SAT_NET_DELAY 3
+#define SAT_NET_HASH_EVERY 60
+#define SAT_NET_TEST_BYTE 0x060fffffu
+#endif
+
 #include "console.h"
 #include "game_log.h"
 #include "session.h"
@@ -30,17 +30,16 @@ static struct {
     const char *host, *join;
     int port, delay, wait, every, pace, loss, lag, jitter, test_frame;
     u32 test_addr;
-    int saved; /* host and join came from --net (the Online menu's saved choice), not --net-host or --net-join */
-} g_opt = {NULL, NULL, 0, -1, 0, -1, 1, 0, 0, 0, 0, 0, 0};
+    int seats;
+} g_opt = {.delay = -1, .every = -1, .pace = 1};
 
 int sat_net_option(const char *a, const char *v)
 {
     if (strncmp(a, "--net", 5) || (a[5] && a[5] != '-') || !v) return 0;
-    if (!strcmp(a, "--net")) { /* the Online menu's: on (host), off, or the host to join */
-        int host = !strcmp(v, "on") || !strcmp(v, "host");
-        g_opt.host = host ? "on" : NULL, g_opt.join = host || !strcmp(v, "off") || !*v ? NULL : v, g_opt.saved = 1;
-    } else if (!strcmp(a, "--net-host")) g_opt.host = strcmp(v, "off") && *v ? v : NULL, g_opt.join = g_opt.host ? NULL : g_opt.join, g_opt.saved = 0;
-    else if (!strcmp(a, "--net-join")) g_opt.join = strcmp(v, "off") && *v ? v : NULL, g_opt.host = g_opt.join ? NULL : g_opt.host, g_opt.saved = 0;
+    if (!strcmp(a, "--net")) return 2; /* ignore the old restart menu's saved address */
+    if (!strcmp(a, "--net-host")) g_opt.host = strcmp(v, "off") && *v ? v : NULL, g_opt.join = NULL;
+    else if (!strcmp(a, "--net-join")) g_opt.join = strcmp(v, "off") && *v ? v : NULL, g_opt.host = NULL;
+    else if (!strcmp(a, "--net-players")) g_opt.seats = atoi(v);
     else if (!strcmp(a, "--net-menu")) sat_lobby_match = strcmp(v, "off") != 0;
     else if (!strcmp(a, "--net-port")) g_opt.port = atoi(v);
     else if (!strcmp(a, "--net-delay")) g_opt.delay = atoi(v);
@@ -58,25 +57,16 @@ int sat_net_option(const char *a, const char *v)
     return 2;
 }
 
-#ifndef SAT_NETPLAY
-int sat_net_on(void) { return 0; }
-void sat_net_start(const u8 *image, u32 size)
-{
-    (void)image, (void)size;
-    if (g_opt.host || g_opt.join) port_log("netplay: this build has no online play (game.json netplay)\n");
-}
-void sat_net_started(void) {}
-void sat_net_vblank(void) {}
-u32 sat_net_pads(u32 data[2]) { (void)data; return 1u; }
-void sat_net_end(void) {}
-long long sat_net_next(void) { return 0; } /* no clock kept: as sat_net.c's before its first frame */
-#else
+#include "netplay_ui.h"
+#include "np_discover.h"
+#include "save_state.h"
+#include "port_addon.h"
 #define S sat_net
-static u8 *g_snap;
-static u32 g_snap_len;
-static char g_copy[MAX_PATH + 16];
 static LONGLONG g_deadline;
-
+static NpConfig config;
+static NpGame game;
+static int old_fast, old_det;
+static u8 code_hash[NET_DIGEST];
 void sat_net_plant(u32 f) /* --net-test-desync: this side only */
 {
     u32 a = S.test_addr, o = a & (SAT_WRAM_SIZE - 1u);
@@ -136,16 +126,9 @@ void sat_net_idle(LONGLONG until)
     }
 }
 
-static const char *save_path(void)
-{
-    return sat_bup_where(); /* --save, else --save-dir's saturn_backup.bin, else the current folder's (sat_bup.c) */
-}
-
-static u8 g_dg[NET_DIGEST]; /* the code image's digest, made at the start */
-static int g_dg_ok;
 static int digest(const u8 *image, u32 size, u8 out[NET_DIGEST])
 {
-    static const char tag[] = "saturn netplay 1";
+    static const char tag[] = "saturn netplay 2";
     BCRYPT_ALG_HANDLE alg = NULL;
     BCRYPT_HASH_HANDLE h = NULL;
     int ok = 0;
@@ -163,161 +146,117 @@ static int digest(const u8 *image, u32 size, u8 out[NET_DIGEST])
     return ok;
 }
 
-static void snapshot(void) /* the host's save as it is before the game reads it */
-{
-    FILE *f = fopen(save_path(), "rb");
-    long n;
-    if (!f) return;
-    fseek(f, 0, SEEK_END);
-    n = ftell(f);
-    fseek(f, 0, SEEK_SET);
-    if (n > 0 && n < (1L << 24)) g_snap = (u8 *)malloc((size_t)n);
-    if (g_snap && fread(g_snap, 1, (size_t)n, f) == (size_t)n) g_snap_len = (u32)n;
-    fclose(f);
-}
 
-/* What a joiner takes from the host before its game starts (np_set_setup): [0] fast disc loads, [1] auto-load, [2..17] the
- * part choice, [18] logos skipped, [19] the hub's online lines (the two hubs must be alike), [20..23] the save's length,
- * then the host's save. The delay, the desync check and the frames so far come with the framework's own welcome. */
-enum { SETUP_HEAD = 24 };
-static void put_setup(void)
+void sat_net_default_players(int n) { S.players = n; }
+int sat_net_players(void)
 {
-    u8 *b = (u8 *)malloc(SETUP_HEAD + (size_t)g_snap_len);
-    if (!b) return;
-    b[0] = (u8)S.fast, b[1] = (u8)S.autoload;
-    memcpy(b + 2, S.part, 16);
-    b[18] = (u8)S.logos, b[19] = (u8)S.online;
-    sat_net_put32(b + 20, g_snap_len);
-    if (g_snap_len) memcpy(b + SETUP_HEAD, g_snap, g_snap_len);
-    np_set_setup(S.s, b, SETUP_HEAD + g_snap_len);
-    free(b);
-}
-
-static void failed(const char *note, const char *why)
-{
-    sat_game_lobby_back(note);
-    port_exit(why, PORT_EXIT_NET_FAILED);
-    for (;;) pace_wait_us(1000000); /* another thread is ending the run */
-}
-
-static void join_setup(void)
-{
-    const u8 *b;
-    u32 len, save_len = 0;
-    int r;
-    FILE *f;
-    while ((r = np_join(S.s, 60000)) == NP_WAIT)
-        if (!sat_video_headless()) gfx_pump(); /* the window stays answering */
-    if (r == NP_STOP) {
-        NpEnd e = np_end(S.s);
-        if (e == NP_END_REFUSED) failed("other-version", "netplay: the host runs a different copy of the game");
-        /* a full room says the same on the screen as no answer (it had no answer before) */
-        failed("no-host", e == NP_END_FULL ? "netplay: the host's game has no open space" : "netplay: no host answered in 60 s");
-    }
-    b = np_setup(S.s, &len);
-    if (b && len >= SETUP_HEAD) {
-        S.fast = b[0], S.autoload = b[1];
-        memcpy(S.part, b + 2, 16), S.part[15] = 0;
-        S.logos = b[18], S.online = b[19], save_len = sat_net_get32(b + 20);
-        if (save_len > len - SETUP_HEAD) save_len = 0;
-    }
-    S.delay = np_delay(S.s), S.hash_every = np_hash_every(S.s);
-    sat_cd_fast_loads = S.fast;
-    autoload_option("--auto-load", S.autoload ? "on" : "off");
-    sat_part_option(S.part[0] ? S.part : "original");
-    sat_logos_option(S.logos ? "on" : "off");
-    sat_online_menu_option(S.online ? "on" : "off");
-    snprintf(g_copy, sizeof g_copy, "%s.netplay", save_path());
-    remove(g_copy);
-    if (save_len) {
-        f = fopen(g_copy, "wb");
-        if (f) fwrite(b + SETUP_HEAD, 1, save_len, f), fclose(f);
-    }
-    sat_bup_path(g_copy);
-    game_log_line("netplay: joined %s as player 2 (port 2): delay %d frames, desync check every %d frames, fast disc loads %s, "
-                  "auto-load %s, part %s; the host's save (%u bytes) is played from %s; the host is at frame %u",
-                  g_opt.join, S.delay, S.hash_every, S.fast ? "on" : "off", S.autoload ? "on" : "off", S.part[0] ? S.part : "original",
-                  save_len, g_copy, np_host_ticks(S.s));
-}
-
-static void knock_log(void *ctx, const char *line) { (void)ctx, port_log("%s\n", line); }
-
-/* sat_lobby.c's JOIN screen: a link to that host on the game's port with the game's digest, only to hear it answer */
-int sat_net_knock(const char *join, NpTransport *t)
-{
-    if (!g_dg_ok) port_log("netplay: no code image for the digest\n");
-    return np_knock(t, join, g_opt.port > 0 ? g_opt.port : SAT_NET_PORT, g_dg, knock_log, NULL);
+    if (g_opt.seats >= 2 && g_opt.seats <= 4) return g_opt.seats;
+    return S.players ? S.players : 2;
 }
 
 void sat_net_start(const u8 *image, u32 size)
 {
-    int port = g_opt.port > 0 ? g_opt.port : SAT_NET_PORT;
-    g_dg_ok = digest(image, size, g_dg);
-#ifdef SAT_NET_IN_GAME /* online play starts in the game's own menu: a saved --net from the old Online menu is not taken */
-    if (g_opt.saved && !sat_lobby_match && (g_opt.host || g_opt.join))
-        port_log("netplay: --net is taken only from the game's own online screens; this run plays alone\n"), g_opt.host = g_opt.join = NULL;
-    if (!sat_lobby_match) host_online_forget();
-#endif
-    if (!g_opt.host && !g_opt.join) return;
-    if (host_arg("--replay")) {
-        port_log("netplay: off while a recording is replayed\n");
-        return;
-    }
-    S.on = 1, S.host = g_opt.join == NULL;
-    if (S.host && atoi(g_opt.host) > 0) port = atoi(g_opt.host);
-    S.delay = g_opt.delay >= 0 && g_opt.delay <= 30 ? g_opt.delay : SAT_NET_DELAY;
-    S.hash_every = g_opt.every >= 0 ? g_opt.every : SAT_NET_HASH_EVERY;
-    S.pace = g_opt.pace, S.wait = g_opt.wait, S.test_frame = g_opt.test_frame;
+    if (host_arg("--replay") || !digest(image, size, code_hash)) return;
+    S.live = !g_opt.host && !g_opt.join;
+    S.on = !S.live;
+    S.host = !g_opt.join;
+    S.pace = g_opt.pace && !host_fixed_clock(); /* a fixed clock cannot advance while the host waits */
+    if (host_arg("--stop-at")) S.stop = (u32)atoi(host_arg("--stop-at"));
+    S.test_frame = g_opt.test_frame;
     S.test_addr = g_opt.test_addr ? g_opt.test_addr : SAT_NET_TEST_BYTE;
-    host_window_option("--pause-unfocused", "off"); /* a paused copy would stop the other player's game too */
-    sat_movie_option("--movie-native", "off");      /* the game's own movie player: the native one keeps the real clock's time */
-    session_option("--record", "off");              /* a recording would hold this side's pad only */
-    if (!g_dg_ok) port_log("netplay: no code image for the digest\n");
-    if (S.host) snapshot();
-    {
-        NpConfig cf;
-        NpGame g;
-        memset(&cf, 0, sizeof cf);
-        sat_net_game(&g);
-        cf.join = g_opt.join, cf.port = port, cf.delay = S.delay, cf.hash_every = S.hash_every, cf.wait_first = S.wait;
-        cf.test_loss = g_opt.loss, cf.test_lag = g_opt.lag, cf.test_jitter = g_opt.jitter;
+    config.port = g_opt.port > 0 ? g_opt.port : SAT_NET_PORT;
+    if (g_opt.host && atoi(g_opt.host) > 0) config.port = atoi(g_opt.host);
+    config.join = g_opt.join;
+    config.advertise = 1;
+    config.delay = g_opt.delay >= 0 && g_opt.delay <= 30 ? g_opt.delay : SAT_NET_DELAY;
+    config.hash_every = g_opt.every >= 0 ? g_opt.every : SAT_NET_HASH_EVERY;
+    config.wait_first = g_opt.wait;
+    config.test_loss = g_opt.loss, config.test_lag = g_opt.lag, config.test_jitter = g_opt.jitter;
 #ifdef SAT_NET_DROP_MS
-        cf.drop_ms = SAT_NET_DROP_MS; /* game.json netplay drop_ms */
-        port_log("netplay: the other player is gone after %u ms without a packet (game.json netplay drop_ms)\n", (u32)SAT_NET_DROP_MS);
+    config.drop_ms = SAT_NET_DROP_MS;
 #endif
-        memcpy(cf.digest, g_dg, sizeof cf.digest);
-        S.s = np_start(&g, &cf);
-    }
-    if (!S.s) failed("no-network", "netplay: the network did not start");
-    if (g_opt.loss || g_opt.lag || g_opt.jitter)
-        game_log_line("netplay: TEST network: %d%% of packets lost, %d ms late, up to %d ms more", g_opt.loss, g_opt.lag, g_opt.jitter);
-    if (S.test_frame) game_log_line("netplay: TEST: a planted desync at frame %d (%08x)", S.test_frame, S.test_addr);
-    if (S.host) {
-        char at[64], now[160];
-        if (!np_udp_address(at, sizeof at)) snprintf(at, sizeof at, "this computer's address");
-        game_log_line("netplay: hosting on UDP port %d at %s: delay %d frames, desync check every %d frames, %s, %s", port, at,
-                      S.delay, S.hash_every, S.wait ? "frame 1 waits for player 2" : "player 2 can join at any time",
-                      S.pace ? "at the game's rate" : "unpaced (a test)");
-        snprintf(now, sizeof now, "hosting: player 2 joins %s:%d", at, port);
-        sat_online_begin(at);
-        host_online_match(1, now);
-    } else {
-        char now[160];
-        join_setup();
-        sat_online_begin(g_opt.join);
-        snprintf(now, sizeof now, "player 2, joined %s", g_opt.join);
-        host_online_match(0, now);
-    }
+    memcpy(config.digest, code_hash, NET_DIGEST);
+    memcpy(config.code_digest, code_hash, NET_DIGEST);
+    if (S.on) host_window_option("--pause-unfocused", "off"), session_option("--record", "off");
 }
 
 void sat_net_started(void)
 {
-    const char *p = host_arg("--part-choice");
-    if (!S.on || !S.host) return;
-    S.fast = sat_cd_fast_loads > 0, S.autoload = autoload_fn != 0, S.logos = sat_logos_on(), S.online = sat_menus_online();
-    snprintf(S.part, sizeof S.part, "%s", p && *p ? p : "original");
-    put_setup(); /* a joiner is sent it from now on */
-    game_log_line("netplay: the host's settings for player 2: fast disc loads %s, auto-load %s, part %s, save %u bytes",
-                  S.fast ? "on" : "off", S.autoload ? "on" : "off", S.part, g_snap_len);
+    if (!config.port) return;
+    if (!save_state_has_provider()) {
+        if (S.on) port_exit("netplay: this game has no portable checkpoint provider", PORT_EXIT_NET_FAILED);
+        return;
+    }
+    S.players = sat_net_players();
+    /* The six-way report latches all four sockets in one INTBACK.
+     * Replaying speculative changes to multiple sockets can diverge.
+     * Use confirmed reports while keeping portable join and resync. */
+    config.pred_max = SAT_G(multitap) && S.players > 2 ? -1 : 0;
+    char manifest[128];
+    int n = snprintf(manifest, sizeof manifest, "seats=%d addons=%08x loads=%d cart=%d heads=%d training=%d",
+                     S.players, port_addons_active_mask(), sat_cd_fast_loads, port_option("memory-cartridge"),
+                     sat_heads_on, sat_team_on);
+    if (sat_task_on && n > 0 && n < (int)sizeof manifest)
+        n += snprintf(manifest + n, sizeof manifest - (size_t)n, " tasks=%08x", sat_task_revision());
+    u32 bytes;
+    const u8 *arena = sat_net_level(&bytes);
+    if (n < 0 || n >= (int)sizeof manifest || !digest((const u8 *)manifest, (u32)n, config.mod_digest)) return;
+    if (arena && bytes) {
+        u8 h[NET_DIGEST * 2];
+        memcpy(h, config.mod_digest, NET_DIGEST);
+        if (!digest(arena, bytes, h + NET_DIGEST) || !digest(h, sizeof h, config.mod_digest)) return;
+    }
+    sat_net_game(&game);
+    if (S.live) np_live_register(&game, &config);
+    else if (config.port < 1 || config.port > 65534) port_exit("netplay: invalid UDP port", PORT_EXIT_NET_FAILED);
 }
-#endif
+
+static void connected(NpSession *s)
+{
+    char at[64] = "";
+    S.s = s, S.on = 1, S.host = np_is_host(s), S.tick = np_first_tick(s);
+    if (S.host) np_preferred_address(at, sizeof at);
+    sat_online_begin(S.host ? at : config.join);
+    game_log_line("netplay: %d seats, player %d, first tick %u, delay %d, check every %d, lag %d jitter %d",
+                  S.players, np_slot(s)+1, S.tick, np_delay(s), np_hash_every(s), config.test_lag, config.test_jitter);
+}
+
+int sat_net_poll(void)
+{
+    if (!game.players) return 0;
+    if (S.live) {
+        NpSession *next;
+        if (!S.on) old_fast = sat_sys_fast(), old_det = sat_sys_det();
+        while (np_live_poll(&next, &S.controller) == NP_WAIT)
+            if (!sat_video_headless()) gfx_pump();
+        if (!next) {
+            if (S.on) {
+                S.s = NULL, S.on = 0;
+                sat_sys_set(sat_sys_hz(), old_fast);
+                sat_sys_set_det(old_det);
+                sat_net_reset();
+                sat_net_backup_reset();
+                g_deadline = 0;
+            }
+            return 0;
+        }
+        if (!S.s) {
+            connected(next);
+            sat_sys_set_det(1);
+            host_window_option("--pause-unfocused", "off");
+        }
+    } else if (!S.s) {
+        NpSession *s = np_start(&game, &config);
+        if (!s) { port_exit("netplay: network unavailable", PORT_EXIT_NET_FAILED); return 0; }
+        host_online_match(S.host, S.host ? "hosting" : "joining");
+        if (S.host) np_set_setup(s, NULL, 0);
+        else {
+            int status;
+            while ((status = np_join(s, 60000)) == NP_WAIT)
+                if (!sat_video_headless()) gfx_pump();
+            if (status != NP_GO) { port_exit(np_diagnostic(s), PORT_EXIT_NET_FAILED); return 0; }
+        }
+        connected(s);
+    }
+    return 1;
+}

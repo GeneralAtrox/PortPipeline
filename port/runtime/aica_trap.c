@@ -78,8 +78,9 @@ static void guard(uintptr_t a)
 
 static void first_access(void)
 {
-    if (InterlockedExchange(&g_said, 1)) return;
     aica_arm_from_sh4(); /* the game's own driver: its reset's release starts the ARM7 */
+    /* A rollback can predate reset release. Only the diagnostic is once per process. */
+    if (InterlockedExchange(&g_said, 1)) return;
     port_log("aica: translated C drives the AICA's registers: the game's own sound driver runs on the kit's ARM7 "
              "(runtime/aica_trap.c, bring-up only)\n");
 }

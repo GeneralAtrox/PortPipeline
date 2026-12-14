@@ -8,7 +8,7 @@ exe function it was in, and charged to a guest function from the sampler's call 
   interpreter, wait_poll, call_dispatch, memory_helpers, time_model, hardware, library, native: what the names say;
   kit parts, pacing and the system are not CPU game code and are not charged to a function.
 The call path's sampled time is shared out to the callers by their counted calls (the cost of one call is the scene's
-call-path time over its calls: NATIVISER_M2.md section 5, measured in the profile itself); without counts it goes to
+call-path time over its calls: docs/archive/NATIVISER_M2.md section 5, measured in the profile itself); without counts it goes to
 the frame under the callee (approximate, said so). Times are ms per tick, means over the segment. The machine is named:
 MAGNUS and laptop2 rank only; the verdict against 16.67 ms comes only from the user's laptop.
 

@@ -191,8 +191,10 @@ the kit does not reproduce yet are listed in [KNOWN.md](KNOWN.md).
 
 ## Build and run
 
+Run this from the root of your PortPipeline checkout.
+
 ```bash
-python <DecompPipeline>/port/tools/build.py --game <game port folder> --engine --run --seconds 60
+python port/tools/build.py --game "<game port folder>" --engine --run --seconds 60
 ```
 
 Needs Visual Studio's 32-bit tools (`VCVARS32`, or `vcvars32.bat` beside `config.local.json` `"vcvars"`), CMake and

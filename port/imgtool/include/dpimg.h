@@ -1,4 +1,4 @@
-/* dpimg: DecompPipeline's small image library (docs/IMGTOOL.md), so nothing we ship or author needs Pillow. Every
+/* dpimg: PortPipeline's small image library (docs/IMGTOOL.md), so nothing we ship or author needs Pillow. Every
  * image is 8-bit RGBA, rows top to bottom, no padding: px[(y * w + x) * 4 + c], c = R, G, B, A. A grey ("L") image is
  * RGBA with R = G = B and A = 255, which every operation below treats as Pillow treats an L image. Each operation
  * gives Pillow 13's bytes on the same input, text excepted (close, not equal: see dpimg_text.c), as

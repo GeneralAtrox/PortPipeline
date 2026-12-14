@@ -1,19 +1,4 @@
-/* The Saturn's clock and interrupt delivery. A vertical blank comes on the real clock (50 Hz PAL or 60 Hz NTSC from
- * the game's port_config.h); the machine runs between safe points, tc_call every 4096 calls and tc_spin, so an
- * interrupt is delivered there: the handler address is read from the vector table at VBR (work RAM 0x06000000) as the
- * SH-2's exception entry does, and the handler runs on a fresh frame (sat_call_here) with the mask raised.
- * `--fast` (a test aid, never the launcher's) skips the wait for the real clock.
- * `--fixed-clock 1` (the base's checks and replays) runs the machine on a virtual clock instead: time moves only when
- * the guest waits (sat_spin goes to the next vertical blank) and by a fixed step at each safe point, so a vertical
- * blank, a raster read and so a whole run depend on the guest's own calls and never on this computer's speed.
- * `--det` (earlier, kept): the vertical blank and the timer follow the machine's progress by safe-point counts instead; it
- * wins when both are given.
- * Fast forward (base/speed.c, a play run on the real clock): the machine's clock runs port_speed() times as fast
- * (port_speed_clock), so the vertical blanks, the free-running timer, the raster and the sound (sat_scsp.c) all keep the
- * time they have at normal speed between two blanks; the game only gets them sooner. As fast as it goes: no wait, the
- * clock jumps to the blank instead.
- * A black loading screen runs without waiting (play runs with Display > Fast disc loads on, sat_black_frame): the game
- * gets the same blanks, sooner. */
+/* Saturn real, virtual and deterministic clocks. Interrupts are delivered at guest polls. */
 #include <string.h>
 #include <windows.h>
 #include "sat.h"
@@ -81,11 +66,6 @@ void sat_sys_init(void)
 
 int sat_sys_fast(void) { return g_fast; }
 
-/* The user (2026-11-04): cut the black pause after skipping the intro, in play runs only. After START in the intro the
- * game shows 79 blanks of black (1.6 s) while it stops the movie and reads the title's files. While the composed picture
- * is black, the SCSP's sound silent and no disc track playing, a vertical blank comes as soon as the game waits for one
- * instead of on the real clock: the game runs the same blanks, the wall clock is shorter. Under Display > Fast disc
- * loads (sat_cd.c, on in play runs); never in a check (--det, --fixed-clock, --fast) or a headless run. */
 static int g_black, g_black_fast;
 static u32 g_black_from, g_black_fast_n;
 static LARGE_INTEGER g_black_t0;
@@ -225,9 +205,8 @@ void sat_irq_poll(void)
         if (g_det_polls >= DET_POLLS) {
             g_det_polls = 0;
             g_det_reads = 0;
-            sat_net_vblank(); /* online play: the frame's pads, once both players' are in (sat_net.c) */
             sat_vblank_in();
-        } else if (sat_inb_live()) { /* online play, a play run on this timeline: an in-between frame that is due (sat_inb.c) */
+        } else if (!sat_net_silent() && sat_inb_live()) { /* online play, a play run on this timeline: an in-between frame that is due (sat_inb.c) */
             LARGE_INTEGER t;
             QueryPerformanceCounter(&t);
             sat_inb_poll(t.QuadPart, sat_net_next());
@@ -390,6 +369,7 @@ void sat_vblank_counted(void)
 {
     static u32 s_writes;
     g_vblanks++;
+    if (sat_net_silent()) return;
     port_menu_pick_poll(g_vblanks);
     work_add(WC_GUEST_WRITES, sat_wr_n - s_writes);
     s_writes = sat_wr_n;

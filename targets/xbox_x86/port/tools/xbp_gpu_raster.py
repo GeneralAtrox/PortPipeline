@@ -14,6 +14,7 @@ import xbp_gpu_combiner
 
 LINEAR = {0x10: 0x02, 0x11: 0x05, 0x12: 0x06, 0x1C: 0x03, 0x1D: 0x04, 0x1E: 0x07, 0x2E: 0x2A}
 BPP = {2: 2, 3: 2, 4: 2, 5: 2, 6: 4, 7: 4, 0x0B: 1, 0x28: 2, 0x2A: 4}
+PACKED_YUV = (0x24, 0x25)
 TEXTURE_MODES = {0, 1, 4, 6, 7, 9, 0x11}
 
 
@@ -130,7 +131,20 @@ def texture(self, s):
         return self.targets[key], code in LINEAR
     if key in self.depth_surfaces and code in (0x2A, 0x2E):
         d = self.depth_surfaces[key]
-        return np.stack((d, np.ones_like(d), np.zeros_like(d), np.zeros_like(d)), -1), code in LINEAR
+        return np.stack((d, np.zeros_like(d), np.zeros_like(d), np.ones_like(d)), -1), code in LINEAR
+    if code in PACKED_YUV:
+        h, w = key[1]
+        pitch, row_bytes = ((sizew >> 24) + 1) * 64, ((w + 1) // 2) * 4
+        if not sizew or row_bytes > pitch:
+            return None
+        rows = np.frombuffer(self.rd(data, pitch * h), np.uint8).reshape(h, pitch)
+        pairs = rows[:, :row_bytes].reshape(h, -1, 4).astype(np.int32)
+        ycols = 0 if code == 0x24 else 1
+        y = (pairs[:, :, ycols::2].reshape(h, -1)[:, :w] - 16) * 298
+        u, v = (np.repeat(pairs[:, :, k] - 128, 2, axis=1)[:, :w] for k in (1 - ycols, 3 - ycols))
+        rgb = np.stack((y + 409 * v, y - 100 * u - 208 * v, y + 516 * u), axis=-1)
+        rgba = np.concatenate((np.clip((rgb + 128) // 256, 0, 255), np.full((h, w, 1), 255)), axis=-1)
+        return rgba.astype(np.float32) / 255, True
     if code in (0x0C, 0x0E, 0x0F):
         w, h = 1 << ((fmtw >> 20) & 0xF), 1 << ((fmtw >> 24) & 0xF)
         pitch = 8 if code == 0x0C else 16
@@ -162,7 +176,7 @@ def texture(self, s):
     if base == 0x28:
         rgba = [np.zeros_like(v), (v >> 8) / 255.0, (v & 255) / 255.0, one]
     elif base == 0x2A:
-        rgba = [(v >> 8) / 16777215.0, one, np.zeros_like(v), np.zeros_like(v)]
+        rgba = [(v >> 8) / 16777215.0, np.zeros_like(v), np.zeros_like(v), one]
     elif bpp == 4:
         rgba = [v >> 16 & 255, v >> 8 & 255, v & 255, (v >> 24) if base == 6 else one * 255]
         rgba = [c / 255.0 for c in rgba]
@@ -327,8 +341,39 @@ def _factor(code, src, dst, constant):
             0x304: dst[:, 3:4] * one, 0x305: (1 - dst[:, 3:4]) * one, 0x306: dst, 0x307: 1 - dst, 0x308: sat}.get(code, one)
 
 
+def _clip_eye(self, x, y, z, iw, color, attrs):
+    """Clip eye-crossing triangles before division, preserving the varyings."""
+    left, top, width, height, near, far = (0, 0, self.w, self.h, 0, 1) if self.pretransformed() else self.vp
+    w = 1 / iw.astype(np.float64)
+    poly = np.column_stack((x * w, y * w, z * w, w, color.reshape(3, 8), attrs))
+    planes = ((1, 0, 0, -left), (-1, 0, 0, left + width),
+              (0, 1, 0, -top), (0, -1, 0, top + height),
+              (0, 0, 1, -near), (0, 0, -1, far))
+    for plane in planes:
+        distances = poly[:, :4] @ plane
+        clipped = []
+        for i, current in enumerate(distances):
+            previous = distances[i - 1]
+            if (current >= 0) != (previous >= 0):
+                clipped.append(poly[i - 1] + (poly[i] - poly[i - 1]) * (previous / (previous - current)))
+            if current >= 0:
+                clipped.append(poly[i])
+        if len(clipped) < 3:
+            return
+        poly = np.array(clipped)
+    poly = poly[poly[:, 3] > 0]
+    rw = 1 / poly[:, 3]
+    screen = poly[:, :3] * rw[:, None]
+    for i in range(1, len(poly) - 1):
+        raster(self, [0, i, i + 1], *screen.T, rw, poly[:, 4:12].reshape(-1, 2, 4), poly[:, 12:])
+
+
 def raster(self, idx, sx, sy, sz, iw, col, uv):
     if not all(np.isfinite(a[idx]).all() for a in (sx, sy, sz, iw, col, uv)):
+        return
+    if (iw[idx] < 0).any():
+        if (iw[idx] > 0).any() and (iw[idx] != 0).all():
+            _clip_eye(self, sx[idx], sy[idx], sz[idx], iw[idx], col[idx], uv[idx])
         return
     X, Y = sx[idx].astype(np.float64), sy[idx].astype(np.float64)
     area = (X[1] - X[0]) * (Y[2] - Y[0]) - (X[2] - X[0]) * (Y[1] - Y[0])
@@ -369,6 +414,10 @@ def raster(self, idx, sx, sy, sz, iw, col, uv):
     dif, spec = (pw @ col[idx, k].astype(np.float64) for k in range(2))
     src = self.combine(dif, spec, pw @ uv[idx])
     depth_enabled = self.zenable and self.depth is not None
+    if depth_enabled:
+        # Model D24_UNORM at comparison as well as storage so two passes over
+        # the same geometry compare equal at the depth-buffer precision.
+        z = (np.rint(z * 16777215) / 16777215).astype(np.float32)
     keep = _cmp(self.simple[0x15], z, self.depth[ys, xs]) if depth_enabled else np.ones(len(z), bool)
     if self.simple[0] & 1:
         keep &= _cmp(self.simple[0xF], src[:, 3], (self.simple[0x10] & 255) / 255.0)

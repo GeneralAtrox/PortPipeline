@@ -76,7 +76,7 @@ static void constants_from_device(void);
 
 static void constants_for_draw(const XbShader *vs)   /* draw_vertices: the draw's constants, for the groups its shaders read */
 {
-    if (const_use_on() && const_fast()) t_cuse[0] = cuse_of(vs), t_cuse[1] = cuse_of(xb_shader_find(s_ps_container));
+    if (const_use_on() && const_fast()) t_cuse[0] = cuse_of(vs), t_cuse[1] = s_ps_container ? cuse_of(xb_shader_find(s_ps_container)) : 0;
     constants_from_device();
     if (const_use_check_on()) const_use_check();
     t_cuse[0] = t_cuse[1] = ~0ull;

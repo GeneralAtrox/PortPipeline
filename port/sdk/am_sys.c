@@ -35,10 +35,21 @@ s32 amFileGetSize(const char *fileName, u32 *size)
     return g_file && size && g_file(fileName, NULL, NULL, size, AM_FILE_SIZE) != 0;
 }
 
+/* The standalone LOAD operation passes a null size pointer. The caller has
+ * already queried the length and allocated the destination in sound RAM. */
+s32 amFileLoad(const char *fileName, void *buffer)
+{
+    return g_file && fileName && buffer && g_file(fileName, NULL, buffer, NULL, AM_FILE_LOAD) != 0;
+}
+
 s32 amInit(void *driverBuffer, u32 driverSize)
 {
     u8 *ram = aica_ram();
-    u32 size = driverSize;
+    /* The translated callback can spill its fourth argument to guest RAM.
+     * A fiber stack address differs between peers. Keep the size alongside
+     * the driver's fixed-address name for this synchronous operation. */
+    static u32 size;
+    size = driverSize;
     if (!g_file || !g_driver[0] || !driverBuffer || !ram) return 0;
     if (!g_file(g_driver, NULL, driverBuffer, &size, AM_FILE_LOAD)) {
         port_log("sound: cannot load %s\n", g_driver);

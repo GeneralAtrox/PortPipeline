@@ -42,7 +42,8 @@ def replay(args, out, driving):
     log = out / "run.log"
     command = [str(args.exe), "--headless", "--size", SIZE, "--image", str(args.image),
                "--entry", ENTRY, "--log", str(log), "--seconds", "680", "--stop-at", str(STOP_AT),
-               "--fixed-clock", "1", "--input", FRONTEND + (DRIVE if driving else "")]
+               "--fixed-clock", "1", "--input", FRONTEND + (DRIVE if driving else ""),
+               "--dump-dir", str(out / "shots"), "--dump-frames", f"6080,{STOP_AT}"]
     with (out / "console.log").open("wb") as stream:
         process = subprocess.run(command, cwd=args.exe.parent, env=env, stdout=stream, stderr=subprocess.STDOUT,
                                  creationflags=subprocess.CREATE_NO_WINDOW, timeout=720)

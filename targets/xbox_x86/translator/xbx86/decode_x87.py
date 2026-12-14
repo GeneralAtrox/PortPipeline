@@ -23,7 +23,7 @@ TRANS = {0xF0: ("f2xm1", 1, 0), 0xF1: ("fyl2x", 2, -1), 0xF2: ("fptan", 1, 1), 0
 OTHER = {0xF4: (1, 1), 0xF5: (2, 0), 0xFD: (2, 0)}  # fxtract, fprem1, fscale: named by opnames, stack effect only
 ST0, ST1 = ("st", 0), ("st", 1)
 UNKNOWN = (0, None)
-MNEMONICS = ("fld", "fild", "fst", "fist", "fcom", "ficom", "fcomi", "ftst", "fxam", "fxch", "fchs", "fabs", "fsqrt",
+MNEMONICS = ("fld", "fild", "fst", "fist", "fcom", "ficom", "fcomi", "fcmov", "ftst", "fxam", "fxch", "fchs", "fabs", "fsqrt",
              "frndint", "fprem", "ftrans", "fnsave", "frstor", "fldcw", "fnstcw", "fnstsw", "fnclex", "fninit", "fnop", "ffree", *CONST.values(),
              *("f" + a for a in ARITH if a), *("fi" + a for a in ARITH if a))
 
@@ -106,6 +106,9 @@ def meaning(ins, op, reg, rm, osz):
             ins.why, ins.fx = "needs transcendental model: " + TRANS[b][0], TRANS[b][1:]
         elif b in OTHER:
             ins.fx = OTHER[b]
+    elif PORT and op in (0xDA, 0xDB) and reg < 4:
+        cc = (("b", "e", "be", "p") if op == 0xDA else ("ae", "ne", "a", "np"))[reg]
+        set_("fcmov", i + 1, 0, sti, cc)
     elif op == 0xDA:
         if b == 0xE9:
             set_("fcom", 2, -2, ST1, 2, 1)

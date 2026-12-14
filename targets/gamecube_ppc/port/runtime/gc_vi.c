@@ -1,10 +1,12 @@
 /* The video interface (0xcc002000): the beam position the SDK polls and the display interrupts it waits on, from the
  * time base (NTSC: 525 lines a frame at 59.94 Hz). The frame buffer address the game sets is kept for the presenter.
  * Each retrace the beam passes sets the enabled display interrupts, which hold PI's VI cause until the handler clears them. */
+#include "gc_rewind_internal.h"
 #include "gc.h"
 #include "base.h"
 
 #define LINES 525u
+void (*gc_vi_present_pending)(void);
 static u64 s_last_frame;
 static u32 s_retraces, s_xfb;
 
@@ -35,6 +37,11 @@ static u64 beam(u32 *line)
         }
         level();
         gc_si_retrace();
+        if (gc_vi_present_pending) {
+            void (*show)(void) = gc_vi_present_pending;
+            gc_vi_present_pending = NULL;
+            show();
+        }
     }
     return frame;
 }
@@ -46,6 +53,7 @@ void gc_vi_update(void)
     (void)beam(NULL);
     gc_dvd_update();
 }
+u64 gc_vi_deadline(void) { return (s_last_frame + 1u) * PER_FRAME; }
 u64 gc_vi_next_tb(void) { return (gc_timebase() / PER_FRAME + 1u) * PER_FRAME; }
 
 int gc_vi_read(u32 off, int size, u32 *v)
@@ -76,3 +84,8 @@ int gc_vi_write(u32 off, u32 v, int size)
 
 u32 gc_vi_retraces(void) { return s_retraces; }
 u32 gc_vi_xfb(void) { return s_xfb; }
+
+void gc_state_vi(GcState *s)
+{
+    GC_FIELD(s_last_frame); GC_FIELD(s_retraces); GC_FIELD(s_xfb);
+}

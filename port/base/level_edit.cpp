@@ -14,7 +14,7 @@
 // points; level_edit_view.cpp the camera and the viewport's input, level_edit_move.cpp moving, undo, save and Add
 // blocker, level_edit_gizmo.cpp picking and the gizmo, level_edit_overlay.cpp the viewport's lines and markers,
 // level_edit_gpu.cpp the mesh pipeline and the picture, level_edit_bars.cpp the bars, level_edit_panels.cpp the panels.
-// Nearest existing: none in DecompPipeline (no editor, no UI toolkit); the menu bar (host_menu.cpp) is Win32. The UI is
+// Nearest existing: none in PortPipeline (no editor, no UI toolkit); the menu bar (host_menu.cpp) is Win32. The UI is
 // Dear ImGui (base/imgui, MIT), drawn with the base's Direct3D 11 device on the base's window; the viewport's meshes
 // have their own small pipeline here, the lines and markers go through ImGui's draw lists.
 #include <SDL3/SDL.h> // the editor runs on SDL3 (also through level_edit_priv.hpp): built by the game build

@@ -17,7 +17,7 @@ from . import filelock, fsca, kill_limit
 from . import scope as scope_mod
 from . import toolcfg
 
-TOOL =pathlib.Path(__file__).resolve().parents[1]  # DecompPipeline/
+TOOL =pathlib.Path(__file__).resolve().parents[1]  # PortPipeline/
 TOOLS = TOOL / "tools"
 UI = TOOL / "ui"
 TARGETS = TOOL / "targets"

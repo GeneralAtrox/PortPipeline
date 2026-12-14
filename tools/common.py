@@ -6,7 +6,7 @@ import re
 import sys
 import urllib.request
 
-TOOL = pathlib.Path(__file__).resolve().parents[1]  # DecompPipeline/
+TOOL = pathlib.Path(__file__).resolve().parents[1]  # PortPipeline/
 if str(TOOL) not in sys.path:
     sys.path.insert(0, str(TOOL))
 

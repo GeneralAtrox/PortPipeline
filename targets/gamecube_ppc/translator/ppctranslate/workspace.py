@@ -1,4 +1,4 @@
-"""A DecompPipeline GameCube workspace, read only: the executable, the target facts, the function bodies and the
+"""A PortPipeline GameCube workspace, read only: the executable, the target facts, the function bodies and the
 harness signatures (harness/<addr>/meta.json)."""
 from __future__ import annotations
 

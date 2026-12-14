@@ -20,9 +20,12 @@
  *
  * Nearest existing: gc_snd.c's gc_mix (the cut API's mixer, voices of host PCM); the engine side is the game's own,
  * as External/pso-decomp/src/musyx/runtime/hw_dspctrl.c decompiles it. */
+#include "gc_rewind_internal.h"
 #include <string.h>
 #include "gc.h"
+#include "gc_hook.h"
 #include "base.h"
+#include "audio_stems.h"
 
 #define N 160u
 #define SUB 32u
@@ -32,6 +35,7 @@ enum { P_NEXT = 0, P_SRCSEL = 4, P_CTRL = 6, P_STATE = 7, P_LOOPTYPE = 8, P_MIX 
 
 typedef struct Bus { s32 v[3][N]; } Bus; /* left, right, surround */
 static Bus s_main, s_aux[2], s_final;
+static int s_stems;
 static u32 s_frames, s_voices, s_voice_max, s_bad, s_unknown, s_live, s_peak_voice, s_peak_out;
 
 static u8 *mem(u32 a, u32 n) { return a ? gc_ram(a, n) : NULL; }
@@ -59,7 +63,7 @@ static void bus_add(u32 addr, Bus *b, s32 vol, s32 cmask)
 }
 
 /* ---- one voice ---- */
-typedef struct Acc { u32 cur, end, loop; } Acc;
+typedef struct Acc { u32 cur, end, loop; GcPcmOverride sample; } Acc;
 
 static u8 aram(u32 byte) { return gc_aram[byte & (GC_ARAM_SIZE - 1u)]; }
 
@@ -80,9 +84,17 @@ static s32 fetch(u16 *pb, Acc *a)
         c1 = (s16)pb[P_COEF + 2u * (ps >> 4 & 7)], c2 = (s16)pb[P_COEF + 2u * (ps >> 4 & 7) + 1u];
         s = clamp((s32)(((s64)(nib << (ps & 15)) * 2048 + 1024 + (s64)c1 * (s16)pb[P_YN1] + (s64)c2 * (s16)pb[P_YN2]) >> 11), -32768, 32767);
         pb[P_YN2] = pb[P_YN1], pb[P_YN1] = (u16)s;
+        /* Keep ADPCM history valid across live toggles. Two header nibbles per
+         * 14 samples must never count as PCM, including on loop re-entry. */
+        if (a->sample.pcm && a->cur >= a->sample.base) {
+            u32 pos = a->cur - a->sample.base;
+            u32 i = (pos >> 4) * 14u + (pos & 15u) - 2u;
+            if ((pos & 15u) >= 2 && i < a->sample.count) s = a->sample.pcm[i];
+        }
     }
     if (a->cur != a->end) return a->cur++, s;
     a->cur = a->loop;
+    if (!pb[P_LOOPFLAG]) a->sample.pcm = NULL;
     if (fmt == 0) {
         if (!pb[P_LOOPFLAG]) pb[P_YN1] = pb[P_YN2] = 0; /* the engine's zero buffer follows a sample's end */
         else if (pb[P_LOOPTYPE] == 0) pb[P_PS] = pb[P_LOOPPS], pb[P_YN1] = pb[P_LOOPPS + 1], pb[P_YN2] = pb[P_LOOPPS + 2];
@@ -119,13 +131,14 @@ static void voice(u32 addr)
     s16 hist[4];
     s32 last[9] = {0};
     int on[9];
-    Acc a;
+    Acc a = {0};
     u32 frac, step, ui = 0;
     if (!p) { s_bad++; return; }
     for (u32 i = 0; i < P_WORDS; i++) pb[i] = g16(p + 2u * i);
     upd = mem(w32(pb, P_UPDDATA), 0x80);
     a.cur = w32(pb, P_CURADDR), a.end = w32(pb, P_ENDADDR), a.loop = w32(pb, P_LOOPADDR);
     for (u32 i = 0; i < 4; i++) hist[i] = (s16)pb[P_HIST + i];
+    float gain = s_stems ? gc_stems_voice_gain(a.end, pb[P_LOOPTYPE], pb[P_LOOPFLAG], pb + P_COEF) : 1;
     frac = pb[P_FRAC];
     for (u32 k = 0; k < 5; k++) {
         for (u32 n = pb[P_UPD + k]; n && upd && ui + 4u <= 0x80u; n--, ui += 4u) {
@@ -134,6 +147,11 @@ static void voice(u32 addr)
             if (w == P_CURADDR || w == P_CURADDR + 1u) a.cur = w32(pb, P_CURADDR);
         }
         if (!pb[P_STATE]) continue;
+        if (gc_dsp_sample_hook && (!k || pb[P_UPD + k] || !a.sample.pcm)) {
+            a.sample.pcm = NULL;
+            if (!pb[P_FORMAT] && !pb[P_LOOPTYPE] &&
+                !gc_dsp_sample_hook(a.cur, a.end, a.loop, pb + P_COEF, &a.sample)) a.sample.pcm = NULL;
+        }
         s_live += k == 0;
         step = pb[P_SRCSEL] == 2u ? 0x10000u : w32(pb, P_RATIO);
         sends(pb[P_CTRL], on);
@@ -145,6 +163,9 @@ static void voice(u32 addr)
             s = (s32)((s64)catmull(hist, frac) * clamp(ve, 0, 0x7FFF) >> 15);
             pb[P_VE] = (u16)clamp(ve + (s16)pb[P_VE + 1], 0, 0x7FFF);
             if ((u32)(s < 0 ? -s : s) > s_peak_voice) s_peak_voice = (u32)(s < 0 ? -s : s);
+            /* The source feeds both dry and effect sends. Clock and write back
+             * the decoder, pitch, envelope and mix ramps even for a muted voice. */
+            if (gain != 1) s = (s32)(s * gain);
             for (u32 b = 0; b < 9; b++) {
                 u16 *v = &pb[P_MIX + 2u * b];
                 if (!on[b]) continue;
@@ -180,8 +201,13 @@ static void final_out(u32 sur, u32 dst)
     u8 *o = mem(dst, N * 4u), *sp = mem(sur, N * 4u);
     if (!o) { s_bad++; return; }
     for (u32 i = 0; i < N; i++) {
-        s32 s = s_final.v[2][i] * 181 >> 8, l = clamp(s_final.v[0][i] - s, -32768, 32767), r = clamp(s_final.v[1][i] + s, -32768, 32767);
+        /* Fold surround into the wide master before applying the shared stereo knee.
+         * Guest studio buses, sends and surround history retain their original levels. */
+        s32 s = (s32)((s64)s_final.v[2][i] * 181 >> 8);
+        s32 l = s_final.v[0][i] - s, r = s_final.v[1][i] + s;
+        gc_dsp_limit(&l, &r);
         if ((u32)(l < 0 ? -l : l) > s_peak_out) s_peak_out = (u32)(l < 0 ? -l : l);
+        if ((u32)(r < 0 ? -r : r) > s_peak_out) s_peak_out = (u32)(r < 0 ? -r : r);
         o[4 * i] = (u8)(r >> 8), o[4 * i + 1] = (u8)r, o[4 * i + 2] = (u8)(l >> 8), o[4 * i + 3] = (u8)l;
         if (sp) p32(sp + 4u * i, (u32)s_final.v[2][i]);
     }
@@ -191,6 +217,7 @@ void gc_musyx_dsp_frame(u32 list, u32 size)
 {
     u32 at = 0, voices0 = s_voices, steps = 0;
     const u8 *c = mem(list, size);
+    s_stems = gc_musyx_lo && audio_stems_active();
     s_frames++;
     while (c && steps++ < 4096u) {
         u32 op;
@@ -208,7 +235,12 @@ void gc_musyx_dsp_frame(u32 list, u32 size)
                 }
                 at += 6; break;
         case 3: at += 2; break;
-        case 4: case 5: case 16: bus_put(A(1), &s_aux[op == 4 ? 0 : 1]), bus_add(A(3), &s_main, 0x8000, 7), at += 10; break;
+        case 4: case 5: case 16: {
+            unsigned index = op == 4 ? 0 : 1;
+            bus_put(A(1), &s_aux[index]);
+            bus_add(A(3), &s_main, s_stems ? gc_stems_aux_gain(index) : 0x8000, 7);
+            at += 10; break;
+        }
         case 6: bus_put(A(1), &s_main), at += 6; break;
         case 17: memset(&s_final, 0, sizeof s_final), at += 6; break;
         case 9: bus_add(A(1), &s_final, 0x8000, 7), at += 6; break;
@@ -228,4 +260,9 @@ void gc_musyx_dsp_report(void)
     if (s_frames)
         port_log("musyx dsp: %u frames, %u voice blocks mixed (at most %u in a frame, %u playing), voice peak %u, out peak %u; %u bad "
                  "addresses, %u unknown commands\n", s_frames, s_voices, s_voice_max, s_live, s_peak_voice, s_peak_out, s_bad, s_unknown);
+}
+
+void gc_state_musyx_dsp(GcState *s)
+{
+    GC_FIELD(s_main); GC_FIELD(s_aux); GC_FIELD(s_final); GC_FIELD(s_stems);
 }

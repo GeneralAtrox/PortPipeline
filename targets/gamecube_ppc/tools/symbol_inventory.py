@@ -20,8 +20,8 @@ The symbol files themselves, name lists and game code are never copied into the 
 strings, and library and object names.
 
 scan writes one JSON line per set to <out>/inventory.jsonl, skipping sets already there (same name and file list), and
-works through two sets at a time (--slots), below normal priority. report writes GAMECUBE_BUILD_VERSIONS.md,
-GAMECUBE_SYMBOL_SETS.csv and GAMECUBE_SYMBOL_SETS.json (one row per set, stable field names).
+works through two sets at a time (--slots), below normal priority. report writes Markdown fragments in docs/ and
+data/GAMECUBE_SYMBOL_SETS.csv and data/GAMECUBE_SYMBOL_SETS.json (one row per set, stable field names).
 
 Nearest existing: targets/xbox360_ppc/tools/pdb_inventory.py - the same job for Xbox 360 PDB/XEX sets (its scan/resume/report
 shape is copied); its readers are for PDB, XEX and PE, and none of GameCube's .dol, .elf, .rel or CodeWarrior map files
@@ -320,10 +320,10 @@ def report(a):
         r["copies"] = grp[r["files_key"]]
     recs.sort(key=lambda r: (r["sdk_os_built"] is None, r["sdk_codes"], r["title"].lower(), r["set"]))
     rows = [flat(r) for r in recs]
-    docs.mkdir(parents=True, exist_ok=True)
-    write_rows(docs, "GAMECUBE_SYMBOL_SETS", rows)   # the CSV; the JSON is rewritten below with the per-library detail
+    data = docs / "data"
+    write_rows(data, "GAMECUBE_SYMBOL_SETS", rows)   # the CSV; the JSON is rewritten below with the per-library detail
     json_full = [{**flat(r), "sdk_libs_detail": r["sdk_libs"], "middleware_detail": r["middleware"]} for r in recs]
-    (docs / "GAMECUBE_SYMBOL_SETS.json").write_text(json.dumps(json_full, indent=1, ensure_ascii=False) + "\n", encoding="utf-8")
+    (data / "GAMECUBE_SYMBOL_SETS.json").write_text(json.dumps(json_full, indent=1, ensure_ascii=False) + "\n", encoding="utf-8")
     table = ["| Set | Copies | Has | Game ID | SDK build | Compiler | Cfg | Fn names | Sizes | Bytes | Lib/obj | SDK fns | MSL | TRK | Data | DWARF | .rel maps | Middleware |",
              "|---|---|---|---|---|---|---|---|---|---|---|---|---|---|---|---|---|---|"]
     for r, f in zip(recs, rows):

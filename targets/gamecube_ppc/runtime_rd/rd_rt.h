@@ -1,4 +1,4 @@
-/* DecompPipeline GameCube PowerPC (Gekko) readable-C runtime: what readable game code may use besides its own headers.
+/* PortPipeline GameCube PowerPC (Gekko) readable-C runtime: what readable game code may use besides its own headers.
  *
  * Readable code uses real pointers, structs and named globals. In the verification build MEM1 is mapped at its
  * GameCube address (0x80000000, and again at its uncached view 0xc0000000), so a guest pointer is a host pointer,

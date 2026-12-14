@@ -68,13 +68,29 @@ static int timed_lib_entry(u32 target, const TcArgs *a, u64 *r3, f64 *f1)
     return r;
 }
 
+#ifdef XB_D3D_STATES_3529
+#include "frame_diag.h"
+static int record_draw_3529(u32 target, const TcArgs *a, u64 *r3);
+#endif
+
 int xb_lib_entry(u32 target, const TcArgs *a, u64 *r3, f64 *f1)
 {
 #ifdef XB_D3D_STATES_3529
+    /* A replay on this thread already holds the lock for RunCommandBuffer.
+     * Do not re-enter it for every recorded call. */
+    if (t_replay) return timed_lib_entry(target, a, r3, f1);
+    if (record_draw_3529(target, a, r3)) return 1;
     gfx_lock();
 #endif
     int handled = timed_lib_entry(target, a, r3, f1);
 #ifdef XB_D3D_STATES_3529
+    if (target == 0x8246abf8u && s_timing > 0) {
+        LockSnapshot sample = {0};
+        gfx_lock_snapshot(&sample);
+        if (!(s_frame % 50u))
+            port_log("graphics at frame %u: %llu context waits, %llu us cumulative, wait_pct %.3f\n",
+                     s_frame, sample.waits, sample.us, sample.pct);
+    }
     gfx_unlock();
 #endif
     return handled;

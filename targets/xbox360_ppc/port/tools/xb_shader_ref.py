@@ -89,6 +89,10 @@ def scalar(op, a, b, ps):
     """(result, predicate or None, kill) of scalar op on a, b and the previous scalar result ps."""
     one, zero = F(1), F(0)
     with np.errstate(all="ignore"):
+        if op == 4:
+            if ps == -FMAX or not np.isfinite(ps) or not np.isfinite(b) or b <= 0:
+                return -FMAX, None, False
+            return (zero if a == 0 or ps == 0 else a * ps), None, False
         simple = {0: lambda: a + b, 1: lambda: a + ps, 2: lambda: zero if a == 0 or b == 0 else a * b,
                   3: lambda: zero if a == 0 or ps == 0 else a * ps, 5: lambda: np.fmax(a, b), 6: lambda: np.fmin(a, b),
                   7: lambda: one if a == 0 else zero, 8: lambda: one if a > 0 else zero, 9: lambda: one if a >= 0 else zero,

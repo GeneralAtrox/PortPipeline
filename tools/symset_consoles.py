@@ -1,7 +1,7 @@
 """The scan / report / one commands of `symbol_inventory.py --console xbox|dreamcast|saturn`: lists a console's sets, scans each with
 that console's reader (symset_xbox.scan_set, symset_sega.scan_dc, symset_sega.scan_disc), and writes the rows into the build-version
 doc between its <!-- sets --> and <!-- indexes --> markers, so the hand-written text around them ("Our ports", reading your own
-build) is never overwritten. Also writes <CONSOLE>_SYMBOL_SETS.csv/.json (one flat row per set, stable field names).
+build) is never overwritten. Writes CSV and JSON under docs/data/ (one flat row per set, stable field names).
 
 A Saturn "set" is one retail disc (.cue); the Blast Chamber disc is read for its file list and library strings only.
 `py -3.12 -I tools/symset_consoles.py refresh-n64` refreshes docs/external/n64 (a GPL-3.0 snapshot of the public N64 table) from its clone.
@@ -81,7 +81,7 @@ def run(a):
     rows.sort(key=lambda r: r["_sort"])
     for r in rows:
         r.pop("_sort")
-    write_rows(docs, STEM[c], rows)
+    write_rows(docs / "data", STEM[c], rows)
     head, cells = HEAD[c], CELLS[c]
     table = ["| " + " | ".join(head) + " |", "|" + "---|" * len(head)] + ["| " + " | ".join(cells(r)) + " |" for r in rows]
     idx = INDEX[c](rows)
@@ -272,7 +272,7 @@ def refresh_n64(clone, dest):
 **Do not edit these files: they are refreshed from upstream** (`py -3.12 -I tools/symset_consoles.py refresh-n64`), and kept apart from
 our own tables so the licence stays clear.
 
-- Upstream: {N64_URL} (branch `main`), local clone `C:/Projects/Phangrade/External/N64-Decomp-Kit`
+- Upstream: {N64_URL} (branch `main`), local clone `<WORKSPACE>/External/N64-Decomp-Kit`
 - Files: `N64_BUILD_VERSIONS.md`, `.csv` and `.json` from `docs/research/`, unchanged
 - Upstream commit: `{head}` (committed {when})
 - Snapshot taken: {datetime.date.today().isoformat()} ({len(new_rows)} ROMs)
@@ -288,7 +288,8 @@ if __name__ == "__main__":
     import argparse
     ap = argparse.ArgumentParser(description=refresh_n64.__doc__.split("\n")[0])
     ap.add_argument("cmd", choices=["refresh-n64"])
-    ap.add_argument("--clone", default=r"C:\Projects\Phangrade\External\N64-Decomp-Kit")
+    workspace = next((p.parent for p in HERE.parents if p.name.lower() == "tools"), HERE.parent)
+    ap.add_argument("--clone", default=workspace / "External" / "N64-Decomp-Kit")
     ap.add_argument("--dest", default=str(HERE.parent / "docs" / "external" / "n64"))
     a = ap.parse_args()
     sys.exit(refresh_n64(a.clone, a.dest))

@@ -42,30 +42,10 @@ static int krnl_call(const XbImp *imp, const TcArgs *a, u64 *r3, f64 *f1)
     }
     case 293:     /* RtlEnterCriticalSection(CRITICAL_SECTION *): 233 call sites in 225 functions, one pointer (often a static in
                    * .data, first stop r3=824b08c0), each paired with the thunk after it (287 sites, more exits) */
-    {
-        CRITICAL_SECTION *c = cs_of((u32)a->r[0]);
-        for (;;) {
-            if (!TryEnterCriticalSection(c)) {
-                u32 *w = cs_wait_slot();
-                if (w) *w = (u32)a->r[0];
-                {
-                    unsigned long owner = (unsigned long)(ULONG_PTR)c->OwningThread;
-                    LONG64 t0 = ws_start();
-                    EnterCriticalSection(c);
-                    ws_waited(t0, 0, owner);
-                }
-                if (w) *w = 0;
-            }
-            /* Suspended while it waited (Too Human's main thread suspends a pool worker 829b89e8 waiting for the pool's lock, then takes the
-             * lock itself): the console's thread would still be waiting, so this one lets the lock go and stops until it is resumed */
-            if (!xb_suspends || !thread_held()) break;
-            LeaveCriticalSection(c);
-            xb_thread_safe_point();
-        }
+        cs_enter_guest((u32)a->r[0]);
         return 1;
-    }
     case 304:     /* RtlLeaveCriticalSection(CRITICAL_SECTION *): the same pointer as the Enter before it (first stop: 824b08c0) */
-        LeaveCriticalSection(cs_of((u32)a->r[0]));
+        cs_leave_guest((u32)a->r[0]);
         return 1;
     case 404:     /* XexCheckExecutablePrivilege(n): first stop, 821b9970 (the video mode query), one argument, 10, and a branch on
                    * a zero result. The XEX system flags answer it: bit n of 0x200 */
@@ -93,13 +73,16 @@ static int krnl_call(const XbImp *imp, const TcArgs *a, u64 *r3, f64 *f1)
     case 253: {   /* NtWaitForSingleObjectEx(handle, mode, alertable, s64 *timeout): first stop 821ba680 (WaitForSingleObject) under 821af068, on the way out. A negative
                    * timeout is relative, in 100 ns; none means for ever */
         u32 t = (u32)a->r[3];
-        DWORD ms = t ? (DWORD)(-(long long)rd64(t) / 10000) : INFINITE;
-        if (t && (long long)rd64(t) > 0) xb_stop("import_wait", "a wait until a set time", t);
+        s64 rel = t ? (s64)rd64(t) : 0;
+        DWORD ms = !t ? INFINITE : rel >= 0 ? 0 : (DWORD)((-rel + 9999) / 10000);
+        if (t && rel > 0) xb_stop("import_wait", "a wait until a set time", t);
         if ((u32)a->r[2] && xb_apc_run(a)) { *r3 = STATUS_USER_APC_; return 1; }
         {
             HANDLE w = host_handle((u32)a->r[0]);
             LONG64 t0 = ws_start();
-            *r3 = WaitForSingleObject(w, ms);
+            if (ms) xb_wait_enter();
+            *r3 = guest_wait(NULL, 1, &w, FALSE, ms);
+            if (ms) xb_wait_leave();
             if (*r3 == WAIT_OBJECT_0) ws_waited(t0, w, 0);
         }
         return 1;
@@ -147,10 +130,12 @@ static int krnl_call(const XbImp *imp, const TcArgs *a, u64 *r3, f64 *f1)
         *r3 = xb_alloc_block((u32)a->r[1], align);
         return 1;
     }
-    case 190:     /* MmGetPhysicalAddress(address): first stop 82a06228 (XMA set-up) under 82da3600 on Too Human's thread 82d42b78, r3 a guest block.
+    case 190: {   /* MmGetPhysicalAddress(address): first stop 82a06228 (XMA set-up) under 82da3600 on Too Human's thread 82d42b78, r3 a guest block.
                    * Guest memory starts at 0x20000000 and the GPU's addresses are that less the base (fetch constants read back as phys | 0x20000000) */
-        *r3 = (u32)a->r[0] & 0x1fffffffu;
+        u32 addr = (u32)a->r[0];
+        *r3 = (addr >= 0x20000000u && addr < 0x70000000u) ? (addr - 0x20000000u) : (addr & 0x1fffffffu);
         return 1;
+    }
     case 197:     /* MmQueryAllocationSize(address): Full Auto queries a physical texture allocation while unloading the front end. */
         *r3 = xb_block_size((u32)a->r[0]);
         return 1;
@@ -168,28 +153,11 @@ static int krnl_call(const XbImp *imp, const TcArgs *a, u64 *r3, f64 *f1)
 #endif
         *r3 = 0;
         return 1;
-    case 132: {   /* KeQuerySystemTime(u64 *out): first stop 821b9130, r3 an 8-byte stack slot the caller reads back with ld (CRT seed) */
-        FILETIME ft;
-        GetSystemTimeAsFileTime(&ft);
-        wr64((u32)a->r[0], ((u64)ft.dwHighDateTime << 32) | ft.dwLowDateTime);
-        return 1;
-    }
-    case 320: {   /* RtlTimeToTimeFields(const u64 *time, TIME_FIELDS *out) */
-        u64 ticks = rd64((u32)a->r[0]);
-        FILETIME ft = {(DWORD)ticks, (DWORD)(ticks >> 32)};
-        SYSTEMTIME time = {0};
-        u32 out = (u32)a->r[1];
-        if (!FileTimeToSystemTime(&ft, &time)) return 0;
-        wr16(out,      time.wYear);
-        wr16(out + 2,  time.wMonth);
-        wr16(out + 4,  time.wDay);
-        wr16(out + 6,  time.wHour);
-        wr16(out + 8,  time.wMinute);
-        wr16(out + 10, time.wSecond);
-        wr16(out + 12, time.wMilliseconds);
-        wr16(out + 14, time.wDayOfWeek);
-        return 1;
-    }
+#ifdef XB_XMA_WINDOW
+    case 549: case 551: case 552: case 553: case 554: case 555: case 556: case 557: case 558: case 559: case 560: case 561: case 562: case 563:
+    case 565: case 566: case 567:   /* XMAInitializeContext to XMASetInputBufferReadOffset: Kameo's XAudio drives its contexts through them */
+        return xb_xma_call(imp->ord, a, r3);
+#endif
     case 13:      /* ExCreateThread: xb_imports_thread.h */
         return ex_create_thread(a, r3);
     case 272:     /* ObReferenceObjectByHandle(handle, type, void **out): first stop 821b9618 (set thread processor) with the handle ExCreateThread
@@ -207,18 +175,9 @@ static int krnl_call(const XbImp *imp, const TcArgs *a, u64 *r3, f64 *f1)
         *r3 = 0;
         return 1;
     }
-    case 207: {   /* NtClose(handle), one that is not a file (xb_file.c takes those): first stop 821b7cc0 under 820919c0, an empty content list's token */
-        HANDLE h;
-        if (!(u32)a->r[0]) {   /* 82090cc8 closes its save file before opening it, and on an existing save the word is still zero: the kernel's invalid handle, ignored */
-            *r3 = XB_STATUS(0xC0000008u);
-            return 1;
-        }
-        h = host_handle((u32)a->r[0]);
-        xb_content_token_closed((u32)a->r[0]);
-        if (h) CloseHandle(h);
-        *r3 = 0;
+    case 207:     /* NtClose(handle), one that is not a file (xb_file.c takes those): first stop 821b7cc0 under 820919c0, an empty content list's token */
+        *r3 = XB_STATUS(handle_close((u32)a->r[0]));
         return 1;
-    }
     case 261:     /* ObDereferenceObject(object): the pair of 272; a token holds no reference */
     case 153:     /* KeSetBasePriorityThread(object, priority): 821b9500, the same shape. The host schedules; the result is not used */
     case 133:     /* KeRaiseIrqlToDpcLevel(): first stop 82a10228 under the XMA driver, 82a0f2c8. It masks only this processor's DPCs, and the port has none; other processors never
@@ -233,14 +192,17 @@ static int krnl_call(const XbImp *imp, const TcArgs *a, u64 *r3, f64 *f1)
                    * guest word. A host thread holding it can be preempted, which a raised console one cannot: the waiter yields */
     case 177:     /* KfAcquireSpinLock(lock): the same, answering the old level */
         while (InterlockedCompareExchange((volatile LONG *)(tc_base + (u32)a->r[0]), 1, 0)) SwitchToThread();
+        t_cs_depth++;
         *r3 = 0;
         return 1;
     case 174:     /* KeTryToAcquireSpinLockAtRaisedIrql(lock): 1 if taken */
-        *r3 = InterlockedCompareExchange((volatile LONG *)(tc_base + (u32)a->r[0]), 1, 0) == 0;
+        if (InterlockedCompareExchange((volatile LONG *)(tc_base + (u32)a->r[0]), 1, 0) == 0) { t_cs_depth++; *r3 = 1; }
+        else *r3 = 0;
         return 1;
     case 137:     /* KeReleaseSpinLockFromRaisedIrql(lock): the pair of 77 */
     case 180:     /* KfReleaseSpinLock(lock, old): the pair of 177 */
         InterlockedExchange((volatile LONG *)(tc_base + (u32)a->r[0]), 0);
+        spin_leave_guest();
         *r3 = 0;
         return 1;
     case 245: {   /* NtResumeThread(handle, u32 *previous): 821b94c0, starts a thread ExCreateThread made suspended, or one NtSuspendThread stopped */
@@ -286,7 +248,9 @@ static int krnl_call(const XbImp *imp, const TcArgs *a, u64 *r3, f64 *f1)
         if (tp) { s64 t = (s64)rd64(tp); ms = t >= 0 ? 0 : (DWORD)((-t + 9999) / 10000); }
         {
             LONG64 t0 = ws_start();
-            got = WaitForMultipleObjects(n, h, (u32)a->r[2] == 0, ms);
+            if (ms) xb_wait_enter();
+            got = guest_wait(NULL, n, h, (u32)a->r[2] == 0, ms);
+            if (ms) xb_wait_leave();
             if (got < WAIT_OBJECT_0 + n) ws_waited(t0, h[got - WAIT_OBJECT_0], 0);
         }
         *r3 = got == WAIT_TIMEOUT ? 0x102u : got - WAIT_OBJECT_0;
@@ -303,12 +267,10 @@ static int krnl_call(const XbImp *imp, const TcArgs *a, u64 *r3, f64 *f1)
         return 1;
     case 499:     /* XAudioRegisterRenderDriverClient(struct { routine, context } *, u32 *driver out): first stop 82282ca8, r3 a stack block, r4 2001f5d0
                    * in the audio engine object. The console then calls the routine once for each frame of output it wants */
-        s_audio_routine = rd32((u32)a->r[0]);
-        s_audio_context = rd32((u32)a->r[0] + 4);
-        wr32((u32)a->r[1], AUDIO_DRIVER);
-        port_log("import XAudioRegisterRenderDriverClient routine %08x context %08x\n", s_audio_routine, s_audio_context);
-        CreateThread(NULL, 16u << 20, audio_clock, NULL, STACK_SIZE_PARAM_IS_A_RESERVATION, NULL);
-        *r3 = 0;
+        *r3 = XB_STATUS(audio_register((u32)a->r[0], (u32)a->r[1]));
+        return 1;
+    case 500:     /* Full Auto 823462f8 releases 499's driver before replacing or destroying its callback. */
+        *r3 = XB_STATUS(audio_unregister((u32)a->r[0]));
         return 1;
     case 215: {   /* NtCreateTimer(HANDLE *out, attributes, type): first stop 82ec6840 (the XDK's CreateWaitableTimer, type 1 when its manual-reset argument is 0) on the thread 82d1fdb8, r3 a stack word, r5 1 */
         HANDLE h = CreateWaitableTimerA(NULL, (u32)a->r[2] == 0, NULL);
@@ -322,16 +284,21 @@ static int krnl_call(const XbImp *imp, const TcArgs *a, u64 *r3, f64 *f1)
         LARGE_INTEGER due;
         if ((u32)a->r[2]) return 0;
         due.QuadPart = (LONGLONG)rd64((u32)a->r[1]);
-        *r3 = SetWaitableTimer(host_handle((u32)a->r[0]), &due, (LONG)(u32)a->r[6], NULL, NULL, FALSE) ? 0u : XB_STATUS(0xC0000001u);
+        *r3 = timer_change((u32)a->r[0], &due, (LONG)(u32)a->r[6]) ? 0u : XB_STATUS(0xC0000001u);
         return 1;
     }
+    case 504:     /* XAudioGetVoiceCategoryVolume(category, float *out): Puzzle Quest 2's 829eb580 reads the gain
+                   * with lfs for category 1. Keep unity gain for the guest mixer. The host applies output volume. */
+        wr32((u32)a->r[1], 0x3f800000u);
+        *r3 = 0;
+        return 1;
     case 503:     /* XAudioGetVoiceCategoryVolumeChangeMask(driver, u32 *mask): first stop 82a049f0 on the XMA driver's thread 82a041b8, r3 the driver 499 gave. No category's volume has changed */
         wr32((u32)a->r[1], 0);
         *r3 = 0;
         return 1;
     case 501:     /* XAudioSubmitRenderDriverFrame(driver, samples): the routine's answer: 256 big-endian floats for each of 6 channels, one channel after
                    * the other */
-        audio_frame((u32)a->r[1]);
+        xb_sound_driver_frame((u32)a->r[1]);
         *r3 = 0;
         return 1;
     case 16:      /* ExGetXConfigSetting(category, setting, buffer, size, u16 *size out): first stop 821b8f78 under 82097988, r3 3, r4 9 (the user category's
@@ -353,14 +320,6 @@ static int krnl_call(const XbImp *imp, const TcArgs *a, u64 *r3, f64 *f1)
     case 131:     /* KeQueryPerformanceFrequency(): first stop 821b8a48 under 82092c20; the rate of the time base the game reads (tc_timebase, xb_mem.c) */
         *r3 = 49875000u;
         return 1;
-    case 300: {   /* RtlInitAnsiString(struct { u16 length, u16 room, u32 text } *, text): first stop 821b9da8 under 821b7bf8 (82090000), r3 a stack block */
-        u32 d = (u32)a->r[0], t = (u32)a->r[1], n = 0;
-        if (t) while (rd8(t + n)) n++;
-        wr16(d, (u16)n);
-        wr16(d + 2, (u16)(t ? n + 1 : 0));
-        wr32(d + 4, t);
-        return 1;
-    }
     case 220:     /* NtFreeVirtualMemory(u32 *base, u32 *size, type, 0): first stop 821bc828, the C library's heap giving back pages it had committed (0x4000, decommit). The
                    * range stays committed here and reads as zero, which is how the heap finds it when it commits it again. A whole-region release keeps its addresses:
                    * xb_alloc does not reuse them, but a release (0x8000) of a region case 204 made is given back */
@@ -377,27 +336,14 @@ static int krnl_call(const XbImp *imp, const TcArgs *a, u64 *r3, f64 *f1)
         return 1;
     case 90: {    /* KeDelayExecutionThread(mode, alertable, s64 *time): first stop 821ba128 (Sleep) under 8209b848. The time as in wait_host; 0 gives up the rest of the slice */
         s64 t = (s64)rd64((u32)a->r[2]);
+        DWORD ms = t >= 0 ? 0 : (DWORD)((-t + 9999) / 10000);
         if ((u32)a->r[1] && xb_apc_run(a)) { *r3 = STATUS_USER_APC_; return 1; }
-        Sleep(t >= 0 ? 0 : (DWORD)((-t + 9999) / 10000)); /* not the tick: the game's own Sleep call */
+        if (ms) xb_wait_enter();
+        guest_wait(NULL, 0, NULL, FALSE, ms); /* zero still yields the slice */
+        if (ms) xb_wait_leave();
         *r3 = 0;
         return 1;
     }
-    case 309:     /* RtlNtStatusToDosError(status): first stop 821b9d50 (SetLastError's helper) under 821b8c90, the end of a directory. Each status is added when
-                   * a stop passes it */
-        switch ((u32)a->r[0]) {
-        case 0x80000006u: *r3 = 18; return 1;    /* ERROR_NO_MORE_FILES */
-        case 0xC0000034u: *r3 = 2; return 1;     /* ERROR_FILE_NOT_FOUND */
-        case 0xC0000008u: *r3 = 6; return 1;     /* ERROR_INVALID_HANDLE */
-        case 0xC0000011u: *r3 = 38; return 1;    /* ERROR_HANDLE_EOF */
-        }
-        {   /* the console's table is NT's: any other status goes to the host's own. First met in Too Human: c0000002 from the library's
-             * not-implemented stub 82ec65d8 on the job thread */
-            static ULONG (WINAPI *nt_to_dos)(LONG);
-            if (!nt_to_dos) nt_to_dos = (ULONG (WINAPI *)(LONG))(void *)GetProcAddress(GetModuleHandleA("ntdll.dll"), "RtlNtStatusToDosError");
-            if (!nt_to_dos) return 0;
-            *r3 = nt_to_dos((LONG)(u32)a->r[0]);
-            return 1;
-        }
     case 209: {   /* NtCreateEvent(HANDLE *out, attributes, type, initial): first stop 821b7bf8 (the CreateEvent wrapper): it turns its manual-reset argument
                    * into type 0 manual, 1 automatic, and reads the handle back on a result that is not negative */
         HANDLE h = CreateEventA(NULL, (u32)a->r[2] == 0, (u32)a->r[3] != 0, NULL);
@@ -433,38 +379,6 @@ static int krnl_call(const XbImp *imp, const TcArgs *a, u64 *r3, f64 *f1)
                    * game's heap). They only hold off the kernel's asynchronous procedure calls on the thread; the port delivers none, so
                    * nothing changes and the game reads no result */
         return no_effect(imp, r3);
-    case 323: {   /* RtlUnicodeToMultiByteN(char *out, room, u32 *written, const u16 *in, bytes): first stop in Too Human, 82a45c30 under 82409058. The code page is Latin-1 */
-        u32 o = (u32)a->r[0], room = (u32)a->r[1], w = (u32)a->r[2], in = (u32)a->r[3], n = (u32)a->r[4] / 2, i;
-        if (n > room) n = room;
-        for (i = 0; i < n; i++) {
-            u16 c = rd16(in + i * 2);
-            wr8(o + i, c < 256 ? (u8)c : '?');
-        }
-        if (w) wr32(w, n);
-        *r3 = 0;
-        return 1;
-    }
-    case 307: {   /* RtlMultiByteToUnicodeN(u16 *out, room in bytes, u32 *written, const char *in, bytes): the pair of 323 */
-        u32 o = (u32)a->r[0], room = (u32)a->r[1] / 2, w = (u32)a->r[2], in = (u32)a->r[3], n = (u32)a->r[4], i;
-        if (n > room) n = room;
-        for (i = 0; i < n; i++) wr16(o + i * 2, rd8(in + i));
-        if (w) wr32(w, n * 2);
-        *r3 = 0;
-        return 1;
-    }
-    case 301: {   /* RtlInitUnicodeString(struct { u16 length, u16 room, u32 text } *, text): as 300, in bytes */
-        u32 d = (u32)a->r[0], t = (u32)a->r[1], n = 0;
-        if (t) while (rd16(t + n * 2)) n++;
-        wr16(d, (u16)(n * 2));
-        wr16(d + 2, (u16)(t ? n * 2 + 2 : 0));
-        wr32(d + 4, t);
-        return 1;
-    }
-    case 405:     /* XexGetModuleHandle(name, HANDLE *out): first stop in Too Human, 82a6eeb0 under 82770830, name 0, the title itself. A handle only needs to be its own: the image's address */
-        if ((u32)a->r[0] != 0) xb_stop("import_failed", "XexGetModuleHandle of another module", (u32)a->r[0]);
-        wr32((u32)a->r[1], 0x82000000u);
-        *r3 = 0;
-        return 1;
     case 33:      /* FscSetCacheElementCount(0, count): first stop in Too Human, 82a45fd8 at the top of main (8243c990), 0xc0. The size of the kernel's disc cache, which the port doesn't have */
         return no_effect(imp, r3);
     case 102:     /* KeGetCurrentProcessType(): no arguments, 52 call sites in 46 functions compare the result with 1 (first stop:

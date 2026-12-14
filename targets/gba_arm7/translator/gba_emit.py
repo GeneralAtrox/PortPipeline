@@ -30,10 +30,15 @@ class Ctx:
     """What one function's emission needs: its own instruction keys, every function's C name, the ROM and the
     jump tables; collects the labels its gotos use."""
 
-    def __init__(self, keys, names, rom, tables, entry=None, long=frozenset()):
+    def __init__(self, keys, names, rom, tables, entry=None, long=frozenset(), *,
+                 inline_mem=False, direct_returns=frozenset(), dead_flags=frozenset()):
         self.keys, self.names, self.rom, self.tables = keys, names, rom, tables
         self.entry, self.long = entry, long                # long: (entry, BL key) pairs the census made branches
+        self.inline_mem, self.direct_returns, self.dead_flags = inline_mem, direct_returns, dead_flags
         self.used = set()
+
+    def mem(self, helper):
+        return ("gba_fast_" if self.inline_mem else "gba_") + helper
 
     def goto(self, target, thumb):
         key = (target & M32, bool(thumb))
@@ -80,7 +85,10 @@ def operand(i, op2, carry):
 
 
 def e_dp(i, ctx, prev):
-    op, logic_s = i.op, i.s and i.op in LOGICAL
+    op, set_flags = i.op, i.s and i.key not in ctx.dead_flags
+    if op in NO_WRITE and i.key in ctx.dead_flags:
+        return [], False
+    logic_s = set_flags and op in LOGICAL
     decl, b = operand(i, i.op2, logic_s)
     out = ["{"] + decl + ["uint32_t b = %s;" % b]
     if op not in (MOV, MVN):
@@ -89,7 +97,7 @@ def e_dp(i, ctx, prev):
         expr = LOGIC[op]
     else:
         x, y, cin = ADC_ARGS[op]
-        expr = "gba_adc(cpu, %s, %s, %s, %d)" % (x, y, cin, int(i.s))
+        expr = "gba_adc(cpu, %s, %s, %s, %d)" % (x, y, cin, int(set_flags))
     if op in NO_WRITE:
         out.append("(void)%s;" % expr if op not in LOGIC else "gba_nz(cpu, %s);" % expr)
     else:
@@ -116,12 +124,14 @@ def call_dyn(i, expr):
             "gba_run_until(cpu, %s);" % h(i.addr + i.size), "if (cpu->halted) return;"]
 
 
-def load_expr(i):
+def load_expr(i, ctx):
     if i.width == 4:
-        return "gba_ld32(cpu, ea)"
-    if i.width == 2:
-        return "gba_ld16s(cpu, ea)" if i.signed else "gba_ld16(cpu, ea)"
-    return "gba_ld8s(cpu, ea)" if i.signed else "gba_r8(cpu, ea)"
+        helper = "ld32"
+    elif i.width == 2:
+        helper = "ld16s" if i.signed else "ld16"
+    else:
+        helper = "ld8s" if i.signed else "r8"
+    return "%s(cpu, ea)" % ctx.mem(helper)
 
 
 def e_mem(i, ctx, prev):
@@ -139,12 +149,13 @@ def e_mem(i, ctx, prev):
         out.append("cpu->r[%d] = %s;" % (i.rn, moved))
     if not i.load:
         mask = {4: " & ~3u", 2: " & ~1u", 1: ""}[i.width]
-        return out + ["gba_w%d(cpu, ea%s, val);" % (i.width * 8, mask), "}"], False
+        return out + ["%s(cpu, ea%s, val);" % (ctx.mem("w%d" % (i.width * 8)), mask), "}"], False
+    load = load_expr(i, ctx)
     if i.rd != PC:
-        return out + ["cpu->r[%d] = %s;" % (i.rd, load_expr(i)), "}"], False
+        return out + ["cpu->r[%d] = %s;" % (i.rd, load), "}"], False
     if is_call_pair(prev, i):
-        return out + ["uint32_t v = %s;" % load_expr(i)] + call_dyn(i, "v") + ["}"], False
-    return out + exit_dyn(i, ctx, load_expr(i), i.pcmode) + ["}"], True
+        return out + ["uint32_t v = %s;" % load] + call_dyn(i, "v") + ["}"], False
+    return out + exit_dyn(i, ctx, load, i.pcmode) + ["}"], True
 
 
 def e_block(i, ctx, prev):
@@ -158,11 +169,11 @@ def e_block(i, ctx, prev):
     if not i.load:
         for k, r in enumerate(regs):
             v = h(i.store_pc) if r == PC else ("(%s)" % new if r == i.rn and i.wb and k else reg(i, r))
-            out.append("gba_w32(cpu, ea + %du, %s);" % (4 * k, v))
+            out.append("%s(cpu, ea + %du, %s);" % (ctx.mem("w32"), 4 * k, v))
         if i.wb:
             out.append("cpu->r[%d] = %s;" % (i.rn, new))
         return out + ["}"], False
-    out += ["uint32_t v%d = gba_r32(cpu, ea + %du);" % (r, 4 * k) for k, r in enumerate(regs)]
+    out += ["uint32_t v%d = %s(cpu, ea + %du);" % (r, ctx.mem("r32"), 4 * k) for k, r in enumerate(regs)]
     if i.wb:
         out.append("cpu->r[%d] = %s;" % (i.rn, new))
     out += ["cpu->r[%d] = v%d;" % (r, r) for r in regs if r != PC]
@@ -174,7 +185,7 @@ def e_block(i, ctx, prev):
 def e_mul(i, ctx, prev):
     acc = " + cpu->r[%d]" % i.rn if i.acc else ""
     out = ["{", "uint32_t r = cpu->r[%d] * cpu->r[%d]%s;" % (i.rm, i.rs, acc)]
-    if i.s:
+    if i.s and i.key not in ctx.dead_flags:
         out.append("gba_nz(cpu, r);")
     return out + ["cpu->r[%d] = r;" % i.rd, "}"], False
 
@@ -187,14 +198,15 @@ def e_mull(i, ctx, prev):
     if i.acc:
         p += " + (((uint64_t)cpu->r[%d] << 32) | cpu->r[%d])" % (i.rn, i.rd)
     out = ["{", "uint64_t p = %s;" % p, "cpu->r[%d] = (uint32_t)p;" % i.rd, "cpu->r[%d] = (uint32_t)(p >> 32);" % i.rn]
-    if i.s:
+    if i.s and i.key not in ctx.dead_flags:
         out += ["cpu->n = (uint32_t)(p >> 63);", "cpu->z = p == 0u;"]
     return out + ["}"], False
 
 
 def e_swp(i, ctx, prev):
-    ld, st = ("gba_ld32(cpu, a)", "gba_w32(cpu, a & ~3u, ") if i.width == 4 else ("gba_r8(cpu, a)", "gba_w8(cpu, a, ")
-    return ["{", "uint32_t a = cpu->r[%d];" % i.rn, "uint32_t old = %s;" % ld, "%scpu->r[%d]);" % (st, i.rm),
+    ld, st, addr = ("ld32", "w32", "a & ~3u") if i.width == 4 else ("r8", "w8", "a")
+    return ["{", "uint32_t a = cpu->r[%d];" % i.rn, "uint32_t old = %s(cpu, a);" % ctx.mem(ld),
+            "%s(cpu, %s, cpu->r[%d]);" % (ctx.mem(st), addr, i.rm),
             "cpu->r[%d] = old;" % i.rd, "}"], False
 
 
@@ -209,7 +221,9 @@ def e_b(i, ctx, prev):
         out.append("%s(cpu);" % ctx.names[key])
     else:
         out += ["gba_jump(cpu, %s, %du);" % (h(i.target), int(i.tthumb)), "gba_dispatch(cpu);"]
-    return out + ["gba_run_until(cpu, %s);" % h(i.addr + i.size), "if (cpu->halted) return;"], False
+    if i.thumb != i.tthumb or key not in ctx.direct_returns:
+        out.append("gba_run_until(cpu, %s);" % h(i.addr + i.size))
+    return out + ["if (cpu->halted) return;"], False
 
 
 def e_bx(i, ctx, prev):

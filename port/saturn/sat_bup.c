@@ -1,14 +1,7 @@
-/* The BIOS' backup-RAM library (BUP): the game's saves. The game calls BUP_Init through the word at 0x06000358 and the
- * other services through the table that the word at 0x06000354 points to (SelPart, Format, Stat, Write, Read, Delete,
- * Dir, Verify, GetDate, SetDate, in that order after one slot for Init). Device 0 (unit id 1 in BUP_Init's table) is the console's internal memory (32 KB,
- * 64-byte blocks). Device 1 is the plug-in backup memory cartridge: the standard 4 Mbit (512 KB, 512-byte blocks, unit id 2),
- * present only while the "memory-cartridge" option is on (console_sat.c; on in play runs, off in checks and replays, so
- * with it off BUP_Init reports no second device, as before). One host file per device (--save, else --save-dir's
- * saturn_backup.bin, else the current folder's; its sibling saturn_backup_cart.bin for the cartridge, made empty on first
- * use), rewritten after every change in the kit's own layout. A game that names its load path (game.json auto_load) has
- * it driven at boot when its file is here (sat_bup_auto_load, base autoload.c).
- * Nearest existing: sat_bios.c (the same native-service form for the SCU and clock services) - this is the library
- * behind another pair of those pointers, with state, so it has its own file. */
+/* Saturn backup devices. Network snapshots carry isolated guest data,
+ * never host paths. Local disk saves retain their original layout. */
+#include "sat_net.h"
+#include "save_state.h"
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
@@ -113,6 +106,7 @@ const char *sat_bup_where(void)
 
 static void save_all(Dev *d)
 {
+    if (sat_net_remote() || sat_net_silent()) return;
     FILE *f = fopen(d->path, "wb");
     u8 hdr[8] = {'S', 'B', 'U', 'P', 0, 0, 0, 0};
     if (!f && g_in_dir) make_folder(d->path), f = fopen(d->path, "wb");
@@ -242,7 +236,7 @@ static u32 b_write(u32 dev, u32 dir, u32 data, u32 mode)
         for (u32 i = 0; i < size; i++) e->data[i] = rd8(data + i);
     }
     save_all(m);
-    if (sat_heads_on && dev == DEV_INT) sat_game_heads_bup(dir, 1); /* the game's own save beside the game's (the game's hook) */
+    if (sat_heads_on && dev == DEV_INT && !sat_net_remote() && !sat_net_silent()) sat_game_heads_bup(dir, 1); /* the game's own save beside the game's (the game's hook) */
     return OK;
 }
 static u32 b_read(u32 dev, u32 name, u32 data, u32 d)
@@ -254,7 +248,7 @@ static u32 b_read(u32 dev, u32 name, u32 data, u32 d)
     at = find(m, name);
     if (at < 0) return NOT_FOUND;
     for (u32 i = 0; i < m->file[at].size; i++) wr8(data + i, m->file[at].data[i]);
-    if (sat_heads_on && dev == DEV_INT) sat_game_heads_bup(name, 0);
+    if (sat_heads_on && dev == DEV_INT && !sat_net_remote() && !sat_net_silent()) sat_game_heads_bup(name, 0);
     return OK;
 }
 static u32 delete_file(u32 dev, u32 name, u32 c, u32 d)
@@ -272,20 +266,20 @@ static u32 delete_file(u32 dev, u32 name, u32 c, u32 d)
 static u32 b_dir(u32 dev, u32 name, u32 tbsize, u32 out)
 {
     Dev *m = dev_of(dev);
-    u32 n = 0;
+    u32 n = 0, capacity = (u16)tbsize;
     if (!m) return NON;
-    for (int i = 0; i < m->n && n < tbsize; i++) {
+    for (int i = 0; i < m->n; i++) {
         int match = 1; /* an empty name lists everything, else the files that start with the name */
-        for (int k = 0; match && k < 11; k++) {
+        for (int k = 0; name && match && k < 11; k++) {
             u8 want = rd8(name + (u32)k);
             if (want == 0) break;
             match = want == m->file[i].dir[k];
         }
         if (!match) continue;
-        for (u32 k = 0; k < DIR_SIZE; k++) wr8(out + 36u * n + k, m->file[i].dir[k]);
+        if (n < capacity) for (u32 k = 0; k < DIR_SIZE; k++) wr8(out + 36u * n + k, m->file[i].dir[k]);
         n++;
     }
-    return n;
+    return n > capacity ? 0u - n : n; /* BUP_Dir: negative total on overflow, including a zero-slot count query */
 }
 static u32 b_verify(u32 dev, u32 name, u32 data, u32 d)
 {
@@ -345,7 +339,7 @@ static const char *const k_name[NSVC] = {"Init", "SelPart", "Format", "Stat", "W
     static u32 t##i(u32 a, u32 b, u32 c, u32 d)                                            \
     {                                                                                      \
         u32 r = k_raw[i](a, b, c, d);                                                      \
-        port_log("bup: %s(%x, %x, %x, %x) = %u\n", k_name[i], a, b, c, d, r);              \
+        port_log("bup: %s(%x, %x, %x, %x) = %d\n", k_name[i], a, b, c, d, (s32)r);         \
         return r;                                                                          \
     }
 TRACED(0) TRACED(1) TRACED(2) TRACED(3) TRACED(4) TRACED(5) TRACED(6) TRACED(7) TRACED(8) TRACED(9) TRACED(10)
@@ -398,3 +392,5 @@ void sat_bup_auto_load(int play_run)
     (void)play_run;
 #endif
 }
+
+#include "sat_bup_net.h"

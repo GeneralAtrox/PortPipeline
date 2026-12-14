@@ -1,6 +1,6 @@
 /* The kernel's memory exports over the kit's one physical allocator: 4 KB pages of the 64 MB, the image and the kit's
- * kernel block held from the start. Virtual allocations (NtAllocateVirtualMemory) are the same pages at their physical
- * address (the title's view), handed out from the bottom on 64 KB boundaries; contiguous, system and pool memory comes
+ * kernel block held from the start. Reserve-only requests use xbp_vm.h, charging physical pages on commit.
+ * Immediate allocations use identity-mapped pages on 64 KB boundaries. Contiguous, system and pool memory comes
  * from the top at its kernel address (0x80000000 | physical). Pages are zeroed when handed out.
  *
  * Nearest existing: none in the kits (the Xbox 360 kit's xb_mem.c maps a 32-bit guest space with host pages); the
@@ -58,6 +58,16 @@ u32 xbp_alloc(u32 size, u32 align, u32 lo, u32 hi, int top)
         for (u32 p = (plo + a - 1u) / a * a; p + n <= phi; p += a)
             if (run_free(p, n)) return take(p, n), p << 12;
     }
+    if (s_fails < 8u) {
+        u32 available = 0, longest = 0, run = 0;
+        for (u32 p = plo; p < phi; p++) {
+            available += !s_used[p];
+            run = s_used[p] ? 0 : run + 1u;
+            if (run > longest) longest = run;
+        }
+        port_log("memory: contiguous request %u pages, %u free in range, largest run %u, alignment %u pages\n",
+                 n, available, longest, a);
+    }
     s_fails++;
     return NONE;
 }
@@ -83,9 +93,13 @@ u32 xbp_alloc_stack(u32 size)
     return p;
 }
 
+#include "xbp_vm.h"
+
 static u32 k_nt_alloc(XbCpu *c)
 {
     u32 pb = KARG(0), ps = KARG(2), type = KARG(3), base = rd32(pb), size = rd32(ps), p, n;
+    if (!base && (type & 0x3000u) == 0x2000u) return vm_reserve(pb, ps, size, (type & 0x100000u) != 0);
+    if (VM_HAS(base)) return (type & 0x1000u) ? vm_commit(pb, ps, base, size, KARG(4)) : 0xC0000018u;
     if (base) {
         p = (base & ~0xFFFu) >> 12, n = ((base & 0xFFFu) + size + 0xFFFu) >> 12;
         if (p + n > PAGES || p < 16u) return 0xC0000018u;
@@ -109,6 +123,7 @@ static u32 k_nt_alloc(XbCpu *c)
 static u32 k_nt_free(XbCpu *c)
 {
     u32 pb = KARG(0), ps = KARG(1);
+    if (VM_HAS(rd32(pb))) return vm_free(pb, ps, KARG(2));
     if (KARG(2) & 0x8000u) { /* MEM_RELEASE */
         u32 n = release(rd32(pb));
         if (!n) return 0xC000009Fu; /* STATUS_FREE_VM_NOT_AT_BASE */
@@ -125,8 +140,9 @@ static u32 k_nt_protect(XbCpu *c)
     u32 base, size, first, end, mode = protect & 0xFFu;
     if (!xbp_ram(pb, 4) || !xbp_ram(ps, 4) || !xbp_ram(old, 4)) return 0xC0000005u;
     base = rd32(pb), size = rd32(ps);
-    if (!size || base >= XBP_KRES || size > XBP_KRES - base) return 0xC000000Du;
     if (!mode || (mode & (mode - 1u)) || (protect & ~0x7FFu)) return 0xC0000045u;
+    if (VM_HAS(base)) return vm_protect(pb, ps, protect, old);
+    if (!size || base >= XBP_KRES || size > XBP_KRES - base) return 0xC000000Du;
     first = base >> 12, end = (base + size + 0xFFFu) >> 12;
     for (u32 p = first; p < end; p++)
         if (!s_used[p] || s_owner[p] != s_owner[first]) return 0xC0000018u;
@@ -140,6 +156,7 @@ static u32 k_nt_protect(XbCpu *c)
 static u32 k_nt_query(XbCpu *c)
 {
     u32 a = KARG(0) & XBP_RAM_MASK, mbi = KARG(1), p = a >> 12, start, n;
+    if (VM_HAS(KARG(0))) return vm_query(KARG(0), mbi);
     if (p >= PAGES) return 0xC000000Du;
     if (s_used[p]) {
         u32 protect = page_protect(p);
@@ -186,7 +203,8 @@ static u32 k_statistics(XbCpu *c)
     values[0] = sizeof values;
     values[1] = PAGES;
     values[2] = available;
-    values[3] = values[4] = committed[KM_VIRTUAL] << 12; /* reservations are backed by the same physical allocation */
+    values[3] = committed[KM_VIRTUAL] << 12;
+    values[4] = values[3] + ((s_vm_reserved - s_vm_committed) << 12);
     values[5] = 0; /* no guest file cache */
     values[6] = committed[KM_POOL];
     values[7] = committed[KM_STACK] + (XBP_STACK_SIZE >> 12);
@@ -209,10 +227,16 @@ static u32 k_cache_resize(XbCpu *c)
 static u32 k_alloc_size(XbCpu *c)
 {
     u32 p = (KARG(0) & XBP_RAM_MASK) >> 12;
+    if (VM_HAS(KARG(0))) return s_vm_base[p] ? s_vm_len[VM_PAGE(s_vm_base[p])] << 12 : 0;
     return p < PAGES && s_used[p] ? (s_len[s_owner[p]] << 12) : 0;
 }
 
-static u32 k_phys(XbCpu *c) { return KARG(0) & XBP_RAM_MASK; }
+static u32 k_phys(XbCpu *c)
+{
+    u32 a = KARG(0);
+    if (!VM_HAS(a)) return a & XBP_RAM_MASK;
+    return xbp_vm_frame[VM_PAGE(a)] ? xbp_vm_frame[VM_PAGE(a)] + (a & 4095u) : 0;
+}
 static u32 k_rw(XbCpu *c) { (void)c; return 4; } /* PAGE_READWRITE */
 static u32 k_none(XbCpu *c) { (void)c; return 0; }
 
@@ -228,6 +252,7 @@ static u32 k_map_io(XbCpu *c) { return KARG(0); }
 
 void xbp_kmem_register(void)
 {
+    vm_spans_init();
     static const struct { u16 o; XbpK h; } k[] = {
         {14, k_pool}, {15, k_pool}, {17, k_free_one}, {23, k_alloc_size}, {35, k_cache_size}, {37, k_cache_resize},
         {165, k_contig}, {166, k_contig_ex},
@@ -241,4 +266,13 @@ void xbp_kmem_register(void)
 void xbp_kmem_report(void)
 {
     port_log("memory: %u KB in use, peak %u KB, %u allocations refused\n", s_now * 4u, s_peak * 4u, s_fails);
+}
+
+#include "xbp_rewind_internal.h"
+void rw_memory(RwState *s)
+{
+    RW(s_used); RW(s_owner); RW(s_len); RW(s_protect); RW(s_kind);
+    RW(s_now); RW(s_cache_pages); RW(s_vm_base); RW(s_vm_len); RW(xbp_vm_frame);
+    RW(s_vm_prot); RW(s_vm_reserved); RW(s_vm_committed); RW(xbp_vm_alias);
+    if (s->load) vm_spans_init();
 }

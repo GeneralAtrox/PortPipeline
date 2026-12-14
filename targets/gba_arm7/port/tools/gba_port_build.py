@@ -27,7 +27,7 @@ def build(exe, translated, *, sdl=None, jobs=4):
     gba += [Path(s).resolve() for s in translated]
     shared = [f"/MP{jobs}", f"/I{BASE}", f"/I{sdl / 'include'}"]
     strict = sc.FLAGS + ["/std:c11", "/utf-8", "/DWIN32_LEAN_AND_MEAN",
-                         f"/I{PORT.parent / 'translator' / 'rt'}"]
+                         f"/I{PORT.parent / 'translator' / 'rt'}", f"/I{RUNTIME}"]
     # Same warning boundary as build_native.py. The kit and translated C use /W4 /WX.
     base_flags = [f for f in sc.FLAGS if f not in ("/W4", "/WX")] + sc.CXX_FLAGS + ["/W3"]
     objects = []

@@ -16,9 +16,17 @@ typedef struct Json {
     u32 n, cap;
 } Json;
 
+void scene_last_crash(Json *j, const char *log, const char *stop_kind);
+int scene_prompt(const Json *doc, const char *path);
 void json_put(Json *j, const char *s);
 void json_f(Json *j, const char *fmt, ...);
 void json_str(Json *j, const char *s, u32 max); /* a JSON string of s (at most max bytes, to a NUL) */
+typedef struct SceneValues {
+    u32 offset[128];
+    u8 bytes[4096];
+} SceneValues;
+void scene_values_capture(SceneValues *out);
+void scene_values_select(const SceneValues *values);
 const SceneField *scene_field(const char *key);
 const u8 *scene_field_bytes(const SceneField *f); /* the value in guest RAM (read only), NULL if it cannot be read */
 void scene_field_value(Json *j, const SceneField *f, int text); /* JSON, or (text) as in the task line */

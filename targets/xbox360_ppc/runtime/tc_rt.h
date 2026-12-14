@@ -1,4 +1,4 @@
-/* DecompPipeline Xbox 360 (Xenon PowerPC) runtime: the ONLY interface a decompiled function may use.
+/* PortPipeline Xbox 360 (Xenon PowerPC) runtime: the ONLY interface a decompiled function may use.
  *
  * Registers are 64-bit: a general register is a u64, and so is every integer parameter, argument and result the
  * runtime passes (TcArgs.r, tc_call). A function whose original only uses the low word may declare u32 or s32
@@ -38,6 +38,11 @@ typedef double f64;
  * links the declarations below. */
 #include <intrin.h>
 extern u8 *tc_base;
+/* Explicit FPSCR transfers use guest thread state. Guest exception flags and
+ * rounding effects of floating arithmetic are still outside the port model. */
+extern __declspec(thread) u32 tc_fpscr;
+static __forceinline u32 tc_ldfpscr(u32 unused) { (void)unused; return tc_fpscr; }
+static __forceinline void tc_stfpscr(u32 unused, u32 value) { (void)unused; tc_fpscr = value; }
 u32 ppc_single_bits(f64 x);
 u64 tc_timebase(void);               /* mftb: the host clock at the console's 49.875 MHz */
 /* The write-combined view of physical memory aliases the port's 0x20000000 allocation line.
@@ -46,13 +51,16 @@ static __forceinline u32 tc_port_address(u32 a)
 {
     return (a & 0xe0000000u) == 0xc0000000u ? a ^ 0xe0000000u : a;
 }
-static __forceinline u8 rd8(u32 a) { return tc_base[tc_port_address(a)]; }
+/* Guest threads publish completion with byte stores and poll those bytes in
+ * otherwise empty loops. Keep each access observable: the host optimizer
+ * can otherwise remove the wait and let a worker release shared storage early. */
+static __forceinline u8 rd8(u32 a) { return *(const volatile u8 *)(tc_base + tc_port_address(a)); }
 static __forceinline u16 rd16(u32 a) { return _byteswap_ushort(*(const u16 *)(tc_base + tc_port_address(a))); }
 static __forceinline u32 rd32(u32 a) { return _byteswap_ulong(*(const u32 *)(tc_base + tc_port_address(a))); }
 static __forceinline u64 rd64(u32 a) { return _byteswap_uint64(*(const u64 *)(tc_base + tc_port_address(a))); }
 static __forceinline f32 rdf32(u32 a) { union { u32 i; f32 f; } v; v.i = rd32(a); return v.f; }
 static __forceinline f64 rdf64(u32 a) { union { u64 i; f64 f; } v; v.i = rd64(a); return v.f; }
-static __forceinline void wr8(u32 a, u8 v) { tc_base[tc_port_address(a)] = v; }
+static __forceinline void wr8(u32 a, u8 v) { *(volatile u8 *)(tc_base + tc_port_address(a)) = v; }
 static __forceinline void wr16(u32 a, u16 v) { *(u16 *)(tc_base + tc_port_address(a)) = _byteswap_ushort(v); }
 static __forceinline void wr32(u32 a, u32 v) { *(u32 *)(tc_base + tc_port_address(a)) = _byteswap_ulong(v); }
 static __forceinline void wr64(u32 a, u64 v) { *(u64 *)(tc_base + tc_port_address(a)) = _byteswap_uint64(v); }

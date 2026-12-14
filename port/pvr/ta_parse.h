@@ -31,7 +31,7 @@
 
 typedef struct Poly {
     u32 pcw, isp, tsp, tcw, vtype, flags;
-    f32 face[2][4]; /* intensity polygons: the face base and offset colours, a r g b */
+    f32 face[3][4]; /* intensity polygons: base, offset, second base, a r g b */
     u32 sprite_col[2];
 } Poly;
 

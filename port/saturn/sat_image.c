@@ -61,9 +61,19 @@ int sat_image_from_disc(u8 **image, u32 *size, char *why, size_t cap)
     if (!sat_disc_present()) return fail(4, why, cap, "no disc to make the code image from");
     for (int i = 0; i < NFILES; i++) {
         const ImageFile *f = &k_files[i];
-        if ((fad[i] = sat_disc_find(f->path, NULL, &len[i])) == 0)
+        /* The initial program area is outside ISO 9660. Its header at FAD 150
+         * gives the length in bytes, including the header itself. */
+        if (!strcmp(f->path, "/@IP")) {
+            u8 header[0xe4];
+            fad[i] = 150;
+            if (!sat_disc_file_bytes(fad[i], 0, sizeof header, header) || memcmp(header, "SEGA SEGASATURN ", 16))
+                return fail(5, why, cap, "missing Saturn initial program header");
+            len[i] = ((u32)header[0xe0] << 24) | ((u32)header[0xe1] << 16) | ((u32)header[0xe2] << 8) | header[0xe3];
+            if (len[i] < sizeof header || len[i] > 16u * 2048u)
+                return fail(5, why, cap, "invalid initial program size %u", len[i]);
+        } else if ((fad[i] = sat_disc_find(f->path, NULL, &len[i])) == 0)
             return fail(5, why, cap, "the disc has no %s, a file of this build's code image: another revision of " SAT_GAME_NAME "?", f->path);
-        if (f->base < SAT_IMAGE_BASE || f->base - SAT_IMAGE_BASE > IMAGE_MAX - len[i])
+        if (len[i] > IMAGE_MAX || f->base < SAT_IMAGE_BASE || f->base - SAT_IMAGE_BASE > IMAGE_MAX - len[i])
             return fail(5, why, cap, "the disc's %s (%u bytes) does not fit in work RAM at %08x", f->path, len[i], f->base);
         if (f->base - SAT_IMAGE_BASE + len[i] > end) end = f->base - SAT_IMAGE_BASE + len[i];
     }

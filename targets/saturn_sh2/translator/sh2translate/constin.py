@@ -8,32 +8,34 @@ r8..r14 stay across a call here because the C does keep them (translate.py: only
 A way into a block that nothing known leads to (a case of a jump table not yet resolved: its own jump comes from the
 check being asked about) or that only goes round a loop already on the way says nothing new.
 """
-DEAD = ("dead",)
-
-
 def const_in(tr, start, v, seen=()):
-    """v, or the constant every edge into the block at start leaves in the register v still holds unchanged."""
-    r = _walk(tr, start, v, seen)
-    return v if r == DEAD else r
-
-
-def _walk(tr, start, v, seen):
-    if v[0] != "x" or not v[1].startswith("r") or v[2] != 1 or v[3] != 0 or start == tr.entry or \
-            start in tr.pr_targets:
-        return v    # (the entry and a PR return target have edges succ does not list)
-    got = set()
+    """Collect reaching definitions once per block, even across reconverging loops."""
+    if v[0] != "x" or not v[1].startswith("r") or v[2] != 1 or v[3] != 0:
+        return v
+    pred = {}
     for p, succ in tr.succ.items():
-        if start not in succ:
+        for dest in succ:
+            pred.setdefault(dest, []).append(p)
+    todo, visited, value = [start], set(seen), None
+    while todo:
+        block = todo.pop()
+        if block in visited:
             continue
-        if tr.insns[p].op in ("jsr", "bsr", "bsrf") and not 8 <= int(v[1][1:]) <= 14:
-            return v    # the edge returns from a call, which may change any register
-        b = tr.block_start(p)
-        q = tr.symexec(b, p + (4 if tr.insns[p].delayed else 2))[v[1]]
-        if q == v:
-            q = DEAD if b in seen + (start,) else _walk(tr, b, v, seen + (start,))  # the block leaves it alone
-        if q != DEAD:
-            got.add(q if q[0] == "c" else None)
-    return DEAD if not got else got.pop() if len(got) == 1 and None not in got else v
+        visited.add(block)
+        if block == tr.entry or block in tr.pr_targets:
+            return v  # an incoming edge not in succ
+        for p in pred.get(block, ()):
+            if tr.insns[p].op in ("jsr", "bsr", "bsrf") and not 8 <= int(v[1][1:]) <= 14:
+                return v
+            b = tr.block_start(p)
+            q = tr.symexec(b, p + (4 if tr.insns[p].delayed else 2))[v[1]]
+            if q == v:
+                todo.append(b)
+            elif q[0] != "c" or (value is not None and q != value):
+                return v
+            else:
+                value = q
+    return v if value is None else value
 
 
 def hw_in(tr, start):

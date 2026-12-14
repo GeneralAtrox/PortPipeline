@@ -1,0 +1,65 @@
+{
+  "game": "mariokart64",
+  "title": "Mario Kart 64",
+  "console": "n64",
+  "folder": "N64/MarioKart64",
+  "args": [
+    "--f3dex",
+    "--nead"
+  ],
+  "pads": [
+    "300-310:10000000",
+    "530-540:10000000",
+    "725-735:10000000",
+    "850-860:80000000",
+    "980-990:80000000",
+    "1110-1120:80000000",
+    "1190-1200:80000000",
+    "1270-1280:80000000",
+    "1350-1360:80000000",
+    "1430-1440:80000000",
+    "1510-1520:80000000",
+    "1590-1600:80000000",
+    "1670-1680:80000000",
+    "1800-3000:80000000"
+  ],
+  "scenes": [
+    {
+      "id": "title",
+      "frame": 445,
+      "fast": false,
+      "world": false,
+      "ares": {
+        "frame": 530,
+        "mae_max": 9.34,
+        "ssim_min": 0.947
+      }
+    },
+    {
+      "id": "demo_start",
+      "frame": 1600,
+      "fast": true,
+      "world": true,
+      "wide_seam": true,
+      "pads": [],
+      "ares": {
+        "frame": 1739,
+        "mae_max": 11.2,
+        "ssim_min": 0.877
+      }
+    },
+    {
+      "id": "demo_turn",
+      "frame": 1900,
+      "fast": false,
+      "world": true,
+      "wide_seam": true,
+      "pads": [],
+      "ares": {
+        "frame": 2036,
+        "mae_max": 24.14,
+        "ssim_min": 0.549
+      }
+    }
+  ]
+}

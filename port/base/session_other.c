@@ -6,6 +6,7 @@
 #include "session.h"
 #include "session_priv.h"
 
+u32 session_input_vblank(void);
 static HostPad g_other_last[OTHERS_MAX], g_other_play[OTHERS_MAX];
 static u8 g_other_last_on[OTHERS_MAX] = {1}, g_other_play_on[OTHERS_MAX];
 static s8 g_other_last_rs[OTHERS_MAX][2], g_other_play_rs[OTHERS_MAX][2];
@@ -40,7 +41,7 @@ int session_pad_other(int player, HostPad *pad, s8 rs[2], int connected)
     connected = connected != 0;
     if (connected != g_other_last_on[player] || rs[0] != g_other_last_rs[player][0] ||
         rs[1] != g_other_last_rs[player][1] || (player && memcmp(pad, &g_other_last[player], sizeof *pad))) {
-        OtherEntry e = {read, port_vblank_count(), 0, 0, 0, 0, 0, (u8)player, (u8)connected, rs[0], rs[1]};
+        OtherEntry e = {read, session_input_vblank(), 0, 0, 0, 0, 0, (u8)player, (u8)connected, rs[0], rs[1]};
         if (player) {
             e.buttons = pad->buttons;
             e.l = pad->l;
@@ -55,4 +56,17 @@ int session_pad_other(int player, HostPad *pad, s8 rs[2], int connected)
         g_other_last_rs[player][1] = rs[1];
     }
     return connected;
+}
+
+void session_other_cursor(SessionCursor *out, const SessionCursor *in)
+{
+    if (out) {
+        memcpy(out->other, g_other_last, sizeof g_other_last);
+        memcpy(out->connected, g_other_last_on, sizeof g_other_last_on);
+        memcpy(out->sticks, g_other_last_rs, sizeof g_other_last_rs);
+    } else {
+        memcpy(g_other_last, in->other, sizeof g_other_last);
+        memcpy(g_other_last_on, in->connected, sizeof g_other_last_on);
+        memcpy(g_other_last_rs, in->sticks, sizeof g_other_last_rs);
+    }
 }

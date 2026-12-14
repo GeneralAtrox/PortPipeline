@@ -1,6 +1,6 @@
 """Xbox 360 game discs (XDVDFS): list the files of a disc image and extract one (default.xex).
 
-DecompPipeline's own reader, from the published XDVDFS layout (REFERENCES.md). A disc image holds the game
+PortPipeline's own reader, from the published XDVDFS layout (REFERENCES.md). A disc image holds the game
 partition at a fixed offset: 0 for a bare XISO, 0x18300000 (XGD1), 0xFD90000 (XGD2, Too Human) or 0x2080000 (XGD3).
 The partition's volume descriptor (sector 32) starts and ends with "MICROSOFT*XBOX*MEDIA" and names the root
 directory. A directory is a binary tree of entries, each: left and right child offsets (16-bit, in 4-byte units

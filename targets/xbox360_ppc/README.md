@@ -1,6 +1,6 @@
 # Xbox 360 (Xenon PowerPC) target
 
-DecompPipeline's Xbox 360 target. The baseline title is Too Human. It is built like `targets/gamecube_ppc/`, with
+PortPipeline's Xbox 360 target. The baseline title is Too Human. It is built like `targets/gamecube_ppc/`, with
 64-bit registers, the XEX2 container and the Xbox 360 memory map.
 
 - **DESIGN.md:** how it works and the open questions.
@@ -21,7 +21,7 @@ DecompPipeline's Xbox 360 target. The baseline title is Too Human. It is built l
 
 ## Commands
 
-Retail titles are encrypted with the console's key. It is never committed: put it in DecompPipeline's git-ignored
+Retail titles are encrypted with the console's key. It is never committed: put it in PortPipeline's git-ignored
 `config.local.json` as `"xex_retail_key": "<32 hex digits>"`, or set `DP_XEX_RETAIL_KEY`.
 
 Make a workspace in one command, from the disc or from `default.xex`: the catalog inputs, the roots (`--roots FILE`,

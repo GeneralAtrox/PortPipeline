@@ -29,6 +29,8 @@
 #include <windows.h>
 #include "sat.h"
 #include "sat_cpu.h"
+#include "save_state.h"
+#include "sat_net.h"
 
 enum { CTXS = 64, BUFS = 256, R_PR = 16, R_MACH = 17, R_MACL = 18, NREG = 19, SPECIAL_R4 = 19 };
 typedef struct SjFrame {
@@ -45,6 +47,9 @@ typedef struct {
     void *fiber;
     int cpu, used, base;
     SjFrame *top, *pending;
+    SatTaskLocal locals[MAXDEPTH + 1];
+    SjFrame cold; /* only the guest fields are rebuilt, never a host jmp_buf */
+    u32 ftop[MAXDEPTH + 2];
     int depth;
     u32 sp, entry_sp, last_top, entry, sp0, a0, val;
     u32 stack[512];
@@ -60,6 +65,8 @@ static int g_st[NREG], g_ld[NREG + 1]; /* byte offsets in the buffer, -1 none: w
 static Ctx g_ctx[CTXS], *g_cur[2];
 static BufRec g_buf[BUFS];
 extern u32 sat_entry_sp;
+static int returning;
+static void task_point(Ctx *x);
 
 static u16 op(u32 a) { u32 w = sat_peek32(a & ~3u); return (u16)((a & 2u) ? w : w >> 16); }
 
@@ -210,6 +217,7 @@ static void ctx_save(Ctx *x, const SatCpu *c)
     x->depth = c->depth, x->sp = c->sp, x->entry_sp = sat_entry_sp, x->last_top = c->last_top;
     memcpy(x->stack, c->stack, sizeof(u32) * (size_t)(n + 1 < 512 ? n + 1 : 512));
     memcpy(x->popped, c->popped, (size_t)(n + 2 < MAXDEPTH + 2 ? n + 2 : MAXDEPTH + 2));
+    memcpy(x->ftop, c->ftop, sizeof(u32) * (size_t)(n + 2));
     memcpy(x->site, c->site, sizeof(u32) * (size_t)(n + 2 < MAXDEPTH + 2 ? n + 2 : MAXDEPTH + 2));
     memcpy(x->saved, c->saved, sizeof x->saved[0] * (size_t)(n + 2 < MAXDEPTH + 2 ? n + 2 : MAXDEPTH + 2));
 }
@@ -220,6 +228,7 @@ static void ctx_load(const Ctx *x, SatCpu *c)
     c->depth = x->depth, c->sp = x->sp, sat_entry_sp = x->entry_sp, c->last_top = x->last_top, c->tail = 0;
     memcpy(c->stack, x->stack, sizeof(u32) * (size_t)(n + 1 < 512 ? n + 1 : 512));
     memcpy(c->popped, x->popped, (size_t)(n + 2 < MAXDEPTH + 2 ? n + 2 : MAXDEPTH + 2));
+    memcpy(c->ftop, x->ftop, sizeof(u32) * (size_t)(n + 2));
     memcpy(c->site, x->site, sizeof(u32) * (size_t)(n + 2 < MAXDEPTH + 2 ? n + 2 : MAXDEPTH + 2));
     memcpy(c->saved, x->saved, sizeof x->saved[0] * (size_t)(n + 2 < MAXDEPTH + 2 ? n + 2 : MAXDEPTH + 2));
 }
@@ -235,9 +244,11 @@ static void ctx_switch(Ctx *to)
     g_cur[cpu] = to;
     c->fiber = to->fiber;
     SwitchToFiber(to->fiber);
+    if (returning) sat_task_unwind();
     me = g_cur[sat_cpu_id()];
     if (me->pending) {
         SjFrame *f = me->pending;
+        if (me->base && save_state_pending) task_point(me);
         me->pending = NULL;
         longjmp(f->jb, 1);
     }
@@ -262,6 +273,10 @@ u32 sat_task_run(const SatFn *f, u32 top, const TcArgs *a)
     memset(&fr, 0, sizeof fr);
     fr.up = x->top, fr.fn = f, fr.args = *a, fr.serial = ++g_serial, fr.top = top, fr.depth = c->depth;
     for (int i = 0; i < 7; i++) fr.entry_r[i] = c->r[8 + i];
+    if (fr.up == &x->cold) {
+        fr.replay = 1, fr.replay_buf = fr.up->replay_buf, fr.replay_val = fr.up->replay_val;
+        fr.up = NULL;
+    }
     x->top = &fr;
     if (setjmp(fr.jb)) { /* resumed by a longjmp: the frames above are gone; run the function again from its start */
         c = cpu_now();
@@ -371,3 +386,5 @@ int sat_task_call(u32 target, const TcArgs *a, u32 *ret)
     if (target == g_lj) return *ret = do_longjmp(a->r[0], a->r[1]), 1;
     return 0;
 }
+
+#include "sat_task_state.h"

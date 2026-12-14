@@ -14,6 +14,7 @@
 #include "port.h"
 #include "port_dispatch.h"
 #include "aica_arm.h"
+#include "dc_rewind_memory.h"
 
 static const u32 g_mirrors[] = {GUEST_MIRROR_BASE, GUEST_UNCACHED_BASE, GUEST_SQ_BASE,
                                  GUEST_SQ_BASE + GUEST_RAM_SIZE, GUEST_SQ_BASE + 2u * GUEST_RAM_SIZE,
@@ -32,6 +33,11 @@ static const u32 g_mirrors[] = {GUEST_MIRROR_BASE, GUEST_UNCACHED_BASE, GUEST_SQ
 #define OC_ADDR_ARRAY_SIZE 0x10000u
 
 static int map_view_as(HANDLE sec, u32 base, const char *what);
+/* The SDK scans the 64 UTLB slots (stride 256) for a free translation
+ * during startup. Preserve its address and data words across checkpoints.
+ * Only store queue sends currently translate through these arrays. */
+static void *utlb[2];
+void *dc_utlb_array(u32 index) { return index < 2u ? utlb[index] : NULL; }
 static void p4_blocks_init(void);
 static void hw_regs_init(void);
 static void hw_regs_report(void);
@@ -89,6 +95,11 @@ static int rf_pool_init(void)
     return g_rf_base != 0;
 }
 
+u8 *dc_rf_stack(u32 i)
+{
+    return g_rf_base ? (u8 *)(g_rf_base + i * RF_STACK_STRIDE + RF_GUARD) : NULL;
+}
+
 static int has_rf_fibers(void)
 {
     for (int c = 0; c < port_dispatch_nchunks; c++) {
@@ -101,9 +112,8 @@ static int has_rf_fibers(void)
 
 u32 guest_rf_stack_top(u32 slot)
 {
-    if (slot >= GUEST_RF_STACKS) return 0;
-    if (!g_rf_base && !rf_pool_init()) return 0;
-    u32 base = g_rf_base + slot * RF_STACK_STRIDE + RF_GUARD;
+    if (slot >= GUEST_RF_STACKS || (!g_rf_base && !rf_pool_init())) return 0;
+    u32 base = (u32)dc_rf_stack(slot);
     memset((void *)(uintptr_t)base, 0, GUEST_RF_STACK_SIZE);
     return base + GUEST_RF_STACK_SIZE;
 }
@@ -114,11 +124,6 @@ u32 guest_rf_stack_span(u32 addr)
     if (!g_rf_base || off >= RF_POOL_SIZE) return 0;
     u32 in = off % RF_STACK_STRIDE;
     return in < RF_GUARD ? 0 : RF_STACK_STRIDE - in;
-}
-
-static int map_view(HANDLE sec, u32 base)
-{
-    return map_view_as(sec, base, "guest RAM");
 }
 
 static int map_view_as(HANDLE sec, u32 base, const char *what)
@@ -135,13 +140,8 @@ static int map_view_as(HANDLE sec, u32 base, const char *what)
     return 1;
 }
 
-/* Just past each view: reserved, so a run off the end faults instead of touching host memory. Done after every view
- * is mapped: a view that sits right after another (the area 3 copies) has no guard, the reservation would be its
- * own address. */
-static void guard_view(u32 base)
-{
-    VirtualAlloc((void *)(uintptr_t)(base + GUEST_RAM_SIZE), 0x10000, MEM_RESERVE, PAGE_NOACCESS);
-}
+/* Reserve guards only after mapping the adjacent area 3 views. */
+static void guard_view(u32 base) { VirtualAlloc((void *)(uintptr_t)(base + GUEST_RAM_SIZE), 0x10000, MEM_RESERVE, PAGE_NOACCESS); }
 
 #if PORT_EXTRA_RAM
 static const u32 g_extra[] = {GUEST_EXTRA_BASE, GUEST_EXTRA_MIRROR, GUEST_EXTRA_UNCACHED};
@@ -180,9 +180,9 @@ int guest_mem_init(void)
         port_log("guest RAM: CreateFileMapping failed (%lu)\n", GetLastError());
         return 0;
     }
-    if (!map_view(sec, GUEST_RAM_BASE)) return 0;
+    if (!map_view_as(sec, GUEST_RAM_BASE, "guest RAM")) return 0;
     for (u32 i = 0; i < MIRROR_REQUIRED; i++)
-        if (!map_view(sec, g_mirrors[i])) return 0;
+        if (!map_view_as(sec, g_mirrors[i], "guest RAM")) return 0;
     /* the best-effort views: one the host already uses is left out, in words that are no error line (the boot stage's
      * gap report took "cannot map" for a run's first error and hid the real fault behind it) */
     for (u32 i = MIRROR_REQUIRED; i < MIRROR_COUNT; i++)
@@ -208,6 +208,11 @@ int guest_mem_init(void)
     /* QACR0/1 at area 3, so a send to RAM by a game that never sets them reaches RAM as on the console */
     *(volatile u32 *)(uintptr_t)GUEST_P4_QACR0 = QACR_AREA3;
     *(volatile u32 *)(uintptr_t)GUEST_P4_QACR1 = QACR_AREA3;
+    for (u32 i = 0; i < 2u; i++) {
+        u32 addr = 0xf6000000u + i * 0x01000000u;
+        utlb[i] = VirtualAlloc((void *)(uintptr_t)addr, 0x4000, MEM_RESERVE | MEM_COMMIT, PAGE_READWRITE);
+        if (!utlb[i]) port_log("P4 registers: UTLB array at %08x left out (%lu)\n", addr, GetLastError());
+    }
     p4_blocks_init();
     hw_regs_init();
     g2_windows_init();
@@ -227,6 +232,9 @@ static const struct { u32 at; const char *name; } g_p4[] = {
     {0xffd00000u, "INTC"}, {0xffd80000u, "TMU"}, {0xffe00000u, "SCI"}, {0xffe80000u, "SCIF"},
 };
 #define P4_BLOCK 0x10000u
+_Static_assert(sizeof g_p4 / sizeof g_p4[0] == DC_P4_BLOCKS, "P4 region count");
+static void *mapped_p4[DC_P4_BLOCKS];
+void *dc_p4_block(u32 index) { return mapped_p4[index]; }
 
 static void p4_blocks_init(void)
 {
@@ -234,6 +242,7 @@ static void p4_blocks_init(void)
         if (VirtualAlloc((void *)(uintptr_t)g_p4[i].at, P4_BLOCK, MEM_RESERVE | MEM_COMMIT, PAGE_READWRITE)
             != (void *)(uintptr_t)g_p4[i].at)
             port_log("P4 registers: %s at %08x left out (%lu)\n", g_p4[i].name, g_p4[i].at, GetLastError());
+        else mapped_p4[i] = (void *)(uintptr_t)g_p4[i].at;
 }
 
 static void p4_blocks_report(void)
@@ -321,8 +330,6 @@ static void g2_windows_init(void)
     if (ext) CloseHandle(ext); /* the views keep the section */
 }
 
-/* At exit: how many register words translated C left set, and the first few (a boot that stores there ran library
- * code the kit does not replace). */
 static void hw_regs_report(void)
 {
     u32 n = 0, shown = 0;
@@ -337,27 +344,7 @@ static void hw_regs_report(void)
     if (n) port_log("hardware registers: %u word(s) set by translated C:%s%s\n", n, text, n > shown ? " ..." : "");
 }
 
-/* A store-queue send whose QACR names an area other than 3 (port/tools/tx_sqfast.py): area 4 goes to the TA's input
- * when the build has one (sdk/kamui_ta.c sets it), anything else is dropped, as the console's boot ROM and an unwired
- * area drop it; each area is logged once. a: the queue address; the 32 bytes the queue sent. */
-static PortSqSink g_sq_ta;
-/* game.json sq_queue_only: SQ0 and SQ1 as the hardware holds them (byte a & 63 of a store at a in the window), filled by every
- * translated store into the window (tx/tc_rt_inline.h); a send away from RAM (port/tools/tx_sqfast.py) takes its queue's 32. */
-u8 port_sq_hw[64];
-static u32 g_sq_away_seen;
-
-void port_sq_set_ta(PortSqSink sink) { g_sq_ta = sink; }
-
-void port_sq_away(u32 a, u32 qacr, const u32 *block)
-{
-    u32 area = (qacr >> 2) & 7u, phys = area << 26 | (a & 0x03ffffe0u);
-    if (!(g_sq_away_seen & 1u << area)) {
-        g_sq_away_seen |= 1u << area;
-        port_log("store queues: first send to area %u (%08x, QACR %08x)%s\n", area, phys, qacr,
-                 area == 4u && g_sq_ta ? ": the TA's input" : ": no RAM, dropped");
-    }
-    if (area == 4u && g_sq_ta) g_sq_ta(phys, block);
-}
+#include "guest_sq.inc"
 
 void guest_p4_report(void)
 {

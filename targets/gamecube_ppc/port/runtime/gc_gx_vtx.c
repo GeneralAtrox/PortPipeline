@@ -13,7 +13,7 @@ static u32 be32(const u8 *p) { return (u32)p[0] << 24 | (u32)p[1] << 16 | (u32)p
 static u32 comp_size(u32 fmt) { return fmt <= 1u ? 1u : fmt <= 3u ? 2u : 4u; }
 
 /* One component: u8, s8, u16, s16 (each scaled by 2^-shift) or f32 */
-static f32 comp(const u8 *p, u32 fmt, f32 scale)
+static __forceinline f32 comp(const u8 *p, u32 fmt, f32 scale)
 {
     union { u32 w; f32 f; } v;
     switch (fmt) {
@@ -90,21 +90,27 @@ void gx_vtx_decode(u32 vat, u32 count, const u8 *data, GxIn *in)
     u32 pfmt, pcnt, nfmt, nmode = lo >> 11 & 3u, nbt, n3;
     f32 pscale, tscale[8], nscale;
     const u8 *cur = data;
+    GxIn defaults = {0};
+    u32 tex_count = 0;
+    defaults.pnmtx = (u8)(mia & 63u);
+    for (u32 t = 0; t < 8; t++) {
+        defaults.texmtx[t] = (u8)((t < 4 ? mia >> (6 + 6 * t) : mib >> (6 * (t - 4))) & 63u);
+        if (hi >> (2 * t) & 3u) tex_count = t + 1u;
+    }
     va[0] = g_gx.cp[0x70 + (vat & 7u)], va[1] = g_gx.cp[0x80 + (vat & 7u)], va[2] = g_gx.cp[0x90 + (vat & 7u)];
     pfmt = va[0] >> 1 & 7u, pcnt = va[0] & 1u ? 3u : 2u;
     pscale = 1.0f / (f32)(1u << (va[0] >> 4 & 31u));
     nfmt = va[0] >> 10 & 7u, nbt = va[0] >> 9 & 1u, n3 = va[0] >> 31;
     nscale = nfmt < 4u ? k_nscale[nfmt] : 1.0f;
-    for (u32 t = 0; t < 8; t++) tscale[t] = 1.0f / (f32)(1u << (va[k_tex[t].which] >> k_tex[t].frac & 31u));
+    for (u32 t = 0; t < tex_count; t++) tscale[t] = 1.0f / (f32)(1u << (va[k_tex[t].which] >> k_tex[t].frac & 31u));
     for (u32 v = 0; v < count; v++) {
         GxIn *o = &in[v];
         const u8 *p;
-        memset(o, 0, sizeof *o);
-        o->pnmtx = (u8)(mia & 63u);
-        for (u32 t = 0; t < 8; t++) o->texmtx[t] = (u8)((t < 4 ? mia >> (6 + 6 * t) : mib >> (6 * (t - 4))) & 63u);
+        *o = defaults;
         if (lo & 1u) o->pnmtx = *cur++ & 63u;
-        for (u32 t = 0; t < 8; t++)
-            if (lo >> (1 + t) & 1u) o->texmtx[t] = *cur++ & 63u;
+        if (lo & 0x1feu)
+            for (u32 t = 0; t < 8; t++)
+                if (lo >> (1 + t) & 1u) o->texmtx[t] = *cur++ & 63u;
         if (lo >> 9 & 3u) { /* position */
             u32 cs = comp_size(pfmt);
             if ((p = attr_ptr(lo >> 9 & 3u, &cur, 0, pcnt * cs)) != NULL)
@@ -137,7 +143,7 @@ void gx_vtx_decode(u32 vat, u32 count, const u8 *data, GxIn *in)
                 o->has |= (u8)(2u << c);
             }
         }
-        for (u32 t = 0; t < 8; t++) {
+        for (u32 t = 0; t < tex_count; t++) {
             u32 mode = hi >> (2 * t) & 3u, w = va[k_tex[t].which], fmt = w >> k_tex[t].fmt & 7u, n = (w >> k_tex[t].cnt & 1u) + 1u;
             u32 cs = comp_size(fmt);
             if (!mode) continue;

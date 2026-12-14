@@ -78,6 +78,10 @@ void port_add_vblank_task(PortVblankFn fn, void *arg); /* also called at each ve
 /* host.c: nonzero while the blank's hook and tasks run (the console's vertical blank interrupt handler, as the kit calls
  * it). A wait for the next blank from there nests one blank inside another: the tasks after it (the sound mix) wait. */
 int port_in_vblank_task(void);
+void port_set_irq_return(void (*fn)(void)); /* scheduler switch after the outermost blank */
+/* bios_gd.c: fn is called once after each GD-ROM DMA transfer has ended (a DMA read, a stream piece), at the game's next drive
+ * call, as the console's GD-ROM DMA end interrupt (Shinobi's chain event 0xa40) comes after the transfer. NULL: none. */
+void port_gd_dma_irq(PortVblankFn fn, void *arg);
 
 /* frame_extra.c: in-between frames (--present interp). The simulation keeps the original tick; while a frame the
  * game rendered waits for its vertical blank, the game's draw function draws more frames, which are shown and then
@@ -192,6 +196,7 @@ s32 session_timer(s32 live); /* session.c: the SDK timer's count as the game see
  * socket s + 1. gfx/gfx_vmu.c: a block reached that card's LCD; dots[48 * 32] row by row as the player sees the
  * screen in the controller, 1 dark. */
 u32 maple_card_sockets(void);
+void maple_lcd_show(u32 socket, const u8 *block); /* one 48 by 32 bit VMU block */
 void host_vmu_lcd(u32 card, const u8 *dots);
 
 /* gfx/: the window, the Direct3D 11 device and the frame target (gfx.h) */
@@ -279,5 +284,25 @@ void host_cd_pause(int paused);
 int host_cd_playing(void); /* 1 while playing; 0 when stopped, paused or past the end */
 int host_cd_play_sectors(u32 lba, u32 sectors, u32 repeat); /* a span of audio sectors; 0 if not audio */
 u32 host_cd_status(void); /* the sub-channel's audio status: 0x11 playing, 0x12 paused, 0x13 ended, 0x15 none */
+
+/* The standalone PVR replay uses the shared presenter with a single
+ * frozen frame. It has neither a speed controller nor a scrub history. */
+#ifdef PVR_GPU_REPLAY
+extern inline u32 port_speed_rate(void) { return 1; }
+extern inline int port_speed_skip_present(void) { return 0; }
+extern inline void frame_gpu_release(void) {}
+#endif
+
+/* SDK time (including sy_sys.c, which has no game.h) is separate from
+ * the host's clock used to pace the next blank. */
+#ifdef PORT_ENTRY_ADDR
+u64 dc_game_ticks(u32 hz);
+#define port_guest_ticks dc_game_ticks
+#endif
+
+/* SDK replacements include the generated game.h before the platform API. */
+#ifdef GAME_H
+#include "dc_rewind_region.h"
+#endif
 
 #endif

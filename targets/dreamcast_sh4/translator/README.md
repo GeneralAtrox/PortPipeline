@@ -1,6 +1,6 @@
 # sh4-translate
 
-Turns a Dreamcast game's SH-4 machine code into C, one function at a time. The C is in the form DecompPipeline (DP)
+Turns a Dreamcast game's SH-4 machine code into C, one function at a time. The C is in the form PortPipeline (DP)
 uses for its raw stage, so DP's judge, unchanged, can check it: DP's lint, an MSVC build against DP's SH-4 runtime
 (`tc_rt.h`), and a run over DP's test vectors, compared with what DP's reference (its Ghidra oracle) recorded.
 

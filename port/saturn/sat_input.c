@@ -19,6 +19,8 @@
 #include "sat_sys.h"
 #include "console.h"
 #include "sat_net.h"
+#include "native_game.h"
+#include "port_addon.h"
 
 /* Saturn button bits in the order of the pad's two data bytes (1 = pressed here; the SMPC inverts) */
 enum {
@@ -99,16 +101,33 @@ u32 sat_pad_word(const HostPad *pad)
  * Returns bit p: port p + 1 has a pad (port 1 always). Robo Pit opens VS MODE only with a pad in port 2. In online play
  * both come from sat_net.c: this frame's pads as the host decided them, port 2 the other player's. */
 static u32 g_seat[4] = {0xffffu, 0xffffu, 0xffffu, 0xffffu}, g_seats = 1u;
+/* The extra two seats have no SMPC packet in guest memory. A restore may
+ * enter a robot control step before the game polls the controllers again. */
+void sat_pad_state(SatSt *io)
+{
+    sat_st(io, g_seat, sizeof g_seat);
+    sat_st(io, &g_seats, sizeof g_seats);
+}
+
 u32 sat_pad_data(u32 data[2])
 {
     HostPad pad[HOST_PADS];
     u32 there;
-    if (sat_net_on()) return sat_net_pads(data);
+    if (sat_net_on()) {
+        g_seats = sat_net_pads(g_seat);
+        data[0] = g_seat[0], data[1] = g_seat[1];
+        /* Keep the two physical ports connected through joins and leaves.
+         * An unplugged second pad can pause a fight. The team hook still
+         * sees the actual occupied seats and assigns CPUs to vacant ones. */
+        return 3u;
+    }
     there = host_pads_read(pad) | 1u;
+    int tag, index;
+    while (pg_native_menu_take(&tag, &index)) port_addons_pick(tag, index);
     for (u32 p = 0; p < 4; p++) g_seat[p] = (~sat_pad_word(&pad[p]) & 0xffffu) | 0x0700u;
     data[0] = g_seat[0], data[1] = g_seat[1], g_seats = there;
     sat_game_pad(data); /* the game's own change to what it reads (sat_hooks.h), after the seats kept the host's */
-    return there;
+    return there & 3u;
 }
 
 /* each vertical blank (sat_vdp.c sat_vblank_in, before the game's interrupt): a game whose hook asks (sat_hooks.h pads_wanted)

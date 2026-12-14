@@ -1,8 +1,10 @@
 // The saved options, data\settings.txt: one "key=value" per line, '#' starts a comment. A line is the command-line
 // option "--key value", for the keys a player's menu choice writes only (player_key); any other is ignored and logged.
 // They go before the real command line, whose options are parsed later and so win.
+#include <algorithm>
 #include <cctype>
 #include <fstream>
+#include <set>
 #include "host.h"
 #include "host_internal.hpp"
 #if __has_include("port_config.h")
@@ -35,11 +37,13 @@ extern "C" int port_option_find_none(const char *) { return -1; }
 #endif
 static bool player_key(const std::string &key)
 {
-    static const char *const base[] = {"window", "fullscreen-mode", "aspect", "fps", "fps-counter", "vsync", "volume",
-                                       "mute-unfocused", "rumble", "pause-unfocused", "pad-art", "twin-stick", "auto-load", "net", "keep-pointer"};
+    static const char *const base[] = {"controls-layout", "window", "fullscreen-mode", "aspect", "fps", "fps-counter", "vsync", "volume",
+                                       "mute-unfocused", "rumble", "pause-unfocused", "pad-art", "twin-stick", "auto-load",
+                                       "rewind-60s", "rewind-seconds", "net", "keep-pointer"};
     for (const char *k : base)
         if (key == k) return true;
-    if (key.rfind("bind-", 0) == 0 || key.rfind("kbm-", 0) == 0) return true;
+    if (key.rfind("addon.", 0) == 0 || key.rfind("audio.stem.", 0) == 0) return true;
+    if (key.rfind("hotkey-", 0) == 0 || key.rfind("bind-", 0) == 0 || key.rfind("kbm-", 0) == 0) return true;
     if (port_option_find(key.c_str()) >= 0) return true; // the base's, the console's and the game's options (game_options.c)
     auto listed = [&key](const PortMenuItem *items, unsigned n) {
         for (unsigned i = 0; items && i < n; i++)
@@ -57,7 +61,7 @@ static bool player_key(const std::string &key)
     return false;
 }
 
-std::vector<std::string> settings_args(const std::filesystem::path &file)
+std::vector<std::string> settings_args(const std::filesystem::path &file, bool defaults)
 {
     std::vector<std::string> args;
     std::ifstream in(file);
@@ -85,6 +89,18 @@ std::vector<std::string> settings_args(const std::filesystem::path &file)
         }
         args.push_back("--" + key);
         args.push_back(trim(text.substr(eq + 1)));
+    }
+    if (!defaults) return args;
+    // A console may expose automatic internal resolution as a menu choice.
+    // Use that choice on fresh installs without sending unknown flags to older kits.
+    unsigned count = 0;
+    const auto *items = console_menu_extra(&count);
+    for (unsigned i = 0; items && i < count; ++i) {
+        const auto &item = items[i];
+        if (item.setting && std::string_view(item.setting) == "internal-res" && item.choices &&
+            item.n_choices && std::string_view(item.choices[0]) == "auto" &&
+            std::find(args.begin(), args.end(), "--internal-res") == args.end())
+            args.insert(args.end(), {"--internal-res", "auto"});
     }
     return args;
 }
@@ -118,38 +134,49 @@ volatile unsigned g_changes; // settings_set calls that reached the file: port_s
 // stay. Written to FILE.new and moved over FILE.
 void settings_set(const std::string &key, const std::string &value)
 {
-    if (g_file.empty()) return;
-    g_changes = g_changes + 1u;
+    settings_update({{key, value}}, key == "rewind-seconds" ? "rewind-60s" : "");
+}
+
+// Commit a whole rebind (including any displaced bindings) in a single replacement.
+bool settings_update(std::map<std::string, std::string> changes, const std::string &remove)
+{
+    if (g_file.empty() || (changes.empty() && remove.empty())) return false;
+    std::set<std::string> written;
     std::vector<std::string> lines;
     std::string line;
-    bool done = false;
     {
         std::ifstream in(g_file);
         while (std::getline(in, line)) {
             std::string text = trim(line.substr(0, line.find('#')));
             size_t eq = text.find('=');
-            if (eq != std::string::npos && trim(text.substr(0, eq)) == key) {
-                if (done) continue;
-                line = key + "=" + value;
-                done = true;
+            auto key = eq == std::string::npos ? std::string{} : trim(text.substr(0, eq));
+            if (!remove.empty() && key == remove) continue;
+            auto item = changes.find(key);
+            if (item != changes.end()) {
+                if (!written.insert(item->first).second) continue;
+                line = item->first + "=" + item->second;
             }
             lines.push_back(line);
         }
     }
-    if (!done) lines.push_back(key + "=" + value);
+    for (const auto &[key, value] : changes)
+        if (!written.count(key)) lines.push_back(key + "=" + value);
     std::filesystem::path tmp = g_file;
     tmp += ".new";
     {
         std::ofstream out(tmp, std::ios::trunc);
         for (const std::string &l : lines) out << l << '\n';
+        out.close();
         if (!out) {
             port_log("settings: cannot write %s\n", tmp.string().c_str());
-            return;
+            return false;
         }
     }
     std::error_code ec;
     std::filesystem::rename(tmp, g_file, ec);
     if (ec) port_log("settings: cannot replace %s\n", g_file.string().c_str());
+    else g_changes = g_changes + 1u;
+    return !ec;
 }
 
 } // namespace host

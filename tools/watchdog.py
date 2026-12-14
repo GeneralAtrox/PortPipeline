@@ -14,7 +14,7 @@ import time
 
 sys.path.insert(0, str(pathlib.Path(__file__).resolve().parent))  # also under python -I
 from common import TOOL, api, project_json, workspace  # noqa: E402
-from core import toolcfg  # noqa: E402  (common puts DecompPipeline/ on sys.path)
+from core import toolcfg  # noqa: E402  (common puts PortPipeline/ on sys.path)
 
 
 def target_workers(ws, override):

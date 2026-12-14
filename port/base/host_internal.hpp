@@ -2,11 +2,13 @@
 #pragma once
 
 union SDL_Event;
+struct SDL_Window;
 
 #include <cstdint>
 #include <filesystem>
 #include <string>
 #include <vector>
+#include <map>
 
 struct PortMenuItem; // console.h
 
@@ -25,7 +27,7 @@ void prepare_data_dir();          // creates the folders; moves a saves folder f
 
 // host_settings.cpp: the saved options. Each "key=value" line of the file is the option "--key value", placed
 // before the command line, so the command line wins.
-std::vector<std::string> settings_args(const std::filesystem::path &file);
+std::vector<std::string> settings_args(const std::filesystem::path &file, bool defaults = true);
 extern std::filesystem::path g_file; // the settings file (host_settings.cpp), empty when none
 std::string trim(const std::string &s);
 void settings_use(const std::filesystem::path &file);                // the file settings_set writes (play runs)
@@ -36,8 +38,9 @@ void settings_set(const std::string &key, const std::string &value); // the menu
 // host_window.cpp, for the menu: the window's mode and the host's own preferences
 bool window_fullscreen();
 void window_set_fullscreen(bool on);
-void window_set_scale(int n); // a window N x the console's picture; 0: fit
-int window_scale();           // N, 0 for fit, -1 for a WxH size
+SDL_Window *window();
+void window_set_size(const std::string &value);
+std::string window_size_setting();
 struct Prefs {
     bool fps_counter = false, pause_unfocused = false, mute_unfocused = false;
 };
@@ -49,6 +52,7 @@ void menu_attach(void *hwnd);
 void menu_show(bool on);
 // The menu's extra entries, the console's then the game's (host_menu_extra.cpp), and one applied (a choice: its n-th).
 const PortMenuItem *menu_extras(unsigned *count);
+const char *menu_description(unsigned i);
 void menu_extra_apply(unsigned i, unsigned n);
 // host_window.cpp: the window keeps the pointer (relative mode) while the keyboard and mouse layout wants it
 // (input_kbm_capture_wanted) and lets go at once when it does not; the menu calls it as it opens and closes.
@@ -82,19 +86,25 @@ struct MenuNode {
 };
 unsigned menu_entries(const PortMenuItem &e, std::vector<std::string> *labels);
 MenuNode menu_tree(const std::vector<std::string> &labels);
-// host_menu_kbm.cpp: Input > Keyboard and mouse (an HMENU as void *): built; its marks set as a menu opens; a choice done
-// and kept in the settings (false: not one of its commands).
-void *kbm_menu();
-void kbm_menu_sync(void *bar);
-bool kbm_menu_command(unsigned id);
+// Settings opens on the window thread after the title bar finishes tracking.
+enum class SettingsTab { Game, Rendering, Inputs };
+constexpr unsigned kGame = 4000, kRendering = 4001, kInputs = 4002, kScrub = 4003;
+void controls_request(SettingsTab tab);
+bool manual_pause();
+void toggle_pause();
+void redraw_paused();
+bool controls_wanted();
+void controls_run(SDL_Window *window, void (*event)(const void *));
+void bar_open();
+bool settings_update(std::map<std::string, std::string> changes, const std::string &remove = {});
 
-// host_copy_button.cpp: the bar's "Copy agent prompt" icon, and the command that the icon, the Help menu's entry
-// and F9 share (a scene dump: runtime/scene_dump.c). message: true if it handled msg (then *result)
+// host_copy_button.cpp: Copy Agent Prompt and F9 share a scene dump.
+// message returns true if it handled msg and set *result.
 constexpr unsigned kCopyAgentPrompt = 0x7207;
 void copy_button_attach(void *hwnd, void *bar);
 bool copy_button_message(void *hwnd, unsigned msg, uintptr_t wp, intptr_t lp, intptr_t *result);
 
-// host_counter.cpp: the bar's frame-rate counter (Display > Frame-rate counter): frames shown a second and the game's
+// host_counter.cpp: the bar's frame-rate counter (Settings > Rendering): frames shown a second and the game's
 // own rate against its target, the game's figure red under 98% of it. counter_show may be called from any thread
 // (host_window.cpp's frame_counter, once a second); on false the counter is hidden.
 constexpr unsigned kFrameCounter = 0x7208;
@@ -109,15 +119,18 @@ void copy_button_tip(void *hwnd, const void *screen_rect);    // the icon's tool
 constexpr unsigned kMenuFullScreen = 100; // Display > Full screen (host_menu.cpp)
 bool bar_on();
 int bar_option(const char *arg, const char *value);
-// host_resolution.cpp: Display > Resolution. In a window, the window's size; in full screen, the display's modes (the
-// desktop's own by default), kept as fullscreen-mode. window_options: bar_option, then --fullscreen-mode.
+// host_resolution.cpp: Display > Resolution. Window size and fullscreen-mode are kept separately.
 int window_options(const char *arg, const char *value);
 // host_fullscreen.cpp: Alt+Enter's switch and the output's resize, timed; --window-toggle VB,... (a test aid) and its pump
 int fullscreen_option(const char *arg, const char *value);
 void fullscreen_pump(unsigned window_id);
 void fullscreen_key(bool on);
 void output_resize(unsigned w, unsigned h);
-void *resolution_menu(); // the group (an HMENU as void *), the saved full-screen mode applied to the window
+void *resolution_menu(); // the group (an HMENU as void *)
+void resolution_apply(); // select the render size at startup, on a choice or after a full-screen toggle
+int resolution_index();
+const char *resolution_label(unsigned i);
+void resolution_pick(unsigned i);
 void resolution_sync();  // its entries for the window's state, as a menu opens
 bool resolution_command(unsigned id); // a choice of it: done and kept
 void bar_attach(void *hwnd, void *menu);
@@ -129,7 +142,7 @@ void bar_event(const void *sdl_event); // each SDL event: Esc, Guide, the pointe
 bool bar_size(void *hwnd, int outer_w, int outer_h); // sizes the windowed window by the bar's frame; false: SDL's
 void window_replace();     // host_window.cpp: the windowed window sized and placed again (its frame changed)
 
-// host_resume.cpp: Help > Resume before the last crash. find: the newest crash or killed recording in the logs folder
+// host_resume.cpp: Settings > Game > Resume before the last crash. find: the newest crash or killed recording in the logs folder
 // and the vertical blank it reaches (false if none); start: asks, starts the game again on it and closes this window;
 // wait: at start, the new run waits for the one that started it to end (it moves that run's log aside).
 bool resume_find(std::filesystem::path *rec, unsigned *end);
@@ -137,11 +150,10 @@ void resume_start(void *hwnd);
 void resume_wait();
 std::wstring arg_text(const std::wstring &a); // an argument as CommandLineToArgvW reads it back
 
-// host_online.cpp: the Online menu of a console with online play (PORT_CONSOLE_ONLINE): what this run is, play alone, host
-// a game, join a game (an address asked for). Saved as net=off|on|ADDRESS; each offers to start the game again at once.
-void *online_menu(unsigned first_id);
-bool online_command(void *hwnd, unsigned id); // true if id was the Online menu's
-void online_sync(void *bar);
+// Launch-only adapters use the shared panel with a saved --net choice.
+const char *online_now();
+const std::string &online_saved();
+bool online_apply(const std::string &value, bool now);
 const char *online_locked(); // why the entries that change the game are locked (a match is on), or nullptr
 
 // host_crash.cpp: an unhandled exception writes data\logs\crash-<time>.dmp and a log line, and (when interactive)

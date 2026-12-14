@@ -1,10 +1,8 @@
 /* Platform layer: the gdFs file system (Shinobi's GD-ROM library) over the disc image, read at run time through
  * the host (platform.h host_disc_*). Every read is synchronous: it is done when the call returns.
  *
- * Directory records keep the layout a game reads from them: a 16-byte header, then 44-byte entries {fad, size,
- * flags, sid, name[32], pad}. The header's last two words hold the directory's own LBA and size so gdFsSetDir can
- * make it current. Listings leave out "." and "..": a game that walks its directory tree recurses into every entry
- * flagged as a directory, so a listed "." would never end.
+ * A 16-byte directory header ends with the LBA and size used by gdFsSetDir. The 44-byte entries
+ * omit "." and ".." so recursive directory walks terminate.
  *
  * gdFsGetStat: games wait while it returns 1, the "transfer busy" value, so a finished transfer returns 2.
  * Streaming readers (Gd_StreamGetStat, Gd_ServerTick) see each request accepted and already done.
@@ -39,31 +37,19 @@
 #define GD_NAME 32
 
 typedef struct GdfsEntry {
-    u32 fad;
-    u32 size;
-    u8 flags;
-    u8 sid;
+    u32 fad, size;
+    u8 flags, sid;
     char name[GD_NAME];
     u8 pad[2];
 } GdfsEntry; /* 0x2c bytes */
 
 struct GdfsDirRec {
-    s32 count;
-    s32 max_entries;
-    u32 dir_lba; /* the SDK's dir_fad slot */
-    u32 dir_size; /* the SDK's pad slot */
+    s32 count, max_entries;
+    u32 dir_lba, dir_size; /* the SDK's dir_fad and pad slots */
     GdfsEntry entries[1];
 };
 
-struct GdfsHandle {
-    s32 used;
-    u32 lba;
-    u32 size;
-    s32 sectors;
-    s32 pos; /* in sectors */
-    s32 logged; /* this open's first read is in the log */
-    char name[GD_NAME];
-};
+#include "gdfs_handle.h"
 
 static struct GdfsHandle g_handles[GD_MAX_OPEN];
 static HostDirEnt g_list[GD_MAX_LIST];
@@ -72,7 +58,6 @@ static s32 g_mounted;
 static s32 g_drive_stat = GDD_DRVSTAT_STANDBY;
 
 static int is_sep(char c) { return c == '\\' || c == '/'; }
-
 static char upper(char c) { return c >= 'a' && c <= 'z' ? (char)(c - 32) : c; }
 
 static int same_name(const char *a, const char *b)
@@ -240,10 +225,13 @@ static GDFS open_file(const char *name, u32 lba, u32 size)
         GDFS h = &g_handles[i];
         if (h->used) continue;
         h->used = 1;
-        h->lba = lba;
+        h->fad = lba + GD_FAD_OFFSET;
+        h->transfer = FS_TRANSFER_DONE;
+        h->status = FS_HANDLE_READY;
+        h->error = FS_ERR_OK;
         h->size = size;
         h->sectors = (s32)((size + GD_SECTOR - 1) / GD_SECTOR);
-        h->pos = 0;
+        h->pos = h->completed = 0;
         h->logged = 0;
         int n;
         for (n = 0; n < GD_NAME - 1 && name[n]; n++) h->name[n] = name[n];
@@ -263,15 +251,11 @@ GDFS gdFsOpen(const char *fileName, GDFS_DIRREC dirRec)
 
 GDFS gdFsOpenRange(s32 fad, s32 sectors)
 {
-    if (fad < (s32)GD_FAD_OFFSET || sectors <= 0 || (u32)sectors > 0x7fffffffu / GD_SECTOR || !mount())
-        return NULL;
+    if (fad < (s32)GD_FAD_OFFSET || sectors <= 0 || (u32)sectors > 0x7fffffffu / GD_SECTOR || !mount()) return NULL;
     return open_file("sector range", (u32)fad - GD_FAD_OFFSET, (u32)sectors * GD_SECTOR);
 }
 
-void gdFsClose(GDFS gdfs)
-{
-    if (gdfs) gdfs->used = 0;
-}
+void gdFsClose(GDFS gdfs) { if (gdfs) gdfs->used = 0; }
 
 static int valid(GDFS h) { return h && h->used; }
 
@@ -279,6 +263,13 @@ s32 gdFsGetFileSize(GDFS gdfs, s32 *size)
 {
     if (!valid(gdfs)) return 0; /* FALSE */
     *size = (s32)gdfs->size;
+    return 1;
+}
+
+s32 gdFsGetFileSctSize(GDFS gdfs, s32 *sectors)
+{
+    if (!valid(gdfs)) return 0;
+    *sectors = gdfs->sectors;
     return 1;
 }
 
@@ -293,7 +284,7 @@ s32 gdFsSeek(GDFS gdfs, s32 offset, s32 origin)
 }
 
 s32 gdFsTell(GDFS gdfs) { return valid(gdfs) ? gdfs->pos : FS_ERR_ILLHNDL; }
-u32 gdfs_lba(GDFS gdfs) { return valid(gdfs) ? gdfs->lba + (u32)gdfs->pos : 0u; } /* platform.h: for a read behind */
+u32 gdfs_lba(GDFS gdfs) { return valid(gdfs) ? gdfs->fad - GD_FAD_OFFSET + (u32)gdfs->pos : 0u; } /* platform.h: for a read behind */
 
 /* Reads whole sectors from the position; a read that runs past the end stops there and zero-fills the rest. */
 s32 gdFsRead(GDFS gdfs, s32 sectors, void *buffer)
@@ -301,15 +292,14 @@ s32 gdFsRead(GDFS gdfs, s32 sectors, void *buffer)
     s32 count;
     u8 *out = (u8 *)buffer;
     if (!valid(gdfs)) return FS_ERR_ILLHNDL;
+    gdfs->completed = 0;
     if (sectors < 0) return FS_ERR_SIZE;
-    /* Reading no sectors is a read that succeeds: a game's streamer asks for 0 when the last chunk has already come in
-     * (769 of 769), and its file reader treats any error as a bad disc and reopens and retries for ever (a hang at the
-     * end of a texture bank). */
+    /* A zero-length request succeeds even at EOF. */
     if (sectors == 0) return FS_ERR_OK;
     if (gdfs->pos >= gdfs->sectors) return FS_ERR_EOF;
     count = gdfs->sectors - gdfs->pos < sectors ? gdfs->sectors - gdfs->pos : sectors;
-    if (!host_disc_read(gdfs->lba + (u32)gdfs->pos, (u32)count, out)) {
-        port_log("gdfs: read error at LBA %u\n", gdfs->lba + (u32)gdfs->pos);
+    if (!host_disc_read(gdfs_lba(gdfs), (u32)count, out)) {
+        port_log("gdfs: read error at LBA %u\n", gdfs_lba(gdfs));
         return FS_ERR_READ;
     }
     for (u32 i = (u32)count * GD_SECTOR; i < (u32)sectors * GD_SECTOR; i++) out[i] = 0;
@@ -318,17 +308,17 @@ s32 gdFsRead(GDFS gdfs, s32 sectors, void *buffer)
         port_log("gdfs: read %s: %d of %d sectors at pos %d -> %08x\n", gdfs->name, count, gdfs->sectors, gdfs->pos,
                  (u32)(uintptr_t)buffer);
     }
+    gdfs->completed = count;
     gdfs->pos += count;
     return FS_ERR_OK;
 }
 
-/* The library's request returns the sectors it took (clipped at the end of the file), 0 when it took none (the drive
- * busy, or the position at the end), or an error. Callers loop `while (r == 0)` and advance by the count (a
- * movie reader does), so a plain 0 for "done" would read on to the end of the file. */
+/* Return sectors accepted, not a success code. Streaming readers retry while zero. */
 s32 gdFsReqRd32(GDFS gdfs, s32 sectors, void *buffer)
 {
     s32 count;
     if (!valid(gdfs)) return FS_ERR_ILLHNDL;
+    gdfs->completed = 0;
     if (((uintptr_t)buffer & 31u) != 0) return FS_ERR_32ALIGN;
     count = gdfs->sectors - gdfs->pos < sectors ? gdfs->sectors - gdfs->pos : sectors;
     if (count <= 0) return 0;
@@ -359,19 +349,17 @@ s32 gdFsGetDrvStat(void)
     if (g_drive_stat == GDD_DRVSTAT_PLAY && g_da_live && !host_cd_playing()) g_drive_stat = GDD_DRVSTAT_PAUSE;
     return g_drive_stat;
 }
-
 s32 gdFsReqDrvStat(void) { return FS_ERR_OK; }
 
-/* The library's own drive handle is available after gdFsInit. File requests are synchronous, so file handles
- * are ready for another request when the guest stream server checks them. */
+/* The system handle is ready after a synchronous drive command, including CD-DA stop.
+ * This is the handle state (1), distinct from gdFsGetStat's completed transfer (2). */
 static struct GdfsHandle g_system;
-
 GDFS Gd_GetSystemHandle(void) { return g_mounted ? &g_system : NULL; }
 
 s32 Gd_FsGetHandleStatus(GDFS gdfs)
 {
-    if (valid(gdfs)) return FS_HANDLE_READY;
-    return gdfs == &g_system && g_mounted ? FS_TRANSFER_DONE : FS_ERR_ILLHNDL;
+    int ready = gdfs == &g_system ? g_mounted : valid(gdfs);
+    return ready ? FS_HANDLE_READY : FS_ERR_ILLHNDL;
 }
 
 s32 gdFsDaPlay(s32 firstTrack, s32 lastTrack, s32 repeat)

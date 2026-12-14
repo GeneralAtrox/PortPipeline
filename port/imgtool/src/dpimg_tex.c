@@ -2,7 +2,7 @@
  * compiled here as it is (twiddled, VQ, rectangle and stride layouts; ARGB1555, RGB565, ARGB4444, YUV422, 4- and
  * 8-bit palettes; mip chains), so an art tool decodes a texture exactly as the port draws it. The decoder reads the
  * kit's texture memory and palette RAM: here they are a private 8 MB buffer holding the caller's bytes at address 0
- * and the caller's palette. Saturn, GameCube and Xbox 360 have no standalone decoder in DecompPipeline and no art
+ * and the caller's palette. Saturn, GameCube and Xbox 360 have no standalone decoder in PortPipeline and no art
  * tool needs one yet; one is added here the same way when a card does. */
 #define DPIMG_BUILD
 #include "dpimg_int.h"

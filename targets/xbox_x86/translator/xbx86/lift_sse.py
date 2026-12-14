@@ -71,6 +71,11 @@ def lift(ins):
     if mn in LOGIC:
         return "{ %s%s }" % (_src(s, (0, 1, 2, 3)), " ".join(
             "%s = %s;" % (X(d, k), LOGIC[mn] % (X(d, k), "b%d" % k)) for k in range(4))), NONE
+    if mn in ("rcpss", "rcpps"):
+        lanes = (0,) if mn == "rcpss" else (0, 1, 2, 3)
+        body = " ".join("%s = xb_u(_mm_cvtss_f32(_mm_rcp_ss(_mm_set_ss(xb_f(b%d)))));" % (X(d, k), k)
+                        for k in lanes)
+        return "{ %s%s }" % (_src(s, lanes), body), NONE
     if mn[:-2] in FN or mn[:-2] == "sqrt":
         lanes = (0,) if mn.endswith("ss") else (0, 1, 2, 3)
         if mn[:-2] == "sqrt":
@@ -100,6 +105,6 @@ def lift(ins):
 
 
 HANDLERS = {n: lift for n in (
-    "movss", "movaps", "movups", "movlps", "movhps", "movhlps", "movlhps", "unpcklps", "unpckhps", "shufps", "andps",
+    "rcpss", "rcpps", "movss", "movaps", "movups", "movlps", "movhps", "movhlps", "movlhps", "unpcklps", "unpckhps", "shufps", "andps",
     "andnps", "orps", "xorps", "comiss", "ucomiss", "cvtsi2ss", "cvttss2si", "cvtss2si", "cmpss", "cmpps", "movmskps",
     *(a + b for a in ("add", "sub", "mul", "div", "min", "max", "sqrt") for b in ("ss", "ps")))}

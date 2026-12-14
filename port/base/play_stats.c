@@ -10,6 +10,7 @@
 #include "console.h"
 #include "perf.h"
 #include "play_stats.h"
+#include "frame_diag.h"
 #include "session.h"
 
 int g_play_stats;
@@ -17,12 +18,13 @@ int g_play_stats;
 enum { TICK, DRAW, FRAME, MAKE, SERIES };
 static struct {
     u32 hist[PS_BUCKETS];
-    u64 worst_us;
+    volatile u64 worst_us, samples;
 } g_s[SERIES];
-static u64 g_freq, g_frames, g_first, g_last, g_wait_end, g_draw_start, g_draw_acc, g_xdraw_acc;
+static volatile u64 g_freq, g_frames, g_first, g_last;
+static u64 g_wait_end, g_draw_start, g_draw_acc, g_xdraw_acc;
 static u64 g_idle, g_idle_start; /* clock ticks of sleep inside the current tick (play_stats_idle), and the one going on */
-static u64 g_late, g_late60, g_late_loading, g_shown_loading, g_disc_start, g_disc_bytes;
-static u64 g_repeat; /* the frame-rate cap's slots (144 uncapped) that showed no new frame, loading screens left out */
+static volatile u64 g_late, g_late60, g_late_loading, g_shown_loading, g_disc_start, g_disc_bytes;
+static volatile u64 g_repeat; /* the frame-rate cap's slots (144 uncapped) that showed no new frame, loading screens left out */
 static volatile LONG g_tick_pending;    /* the last tick's work in us + 1, until a shown frame takes it; 0 none */
 static volatile LONG g_tick_id;         /* that tick's number (perf.h), for --play-frames */
 static volatile LONG64 g_loading_until; /* clock ticks: a gap that starts before this is a loading screen's */
@@ -48,7 +50,8 @@ static u64 us_of(u64 ticks) { return ticks * 1000000u / g_freq; }
 static void add(int s, u64 us)
 {
     u64 b = us / PS_BUCKET_US;
-    g_s[s].hist[b < PS_BUCKETS ? b : PS_BUCKETS - 1u]++;
+    InterlockedIncrement((volatile LONG *)&g_s[s].hist[b < PS_BUCKETS ? b : PS_BUCKETS - 1u]);
+    g_s[s].samples++;
     if (us > g_s[s].worst_us) g_s[s].worst_us = us;
 }
 
@@ -183,6 +186,7 @@ static void draw_span(int enter, int native)
     }
 }
 
+int play_stats_drawing(void) { return g_depth != 0; }
 void play_stats_draw_slow(int enter) { draw_span(enter, 0); }
 
 /* A native game's frame (native_frame.c: pg_native_frame to pg_native_present, before the present and the cap's wait).
@@ -343,4 +347,34 @@ void play_stats_report(void)
     for (int j = 0; j < 8 && g_paths[j].gaps; j++) /* ffffffff: the paths past the first seven */
         port_log("play late path: shown from port.exe+%x after port.exe+%x: %u gaps, %u late, %u with the tick over half\n",
                  g_paths[j].by, g_paths[j].prev, g_paths[j].gaps, g_paths[j].late, g_paths[j].long_tick);
+}
+
+/* One writer per series. Read aligned counters on the Windows x64 host.
+ * Stop at p99, without scanning the remaining empty buckets each tick. */
+static Timing timing(int s)
+{
+    const volatile u32 *h = g_s[s].hist;
+    u64 n = g_s[s].samples, seen = 0;
+    Timing t = {0, 0, (double)g_s[s].worst_us / 1000.0};
+    for (u32 i = 0; n && i < PS_BUCKETS; ++i) {
+        seen += h[i];
+        if (!t.p50 && seen * 2 >= n) t.p50 = (i+1) * 0.01;
+        if (seen * 100 >= 99 * n) {
+            t.p99 = (i+1) * 0.01;
+            break;
+        }
+    }
+    return t;
+}
+
+void play_stats_snapshot(PlaySnapshot *p)
+{
+    u64 frames = g_frames, last = g_last, first = g_first;
+    memset(p, 0, sizeof *p);
+    if (g_play_stats <= 0) return;
+    if (frames > 1 && last > first) p->fps = (double)(frames-1) * (double)g_freq / (double)(last-first);
+    p->tick = timing(TICK), p->draw = timing(DRAW), p->make = timing(MAKE);
+    p->late60 = g_late60, p->late144 = g_late, p->repeat = g_repeat;
+    p->measured = g_s[MAKE].samples != 0;
+    p->pass = p->measured && p->make.p99 <= PS_MAKE_BAR_MS + 1e-9 && p->late60 * 1000 <= g_s[MAKE].samples;
 }

@@ -32,6 +32,7 @@
 #include <string.h>
 #include <SDL3/SDL.h>
 #include "base.h"
+#include "rewind.h"
 #include "console.h"
 #include "host.h"
 #include "session.h"
@@ -84,6 +85,11 @@ int input_key_code(const char *name)
     };
     for (size_t i = 0; i < sizeof k_short / sizeof k_short[0]; i++)
         if (!_stricmp(name, k_short[i].name)) return (int)k_short[i].code;
+    if (!_strnicmp(name, "sc-", 3)) { /* arbitrary scancodes, including keys containing '=' or '#' */
+        char *end;
+        long n = strtol(name + 3, &end, 10);
+        return !*end && n > 0 && n < SDL_SCANCODE_COUNT ? (int)n : 0;
+    }
     return (int)SDL_GetScancodeFromName(name); /* SDL_SCANCODE_UNKNOWN is 0 */
 }
 
@@ -212,18 +218,11 @@ static void claim_player(HostDevice *d, const PadState *s)
 }
 
 /* The keyboard and the mouse (player 1), by the layout (input_kbm.c); keys: SDL's state, or NULL for --kbm-inject. */
-static PadState read_keyboard(const bool *keys, KbmPad *k)
+static void read_keyboard(const bool *keys, KbmPad *k)
 {
-    PadState s = {0};
-    if (keys && SDL_GetModState() & SDL_KMOD_ALT) { /* Alt+Enter is the host's full-screen switch */
-        memset(k, 0, sizeof *k);
-        return s;
-    }
+    if (keys && (SDL_GetModState() & SDL_KMOD_ALT) &&
+        (keys[SDL_SCANCODE_RETURN] || keys[SDL_SCANCODE_KP_ENTER] || keys[SDL_SCANCODE_TAB])) return;
     input_kbm_read(keys, k);
-    s.b = k->b;
-    s.l = k->l;
-    s.r = k->r;
-    return s;
 }
 
 /* One player's pad from its devices' merged state, its script and (player 1, k) the keyboard's stick. */
@@ -276,7 +275,7 @@ u32 host_pads_read(HostPad pad[HOST_PADS])
     pad_style_tick();
     if (input_live() && input_sdl_ready()) {
         pad_virtual_tick(); /* --virtual-pad: a test driver's SDL gamepad, pressed before the devices are read */
-        s[0] = read_keyboard(SDL_GetKeyboardState(NULL), &kbm);
+        read_keyboard(SDL_GetKeyboardState(NULL), &kbm);
         if (kbm.any) pad_style_used(0u);
         input_scan_devices(g_pads_max), console_pads_changed();
         for (int i = 0; i < g_dev_n; i++) {
@@ -294,7 +293,7 @@ u32 host_pads_read(HostPad pad[HOST_PADS])
             kbm = (KbmPad){0};
         }
     } else if (input_kbm_injected()) {
-        s[0] = read_keyboard(NULL, &kbm); /* a test's keys and mouse, not the real ones */
+        read_keyboard(NULL, &kbm); /* a test's keys and mouse, not the real ones */
     }
     if (own) s[0] = (PadState){.b = load}, kbm = (KbmPad){0}; else s[0].b |= load; /* while it holds the pad, the player waits */
     if (kbm.look && !s[0].rx && !s[0].ry) s[0].rx = kbm.rx, s[0].ry = kbm.ry; /* the mouse look, unless a stick moves */
@@ -310,12 +309,22 @@ u32 host_pads_read(HostPad pad[HOST_PADS])
         g_right[p][0] = (s8)(s[p].rx ? s[p].rx : pad[p].buttons & HOST_PAD_RS_LEFT ? -128 : pad[p].buttons & HOST_PAD_RS_RIGHT ? 127 : 0);
         g_right[p][1] = (s8)(s[p].ry ? s[p].ry : pad[p].buttons & HOST_PAD_RS_UP ? -128 : pad[p].buttons & HOST_PAD_RS_DOWN ? 127 : 0);
     }
-    if (input_live()) port_speed_pads(pad, n); /* fast forward's button (speed.c), as the devices gave it; nothing of it is recorded */
-    input_binds_apply(pad);
-    session_pad(&pad[0]); /* recorded, or the replay's */
-    for (u32 p = 0; p < n; p++) /* players 2..8 and the right sticks too, so a game several play replays */
-        connected = session_pad_other((int)p, &pad[p], g_right[p], (connected >> p) & 1u) ? connected | 1u << p
-                                                                                            : connected & ~(1u << p);
+    if (input_live()) rewind_pads(pad, n), port_speed_pads(pad, n); /* fast forward's button (speed.c), as the devices gave it; nothing of it is recorded */
+    input_binds_remap(pad);
+    /* The keyboard and mouse bind logical buttons directly. A controller reassignment should not
+       also move the keyboard key or turn a stick-click key into the controller's speed button. */
+    pad[0].buttons |= kbm.b;
+    if (kbm.l) pad[0].l = (u8)kbm.l;
+    if (kbm.r) pad[0].r = (u8)kbm.r;
+    if (!g_right[0][0]) g_right[0][0] = (s8)(kbm.b & HOST_PAD_RS_LEFT ? -128 : kbm.b & HOST_PAD_RS_RIGHT ? 127 : 0);
+    if (!g_right[0][1]) g_right[0][1] = (s8)(kbm.b & HOST_PAD_RS_UP ? -128 : kbm.b & HOST_PAD_RS_DOWN ? 127 : 0);
+    port_twin_apply(pad);
+    if (!session_inputs_deferred()) {
+        session_pad(&pad[0]); /* recorded, or the replay's */
+        for (u32 p = 0; p < n; p++) /* players 2..8 and the right sticks too, so a game several play replays */
+            connected = session_pad_other((int)p, &pad[p], g_right[p], (connected >> p) & 1u) ? connected | 1u << p
+                                                                                                : connected & ~(1u << p);
+    }
     events_read();
     port_pad_stick_apply(pad);
     input_ex_note(pad);

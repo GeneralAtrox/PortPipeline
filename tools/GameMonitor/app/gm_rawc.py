@@ -119,7 +119,7 @@ def command(game, machine, remote_project=None, disc=None):
     if not (w and w["n"]):
         raise ValueError("No workspace with prepared functions on this laptop.")
     if machine != "Main laptop":
-        raise ValueError("translate_backlog.py has no remote option, and the game's workspace and DecompPipeline on %s are not set up for the app." % machine)
+        raise ValueError("translate_backlog.py has no remote option, and the game's workspace and PortPipeline on %s are not set up for the app." % machine)
     out = out_json(game)
     tb = [sys.executable, str(KIT / "tools" / "translate_backlog.py"), "--project", w["path"], "--record", "--json", str(out),
           "--history", str(Path(game["dir"]) / ".work" / "onboard" / "translate_history.tsv")]

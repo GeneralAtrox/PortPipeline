@@ -1,7 +1,7 @@
 # xenon-translate
 
 Xbox 360 (Xenon PowerPC, with AltiVec and VMX128) machine code to C. It writes one C function per original function
-in DecompPipeline's Xbox 360 raw-C form (`targets/xbox360_ppc/runtime/tc_rt.h`), so DP's own
+in PortPipeline's Xbox 360 raw-C form (`targets/xbox360_ppc/runtime/tc_rt.h`), so DP's own
 judge can check the C against the original. Agents then only work on the functions it gets wrong.
 
 This is our own code. It started from our GameCube translator, ppc-translate. XenonRecomp and xboxrecomp were used

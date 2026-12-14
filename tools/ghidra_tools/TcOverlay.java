@@ -4,7 +4,7 @@
 //    with read/write/execute enabled
 //  - pins FPSCR_PR / FPSCR_SZ / FPSCR_FR to 0 across the overlay range (single precision, matching TcSetup)
 //  - seeds disassembly at the overlay base address (TcSeed + TcCensus follow in the same headless launch)
-//@category DecompPipeline
+//@category PortPipeline
 import ghidra.app.script.GhidraScript;
 import ghidra.program.model.address.*;
 import ghidra.program.model.lang.Register;

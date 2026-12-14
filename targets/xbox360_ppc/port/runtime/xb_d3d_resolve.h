@@ -91,6 +91,11 @@ static void resolve_colour(XbHostTex *src, u32 dst, int bias, XbResolveMode mode
         else
 #endif
             xb_gpu_resolve(src, out, bias, dst, mode);
+        /* Fetch word 1 bit 10 marks a stack of 2D images. Word 2 holds
+         * count minus one above width and height. Resolve writes one slice. */
+        if (a && dst && !a->r[5] && (rd32(dst + HDR_BASE) & 0x400u) &&
+            ((rd32(dst + HDR_BASE + 16u) >> 9) & 3u) == 1u)
+            xb_gpu_stack_slice(out, (unsigned)a->r[6], 1u + (rd32(dst + HDR_SIZE) >> 26));
         if (fmt == 6 && !find_res(dst)) resolve_read_pixel(dst, out);
         if (!(mode & XB_RESOLVE_TILED) || endtiling_note()) resolved_note(dst, fmt == 36 ? RESOLVED_SCALAR : RESOLVED_COLOUR);
     }

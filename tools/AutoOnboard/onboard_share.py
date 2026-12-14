@@ -41,7 +41,7 @@ MARK = "SHARE-OP "
 SAY = {"local": "Main laptop", "laptop2": "laptop2", "magnus": "MAGNUS"}
 PLAIN = (("NotOwnerException", "could not open the game's Ghidra project"),  # what went wrong, said plainly (the page)
          ("starts with '.'", "could not open the game's Ghidra project: its folder name starts with a dot"),
-         ("machines.local.json", "is not set up for this: where DecompPipeline lives there is not recorded"),
+         ("machines.local.json", "is not set up for this: where PortPipeline lives there is not recorded"),
          ("GB free", "is short of disk space"), ("no answer", "could not be reached"), ("ssh", "could not be reached"),
          ("scp", "could not be reached"), ("sits out", "sits out this press after its error in the last one"))
 OP = r'''
@@ -95,7 +95,7 @@ def plain(s, why):
 
 
 def _dp(host, given=None):
-    """Where DecompPipeline is on host; a LookupError that names a missing machines.local.json plainly."""
+    """Where PortPipeline is on host; a LookupError that names a missing machines.local.json plainly."""
     try:
         return R.remote_dp(host, given, S.TOOL)
     except LookupError as e:

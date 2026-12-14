@@ -24,7 +24,7 @@
 // Script args: 1 the overrides file (TcOverride's, for its "entry" lines). 0 output file (function, braf, first slot, slots, bytes added[, 2 for the offset form: first is the
 // base, slots the 2-byte entries, the run one 2-byte slot longer]). Runs on the master after TcSwitch (core/catalog_fixups.py). Idempotent: a slot
 // with its reference in the body adds nothing.
-//@category DecompPipeline
+//@category PortPipeline
 import ghidra.app.cmd.function.CreateFunctionCmd;
 import ghidra.app.script.GhidraScript;
 import ghidra.program.model.address.*;

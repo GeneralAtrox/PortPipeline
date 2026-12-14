@@ -1,4 +1,4 @@
-"""Judge sh2-translate's C with DecompPipeline's judge, unchanged (core/check.run_check: lint, build, run, compare).
+"""Judge sh2-translate's C with PortPipeline's judge, unchanged (core/check.run_check: lint, build, run, compare).
 
 The game workspace is only read: its judge inputs (project.json, the binary, state/code_ranges.txt, the MSVC env
 and fsca table caches, and each function's harness/ and packets/) are copied into a mirror workspace under
@@ -15,7 +15,7 @@ import shutil
 import sys
 import time
 
-DP = pathlib.Path(__file__).resolve().parents[4]  # the DecompPipeline checkout this translator is part of
+DP = pathlib.Path(__file__).resolve().parents[4]  # the PortPipeline checkout this translator is part of
 HERE = pathlib.Path(__file__).resolve().parents[1]
 sys.path.insert(0, str(HERE))
 

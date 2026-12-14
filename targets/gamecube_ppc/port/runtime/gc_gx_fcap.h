@@ -28,7 +28,7 @@ static inline u8 *gx_mem(u32 address, u32 size)
     return p;
 }
 
-void gx_tex_digest(u32 map, char hex[65]);
+u32 gx_tex_digest(u32 map, char hex[65]);
 #ifdef GC_REPLAY_TESTS
 extern int gx_replay_plant;
 #endif

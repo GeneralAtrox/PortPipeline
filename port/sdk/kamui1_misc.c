@@ -8,8 +8,7 @@
  * overflowing texture memory, an overrunning strip, the horizontal sync), so they never fire.
  *
  * Fog, the border, the background plane, the pixel clip and the palette (pvr/pvr_pal.c, which Kamui 2 feeds the same
- * way) go to pvr/ in the hardware's own terms. The colour clamp, the culling value and the fog vertex colour have no pvr/ counterpart yet: they are kept, and a call
- * that sets them to something the picture would show goes to the to-do log (pvr_todo, each text once per run).
+ * way) go to pvr/ in the hardware's own terms. The culling threshold is kept separately.
  *
  * Needs from the game's headers: none.
  * Needs game.json: kamui1.
@@ -36,7 +35,6 @@ static struct {
 } g_cb[SLOTS];
 static int g_vsync_task;
 static s32 g_hsync_line;
-static u32 g_clamp_max = 0xffffffffu, g_clamp_min;
 static f32 g_cull_value;
 static u32 g_enable_value;
 static s32 g_param_pair[2];
@@ -91,7 +89,7 @@ void kmSetHSyncLine(s32 line) { g_hsync_line = line; }
 /* The line the beam would be on: the time since the last vertical blank, as a share of the frame's lines. */
 KMSTATUS kmGetCurrentScanline(s32 *scanline)
 {
-    u32 us = (u32)(host_ticks(1000000u) % US_PER_FRAME);
+    u32 us = (u32)(port_guest_ticks(1000000u) % US_PER_FRAME);
     if (scanline) *scanline = (s32)(us * FRAME_LINES / US_PER_FRAME);
     return K1_OK;
 }
@@ -113,22 +111,23 @@ KMSTATUS kmSetCullingRegister(f32 cullValue)
 
 KMSTATUS kmSetColorClampValue(KMPACKEDARGB maxValue, KMPACKEDARGB minValue)
 {
-    if ((maxValue != 0xffffffffu || minValue != 0u) && (maxValue != g_clamp_max || minValue != g_clamp_min))
-        pvr_todo("kamui1: colour clamp %08x..%08x", minValue, maxValue);
-    g_clamp_max = maxValue;
-    g_clamp_min = minValue;
+    pvr_set_color_clamp(minValue, maxValue);
     return K1_OK;
 }
 
 KMSTATUS kmSetFogTableColor(KMPACKEDARGB color)
 {
-    pvr_set_fog_color(color);
+    volatile u32 *regs = guest_hw_regs();
+    if (regs) regs[K1_FOG_COL_RAM] = color;
+    else pvr_set_fog_color(color);
     return K1_OK;
 }
 
 KMSTATUS kmSetFogVertexColor(KMPACKEDARGB color)
 {
-    pvr_todo("kamui1: fog vertex colour %08x", color);
+    volatile u32 *regs = guest_hw_regs();
+    if (regs) regs[K1_FOG_COL_VERT] = color;
+    else pvr_set_fog_vertex(color);
     return K1_OK;
 }
 

@@ -28,6 +28,10 @@
 K2SysConfig *g_k2_config;
 static u32 g_bank, g_list_ptrs[K2_LISTS], g_last_flip;
 static u32 g_list_room[K2_LISTS], g_list_over[K2_LISTS]; /* where each list's room ends; the most it has run past */
+/* Guest kmSetVertexRenderState stages a header (up to 64 bytes) and the active list
+ * and byte count here. Like current, these pointers must survive a pass change. */
+static __declspec(align(32)) u32 g_global_param[16];
+static u32 g_list_state[4];
 static s32 g_render_id;
 static PvrPass g_passes[PVRX_MAX_PASSES];
 static u32 g_pass_count;
@@ -41,9 +45,13 @@ static u32 lists_base(const K2SysConfig *c) { return (cached(c->vertex_buffer) +
 s32 kmSetSystemConfiguration(void *config)
 {
     K2SysConfig *c = config;
-    if (!c || !c->vertex_buffer) return K2_ERROR;
+    if (!c || !c->vertex_buffer || !c->buffer_desc) return K2_ERROR;
     g_k2_config = c;
     g_bank = 0;
+    memset(g_global_param, 0, sizeof g_global_param);
+    memset(g_list_state, 0, sizeof g_list_state);
+    c->buffer_desc->global_param = (u32)(uintptr_t)g_global_param;
+    c->buffer_desc->list_state = (u32)(uintptr_t)g_list_state;
     k2_tex_init(c);
     u32 size = k2_vertex_buffer_size(c->vertex_buffer, c->vertex_buffer_size);
     port_log("kamui2: vertex buffer %08x, %u bank(s) of %u bytes, %u pass(es), texture memory %u KB\n",
@@ -52,6 +60,16 @@ s32 kmSetSystemConfiguration(void *config)
     if (size != c->vertex_buffer_size)
         port_log("kamui2: the vertex buffer's %u bytes run past main RAM's end; using %u\n",
                  c->vertex_buffer_size, size);
+    return K2_OK;
+}
+
+/* Kamui waits for an idle renderer, then resets the ISP and TA. Rendering is
+ * synchronous here. Discard pending passes without freeing texture surfaces. */
+s32 kmResetRenderer(void)
+{
+    g_pass_count = 0;
+    if (g_k2_config && g_k2_config->buffer_desc)
+        g_k2_config->buffer_desc->pass = &g_k2_config->pass[0];
     return K2_OK;
 }
 
@@ -187,6 +205,8 @@ s32 kmRender(u32 flip)
         port_extra_state(&g_bank, sizeof g_bank);
         port_extra_state(&g_render_id, sizeof g_render_id);
         port_extra_state(g_list_ptrs, sizeof g_list_ptrs);
+        port_extra_state(g_global_param, sizeof g_global_param);
+        port_extra_state(g_list_state, sizeof g_list_state);
         gfx_frame_done();
     }
     wait_flip(extra);

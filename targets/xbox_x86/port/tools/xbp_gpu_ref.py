@@ -8,8 +8,7 @@ Nearest existing: targets/xbox_x86/port/runtime/xbp_d3d_*.c - the kit's D3D8 on 
 """
 
 import struct
-import zlib
-from pathlib import Path
+from xbp_gpu_records import read_png as read_png, write_png as write_png
 
 import numpy as np
 
@@ -22,6 +21,10 @@ import xbp_gpu_vp
 
 def _f32(w):
     return struct.unpack("<f", struct.pack("<I", w & 0xFFFFFFFF))[0]
+
+
+_SIMPLE_RS = (0x354, 0x33C, 0x304, 0x300, 0x340, 0x344, 0x348, 0x35C, 0x310, 0x37C,
+              0x358, 0x374, 0x378, 0x364, 0x368, 0x36C, 0x360, 0x350, 0x34C)
 
 
 class Ref:
@@ -38,6 +41,7 @@ class Ref:
         self.fog = [0x2601, 0, 0, 0, 2.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0]
         self.records = records
         self.texture_cache = {}
+        self.switched = [(0, 0, 0)] * 4
         self.backbuffer = self.rt = self.zs = 0
         self.targets, self.depth_surfaces = {}, {}
         self.max_draw = None
@@ -56,14 +60,17 @@ class Ref:
         self.size(head["width"], head["height"])
         if size:
             # A suffix was added as the runtime gained pixel shaders, fog and deferred texture state.
-            if size not in (1820, 1824, 1828, 1872, 1876, 1912):
+            if size not in (1820, 1824, 1828, 1872, 1876, 1912, 2816, 2824, 8656, 8704, 8720, 8748):
                 raise ValueError(f"unknown XbpD3d snapshot size {size}")
-            state = data[:size].ljust(1912, b"\0")
+            if size >= 8704:
+                self.switched = list(struct.iter_unpack("<3I", data[8656:8704]))
+            state = data[:min(size, 1912)].ljust(1912, b"\0")
             words = struct.unpack("<478I", state)
             self.backbuffer, self.rt, self.zs = words[2], words[4], words[5]
             if words[6:8] != (self.w, self.h):
                 self.size(*words[6:8])
             self.tex, self.pal = list(words[8:12]), list(words[12:16])
+            self.tex = [0xfff00000 + 32 * (t - 0xfff00000) if 0xfff00000 <= t < 0xfff00004 else t for t in self.tex]
             self.stream, self.stride = list(words[16:32]), list(words[32:48])
             self.base_vertex, self.shader = words[49:51]
             self.xf = np.frombuffer(state, "<f4", 160, 204).reshape(10, 4, 4).copy()
@@ -100,6 +107,11 @@ class Ref:
         return bytes(self.mem[a:a + n])
 
     def rd32(self, a):
+        # Give each switched stage a virtual pixel-container header for
+        # the existing surface, texture and frame-record decoders.
+        if 0xfff00000 <= a < 0xfff00080:
+            data, fmt, size = self.switched[(a - 0xfff00000) // 32]
+            return {0: 4 << 16, 4: data, 12: fmt, 16: size}.get(a % 32, 0)
         return struct.unpack("<I", self.rd(a, 4))[0]
 
     def ps_definition(self):
@@ -146,6 +158,14 @@ class Ref:
                                    z=z if np.isfinite(z) else 0.0, stencil=a[5], applied=applied)
         elif n == "SetRenderState_Simple":
             self.simple_state(ecx & 0x1FFC, edx)
+        elif n == "SetRenderStateNotInline":
+            state, value = a[:2]
+            if 57 <= state < 57 + len(_SIMPLE_RS):
+                self.simple_state(_SIMPLE_RS[state - 57], value)
+            elif state == 138:
+                self.fog[3] = (value & 0xFF00FF00) | (value >> 16 & 255) | (value & 255) << 16
+            elif state in (143, 147, 148):
+                setattr(self, {143: "zenable", 147: "cull", 148: "tfactor"}[state], value)
         elif n in ("SetRenderState_CullMode", "SetRenderState_ZEnable", "SetRenderState_TextureFactor"):
             setattr(self, {"SetRenderState_CullMode": "cull", "SetRenderState_ZEnable": "zenable"}.get(n, "tfactor"), a[0])
         elif n == "SetRenderState_FogColor":
@@ -179,6 +199,11 @@ class Ref:
                 self.ps_constants[i] = sum(int(min(1, max(0, c)) * 255 + .5) << s for c, s in zip(rgba, (16, 8, 0, 24)))
         elif n == "SetTexture":
             self.tex[a[0] & 3] = a[1]
+        elif n == "SwitchTexture" and ecx in range(0x81b00, 0x81c00, 64):
+            stage = (ecx - 0x81b00) // 64
+            old = self.tex[stage]
+            self.switched[stage] = edx & 0x03ffffff, a[0], self.rd32(old + 16) if old else 0
+            self.tex[stage] = 0xfff00000 + 32 * stage
         elif n == "SetStreamSource":
             self.stream[a[0] & 15], self.stride[a[0] & 15] = a[1], a[2]
         elif n == "SetIndices":
@@ -199,6 +224,7 @@ class Ref:
         elif n.startswith("SetVertexShaderConstant") or n == "D3DDevice::SetVertexShaderConstant":
             fast = {"SetVertexShaderConstant1": 1, "SetVertexShaderConstant4": 4}.get(n, a[0] // 4 if "NotInline" in n else None)
             reg, src, cnt = (ecx, edx, fast) if fast is not None else (a[0] + 96, a[1], a[2])
+            reg = (reg + 2**31) % 2**32 - 2**31
             for i in range(cnt):
                 if 0 <= reg + i < 192:
                     self.consts[reg + i] = np.frombuffer(self.rd(src + 16 * i, 16), "<f4")
@@ -208,7 +234,7 @@ class Ref:
             xbp_gpu_records.record(self.records, "skip", reason=f"{name} needs additional reference state", expected=False, call=name)
         elif name.startswith("D3D8@"):
             xbp_gpu_records.record(self.records, "skip", reason=f"{name} is not modelled", expected=False, call=name)
-        elif n in ("SetScissors", "SetRenderStateNotInline", "SetMaterial", "SetLight",
+        elif n in ("SetScissors", "SetMaterial", "SetLight",
                    "LightEnable", "SetGammaRamp", "SetFlickerFilter", "SetSoftDisplayFilter", "SetScreenSpaceOffset"):
             xbp_gpu_records.record(self.records, "skip", reason=f"{name} is taken and not applied", expected=True, call=name)
 
@@ -318,7 +344,7 @@ class Ref:
                 coords[:, i] = regs[:, 9 + coord]
         attrs = np.column_stack((coords.reshape(-1, 16), xbp_gpu_raster.fog_factor(self, col[:, 1, 3])))
         if not self.shader & 1 and self.shader & 0xE == 4:
-            return x, y, z / 16777215.0, w, col, attrs
+            return x, y, z / 16777215.0, np.where(w != 0, w, 1.0), col, attrs
         m = self.xf[6] @ self.xf[0] @ self.xf[1]
         c = np.stack([x, y, z, np.ones_like(x)], 1) @ m
         return (X + (c[:, 0] / c[:, 3] + 1) * 0.5 * W, Y + (1 - c[:, 1] / c[:, 3]) * 0.5 * H,
@@ -359,41 +385,3 @@ def render_pack(pack, max_draw=None, linear_normalized=False, records=None):
     img[..., 3] = 255
     xbp_gpu_records.present(records, head["frame"], img)
     return img
-
-
-def write_png(path, rgba):
-    h, w = rgba.shape[:2]
-    raw = b"".join(b"\0" + rgba[y].tobytes() for y in range(h))
-    chunk = lambda t, d: struct.pack(">I", len(d)) + t + d + struct.pack(">I", zlib.crc32(t + d))  # noqa: E731
-    Path(path).write_bytes(b"\x89PNG\r\n\x1a\n" + chunk(b"IHDR", struct.pack(">2I5B", w, h, 8, 6, 0, 0, 0)) +
-                           chunk(b"IDAT", zlib.compress(raw)) + chunk(b"IEND", b""))
-
-
-def read_png(path):
-    """An 8-bit RGBA PNG as (h, w, 4) uint8 (all five row filters)."""
-    data, at, idat = Path(path).read_bytes(), 8, b""
-    while at < len(data):
-        n, kind = struct.unpack(">I4s", data[at:at + 8])
-        if kind == b"IHDR":
-            w, h = struct.unpack(">2I", data[at + 8:at + 16])
-        idat += data[at + 8:at + 8 + n] if kind == b"IDAT" else b""
-        at += 12 + n
-    raw, out, prev = zlib.decompress(idat), np.zeros((h, w * 4), np.uint8), np.zeros(w * 4, np.int64)
-    for y in range(h):
-        f, row = raw[y * (w * 4 + 1)], np.frombuffer(raw, np.uint8, w * 4, y * (w * 4 + 1) + 1).astype(np.int64)
-        if f == 0:
-            cur = row
-        elif f == 2:
-            cur = (row + prev) & 255
-        elif f == 1:
-            cur = np.cumsum(row.reshape(w, 4), 0).reshape(-1) & 255
-        else:
-            cur = np.zeros(w * 4, np.int64)
-            for x in range(w * 4):
-                a, c, b = (cur[x - 4] if x >= 4 else 0), (prev[x - 4] if x >= 4 else 0), prev[x]
-                p = a + b - c
-                pa, pb, pc = abs(p - a), abs(p - b), abs(p - c)
-                pred = (a + b) // 2 if f == 3 else a if pa <= pb and pa <= pc else b if pb <= pc else c
-                cur[x] = (row[x] + pred) & 255
-        out[y], prev = cur, cur
-    return out.reshape(h, w, 4)

@@ -59,7 +59,9 @@ void xb_gpu_query_release(u32 guest)
 
 void xb_gpu_wait_commands(void)
 {
-    static ID3D11Query *event;
+    /* A fence belongs to this submission. Another waiting thread must
+     * not reissue our marker when we let it acquire the context. */
+    static __declspec(thread) ID3D11Query *event;
     if (!s_ctx) return;
     if (!event) {
         D3D11_QUERY_DESC desc = {D3D11_QUERY_EVENT, 0};
@@ -71,6 +73,14 @@ void xb_gpu_wait_commands(void)
     ID3D11DeviceContext_Flush(s_ctx);
     HRESULT hr;
     while ((hr = ID3D11DeviceContext_GetData(s_ctx, marker, NULL, 0, D3D11_ASYNC_GETDATA_DONOTFLUSH)) == S_FALSE)
-        SwitchToThread();   /* not the tick: waiting for the submitted GPU commands */
+    {
+#ifdef XB_D3D_STATES_3529
+        gfx_unlock();
+#endif
+        SwitchToThread();
+#ifdef XB_D3D_STATES_3529
+        gfx_lock();
+#endif
+    }
     if (FAILED(hr)) gpu_fail("wait for command completion", hr);
 }

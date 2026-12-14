@@ -10,6 +10,9 @@
 #include "present.h"
 
 int xbp_gpu_replay(int argc, char **argv);
+int host_headless(void) { return 1; }
+const char *host_data_folder(void) { return "."; }
+void host_notice(const char *text) { (void)text; }
 
 const PortConsole port_console = {
     "xbox", "Xbox", "xbp_gpu_replay", "XBGPU1", 640u, 480u, 60u, PORT_CONSOLE_FCAP, 0, NULL,
@@ -38,8 +41,10 @@ int main(void)
 const XbpFn xbp_fn_table[1] = {{0}};
 const u32 xbp_d3d_device_layout[4] = {0};
 const u32 xbp_d3d_vblank_offset = 0;
+int xbp_deterministic_clock;
 const u32 xbp_fn_count = 0;
 const u32 xbp_d3d_index_data_slot = 0;
+const u32 xbp_d3d_ambient_slot = 0;
 const u32 xbp_d3d_tss_slot = 0;
 const char xbp_game_id[] = "replay", xbp_game_name[] = "replay";
 static u32 s_bump = 0x03F00000u;
@@ -75,7 +80,14 @@ int gfx_on_present_thread(void) { return 0; }
 void gfx_pump(void) {}
 void gfx_unlock(void) {}
 int host_fixed_clock(void) { return 1; }
+u32 port_speed_rate(void) { return 1; }
+int audio_stem_preview(void) { return -1; }
+int port_speed_skip_present(void) { return 0; }
+void frame_gpu_release(void) {} /* headless replay owns no frame history */
 void host_window_frame(void) {}
+/* Offline GPU replay has no netplay session or overlay. */
+void np_ui_present(void) {}
+void np_ui_shutdown(void) {}
 void *host_window_hwnd(void) { return NULL; }
 int host_window_open(const char *title, unsigned *w, unsigned *h, int *fullscreen)
 {

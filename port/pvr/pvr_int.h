@@ -20,6 +20,7 @@ typedef struct PvrState {
     int clip_opens_frame; /* pvr_set_clip_opens_frame */
     u32 stride;  /* stride textures' row width in texels */
     s32 shadow;  /* cheap shadow intensity 0..255; negative: off (two-parameter polygons) */
+    u32 fog_vertex, clamp_min, clamp_max; /* DCTA v2 extension */
 } PvrState;
 
 extern PvrState g_pvr;

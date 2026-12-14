@@ -19,7 +19,9 @@
 #include <utility>
 #include <vector>
 #include "console.h"
+#include "port_addon.h"
 #include "game_log.h"
+#include "present.h"
 #include "host.h"
 #include "host_internal.hpp"
 #include "save_state.h"
@@ -58,6 +60,51 @@ void restart_set(int)
 const PortMenuItem k_file[] = {{"File", "&Restart", PORT_MENU_COMMAND, nullptr, restart_get, restart_set, nullptr, nullptr, 0u,
                                 restart_offered, 0}};
 
+constexpr char selection[] = "Author's Selection";
+unsigned master, first_addon;
+
+bool curated(unsigned i)
+{
+    return !(port_addon_info(i - first_addon)->flags & (PORT_ADDON_SAVE_ISOLATED | PORT_ADDON_MOD_VM));
+}
+
+int any_selected()
+{
+    for (unsigned i = first_addon; i < g_extra_count; ++i)
+        if (curated(i) && g_extra[i].get()) return 1;
+    return 0;
+}
+
+int can_select()
+{
+    if (host::online_locked() || session_replaying()) return 0;
+    for (unsigned i = first_addon; i < g_extra_count; ++i)
+        if (curated(i) && g_extra[i].available()) return 1;
+    return 0;
+}
+
+void select_all(int on)
+{
+    std::map<std::string, std::string> changes;
+    for (unsigned i = first_addon; i < g_extra_count; ++i) {
+        const auto &e = g_extra[i];
+        if (on && (!curated(i) || !e.available())) continue;
+        if (e.get() != on) e.set(on);
+        changes[e.setting] = on_off(on != 0);
+    }
+    // Use the console's own selector so its live resolution and saved choice agree.
+    for (unsigned i = 0; on && i < master; ++i) {
+        const auto &e = g_extra[i];
+        if (e.kind != PORT_MENU_SUBMENU || !e.setting || !e.choices || !e.n_choices ||
+            (e.available && !e.available())) continue;
+        if (!std::strcmp(e.setting, "internal-res") && !std::strcmp(e.choices[0], "auto")) e.set(0);
+    }
+    // Keep the display shape in step with the switch, including on a direct restart.
+    gfx_set_aspect(on ? "fit" : "4:3");
+    changes["aspect"] = gfx_aspect_text();
+    host::settings_update(std::move(changes));
+}
+
 // The base's File entries (Restart, then Save state, Load state and their note: save_state.c), the console's, then the
 // game's (once: the menu bar and --menu-pick share them).
 void extras_build()
@@ -80,6 +127,16 @@ void extras_build()
     n = 0;
     items = port_options_menu(&n);
     if (items) g_extra_all.insert(g_extra_all.end(), items, items + n);
+    items = port_addons_menu(&n);
+    master = static_cast<unsigned>(g_extra_all.size());
+    if (n) g_extra_all.push_back({selection, selection, PORT_MENU_CHECK, nullptr, any_selected, select_all,
+                                  nullptr, nullptr, 0, can_select, 0});
+    first_addon = static_cast<unsigned>(g_extra_all.size());
+    for (unsigned i = 0; i < n; ++i) {
+        auto entry = items[i];
+        entry.menu = selection;
+        g_extra_all.push_back(entry);
+    }
     g_extra = g_extra_all.data();
     g_extra_count = static_cast<unsigned>(g_extra_all.size());
 }
@@ -90,6 +147,10 @@ void extra_apply(unsigned i, unsigned n)
     const PortMenuItem &e = g_extra[i];
     if (e.available && !e.available()) {
         game_log_line("menu: not applied: %s", host::online_locked() ? host::online_locked() : "the game cannot apply it now");
+        return;
+    }
+    if (i == master) {
+        select_all(!any_selected());
         return;
     }
     if (e.tag) { // the game's own: taken at its next tick (input.c), recorded there
@@ -105,7 +166,10 @@ void extra_apply(unsigned i, unsigned n)
         e.set(0);
     } else {
         e.set(!e.get());
-        host::settings_set(e.setting, on_off(e.get() != 0));
+        if (i >= first_addon && std::string_view(e.setting).find("widescreen") != std::string_view::npos) {
+            gfx_set_aspect(e.get() ? "fit" : "4:3");
+            host::settings_update({{e.setting, on_off(e.get() != 0)}, {"aspect", gfx_aspect_text()}});
+        } else host::settings_set(e.setting, on_off(e.get() != 0));
     }
 }
 
@@ -184,6 +248,13 @@ const PortMenuItem *menu_extras(unsigned *count)
     return g_extra;
 }
 
+const char *menu_description(unsigned i)
+{
+    if (i == master) return "Switch all native improvements on or off together.";
+    if (i < first_addon || i >= g_extra_count) return nullptr;
+    return port_addon_info(i - first_addon)->description;
+}
+
 void menu_extra_apply(unsigned i, unsigned n)
 {
     if (i < g_extra_count) extra_apply(i, n);
@@ -252,7 +323,12 @@ extern "C" void port_menu_pick_poll(u32 frame)
         std::string choice = joined(p.tail);
         for (unsigned i = 0; i < g_extra_count && !done; i++) {
             const PortMenuItem &e = g_extra[i];
-            if (!same_label(e.menu, p.menu) || !same_label(e.label, p.label)) continue;
+            if (!same_label(e.label, p.label)) continue;
+            if (!same_label(e.menu, p.menu)) {
+                if (i < first_addon) continue;
+                const auto old = port_addon_info(i - first_addon)->menu;
+                if (!same_label(old ? old : "Game", p.menu)) continue;
+            }
             int n = 0;
             if (e.tag && e.kind == PORT_MENU_SUBMENU) {
                 std::vector<std::string> labels;

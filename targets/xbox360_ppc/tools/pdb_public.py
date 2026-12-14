@@ -1,4 +1,4 @@
-"""Builds the public Xbox 360 symbol-set table (docs/XBOX360_BUILD_VERSIONS.md plus .csv and .json) from the table made by
+"""Builds the public Xbox 360 symbol-set table (docs/XBOX360_BUILD_VERSIONS.md plus CSV and JSON in docs/data/) from the table made by
 pdb_inventory.py and the content records pdb_content.py read from the symbol sets that are still at hand.
 
 Every row keeps what the first inventory found. The sets whose files were re-read get the content columns (function names,
@@ -52,7 +52,7 @@ A lookup table of {n} Xbox 360 development symbol sets (PDB, MAP and XEX sets fr
 
 **What this is made from.** Only facts read from the contents of the files: XEX headers, PDB and MAP contents, library and object names, symbol counts. Nothing is taken from file names except the set's own name, build date and configuration words written in it. A field that could not be read says "—" or "n/r". **It contains no symbol files, no name lists and no game code.** Only set names, version numbers, library names and counts are published.
 
-**What was re-read.** The content columns are filled for the {k} sets whose symbol files were read again for this edition; every other row reads `n/r` (not re-read): the archive it was read from was not at hand, and no value is guessed. The version columns for those {k} rows were refilled from the files where the first table had a blank. The same facts are published as `XBOX360_SYMBOL_SETS.csv` and `XBOX360_SYMBOL_SETS.json` (stable field names, one row per set).
+**What was re-read.** The content columns are filled for the {k} sets whose symbol files were read again for this edition; every other row reads `n/r` (not re-read): the archive it was read from was not at hand, and no value is guessed. The version columns for those {k} rows were refilled from the files where the first table had a blank. The same facts are published as [XBOX360_SYMBOL_SETS.csv](data/XBOX360_SYMBOL_SETS.csv) and [XBOX360_SYMBOL_SETS.json](data/XBOX360_SYMBOL_SETS.json) (stable field names, one row per set).
 
 ## How to use it
 
@@ -195,7 +195,7 @@ def build(a):
         f = dict(r)
         f["content_read"] = None if r["content_read"] == NOT_READ else r["content_read"]
         flat.append(f)
-    write_rows(doc.parent, "XBOX360_SYMBOL_SETS", flat)
+    write_rows(doc.parent / "data", "XBOX360_SYMBOL_SETS", flat)
     print(f"{len(rows)} rows, {n} re-read; {len(log)} blank cells filled")
     print("\n".join(log))
     return 0

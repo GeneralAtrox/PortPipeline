@@ -74,6 +74,7 @@ int sat_video_picture(void);  /* sat_video.c, once a blank: 2 a still loading pi
 void sat_video_options(int headless, u32 shot_vb, const char *shot_path, u32 every); /* --headless, --shot VB FILE [--shot-every N] */
 extern u32 sat_shot_max;                                                             /* --shot-max N (60) */
 void sat_scu_init(void);
+void sat_scu_dsp_state(SatSt *io);
 void sat_smpc_init(void);
 void sat_smpc_clock_start(int play_run); /* the clock: the host's in a play run, else 1997-01-01 (sat_smpc.c) */
 void sat_cd_init(const char *cue);

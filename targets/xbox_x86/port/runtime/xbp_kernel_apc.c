@@ -86,3 +86,9 @@ void xbp_apc_report(void)
 {
     if (s_queued) port_log("apcs: %u queued by file I/O, %u run in alertable waits, %u still queued\n", s_queued, s_run, s_pending);
 }
+
+#include "xbp_rewind_internal.h"
+void rw_apc(RwState *s)
+{
+    RW(s_apc); RW(s_seq); RW(s_pending);
+}

@@ -4,6 +4,9 @@
    instruction reference; our own code. */
 #include "xb_rt.h"
 #include "xb_x87.h"
+#if defined(_MSC_VER) && defined(_M_X64)
+#include <intrin.h>
+#endif
 
 static XbF80 *reg(XbCpu *c, u32 i)
 {
@@ -47,10 +50,24 @@ static void done_cc(XbCpu *c, u32 fl, u32 cc)
     c->fsw = (c->fsw & ~XF_CC) | fl | cc;
 }
 
+/* The common binary32 input is exact in extended precision. */
+static XbF80 from32(u32 bits, u32 *den)
+{
+    u32 e = (bits >> 23) & 255u;
+    if (e - 1u < 254u) {
+        XbF80 v;
+        *den = 0;
+        v.sig = ((u64)1 << 63) | ((u64)bits << 40);
+        v.se = ((bits >> 16) & 0x8000u) | (e + 16256u);
+        return v;
+    }
+    return xbn_from_ieee(bits, 24, 8, den);
+}
+
 static XbF80 quiet_load(XbCpu *c, u64 bits, u32 p, u32 eb)
 {
     u32 den;
-    XbF80 v = xbn_from_ieee(bits, p, eb, &den);
+    XbF80 v = p == 24 ? from32((u32)bits, &den) : xbn_from_ieee(bits, p, eb, &den);
     if ((v.se & 0x7fffu) == 0x7fffu && (v.sig << 1) != 0 && !((v.sig >> 62) & 1)) {
         v.sig |= (u64)1 << 62;
         den = XF_IE;
@@ -94,7 +111,16 @@ void xb_fldc(XbCpu *c, u32 which)
 u32 xb_fst32(XbCpu *c)
 {
     u32 fl, up;
-    u64 r = xbn_to_ieee(c, *reg(c, 0), 24, 8, &fl, &up);
+    XbF80 v = *reg(c, 0);
+    u32 e = (v.se & 0x7fffu) - 16256u;
+    if (e - 1u < 253u && v.sig >> 63 && !(c->fcw & 0xc00u)) {
+        u64 lost = v.sig & 0xffffffffffull;
+        u32 q = (u32)(v.sig >> 40);
+        up = lost > 0x8000000000ull || (lost == 0x8000000000ull && (q & 1u));
+        done(c, lost ? XF_PE : 0u, up);
+        return ((v.se & 0x8000u) << 16) | (((e - 1u) << 23) + q + up);
+    }
+    u64 r = xbn_to_ieee(c, v, 24, 8, &fl, &up);
     done(c, fl, up);
     return (u32)r;
 }
@@ -128,9 +154,75 @@ u64 xb_fist(XbCpu *c, u32 bits)
     return r;
 }
 
+#if defined(_MSC_VER) && defined(_M_X64)
+/* With 24/53-bit operands the low 40/11 bits are free for rounding.
+ * A shifted-out tail first occurs at exponent gap >= 12, where subtraction
+ * can renormalize by at most one place. Jamming the low bit therefore
+ * preserves guard, ties and C1. Other encodings use the full limb kernel. */
+static __forceinline int normal_op(XbCpu *c, u32 op, XbF80 *dst, XbF80 b)
+{
+    u32 pc = c->fcw & 0xf00u;
+    u32 sign = dst->se & 0x8000u, ea = dst->se & 0x7fffu, eb = b.se & 0x7fffu;
+    u64 x = dst->sig, y = b.sig, unit = pc ? 2048ull : 1ull << 40;
+    u64 z, lost;
+    s32 exp;
+    if ((pc && pc != 0x200u) || ((x | y) & (unit - 1)) ||
+        !((x & y) >> 63) || ea - 1u >= 0x7ffeu || eb - 1u >= 0x7ffeu) return 0;
+    if (op == XB_FMUL) {
+        u64 lo = _umul128(x, y, &z);
+        exp = (s32)(ea + eb) - 16382;
+        if (!(z >> 63)) { z <<= 1; exp--; }
+        z |= (lo != 0);
+        sign ^= b.se & 0x8000u;
+    } else {
+        if (op != XB_FADD && op != XB_FSUB && op != XB_FSUBR) return 0;
+        u32 other = b.se & 0x8000u;
+        if (op == XB_FSUBR) sign ^= 0x8000u;
+        if (op == XB_FSUB) other ^= 0x8000u;
+        if (ea < eb || (ea == eb && x < y)) {
+            u64 t = x; x = y; y = t;
+            u32 e = ea; ea = eb; eb = e;
+            u32 s = sign; sign = other; other = s;
+        }
+        u32 gap = ea - eb;
+        exp = (s32)ea;
+        if (gap >= 64) y = 1;
+        else if (gap) y = (y >> gap) | ((y << (64 - gap)) != 0);
+        if (sign == other) {
+            z = x + y;
+            if (z < x) { z = (1ull << 63) | (z >> 1) | (z & 1); exp++; }
+        } else {
+            unsigned long top;
+            z = x - y;
+            if (!z) {
+                dst->se = 0; dst->sig = 0;
+                done(c, 0, 0);
+                return 1;
+            }
+            _BitScanReverse64(&top, z);
+            z <<= 63 - top;
+            exp -= (s32)(63 - top);
+        }
+    }
+    if (exp < 1 || exp >= 0x7ffe) return 0;
+    lost = z & (unit - 1);
+    u32 up = lost > unit / 2 || (lost == unit / 2 && (z & unit));
+    z -= lost;
+    if (up && !(z += unit)) { z = 1ull << 63; exp++; }
+    dst->sig = z;
+    dst->se = sign | (u32)exp;
+    done(c, lost ? XF_PE : 0u, up);
+    return 1;
+}
+#endif
+
 static void arith(XbCpu *c, u32 op, u32 dst, XbF80 b, u32 den)
 {
-    XbF80 a = *reg(c, dst);
+    XbF80 *target = reg(c, dst);
+#if defined(_MSC_VER) && defined(_M_X64)
+    if (!den && normal_op(c, op, target, b)) return;
+#endif
+    XbF80 a = *target;
     XbRes r;
     if (op == XB_FSUBR) r = xbn_arith(c, XB_FSUB, b, a, den);
     else if (op == XB_FDIVR) r = xbn_arith(c, XB_FDIV, b, a, den);
@@ -148,7 +240,7 @@ void xb_fop_st(XbCpu *c, u32 op, u32 dst, u32 src)
 void xb_fop_m32(XbCpu *c, u32 op, u32 bits)
 {
     u32 den;
-    XbF80 b = xbn_from_ieee(bits, 24, 8, &den);
+    XbF80 b = from32(bits, &den);
     arith(c, op, 0, b, den);
 }
 
@@ -184,7 +276,7 @@ void xb_fcom_st(XbCpu *c, u32 i, u32 quiet)
 void xb_fcom_m32(XbCpu *c, u32 bits)
 {
     u32 den;
-    XbF80 b = xbn_from_ieee(bits, 24, 8, &den);
+    XbF80 b = from32(bits, &den);
     fcom(c, b, den, 0);
 }
 

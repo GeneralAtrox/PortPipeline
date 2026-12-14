@@ -1,4 +1,4 @@
-"""Register hand-over across every call edge of a translated game, static and console-free (docs/HANDOVER_CHECK.md).
+"""Register hand-over across every call edge of a translated game, static and console-free.
 
 Each translated function is its own C function, so a register only travels between two of them through a channel the
 translator builds: an argument field, the stack pointer, a thread register file. The judge runs one function alone and

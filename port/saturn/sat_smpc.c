@@ -18,6 +18,7 @@
 #include "sat_game.h"  /* SAT_SMPC_HARDWARE: the game.json switch */
 #include "sat_sys.h"
 #include "session.h"
+#include "sat_net.h"
 
 #define SMPC_LO 0x00100000u
 #define OREG(n) (0x21u + 2u * (n))
@@ -87,7 +88,7 @@ static u8 bcd(u32 v) { return (u8)((v / 10u % 10u) << 4 | v % 10u); }
  * area code, system status, SMEM */
 static void intback_status(void)
 {
-    time_t s = g_clock0 + (g_clock_on ? (time_t)(sat_vblank_count() / sat_sys_hz()) : 0);
+    time_t s = sat_net_on() ? 852076800 : g_clock0 + (g_clock_on ? (time_t)(sat_vblank_count() / sat_sys_hz()) : 0);
     struct tm t;
     gmtime_s(&t, &s);
     memset(g_reg + 0x20, 0, 0x40);
@@ -108,7 +109,7 @@ static void intback_status(void)
 
 #ifdef SAT_SMPC_HARDWARE
 /* the report: each port not in 0-byte mode (IREG1 bits 5-4 port 1, 7-6 port 2, mode 3), its digital pad (F1 02 data0
- * data1) or nothing connected (F0). No multitap is reported: a team fight's seats past two come from sat_team.c. */
+ * data1) or nothing connected (F0). For a six-way adapter, unused sockets have ID FF. */
 static void peripheral_report(void)
 {
     static u32 last = 0xffffffffu, n_diff;
@@ -116,6 +117,22 @@ static void peripheral_report(void)
     if (d != last && n_diff++ < 200) port_log("smpc: vb %u the game read pad data %04x\n", sat_vblank_count(), d);
     last = d;
     g_peri_len = g_peri_at = 0;
+    if (SAT_G(multitap) && sat_net_on() && sat_net_players() > 2 && (g_ireg1 & 0x30u) != 0x30u) {
+        u32 seats[4];
+        int players = sat_net_players();
+        sat_pad_seats(seats);
+        g_peri[g_peri_len++] = 0x16;
+        for (int i = 0; i < 6; ++i) {
+            if (i >= 4 || i >= players) g_peri[g_peri_len++] = 0xff;
+            else {
+                g_peri[g_peri_len++] = 0x02;
+                g_peri[g_peri_len++] = (u8)seats[i];
+                g_peri[g_peri_len++] = (u8)(seats[i] >> 8);
+            }
+        }
+        if ((g_ireg1 & 0xc0u) != 0xc0u) g_peri[g_peri_len++] = 0xf0;
+        return;
+    }
     for (u32 p = 0; p < 2; p++) {
         if ((g_ireg1 >> (4u + 2u * p) & 3u) == 3u) continue;
         if (!(there & 1u << p)) {

@@ -34,6 +34,11 @@ def meaning(ins, two, op, reg, rm, imm, osz):
             set_("shld" if op < 0xA8 else "shrd", E(osz), ("r", reg, osz), cnt)
         elif op in (0xB0, 0xB1, 0xC0, 0xC1):
             set_("cmpxchg" if op < 0xC0 else "xadd", E(w), ("r", reg, w))
+        elif 0xC8 <= op <= 0xCF and osz == 32:
+            set_("bswap", ("r", op - 0xC8, 32))
+        elif PORT and op == 0x09:
+            # WBINVD has no dirty lines to flush in the coherent guest RAM model.
+            set_("nop")
         elif PORT and op == 0x31:
             set_("rdtsc")
         elif PORT and op == 0xA2:
@@ -48,6 +53,8 @@ def meaning(ins, two, op, reg, rm, imm, osz):
         set_(LOOP[op], ("j", (ins.addr + ins.size + rel) & 0xFFFFFFFF))
     elif op == 0xC8 and imm >> 16 == 0:
         set_("enter", ("i", imm & 0xFFFF, 16))
+    elif PORT and op == 0xCD and imm == 0x2D:
+        set_("int2d")  # kernel debugger service, including OutputDebugStringA
     elif PORT and op in TRAP:
         set_(TRAP[op])
     elif PORT and op in IRQ:

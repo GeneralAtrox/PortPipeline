@@ -25,6 +25,8 @@
 #include "port_config.h"
 #include "media/media.h"
 #include "media/video.h"
+#include "audio_stems.h"
+#include "dc_addons.h"
 
 #define GD_SECTOR 2048
 #define BEHIND_SECTORS 2048 /* 4 MB: a movie this large starts while it is read in (disc_fill.c) */
@@ -34,7 +36,7 @@
 #define VOLUME_DEFAULT 0 /* ADX volumes are in 0.1 dB below full, 0 the loudest */
 
 static struct {
-    int used;
+    int used, stem;
     s32 volume;
     s32 recover;
     MediaTalk *talk;
@@ -97,7 +99,10 @@ void ADXT_StartFname(ADXT adxt, const char *fname)
         return;
     }
     gdFsClose(fs);
-    media_talk_volume(g_talks[i].talk, g_talks[i].volume);
+    h = media_talk_info(g_talks[i].talk);
+    /* CRI exposes no dialogue flag. A non-looping mono talk is the voice convention. */
+    g_talks[i].stem = h->channels == 1 && !h->loop ? AUDIO_VOICES : AUDIO_MUSIC;
+    media_talk_volume(g_talks[i].talk, dc_stem_volume(g_talks[i].volume, g_talks[i].stem));
     clip = pg_media_find(fname);
     media_talk_clip(g_talks[i].talk, clip);
     if (clip)
@@ -141,7 +146,7 @@ void ADXT_SetOutVol(ADXT adxt, s32 volume)
     u32 i = slot(adxt);
     if (i >= HANDLES) return;
     g_talks[i].volume = volume;
-    media_talk_volume(g_talks[i].talk, volume);
+    media_talk_volume(g_talks[i].talk, dc_stem_volume(volume, g_talks[i].stem));
 }
 
 s32 ADXT_GetOutVol(ADXT adxt)
@@ -186,7 +191,11 @@ void mwPlyInitSofdec(MWS_PLY_INIT_SFD *param) { (void)param; }
 #define PLY_STAT_ERROR 4u
 
 static u32 g_ply_table[PLY_METHODS];
-static u32 g_ply[16]; /* the handle: its table, then words a game may read; one player at a time */
+/* Guest Sofdec setters access the handle directly, even with a host method
+ * table. They store words at +0x64, +0x68 and +0x78 and consult the optional
+ * decoder pointer at +0x48. The host decoder lives separately in g_video. */
+#define PLY_HANDLE_BYTES 0x80u
+static u32 g_ply[PLY_HANDLE_BYTES / sizeof(u32)];
 static u32 g_video; /* the player's video (base/media/video.h), 0 before its first */
 /* the opener's file, closed once the start has taken it (as the start always closed it after media_movie_start) */
 static GDFS g_open_fs;
@@ -251,6 +260,7 @@ static u32 ply_start_fname(u32 ply, u32 fname)
     if (!g_open_fs) return 0;
     gdFsClose(g_open_fs);
     g_open_fs = NULL;
+    if (audio_stem_gain(AUDIO_VOICES) != 1.0f) pg_video_volume(g_video, dc_stem_volume(0, AUDIO_VOICES));
     pg_video_query(g_video, &st);
     if (st.why == PG_VIDEO_FAILED) return 0;
     disc_fill_reader(g_open_fill, DISC_READER_MOVIE);
@@ -279,7 +289,7 @@ static u32 ply_pause(u32 ply, u32 on)
 static u32 ply_set_out_vol(u32 ply, u32 volume)
 {
     (void)ply;
-    pg_video_volume(g_video, (s32)volume);
+    pg_video_volume(g_video, dc_stem_volume((s32)volume, AUDIO_VOICES));
     return 0;
 }
 
@@ -293,6 +303,7 @@ void *mwPlyCreateSofdec(void *cprm)
     g_ply_table[PLY_GET_STAT] = (u32)(uintptr_t)ply_get_stat;
     g_ply_table[PLY_PAUSE] = (u32)(uintptr_t)ply_pause;
     g_ply_table[PLY_SET_OUT_VOL] = (u32)(uintptr_t)ply_set_out_vol;
+    for (u32 i = 1; i < PLY_HANDLE_BYTES / sizeof(u32); i++) g_ply[i] = 0;
     g_ply[0] = (u32)(uintptr_t)g_ply_table;
     pg_video_opener(ply_open);
     port_log("sofdec: player created\n");

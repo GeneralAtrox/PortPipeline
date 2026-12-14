@@ -1,7 +1,7 @@
 """Translate one function and print its C (a look at the output while working on the translator).
 
 usage: python tools/translate_one.py --ws <DP workspace> ADDR [--raw] [--comments] [--no-struct]
-  --ws: a DecompPipeline workspace (project.json, harness/<addr>/meta.json, state/function_bodies.txt)
+  --ws: a PortPipeline workspace (project.json, harness/<addr>/meta.json, state/function_bodies.txt)
   --raw: no dataflow passes (every register a local, as lifted)
 """
 import argparse

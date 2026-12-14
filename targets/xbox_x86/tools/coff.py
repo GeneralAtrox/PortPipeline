@@ -1,7 +1,7 @@
 """Original Xbox XDK static libraries (.lib): archive members, i386 COFF objects, and each function's code with the
 fields the linker fills in.
 
-DecompPipeline's own reader, written from the Microsoft PE/COFF specification (archive format, object header, section
+PortPipeline's own reader, written from the Microsoft PE/COFF specification (archive format, object header, section
 table, symbol table, relocations, the import and anonymous object headers); no third-party code. The library files are
 data: they are parsed, never run.
 

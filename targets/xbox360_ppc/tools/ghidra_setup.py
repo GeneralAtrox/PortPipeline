@@ -156,7 +156,7 @@ def main(argv):
     if dropped:
         print(f"ghidra_setup: {len(dropped)} function(s) left out: they share words with a root or a kept function")
     with open(a.out, "w", encoding="utf-8", newline="\n") as fh:
-        fh.write("# DecompPipeline Xbox 360 setup list (tools/ghidra_setup.py)\n" + "\n".join(out) + "\n")
+        fh.write("# PortPipeline Xbox 360 setup list (tools/ghidra_setup.py)\n" + "\n".join(out) + "\n")
     kinds = {k: sum(1 for t in out if t[0] == k) for k in "FHLI"}
     print(f"ghidra_setup: {kinds['F']} functions, {kinds['H']} helper families ({kinds['L']} entries), "
           f"{kinds['I']} import thunks")

@@ -29,7 +29,10 @@
 #undef ID3D11DeviceContext_CopySubresourceRegion
 #undef ID3D11Device_CreateTexture2D
 #undef ID3D11Device_CreateBuffer
-#define WORK_D3D(id, n, call) (work_add((id), (n)), (call))
+/* Draws are serialized by the immediate context. Keep counting when the
+ * optional work report is off. Stand-alone renderer tools use this header too. */
+__declspec(selectany) volatile u64 g_present_draws = 0;
+#define WORK_D3D(id, n, call) ((void)((id) == WC_DRAWS && (++g_present_draws)), work_add((id), (n)), (call))
 #define ID3D11DeviceContext_Draw(c, n, s) WORK_D3D(WC_DRAWS, 1, (c)->lpVtbl->Draw(c, n, s))
 #define ID3D11DeviceContext_DrawIndexed(c, n, s, b) WORK_D3D(WC_DRAWS, 1, (c)->lpVtbl->DrawIndexed(c, n, s, b))
 #define ID3D11DeviceContext_DrawInstanced(c, n, i, s, si) WORK_D3D(WC_DRAWS, 1, (c)->lpVtbl->DrawInstanced(c, n, i, s, si))
@@ -47,7 +50,10 @@ extern "C" {
 
 typedef struct GfxState {
     int headless, warp, fullscreen;
-    u32 out_w, out_h;       /* the output: the window's client area in pixels, or --size when headless */
+    u32 client_w, client_h; /* physical pixels, retained when an aspect change rebuilds the frame */
+    u32 preset_w, preset_h; /* logical resolution, zero follows the client */
+    int original;           /* keep all native pixels, even for a console with non-square pixels */
+    u32 out_w, out_h;       /* swap chain size including bars, or --size when headless */
     u32 frame_w, frame_h;   /* the frame target: the chosen aspect's shape, as large as the output holds (present_aspect.c) */
     u32 frame_x, frame_y;   /* where the frame sits in the back buffer */
     u32 frames;             /* frames presented */
@@ -82,6 +88,7 @@ typedef struct GfxFrameShape {
 int gfx_aspect_parse(const char *text, f32 *ratio);
 const char *gfx_aspect_name(f32 ratio, char buf[16]);
 void gfx_frame_shape(u32 out_w, u32 out_h, f32 ratio, GfxFrameShape *s);
+void gfx_output_shape(const GfxState *g, u32 *w, u32 *h, f32 ratio, GfxFrameShape *s);
 void gfx_screen_rect(u32 w, u32 h, f32 wide_k, f32 tall_k, u32 r[4]); /* the 640x480 screen in a frame: x, y, w, h */
 void gfx_screen_point(f32 px, f32 py, const GfxFrameShape *s, f32 out[2]); /* an output point in the 640x480 screen */
 

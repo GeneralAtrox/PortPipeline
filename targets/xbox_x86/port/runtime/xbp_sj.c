@@ -57,3 +57,16 @@ void xbp_longjmp(XbCpu *c)
     s_land = s;
     longjmp(s->jb, 1);
 }
+
+#include "xbp_rewind_internal.h"
+void xbp_net_jumps(RwState *s)
+{
+    u32 landing = s_land ? (u32)(s_land - s_sj) : SJ_N;
+    RW(landing); RW(s_next);
+    for (u32 i = 0; i < SJ_N; ++i) rw_bytes(s, &s_sj[i], offsetof(Sj, jb));
+}
+
+void rw_jumps(RwState *s)
+{
+    RW(s_sj); RW(s_next); RW(s_land);
+}

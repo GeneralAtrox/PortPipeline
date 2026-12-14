@@ -35,10 +35,9 @@
  *     blanks to come, which the port only makes when something waits for one. CALLS_A_FRAME guest calls with no
  *     vertical blank count as a frame of CPU time: the hook waits for the next vertical blank then (deterministic: it
  *     counts calls, not host time).
- *   - Palette RAM (PAL_RAM_CTRL, PAL_RAM) and the stride textures' width (TEXT_CONTROL): read at each render start.
- * Not done yet (logged once): the background plane (ISP_BACKGND_T) and fog registers written by translated
- * Kamui, 32-bit-path transfers, the YUV converter's one-texture-a-macroblock mode, TA_LIST_CONT.
- *
+ *   - At render start read the palette, texture stride, fog registers and
+ *     untextured ISP background plane from the current VRAM bank.
+ * Not done yet: textured background planes, 32-bit-path transfers, the YUV converter's one-texture-a-macroblock mode, TA_LIST_CONT.
  * Needs: translator C (port_hook_call is tx/tx_rt.c's); started by kamui_hw.c when Kamui registers its handler. */
 #include <stdlib.h>
 #include <string.h>
@@ -46,13 +45,19 @@
 #include "platform.h"
 #include "port.h"
 #include "pvr.h"
+#include "dc_rewind_memory.h"
 
 #define R(phys) (((phys) - 0x005f0000u) / 4u)
 #define SB_C2DSTAT R(0x005f6800u)
 #define SB_C2DLEN R(0x005f6804u)
 #define SB_C2DST R(0x005f6808u)
+#define SB_PDST R(0x005f7c18u)
 #define STARTRENDER R(0x005f8014u)
 #define ISP_FEED_CFG R(0x005f8098u)
+#define FOG_COL_RAM R(0x005f80b0u)
+#define FOG_COL_VERT R(0x005f80b4u)
+#define FOG_DENSITY R(0x005f80b8u)
+#define FOG_TABLE R(0x005f8200u)
 #define TA_LIST_INIT R(0x005f8144u)
 #define PAL_RAM_CTRL R(0x005f8108u)
 #define TEXT_CONTROL R(0x005f80e4u)
@@ -75,12 +80,12 @@
 #define ROUNDS 16
 #define SPRITE_TYPE 15u
 #define MODVOL_TYPE 17u
-
+#include "kamui_background.h"
 void kamui_hw_raise(u32 bits);
+void kamui_ta_poll(void);
 
 typedef struct List {
-    u32 *w;
-    u32 n, cap;
+    u32 slot, n;
 } List;
 
 static const u32 k_end_bit[PVRX_LISTS] = {1u << 7, 1u << 8, 1u << 9, 1u << 10, 1u << 21};
@@ -126,14 +131,10 @@ static void busy_leave(void)
 
 static void append(List *l, const u32 *w, u32 n)
 {
-    if (l->n + n > l->cap) {
-        u32 cap = l->cap ? l->cap * 2u : 4096u;
-        while (cap < l->n + n) cap *= 2u;
-        u32 *p = (u32 *)realloc(l->w, cap * 4u);
-        if (!p) return;
-        l->w = p, l->cap = cap;
-    }
-    memcpy(l->w + l->n, w, n * 4u);
+    if (!n || n > UINT32_MAX - l->n) return;
+    u32 *dst = dc_ta_words(l->slot, l->n + n);
+    if (!dst) port_exit("kamui_ta: cannot grow vertex list", 1);
+    memcpy(dst + l->n, w, n * 4u);
     l->n += n;
 }
 
@@ -149,7 +150,7 @@ static u32 param_start(const u32 *w)
             u32 l = (pcw >> 24) & 7u;
             if (l >= PVRX_LISTS) pvr_todo("kamui_ta: a header names list type %u", l), l = 0u;
             g_open = (int)l;
-            append(&g_list[l], g_pre.w, g_pre.n);
+            append(&g_list[l], dc_ta_words(g_pre.slot, 0), g_pre.n);
             g_pre.n = 0;
         }
         if (g_open == PVRX_LIST_OPAQUE_MOD || g_open == PVRX_LIST_TRANS_MOD) return g_vtype = MODVOL_TYPE, 8u;
@@ -262,19 +263,27 @@ static void render(volatile u32 *r)
     PvrPass pass;
     memset(&pass, 0, sizeof pass);
     for (u32 l = 0; l < PVRX_LISTS; l++) {
-        pass.start[l] = (u32)(uintptr_t)src[l].w;
+        pass.start[l] = (u32)(uintptr_t)dc_ta_words(src[l].slot, 0);
         pass.end[l] = pass.start[l] + src[l].n * 4u;
         src[l].n = 0;
     }
     g_have_ready = 0;
     pass.autosort = !(r[ISP_FEED_CFG] & 1u);
     pass.z_clear = 1;
-    if (!g_scenes++) pvr_todo("kamui_ta: the background plane (ISP_BACKGND_T) and fog registers are not read yet");
+    kamui_background(r);
+    g_scenes++;
+    u16 fog[128];
+    for (u32 i = 0; i < 128; ++i) fog[i] = (u16)r[FOG_TABLE + i];
+    pvr_set_fog_table(fog);
+    pvr_set_fog_color(r[FOG_COL_RAM]);
+    pvr_set_fog_vertex(r[FOG_COL_VERT]);
+    pvr_set_fog_density(r[FOG_DENSITY]);
     pvr_set_palette_format(r[PAL_RAM_CTRL]); /* palette RAM as Kamui left it (each changes only what differs) */
     pvr_set_palette(0, (const u32 *)&r[PAL_RAM], PAL_ENTRIES);
     pvr_set_stride((r[TEXT_CONTROL] & 31u) * 32u); /* stride textures' row width (Sofdec's movie frames) */
     pvr_render(&pass, 1u);
-    gfx_present();
+    /* Count the scene once. Let the presenter space its interpolated frames. */
+    if (!port_extra_flip(1u)) gfx_present();
     if (g_scenes <= 3u) port_log("kamui_ta: scene %u drawn at vblank %u\n", g_scenes - 1u, port_vblank_count());
 }
 
@@ -288,6 +297,40 @@ void kamui_ta_vblank(void)
     kamui_ta_poll();
 }
 
+/* Normal PVR DMA uses SH-4 channel 0, independently of TA channel 2.
+ * Complete the transfer and update DMAC before delivering Holly bit 11. */
+static void pvr_dma(volatile u32 *r)
+{
+    u32 dst = r[R(0x005f7c00u)] & AREA_MASK, src = r[R(0x005f7c04u)];
+    u32 n = r[R(0x005f7c08u)], readback = r[R(0x005f7c0cu)] & 1u;
+    u32 off = dst & (PVRX_VRAM_SIZE - 1u);
+    volatile u32 *dmac = (volatile u32 *)(uintptr_t)0xffa00000u;
+    if ((src & 0x1c000000u) != 0x0c000000u || n > 0x01000000u - (src & 0xffffffu)
+        || (dst & 0x1c000000u) != 0x04000000u || n > PVRX_VRAM_SIZE - off || ((n | off) & 3u)) {
+        port_log("PVR DMA: unsupported %08x %08x %08x dir %u\n", src, dst, n, readback);
+        port_exit("invalid PVR DMA", 1);
+    }
+    u8 *ram = (u8 *)(uintptr_t)(0x8c000000u | (src & 0xffffffu));
+    port_vram_sync();
+    if (dst & 0x01000000u) {
+        for (u32 i = 0; i < n; i += 4) {
+            u32 at = ((off + i) & 0x3ffffcu) * 2u + (((off + i) >> 20) & 4u);
+            if (readback) memcpy(ram + i, pvr_vram() + at, 4);
+            else memcpy(pvr_vram() + at, ram + i, 4);
+        }
+        if (!readback) pvr_vram_written(0, PVRX_VRAM_SIZE);
+    } else if (readback) memcpy(ram, pvr_vram() + off, n);
+    else {
+        memcpy(pvr_vram() + off, ram, n);
+        pvr_vram_written(off, n);
+    }
+    dmac[0] = src + n;
+    dmac[2] = 0;
+    dmac[3] |= 2u;
+    r[SB_PDST] = 0;
+    g_pending |= 1u << 11;
+}
+
 void kamui_ta_poll(void)
 {
     volatile u32 *r = guest_hw_regs();
@@ -296,6 +339,7 @@ void kamui_ta_poll(void)
     for (int i = 0; i < ROUNDS; i++) {
         if (r[TA_LIST_INIT] & 0x80000000u) r[TA_LIST_INIT] = 0u, list_init();
         if (r[SB_C2DST] & 1u) dma(r), r[SB_C2DST] = 0u, g_pending |= IRQ_DMA2_END;
+        if (r[SB_PDST] & 1u) pvr_dma(r);
         if (r[STARTRENDER]) r[STARTRENDER] = 0u, render(r), g_pending |= IRQ_RENDER_END;
         if (!g_pending) break;
         u32 bits = g_pending;
@@ -345,6 +389,11 @@ void kamui_ta_start(void)
 {
     if (g_started) return;
     g_started = 1;
+    for (u32 l = 0; l < PVRX_LISTS; ++l) {
+        g_list[l].slot = l;
+        g_ready[l].slot = PVRX_LISTS + l;
+    }
+    g_pre.slot = 2 * PVRX_LISTS;
     port_sq_set_ta(sq_sent);
     port_hook_call(0u, any_call, NULL, NULL);
     port_log("kamui_ta: the TA's DMA input, list ends and render start are looked at before each guest call (bring-up)\n");

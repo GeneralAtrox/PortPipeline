@@ -1,4 +1,4 @@
-"""SH-2 machine code -> C, one function at a time, in DecompPipeline's raw-C form (tc_rt.h).
+"""SH-2 machine code -> C, one function at a time, in PortPipeline's raw-C form (tc_rt.h).
 
 Method: decode the function's reachable instructions (recursive traversal from the entry; delay slots folded into
 their branch), split them into blocks at branch targets, and emit one C statement (or a small braced group) per

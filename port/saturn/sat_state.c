@@ -5,9 +5,9 @@
  * The safe point is a call (sat_call.c tc_call) on the master SH-2, taken while a request waits: not in an interrupt
  * handler, a kit hook (a movie, the opening logos, a kit menu, a call's feature hooks) or untranslated code the
  * interpreter runs, no recursive function inside itself, and every open frame's return address and stack pointer known
- * (sat_call_unsafe says which fails). The slave SH-2 must be idle in its program's entry loop: on a load it starts that
- * entry again, as SSHON leaves it (Dragon Force's slave keeps nothing between commands). A KRNL task game (sat_task.c)
- * registers no provider: File's entries show greyed. A request no call can take in SAT_STATE_GIVE_UP vertical blanks is
+ * (sat_call_unsafe says which fails). The slave SH-2 must be idle in its program's entry loop: a suspended timer read
+ * keeps its live registers in SLAVE. Older states restart the entry as SSHON leaves it. KRNL saves at scheduler handoff
+ * with each guest continuation in TASKS (sat_task_state.h). A request no call can take in SAT_STATE_GIVE_UP vertical blanks is
  * dropped, and the log says why.
  *
  * A load leaves everything the game thread was running (a longjmp to sat_main.c's game thread), then runs the call
@@ -32,10 +32,14 @@
 #include <string.h>
 #include "sat.h"
 #include "sat_cpu.h"
+#include "sat_slave_state.h"
 #include "sat_vdp.h"
+#include "sat_gpu.h"
 #include "sat_scsp.h"
 #include "sat_sys.h"
 #include "save_state.h"
+#include "sat_net.h"
+#include <windows.h>
 
 SatCpu *sat_cpu_cur(void); /* sat_call.c */
 
@@ -62,10 +66,11 @@ static const Visit k_dev[] = {sat_sys_state, sat_scu_dev_state, sat_smpc_state, 
                               sat_mem_state, sat_bios_state, sat_vdp_state, sat_interp_state};
 enum { NDEV = sizeof k_dev / sizeof k_dev[0] };
 
-static struct {
+typedef struct {
     u32 target, site, csp;
     TcArgs a;
-} g_pend;                     /* the call the safe point was at: a save writes it, a load runs it first */
+} PendingCall;
+static PendingCall g_pend;                     /* the call the safe point was at: a save writes it, a load runs it first */
 jmp_buf sat_state_jb;         /* sat_main.c's game thread: where a load leaves everything to */
 static int g_ready, g_at_point;
 static long g_req_seen;
@@ -89,10 +94,30 @@ static void dev_visit(SatSt *io)
     for (int i = 0; i < NDEV; i++) k_dev[i](io);
 }
 
+/* Keep the original stock state layout. The optional block belongs to
+ * game hooks whose state cannot be reconstructed from SH-2 RAM alone. */
+static void addon_visit(SatSt *io)
+{
+    if (SAT_G(addon_state)) {
+        sat_menus_state(io);
+        SAT_G(addon_state)(io);
+    }
+}
+
 static int sat_state_save(SaveStateOut *o)
 {
     SatSt io = {ST_SAVE, o, NULL, 0, 0};
     if (!g_at_point) return 0;
+    sat_v1g_state(0);
+    if (sat_task_on && !sat_task_save(o)) return 0;
+    if (sat_net_on()) sat_net_backup_save(o);
+    SatSlaveWait wait;
+    if (sat_slave_capture(&wait) && !save_state_block(o, "SLAVE", 1, &wait, sizeof wait)) return 0;
+    if (measure(addon_visit)) {
+        if (!save_state_begin(o, "ADDONS", 1)) return 0;
+        addon_visit(&io);
+        if (!save_state_end(o)) return 0;
+    }
     if (!save_state_begin(o, "SH2", 2)) return 0;
     pend_visit(&io), sat_call_state(&io);
     if (!save_state_end(o)) return 0;
@@ -100,6 +125,8 @@ static int sat_state_save(SaveStateOut *o)
     dev_visit(&io);
     if (!save_state_end(o) || !save_state_begin(o, "TIMER0", 1)) return 0;
     sat_scu_timer0_state(&io);
+    if (!save_state_end(o) || !save_state_begin(o, "SCUDSP", 1)) return 0;
+    sat_scu_dsp_state(&io);
     return save_state_end(o) && save_state_block(o, "WRAMH", 1, sat_ram_h(), SAT_WRAM_SIZE) &&
            save_state_block(o, "WRAML", 1, sat_ram_l(), SAT_WRAM_SIZE) && save_state_begin(o, "VDP1", 1) &&
            save_state_put(o, sat_v1_vram, sizeof sat_v1_vram) && save_state_put(o, sat_v1_fb, sizeof sat_v1_fb) &&
@@ -120,6 +147,20 @@ static int sat_state_load(const SaveStateIn *in)
         {"SCSP", sizeof sat_sound_ram_bytes + sizeof sat_scsp_regs},
     };
     const u32 timer0_initial = 0;
+    SatSlaveWait wait;
+    u32 wait_len = 0;
+    const u8 *slave = save_state_find(in, "SLAVE", 1, &wait_len);
+    if (slave && wait_len != sizeof wait) return 0;
+    if (slave) memcpy(&wait, slave, sizeof wait);
+    u32 addon_len = 0;
+    const u8 *addons = save_state_find(in, "ADDONS", 1, &addon_len);
+    if ((addons || sat_task_on) && addon_len != measure(addon_visit)) {
+        port_log("state: use the gameplay add-ons selected when this state was saved\n");
+        return 0;
+    }
+    u32 dsp_len = 0;
+    const u8 *dsp_block = save_state_find(in, "SCUDSP", 1, &dsp_len);
+    if (dsp_block && dsp_len != measure(sat_scu_dsp_state)) return 0;
     const u8 *b[5], *sh2, *dev, *timer0;
     u32 len, sh2_len, dev_len, timer0_len, d, pend = measure(pend_visit);
     u32 fixed = measure(sat_call_state) - ((u32)g_cpu[MASTER].depth + 1u) * SAT_ST_FRAME;
@@ -133,7 +174,10 @@ static int sat_state_load(const SaveStateIn *in)
     memcpy(&d, sh2 + pend, 4);
     if (d < 1u || d > MAXDEPTH || sh2_len != pend + fixed + (d + 1u) * SAT_ST_FRAME) return 0;
 
+    if (sat_task_on && !sat_task_prepare(in, d)) return 0;
+    if (sat_net_remote() && !sat_net_backup_load(in)) return 0;
     sat_scsp_sync(); /* a frame of sound on the sound thread ends before its memory is replaced */
+    sat_v1g_state(1);
     memcpy(sat_ram_h(), b[0], SAT_WRAM_SIZE), memcpy(sat_ram_l(), b[1], SAT_WRAM_SIZE);
     memcpy(sat_v1_vram, b[2], sizeof sat_v1_vram), memcpy(sat_v1_fb, b[2] + sizeof sat_v1_vram, sizeof sat_v1_fb);
     memcpy(sat_v1_reg, b[2] + sizeof sat_v1_vram + sizeof sat_v1_fb, sizeof sat_v1_reg);
@@ -150,13 +194,24 @@ static int sat_state_load(const SaveStateIn *in)
         sat_scu_timer0_state(&io);
     }
     {
+        SatSt io = {ST_LOAD, NULL, dsp_block, 0, dsp_len};
+        sat_scu_dsp_state(dsp_block ? &io : NULL);
+    }
+    {
         SatSt io = {ST_LOAD, NULL, sh2, 0, sh2_len};
         pend_visit(&io), sat_call_state(&io);
     }
+    if (addons) {
+        SatSt io = {ST_LOAD, NULL, addons, 0, addon_len};
+        addon_visit(&io);
+    }
+    if (!sat_net_silent()) sat_audio_loaded();
     sat_body_nest = 0;
     sat_call_loaded();
     sat_interp_loaded();
-    port_log("state: loaded: %u open frame(s), the pending call %08x returns to %08x\n", d, g_pend.target, g_pend.site);
+    sat_slave_restore(slave ? &wait : NULL);
+    if (sat_task_on && !sat_net_silent()) port_log("state: loaded KRNL scheduler at %08x\n", g_pend.target);
+    else if (!sat_net_silent()) port_log("state: loaded: %u open frame(s), the pending call %08x returns to %08x\n", d, g_pend.target, g_pend.site);
     return 1;
 }
 
@@ -179,14 +234,27 @@ static const SaveStateProvider k_provider = {sat_state_identity, sat_state_save,
 
 void sat_state_register(void)
 {
-    if (sat_task_on) {
-        port_log("state: not offered: the game switches KRNL tasks (sat_task.c), whose contexts a state does not hold yet\n");
+    if (sat_task_on && !sat_task_revision()) {
+        port_log("state: this KRNL build has no translated task return labels\n");
         return;
     }
     save_state_provider(&k_provider);
 }
 
-void sat_state_ready(void) { g_ready = 1; }
+/* A private request uses the existing fast pending check in tc_call.
+ * Never replace a user request, or feed this one to the disk slot API. */
+enum { NET_CAPTURE = -1 };
+void sat_net_request(void) { InterlockedCompareExchange(&save_state_pending, NET_CAPTURE, 0); }
+
+int sat_net_apply(const SaveStateIn *in)
+{
+    g_at_point = 1;
+    int ok = save_state_apply(in);
+    g_at_point = 0;
+    return ok;
+}
+
+void sat_state_ready(void) { g_ready = 1; if (sat_net_on()) sat_net_request(); }
 
 /* tc_call, while a request waits: here if it can be done, else the next call is asked */
 void sat_state_point(u32 target, const TcArgs *a, u32 site, u32 csp)
@@ -194,7 +262,17 @@ void sat_state_point(u32 target, const TcArgs *a, u32 site, u32 csp)
     long req = save_state_pending;
     const char *why;
     int loaded;
-    if (!req) return;
+    if (!req || sat_net_silent() || (sat_task_on && !sat_task_safe())) return;
+    if (req == NET_CAPTURE) {
+        if (sat_net_on() && (!g_ready || sat_call_unsafe(1, site, csp))) return;
+        if (InterlockedCompareExchange(&save_state_pending, 0, req) != req || !sat_net_on()) return;
+        g_pend.target = target, g_pend.site = site, g_pend.csp = csp, g_pend.a = *a;
+        g_at_point = 1;
+        sat_net_checkpoint();
+        g_at_point = 0;
+        return;
+    }
+    if (sat_net_on()) { save_state_drop("leave the room before using disk states"); return; }
     why = !g_ready ? "the game has not started" : sat_call_unsafe((req >> 8) == SAVE_STATE_SAVE, site, csp);
     if (why) {
         u32 vb = sat_vblank_count();
@@ -224,12 +302,15 @@ void sat_state_point(u32 target, const TcArgs *a, u32 site, u32 csp)
 /* After a load: the pending call natively, then the open frames from its return address */
 void sat_state_resume(void)
 {
+    if (sat_task_on) { sat_task_resume(); return; }
     SatCpu *m = sat_cpu_cur();
     int k = m->depth;
     u32 r;
-    sat_ret = g_pend.site;
-    r = tc_call_sp(g_pend.target, &g_pend.a, g_pend.csp);
+    /* A nested checkpoint can replace g_pend before this call returns. */
+    PendingCall call = g_pend;
+    sat_ret = call.site;
+    r = tc_call_sp(call.target, &call.a, call.csp);
     /* frame k's calls pass its r15 or not as the pending call did (ftop[k + 1] bit 0: resume_call reads it) */
-    m->ftop[k + 1] = (m->ftop[k + 1] & ~1u) | (g_pend.csp ? 0u : 1u);
-    sat_interp_resume(r, g_pend.site, g_pend.csp);
+    m->ftop[k + 1] = (m->ftop[k + 1] & ~1u) | (call.csp ? 0u : 1u);
+    sat_interp_resume(r, call.site, call.csp);
 }

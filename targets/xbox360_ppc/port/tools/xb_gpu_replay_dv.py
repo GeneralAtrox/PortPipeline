@@ -93,7 +93,7 @@ def xbtg(t):
     return struct.pack("<12I", 0x47544258, 0, 6, (w - 1) | (h - 1) << 13, 0, 0, 1, 0, w, h, 0, 28) + t.tobytes()
 
 
-def pack(out, draws):
+def pack(out, draws, target_format=6):
     out.mkdir(parents=True, exist_ok=True)
     blobs, ops = [], []
     for n, d in enumerate(draws, 1):
@@ -106,7 +106,7 @@ def pack(out, draws):
             tex = [(0, 0, 0)]
         ops.append(struct.pack("<10I", 3, n, 0, d["ps"], 4, NO, NO, NO, NO, d["blend"]) + struct.pack("<3I", 1, 212, d["mask"])
                    + struct.pack("<2I", 0, len(tex)) + b"".join(struct.pack("<3I", *t) for t in tex))
-    ops = [struct.pack("<5I", 2, 1, 0, 0, 6), struct.pack("<2I4ffI", 1, 0x10, *CLEAR, 1.0, 0)] + ops
+    ops = [struct.pack("<5I", 2, 1, 0, 0, target_format), struct.pack("<2I4ffI", 1, 0x10, *CLEAR, 1.0, 0)] + ops
     ops += [struct.pack("<4IiII", 4, kind, 1, dst, bias, 0, face) for kind, dst, bias, face in RESOLVES]
     ops.append(struct.pack("<2I", 5, 3))
     body = [struct.pack("<4s4I", b"XBR2", 0, SIZE, SIZE, len(ops))]
@@ -210,6 +210,10 @@ def main():
         draws = [dict(d) for d in DRAWS]
         draws[p["index"]].update({k: v for k, v in p.items() if k != "index"})
         pack(a.out / name, draws)
+    # Two source alphas that would collapse to the same two-bit code before blending.
+    layers = [dict(DRAWS[2], rect=(x, 0, x + 32, SIZE), c4=(1, 1, 1, 1), c0=(1, 0, 0, alpha))
+              for x, alpha in ((0, 0.25), (32, 0.45))]
+    pack(a.out / "alpha2", layers, target_format=3)
     if not a.exe:
         return 0
     passes, final = reference(DRAWS)
@@ -226,6 +230,18 @@ def main():
         ok &= good
         print("%s: max channel difference %d over %d resolves and the final frame, %d of %d draws drawn: %s" % (
             name, worst, len(passes), drawn, len(DRAWS), ("matches the reference" if worst <= 1 else "DIFFERS") + ("" if good else " (WRONG)")))
+    out = a.out / "replay_alpha2"
+    code, tail = replay(a.exe, a.out / "alpha2", out)
+    if code:
+        print("alpha2: replay exited %d: %s" % (code, " | ".join(tail)))
+        ok = False
+    else:
+        got = picture(out / "pass_000.png")
+        expected = reference(layers)[0][0]
+        expected[:, :, 3] = 85  # both stored alphas round to 1/3 after the colour blend
+        error = int(np.abs(got - expected[:, :, :got.shape[2]]).max())
+        print("7e3 source alpha blend and resolve: max channel difference %d" % error)
+        ok &= error <= 1
     print("XBR2 replay check: %s" % ("PASS" if ok else "FAIL"))
     return 0 if ok else 1
 

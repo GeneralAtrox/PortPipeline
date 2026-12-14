@@ -88,6 +88,9 @@ static void sf_check(ID3D11Buffer *ixb)
     }
     bad[7] = vcb[0] != s_sf.vcb[0] || vcb[2] != s_sf.vcb[2] || pcb[1] != s_sf.pcb[1] || pcb[2] != s_sf.pcb[2]
              || (s_ring && (vf[0] != s_sf.vfirst[0] || vf[2] != s_sf.vfirst[2] || pf[1] != s_sf.pfirst[1] || pf[2] != s_sf.pfirst[2]));
+    if (s_ring && s_sf.vcb[0] == s_ring)
+        bad[7] |= vn[0] != s_sf.vcount[0] || vn[2] != s_sf.vcount[2] ||
+                  pn[1] != s_sf.pcount[1] || pn[2] != s_sf.pcount[2];
     for (i = 0; i < 4; i++)
         if (rtv[i]) ID3D11RenderTargetView_Release(rtv[i]);
     if (dsv) ID3D11DepthStencilView_Release(dsv);

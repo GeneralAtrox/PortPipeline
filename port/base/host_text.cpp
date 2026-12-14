@@ -10,9 +10,6 @@
 // Backspace, Enter, Tab and Esc; Ctrl+V and Shift+Insert paste the clipboard's text (its line breaks dropped) into the same
 // queue. Each pad read takes the queue (host_text_drain, input.c) and the recording keeps it (session_events.c), so a
 // replay never reads the clipboard. Alt+Enter, F9 and F11 stay the window's.
-//
-// Nearest existing: host_online.cpp's ask_text (a Windows dialog for the Online menu's address) - a dialog over the game,
-// outside its own screens, where this feeds the game's own field.
 #include <windows.h>
 #include <SDL3/SDL.h>
 #include <cstdio>
@@ -49,7 +46,7 @@ std::string clip_utf8()
             s = g_test.substr(0, bar), g_test = bar == std::string::npos ? "" : g_test.substr(bar + 1);
         }
     }
-    if (!g_tested && OpenClipboard(nullptr)) {
+    if (!g_tested && !host_headless() && OpenClipboard(nullptr)) {
         HANDLE h = GetClipboardData(CF_UNICODETEXT);
         const wchar_t *w = h ? static_cast<const wchar_t *>(GlobalLock(h)) : nullptr;
         int n = w ? WideCharToMultiByte(CP_UTF8, 0, w, -1, nullptr, 0, nullptr, nullptr) : 0;
@@ -144,7 +141,7 @@ extern "C" int host_text_clipboard(char *out, int cap)
         }
     }
     if (!test) {
-        if (!input_live() || !OpenClipboard(nullptr)) return 0;
+        if (host_headless() || !input_live() || !OpenClipboard(nullptr)) return 0;
         HANDLE h = GetClipboardData(CF_UNICODETEXT);
         const wchar_t *w = h ? static_cast<const wchar_t *>(GlobalLock(h)) : nullptr;
         for (int i = 0; w && w[i] && i < 255; i++) s += w[i] < 128 ? static_cast<char>(w[i]) : '?';
@@ -168,6 +165,7 @@ extern "C" void pg_native_text(int active)
     game_log_line("text: the game's field %s", on ? "open (the keys type; the layout's keys press nothing)" : "shut");
 }
 
+extern "C" int host_text_active(void) { return g_on || g_full; }
 extern "C" int host_text_full_on(void) { return g_full ? 1 : 0; }
 
 extern "C" void host_text_input(const char *utf8)

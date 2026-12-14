@@ -1,0 +1,303 @@
+"""Run deterministic, isolated headless scene captures and score the five QA gates.
+
+Nearest existing: port/tools/regress.py - checks one kit's goldens, without
+asymmetric peers, repeated-load measurements or boundary perturbation.
+"""
+import argparse
+import json
+import os
+import mmap
+from pathlib import Path
+import re
+import socket
+import subprocess
+import sys
+import time
+from uuid import uuid4
+
+import psutil
+
+ROOT = Path(__file__).resolve().parents[1]
+# tools/wave.py is a job driver, not Python's PCM reader.
+if Path(sys.path[0]).resolve() == ROOT / "tools":
+    sys.path.pop(0)
+sys.path.insert(0, str(ROOT))
+from tools import qa_baselines, qa_gates, qa_report
+from tools.sync_installed_games import LIB, GAMES
+
+
+def resolve(game):
+    slug = game["game"]
+    entry = LIB.get(game.get("catalogue", slug), {})
+    if game["console"] == "n64" and "folder" in game:
+        root = GAMES / game["folder"]
+        entry = dict(exe=root/"n64_run.exe", source=root/"cart.z64")
+    paths = {key: Path(game.get(key, entry.get(key, ROOT/".work"/slug/key))).resolve()
+             for key in ("exe", "source")}
+    if "image" in entry:
+        paths["image"] = entry["root"] / entry["image"]
+    for key in paths:
+        override = os.getenv(f"DP_QA_{slug.upper()}_{key.upper()}")
+        if override:
+            paths[key] = Path(override).resolve()
+    return paths
+
+
+class Runner:
+    def __init__(self, game, scene, paths, out, timeout):
+        self.game, self.scene, self.paths = game, scene, paths
+        self.console = game["console"]
+        self.frame = scene["frame"]
+        self.stop = scene.get("vblank", self.frame + 2)
+        # A file-only state can start on the requested frame. Capture the
+        # next eleven frames in that case instead of requesting past frames.
+        self.first = max(1, self.frame-11)
+        if "state" in scene and "replay" not in scene:
+            self.first = self.frame
+        self.stop += max(0, self.first+11-self.frame)
+        self.out, self.timeout = out, timeout
+        self.temp = out / "temp"
+        self.temp.mkdir()
+        for key in ("state", "replay"):
+            if key in scene and qa_baselines.digest(ROOT/scene[key]) != scene[key+"_sha256"]:
+                raise ValueError(f"changed {key} input")
+        with paths["exe"].open("rb") as stream, mmap.mmap(stream.fileno(), 0, access=mmap.ACCESS_READ) as exe:
+            self.boundary = exe.find(b"DP_BOUNDARY_PERTURB") >= 0
+            self.reload = exe.find(b"DP_QA_RELOAD") >= 0
+        self.audio = "mix.pcm" if self.console == "xbox" else "mix.wav"
+
+    def command(self, folder, role="", port=None, **opts):
+        c, n, s = self.console, self.frame, self.scene
+        xbox, gc, n64 = c == "xbox", c == "gamecube", c == "n64"
+        wide, stem = opts.get("wide"), opts.get("stem")
+        audit = xbox and (wide or role or stem)
+        cmd = [self.paths["exe"]]
+        if cmd[0].suffix == ".py":
+            cmd.insert(0, sys.executable)
+        cmd += ["--no-window" if audit else "--headless", "--no-dialog", "--live-input", "off",
+                "--settings", "none", "--record", "on" if opts.get("reload") or opts.get("seed") else "off", "--data-directory", folder, "--log",
+                folder/"run.log", "--present", "tick", "--iso" if xbox or gc else "--disc",
+                self.paths["source"]]
+        if xbox:
+            cmd += ["--xbox-deterministic", "1"]
+            if audit:
+                cmd.append("--xbox-display-audit")
+        elif n64:
+            cmd += ["--volatile", "--measure-from", str(max(1, n-120)), *self.game.get("args", [])]
+        else:
+            cmd += ["--fixed-clock", "1"]
+        if "image" in self.paths:
+            cmd += ["--image", self.paths["image"]]
+        if c == "saturn":
+            cmd += ["--fallback", "on", "--save", folder/"save.bin"]
+        if opts.get("restore"):
+            cmd += ["--state-load", f"1:{self.out/'seed/states/slot1.state'}"]
+        elif "replay" in s or "state" in s:
+            if "replay" in s:
+                cmd += ["--replay", ROOT/s["replay"]]
+            else:
+                cmd += ["--state-load", f"1:{ROOT/s['state']}"]
+        elif role != "guest":
+            if s.get("input"):
+                cmd += ["--input", s["input"]]
+            for pad in s.get("pads", self.game.get("pads", [])):
+                cmd += ["--pad", pad]
+        size = {"host": "2560x1600", "guest": "1280x720"}.get(role, "1280x720" if wide else "640x480")
+        cmd += ["--size", size]
+        if wide or role:
+            cmd += ["--aspect", "16:10" if role == "host" else "16:9"]
+            if xbox:
+                cmd += ["--internal-res", size, "--msaa", "2x" if role == "guest" else "1x"]
+        elif stem:
+            if stem != "control":
+                cmd += ["--audio-stem", stem+"=mute"]
+        else:
+            cmd += ["--addons", "off"]
+        if role:
+            addr = port if role == "host" else "127.0.0.1:"+port
+            if xbox:
+                cmd += ["--xbox-net-host" if role == "host" else "--xbox-net-join", addr,
+                        "--xbox-net-frames", str(n)]
+            else:
+                cmd += ["--net-port", port, "--stop-at", str(n)]
+                cmd += ["--net", "host", "--net-wait", "1"] if role == "host" else ["--net", "127.0.0.1"]
+        else:
+            cmd += ["--frames" if n64 else "--stop-at", str(self.first+11 if n64 else self.stop),
+                    "--play-summary", "on"]
+            if not wide:
+                cmd += ["--audio-pcm" if xbox else "--wav" if n64 or c == "saturn" else "--audio-dump",
+                        folder/self.audio]
+            if not stem:
+                frames = range(self.first, self.first+12)
+                if n64:
+                    for i in frames:
+                        cmd += ["--shot", f"{i},shots/frame_{i:06}.png"]
+                elif xbox or gc:
+                    cmd += ["--shot-frames", ",".join(map(str, frames))]
+                else:
+                    cmd += ["--dump-frames", ",".join(map(str, frames)), "--dump-dir", folder/"shots"]
+        if opts.get("reload"):
+            cmd += ["--state-save", f"{max(1, n-90)}:1", "--state-load", f"{n}:1"]
+        if opts.get("seed"):
+            cmd += ["--state-save", f"{max(1, n-60)}:1"]
+        return list(map(str, cmd))
+
+    def start(self, name, perturb=False, **opts):
+        folder = self.out/name
+        (folder/"shots").mkdir(parents=True)
+        env = dict(os.environ, TEMP=str(self.temp), TMP=str(self.temp), TMPDIR=str(self.temp),
+                   PORT_DATA_DIR=str(folder), SDL_AUDIO_DRIVER="dummy", SDL_AUDIODRIVER="dummy")
+        env.pop("DP_BOUNDARY_PERTURB", None)
+        env.pop("DP_QA_RELOAD", None)
+        if opts.get("reload"):
+            env["DP_QA_RELOAD"] = "1"
+        if perturb:
+            env["DP_BOUNDARY_PERTURB"] = "clock"
+        cmd = self.command(folder, **opts)
+        (folder/"command.json").write_text(json.dumps(cmd, indent=2), encoding="utf-8")
+        with (folder/"stdout.log").open("wb") as log:
+            return subprocess.Popen(cmd, cwd=folder, env=env, stdout=log, stderr=subprocess.STDOUT,
+                                    creationflags=getattr(subprocess, "CREATE_NO_WINDOW", 0))
+
+    def log(self, name):
+        return (self.out/name/"run.log").read_text(encoding="utf-8", errors="replace")
+
+    def run(self, name, **opts):
+        proc = self.start(name, **opts)
+        deadline = time.monotonic()+self.timeout
+        child = psutil.Process(proc.pid)
+        peak = {}
+        samples = []
+        log_path = self.out/name/"run.log"
+        offset = 0
+        pending = b""
+
+        def observe_loads():
+            nonlocal offset, pending
+            if not opts.get("reload") or not log_path.exists():
+                return
+            with log_path.open("rb") as log:
+                log.seek(offset)
+                lines = (pending + log.read()).split(b"\n")
+                pending, offset = lines.pop(), log.tell()
+            for line in lines:
+                if b"QA reload:" in line:
+                    sample = {k.decode(): int(v) for k, v in re.findall(rb"(\w+)=(\d+)", line)}
+                    sample["temp_files"] = sum(p.is_file() for p in self.temp.rglob("*"))
+                    samples.append(sample)
+
+        try:
+            while proc.poll() is None:
+                if time.monotonic() > deadline:
+                    raise TimeoutError(f"{name} exceeded {self.timeout}s")
+                try:
+                    rss = child.memory_info().rss
+                    handles = child.num_handles() if os.name == "nt" else child.num_fds()
+                    peak["rss"] = max(peak.get("rss", 0), rss)
+                    peak["handles"] = max(peak.get("handles", 0), handles)
+                except psutil.NoSuchProcess:
+                    break
+                observe_loads()
+                time.sleep(.02)
+            if proc.wait(timeout=2):
+                raise ValueError(f"{name} exit {proc.returncode}, see {name}/run.log and stdout.log")
+        finally:
+            if proc.poll() is None:
+                proc.kill()
+                proc.wait()
+        if opts.get("reload"):
+            observe_loads()
+            return samples
+        peak["temp_files"] = sum(p.is_file() for p in self.temp.rglob("*"))
+        log = self.log(name)
+        for key, value in re.findall(r"\b(vram_bytes|live_objects)=(\d+)", log):
+            peak[key] = int(value)
+        (self.out/name/"resources.json").write_text(json.dumps(peak), encoding="utf-8")
+        return peak
+
+    def peers(self, perturb=False):
+        prefix = "boundary" if perturb else "net"
+        with socket.socket(socket.AF_INET, socket.SOCK_DGRAM) as sock:
+            sock.bind(("127.0.0.1", 0))
+            port = str(sock.getsockname()[1])
+        procs = []
+        deadline = time.monotonic()+self.timeout
+        try:
+            for role in ("host", "guest"):
+                name = f"{prefix}/{role}"
+                proc = self.start(name, role=role, port=port, perturb=perturb and role == "guest")
+                procs.append(proc)
+                if role == "host":
+                    time.sleep(.4)
+            while any(p.poll() is None for p in procs):
+                if any(p.poll() for p in procs):
+                    break
+                if time.monotonic() >= deadline:
+                    raise TimeoutError(f"{prefix} peer timeout")
+                time.sleep(.05)
+            exits = [p.poll() for p in procs]
+        finally:
+            for proc in procs:
+                if proc.poll() is None:
+                    proc.kill()
+                proc.wait()
+        return exits, [self.log(f"{prefix}/{role}") for role in ("host", "guest")]
+
+
+def sweep(args, game, scene):
+    slug, sid = game["game"], scene["id"]
+    folder = args.out / slug / sid / uuid4().hex[:8]
+    folder.mkdir(parents=True)
+    row = dict(game=slug, console=game["console"], scene=sid, frame=scene["frame"],
+               evidence=folder.relative_to(args.out).as_posix())
+    paths = resolve(game)
+    missing = [f"Missing {k} {p}" for k, p in paths.items() if not p.is_file()]
+    if missing:
+        return dict(row, status="SKIP", gates={"capture": dict(status="SKIP", missing=missing)})
+    try:
+        runner = Runner(game, scene, paths, folder, args.timeout)
+        ref = qa_baselines.load(args.baselines / game["console"] / slug / sid, scene["frame"])
+        gates = qa_gates.evaluate(runner, ref)
+    except Exception as exc:
+        gates = {"capture": dict(status="FAIL", issues=[str(exc)])}
+    states = {v["status"] for v in gates.values()}
+    status = "FAIL" if "FAIL" in states else "PARTIAL" if "PARTIAL" in states else "PASS"
+    return dict(row, status=status, gates=gates)
+
+
+def main():
+    parser = argparse.ArgumentParser(description=__doc__)
+    parser.add_argument("--game", default="all")
+    parser.add_argument("--console", type=str.lower)
+    parser.add_argument("--tier", choices=("fast", "full"), default="fast")
+    parser.add_argument("--scene")
+    parser.add_argument("--out", type=Path, default=ROOT/".work/qa")
+    parser.add_argument("--manifests", type=Path, default=qa_baselines.SCENES)
+    parser.add_argument("--baselines", type=Path, default=qa_baselines.BASELINES)
+    parser.add_argument("--timeout", type=int, default=240, help="seconds per capture or peer pair")
+    args = parser.parse_args()
+    args.out = args.out.resolve()
+    rows = []
+    for path in sorted(args.manifests.glob("*.json")):
+        if args.game not in ("all", path.stem):
+            continue
+        game = json.loads(path.read_text(encoding="utf-8"))
+        if args.console and args.console != game["console"]:
+            continue
+        for scene in game["scenes"]:
+            if args.scene and args.scene != scene["id"]:
+                continue
+            if not args.scene and args.tier == "fast" and not scene.get("fast"):
+                continue
+            print(game["game"], scene["id"], flush=True)
+            rows.append(sweep(args, game, scene))
+            print(rows[-1]["status"], flush=True)
+            status = qa_report.write(args.out, rows)
+    if not rows:
+        parser.error("no matching scenes")
+    print(args.out / "QA_REPORT.md")
+    return int(status == "FAIL")
+
+
+if __name__ == "__main__":
+    sys.exit(main())

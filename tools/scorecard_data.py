@@ -1,5 +1,5 @@
 """The readers behind tools/scorecard.py (not a tool itself). Everything here only reads: workspaces' state files, the
-DecompPipeline checkout, and (for sources not landed yet) other branches through `git ls-tree` / `git show`.
+PortPipeline checkout, and (for sources not landed yet) other branches through `git ls-tree` / `git show`.
 """
 import fnmatch
 import json
@@ -13,7 +13,7 @@ import sys
 from scorecard_records import BUSY, busy_totals, oplog_records, operator_steps, whole_run  # noqa: F401  (the scorecard's)
 from scorecard_records import job_days  # noqa: F401  (the scorecard's job registry section)
 
-TOOL = pathlib.Path(__file__).resolve().parents[1]  # DecompPipeline/
+TOOL = pathlib.Path(__file__).resolve().parents[1]  # PortPipeline/
 if str(TOOL) not in sys.path:
     sys.path.insert(0, str(TOOL))
 from core import in_game  # noqa: E402  (standard library only: no workspace needed)
@@ -58,7 +58,7 @@ def load_json(p, default=None):
 
 
 class Sources:
-    """Files of the DecompPipeline checkout `tool`, falling back to the `pending` git refs (branches not landed)."""
+    """Files of the PortPipeline checkout `tool`, falling back to the `pending` git refs (branches not landed)."""
 
     def __init__(self, tool=TOOL, pending=()):
         self.tool = pathlib.Path(tool)

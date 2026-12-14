@@ -13,6 +13,10 @@
 #include "pvr_int.h"
 #include "platform.h"
 
+extern const int dc_snap_ui;
+const int dc_snap_ui_default = 0;
+#pragma comment(linker, "/alternatename:_dc_snap_ui=_dc_snap_ui_default")
+
 #define ISP_CULL_SHIFT 27
 #define ISP_GOURAUD (1u << 23)
 #define CULL_CCW 2u
@@ -80,6 +84,10 @@ static void widen_full_screen(PvrVtx *o, u32 flags, u32 tsp)
     }
     if (x0 < -1.0f || x0 > 0.5f || x1 < 639.0f || x1 > 641.0f || y0 > 0.5f || y1 < 479.0f) return;
     for (u32 i = 0; i < 3u; i++) {
+        if (dc_snap_ui && !(flags & PVR_BF_TEXTURE)) {
+            if (o[i].x == 639.0f) o[i].x = 640.0f;
+            if (o[i].y == 479.0f) o[i].y = 480.0f;
+        }
         o[i].x = 320.0f + (o[i].x - 320.0f) * k;
         o[i].y = 240.0f + (o[i].y - 240.0f) * ky;
     }
@@ -95,6 +103,29 @@ static int past_screen(const PvrVtx *o)
     return 0;
 }
 
+/* Some engines bias the far edge of every 2D tile inward by a fraction
+ * of a pixel. On the original grid both edges cover the same samples.
+ * Reconstruct that coverage before scaling, also collapsing zero-width
+ * space glyphs. Leave projected meshes and the stock resolution alone. */
+static f32 sample_edge(f32 x)
+{
+    if (!(x > -32768.0f && x < 32768.0f)) return x;
+    s32 i = (s32)x;
+    return (f32)(i + (x - (f32)i >= 0.5f) - (x - (f32)i < -0.5f));
+}
+
+static void snap_tile(PvrVtx *o, u32 flags)
+{
+    if (!dc_snap_ui || g_gfx.draw_h <= 480u || !(flags & PVR_BF_TEXTURE)) return;
+    if (o[0].z != o[1].z || o[0].z != o[2].z) return;
+    if (o[0].x != o[1].x && o[0].x != o[2].x && o[1].x != o[2].x) return;
+    if (o[0].y != o[1].y && o[0].y != o[2].y && o[1].y != o[2].y) return;
+    for (u32 i = 0; i < 3u; i++) {
+        o[i].x = sample_edge(o[i].x);
+        o[i].y = sample_edge(o[i].y);
+    }
+}
+
 static void emit(PvrScene *s, const PvrVtx *a, const PvrVtx *b, const PvrVtx *c)
 {
     PvrBatch *bt = &s->batch[s->nbatch - 1u];
@@ -104,6 +135,15 @@ static void emit(PvrScene *s, const PvrVtx *a, const PvrVtx *b, const PvrVtx *c)
     if (g_pvr_debug & PVR_DBG_NOCULL) cull = 0;
     if ((cull == CULL_CCW && area < 0.0f) || (cull == CULL_CW && area > 0.0f)) return;
     if (!finite_depth(a->z) || !finite_depth(b->z) || !finite_depth(c->z)) {
+        /* The shader reconstructs clip w from reciprocal depth. If all
+         * three w values are negative, no point can enter the clip volume.
+         * Keep reporting crossings, zero and invalid depths separately. */
+        if (finite_depth(-a->z) && finite_depth(-b->z) && finite_depth(-c->z)) {
+            static int noted;
+            if (!noted) port_log("pvr: culled triangle wholly behind the eye (list %u)\n", bt->list);
+            noted = 1;
+            return;
+        }
         pvr_todo("pvr: a vertex with 1/w <= 0 or not finite (list %u)", bt->list);
         return;
     }
@@ -121,6 +161,7 @@ static void emit(PvrScene *s, const PvrVtx *a, const PvrVtx *b, const PvrVtx *c)
         o[0].offset = o[1].offset = c->offset;
     }
     if (!s->beyond && past_screen(o)) s->beyond = 1;
+    snap_tile(o, bt->flags);
     widen_full_screen(o, bt->flags, bt->tsp);
     for (u32 i = 0; i < 3u; i++) {
         o[i].batch = s->nbatch - 1u;
@@ -131,6 +172,40 @@ static void emit(PvrScene *s, const PvrVtx *a, const PvrVtx *b, const PvrVtx *c)
     }
     s->nvtx += 3u;
     bt->count += 3u;
+}
+
+/* A scrolling panorama drawn as two consecutive copies of a screen-wide
+ * strip. Reuse the outer tile on each exposed side without changing UVs,
+ * central projection or how much of the world the guest simulates. */
+static void extend_panorama(PvrScene *s)
+{
+    const PvrBatch *b = &s->batch[s->nbatch - 1u];
+    if (!dc_snap_ui || b->count != 12u || b->list != PVRX_LIST_OPAQUE ||
+        !(b->flags & PVR_BF_TEXTURE) || port_widescreen() <= 1.0f) return;
+    PvrVtx quad[6];
+    const PvrVtx *v = s->vtx + b->first;
+    f32 left = v[0].x, mid = v[1].x, right = v[7].x;
+    if (!(left >= -641.0f && left <= 1.0f) || mid != v[6].x || mid - left < 639.99f || mid - left > 640.01f ||
+        right - mid < 639.99f || right - mid > 640.01f || v[2].y - v[0].y < 100.0f) return;
+    for (u32 i = 0; i < 6; i++) {
+        if (v[i].z != v[0].z || v[i+6].z != v[0].z || v[i].y != v[i+6].y ||
+            v[i].u != v[i+6].u || v[i].v != v[i+6].v) return;
+    }
+    memcpy(quad, v, sizeof quad);
+    f32 reach = 320.0f * (port_widescreen() - 1.0f);
+    for (int side = -1; side <= 1; side += 2) {
+        f32 edge = side < 0 ? left : right;
+        if (side < 0 ? edge > -reach : edge < 640.0f + reach) {
+            PvrVtx copy[6];
+            f32 start = side < 0 ? edge - 640.0f : edge;
+            for (u32 i = 0; i < 6; i++) {
+                copy[i] = quad[i];
+                copy[i].x = quad[i].x == left ? start : start + 640.0f;
+            }
+            emit(s, copy, copy + 1, copy + 2);
+            emit(s, copy + 3, copy + 4, copy + 5);
+        }
+    }
 }
 
 void tb_vertex(PvrScene *s, const PvrVtx *v, int end_of_strip)
@@ -145,7 +220,10 @@ void tb_vertex(PvrScene *s, const PvrVtx *v, int end_of_strip)
     s->strip[0] = s->strip[1];
     s->strip[1] = *v;
     s->strip_n++;
-    if (end_of_strip) s->strip_n = 0;
+    if (end_of_strip) {
+        if (dc_snap_ui && s->strip_n == 4u) extend_panorama(s);
+        s->strip_n = 0;
+    }
 }
 
 void tb_quad(PvrScene *s, const PvrVtx v[4])

@@ -170,6 +170,7 @@ u32 pad_style_serial(void);
 void pad_style_poll(void);
 void pad_style_tick(void); /* every read, live or not: a test's --pad-style swaps, and the game's log */
 void pad_style_used(u32 device); /* a press on this SDL device (0: the keyboard) */
+int pad_keyboard_last(void);     /* 1: the device last pressed was the keyboard (0 before any, or a pad) */
 int pad_art_on(void);          /* --pad-art, the Input menu's Controller pictures */
 void pad_art_set(int on);
 int pvr_pack_has_style(int style); /* pvr/pvr_pack.c: a pack in use has pictures for this style */
@@ -305,7 +306,12 @@ typedef struct PortSpeedClock {
 } PortSpeedClock;
 int port_speed_option(const char *arg, const char *value); /* --fast-forward-test VB+N (the speed and toggle: game_options.c) */
 void port_speed_allow(int on);
-u32 port_speed(void);
+u32 port_speed(void); /* sample the controls on the console thread */
+u32 port_speed_rate(void); /* published multiplier for host workers, 16 for free-running real-time clocks */
+u64 port_speed_offset_100ns(void); /* elapsed fast-forward bonus for device clocks based on FILETIME */
+s64 port_speed_counter(void); /* guest QPC, continuous across speed changes, safe on concurrent readers */
+u64 port_guest_ticks(u32 hz); /* host_ticks with fast forward applied */
+int port_speed_skip_present(void); /* drop only the final host copy, never a guest frame */
 s64 port_speed_clock(PortSpeedClock *c, s64 now, u32 speed); /* now + c->ahead, ahead grown by (speed - 1) x the time since the last
                                                                  read; at speed 1 by Game speed's (P/100 - 1) x it */
 void port_speed_key(int down);                     /* host_window.cpp: Tab */

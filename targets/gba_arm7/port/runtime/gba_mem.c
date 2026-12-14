@@ -148,6 +148,8 @@ static uint16_t peek16(Gba *g, uint32_t a)
         value = (uint16_t)(gba_read8(g, a) * 0x101u);
     } else {
         a &= ~1u;
+        if (a >> 24 == 4 && (a & 0xffffffu) < sizeof g->io)
+            return gba_io_read(g, a & 0x3feu);
         value = (uint16_t)(gba_read8(g, a) | (gba_read8(g, a + 1) << 8));
     }
     return value;

@@ -37,7 +37,7 @@
 // then one per slot fall-on: function, branch, fall-on, slot, status, bytes added);
 // 1 the game ranges, "lo-hi,lo-hi" in hex. Runs on the master after TcSwitch, before TcCatalog (core/ghidra.py), so a
 // body TcSwitch recomputes from flow keeps its continuation.
-//@category DecompPipeline
+//@category PortPipeline
 import ghidra.app.cmd.disassemble.DisassembleCommand;
 import ghidra.app.script.GhidraScript;
 import ghidra.program.model.address.*;

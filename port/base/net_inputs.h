@@ -16,7 +16,8 @@ typedef struct { uint16_t len; uint8_t data[NET_INPUT_MSG]; } NetInputMsg;
 
 typedef struct {
     uint32_t next_send;          /* the sequence number of the next message */
-    NetInputMsg sent[NET_INPUT_REPEAT];
+    uint32_t acked; /* first message not yet delivered by the peer */
+    NetInputMsg sent[NET_INPUT_HELD];
     uint32_t next_recv;          /* the only message net_inputs_next may hand out */
     uint8_t held_used[NET_INPUT_HELD];
     NetInputMsg held[NET_INPUT_HELD];

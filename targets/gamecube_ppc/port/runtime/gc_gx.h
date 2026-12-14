@@ -73,17 +73,18 @@ u32 gx_tlut_gen(void); /* bumped when a TLUT load changes TMEM's bytes */
 /* gc_gx_texcache.c: the texture each map's BP registers name, as a shader resource; samplers; EFB copies */
 struct ID3D11ShaderResourceView;
 struct ID3D11SamplerState;
-struct ID3D11ShaderResourceView *gx_tex_bind(u32 map, struct ID3D11SamplerState **samp);
+struct ID3D11ShaderResourceView *gx_tex_bind(u32 map, struct ID3D11SamplerState **samp, u64 *key);
 void gx_tex_invalidate(void); /* BP 0x66: the game says texture memory changed */
 void gx_tex_new_frame(void);
 void gx_tex_efb_copy(u32 addr, u32 ctl, void *efb_tex, u32 x, u32 y, u32 w, u32 h); /* ctl: BP 0x52 (its format) */
 extern u32 gx_tex_views; /* the draw's EFB copies' views, 4 bits a map (gc_gx_texcache.c); cleared before its maps bind */
 extern u32 gx_tex_prec;  /* their EFB's format, 2 bits a map: 1 no alpha (reads 255), 2 RGBA6, 3 RGB565 */
+extern u32 gx_tex_solid; /* one bit per bound map proven to sample a single RGBA value */
 void gx_tex_report(void);
 
 /* gc_gx_tev.c: the TEV shader's source and its constants from BP */
 extern const char gx_tev_hlsl[];
-#define GX_TEV_CB_WORDS 108u
+#define GX_TEV_CB_WORDS 116u
 void gx_tev_constants(u32 *cb);
 
 /* gc_gx_d3d.c: the host's side */

@@ -23,11 +23,13 @@ def _bt(ins):
     if d[0] == "m" and s[0] == "r":  # the bit offset is signed and reaches past the addressed word
         if bits != 32:
             raise Unsupported(mn + " m16")
-        c = ("{ u32 o = %s; u32 p = %s + (u32)(((s32)o >> 5) * 4); u32 v = rd32(p), m = 1u << (o & 31u); "
-             "cf = (v >> (o & 31u)) & 1u; %s}" % (rd(s), ea(d), "wr32(p, %s); " % upd if upd else ""))
+        c = ("{ u32 o = %s; u32 p = %s + (u32)(((s32)o >> 5) * 4); u32 v = rd32(p)%s; "
+             "cf = (v >> (o & 31u)) & 1u; %s}" % (rd(s), ea(d), ", m = 1u << (o & 31u)" if upd else "",
+                                                 "wr32(p, %s); " % upd if upd else ""))
         return c, fl
-    c = "{ u32 o = %s & %du; u32 v = %s, m = 1u << o; cf = (v >> o) & 1u; %s}" % (
-        rd(s), bits - 1, rd(d), wr(d, mask(bits, upd)) + " " if upd else "")
+    # a plain bt writes nothing back, so it makes no mask (an unused local is a /W4 warning)
+    c = "{ u32 o = %s & %du; u32 v = %s%s; cf = (v >> o) & 1u; %s}" % (
+        rd(s), bits - 1, rd(d), ", m = 1u << o" if upd else "", wr(d, mask(bits, upd)) + " " if upd else "")
     return c, fl
 
 
@@ -97,16 +99,20 @@ def _xchg_ops(ins):
 
 def _misc(ins):
     mn = ins.mn
+    if mn == "bswap":
+        d, = ins.ops
+        swap = "(v << 24) | ((v & 0xff00u) << 8) | ((v >> 8) & 0xff00u) | (v >> 24)"
+        return "{ u32 v = %s; %s }" % (rd(d), wr(d, swap)), NONE
     if mn == "xlatb":
         return wr(("r", 0, 8), "rd8(ebx + (eax & 0xffu))"), NONE
     if mn == "enter":
         return "{ esp -= 4u; wr32(esp, ebp); ebp = esp; esp -= %s; }" % hx(ins.ops[0][1]), NONE
     if mn == "pushfd":
-        irq_flag = "(c->irq_disabled ? 0u : 0x200u)" if PORT else "0x200u"
-        return ("{ u32 t = cf | 2u | (pf << 2) | (af << 4) | (zf << 6) | (sf << 7) | " + irq_flag + " | (df << 10) | (of << 11); "
+        system_flags = "(c->irq_disabled ? 0u : 0x200u) | c->eflags_id" if PORT else "0x200u"
+        return ("{ u32 t = cf | 2u | (pf << 2) | (af << 4) | (zf << 6) | (sf << 7) | " + system_flags + " | (df << 10) | (of << 11); "
                 "esp -= 4u; wr32(esp, t); }"), (0, 0, 0, ALL)
     if mn == "popfd":
-        irq_restore = "c->irq_disabled = !(t & 0x200u); " if PORT else ""
+        irq_restore = "c->irq_disabled = !(t & 0x200u); c->eflags_id = t & 0x200000u; " if PORT else ""
         return ("{ u32 t = rd32(esp); esp += 4u; cf = t & 1u; pf = (t >> 2) & 1u; af = (t >> 4) & 1u; "
                 "zf = (t >> 6) & 1u; sf = (t >> 7) & 1u; df = (t >> 10) & 1u; of = (t >> 11) & 1u; "
                 + irq_restore + "}"), (6, ALL, 0, 0)
@@ -118,6 +124,8 @@ def _misc(ins):
         return "{ u64 t = xb_rdtsc(); eax = (u32)t; edx = (u32)(t >> 32); }", NONE
     if mn == "cpuid":
         return "{ u32 r[4]; xb_cpuid(eax, ecx, r); eax = r[0]; ebx = r[1]; ecx = r[2]; edx = r[3]; }", NONE
+    if mn == "int2d":
+        return "XB_SAVE(c); xb_trap(c, %s, 0x2du); XB_LOAD(c);" % hx(ins.addr), NONE
     if mn in ("int3", "hlt"):
         return "XB_SAVE(c); xb_trap(c, %s, %du); return;" % (hx(ins.addr), 3 if mn == "int3" else 0xF4), NONE
     port, bits = ins.ops
@@ -128,5 +136,5 @@ def _misc(ins):
 
 HANDLERS = {"bsf": _scan, "bsr": _scan, "bt": _bt, "bts": _bt, "btr": _bt, "btc": _bt, "shld": _dshift,
             "shrd": _dshift, "rcl": _rc, "rcr": _rc, "cmpxchg": _xchg_ops, "xadd": _xchg_ops,
-            **{k: _misc for k in ("xlatb", "enter", "pushfd", "popfd", "salc", "rdtsc", "cpuid", "int3", "hlt", "in",
+            **{k: _misc for k in ("bswap", "xlatb", "enter", "pushfd", "popfd", "salc", "rdtsc", "cpuid", "int2d", "int3", "hlt", "in",
                                   "out", "cli", "sti")}}

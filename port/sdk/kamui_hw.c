@@ -29,6 +29,7 @@
 #include "game.h"
 #include "platform.h"
 #include "port.h"
+#include "pvr.h"
 #include "sh4_context.h"
 
 #define PVR_REGS 0xa05f8000u
@@ -37,6 +38,10 @@
 #define CORE6_CHIP_ID 0x17fd11dbu
 #define CORE6_REVISION 0x11u
 #define SYNC_STATUS 0x10c
+#define FPU_SHAD_SCALE 0x074u
+#define PAL_RAM_CTRL 0x108u
+#define PAL_RAM 0x1000u
+#define PAL_ENTRIES 1024u
 #define LINES 525u
 #define BLANK_LINE 480u
 #define SYNC_VSYNC 0x2000u
@@ -108,7 +113,17 @@ void kmiRegisterPhIntHandler(u32 handler)
 /* A register write: stored, then looked at by kamui_ta.c (STARTRENDER, TA_LIST_INIT). Kamui returns 1. */
 u32 kmiWriteRegister(s32 reg, u32 value)
 {
-    *(volatile u32 *)(uintptr_t)(PVR_REGS + (u32)reg) = value;
+    u32 offset = (u32)reg;
+    *(volatile u32 *)(uintptr_t)(PVR_REGS + offset) = value;
+    /* A translated partial palette upload can run alongside native kmSetPaletteData and
+     * kmRender. That render bypasses kamui_ta's register snapshot. Forward only the
+     * written word so untouched banks keep any colours set through the SDK. */
+    if (offset == FPU_SHAD_SCALE)
+        pvr_set_cheap_shadow((value & 0x100u) ? (s32)(value & 255u) : -1);
+    else if (offset == PAL_RAM_CTRL)
+        pvr_set_palette_format(value);
+    else if (offset - PAL_RAM < PAL_ENTRIES * 4u && !(offset & 3u))
+        pvr_set_palette((offset - PAL_RAM) / 4u, &value, 1u);
     kamui_ta_poll();
     return 1;
 }

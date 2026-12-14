@@ -41,7 +41,7 @@ static void resolved_cube_note(u32 header, unsigned face, unsigned level)
     } else {
         u32 align = (f0 >> 31) || bytes >= 8 ? 32u : 256u / bytes;
         base = mip;
-        for (k = 1; k <= level; k++) {
+        for (k = 1; ; k++) {
             if (stored > 1) stored >>= 1;
             pitch = (stored + align - 1u) & ~(align - 1u);
             stride = cube_face_stride(stored, pitch, bytes);

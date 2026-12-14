@@ -37,7 +37,7 @@
 // Script args: 0 output file (one line per change: rule, address, what, why); 1 (optional) the catalog_overrides
 // file. Runs on the master after TcOrphans, before TcJumpIn (a new jump target may be a jump-in continuation), TcPrune
 // (which removes a decoded target that cannot run) and TcSwitch (core/catalog_fixups.py). Idempotent.
-//@category DecompPipeline
+//@category PortPipeline
 import ghidra.app.cmd.function.CreateFunctionCmd;
 import ghidra.app.script.GhidraScript;
 import ghidra.program.model.address.*;

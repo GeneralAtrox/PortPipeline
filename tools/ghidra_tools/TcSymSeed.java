@@ -9,7 +9,7 @@
 // "addr<TAB>name<TAB>skipped<TAB>reason". A seed is skipped when its address is outside the loaded image, inside
 // another function's body, inside an instruction, defined as data, listed as data/not_entry, does not decode, decodes
 // into a bad instruction (the decode is undone), or Ghidra makes no function there (likewise undone).
-//@category DecompPipeline
+//@category PortPipeline
 import ghidra.app.cmd.disassemble.DisassembleCommand;
 import ghidra.app.script.GhidraScript;
 import ghidra.program.model.address.*;

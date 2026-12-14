@@ -23,7 +23,7 @@
 //   server then refuses to start ("TcServe: mutable static ...") rather than serve stale state.
 //
 // Stack sampling (tools/bench_rawc.py), off unless TCSERVE_SAMPLE_MS and TCSERVE_SAMPLE_DIR are set: TcSampler.java.
-//@category DecompPipeline
+//@category PortPipeline
 import generic.jar.ResourceFile;
 import ghidra.app.script.GhidraScript;
 import ghidra.app.script.ScriptControls;

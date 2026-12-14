@@ -158,4 +158,21 @@ def probe_cell_16bit():
     return p
 
 
-SCENES_V2 = {"windows": windows, "line_scroll": line_scroll, "rbg0": rbg0, "rbg0_bitmap": rbg0_bitmap, "probe_cell_16bit": probe_cell_16bit}
+def probe_rgb_window():
+    """An MSB-only polygon reveals the blue background. Adjacent RGB near-black stays opaque."""
+    p = Pack()
+    p.scene = "probe_rgb_window"
+    p.set2(0, 0x8000)
+    p.set2(0xE0, 0x0033)
+    p.set2(0xF0, 0x0004)
+    w16(p.v2_vram, 0, _g(0, 12, 31))
+    v = V1List(p)
+    v.cmd(9, xy=((0, 0), (0, 0), (319, 223)))
+    for x, c in ((20, 0x8000), (170, 0x8001)):
+        v.cmd(4, pmod=0, colr=c, xy=((x, 20), (x + 120, 20), (x + 120, 200), (x, 200)))
+    v.end()
+    return p
+
+
+SCENES_V2 = {"windows": windows, "line_scroll": line_scroll, "rbg0": rbg0, "rbg0_bitmap": rbg0_bitmap,
+             "probe_cell_16bit": probe_cell_16bit, "probe_rgb_window": probe_rgb_window}

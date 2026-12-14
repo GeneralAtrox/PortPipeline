@@ -110,7 +110,7 @@ def command(game, machine, remote_project=None, disc=None):
     if miss:
         raise ValueError(MISS[miss[0]][0])
     if machine != "Main laptop":
-        raise ValueError("The nativiser tool has no remote option, and where DecompPipeline lives on %s is not recorded, so it cannot run there." % machine)
+        raise ValueError("The nativiser tool has no remote option, and where PortPipeline lives on %s is not recorded, so it cannot run there." % machine)
     argv = [sys.executable, str(TOOL), "report"]
     for k, v in rec["seg"].items():
         argv += ["--seg", "%s=%s" % (k, v)]

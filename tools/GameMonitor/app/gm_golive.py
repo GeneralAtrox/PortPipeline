@@ -1,7 +1,7 @@
 """Game Monitor: step 6 (Playtest loop), the go-live checks and the Go live button.
 
 Nearest existing: port/tools/replay_compare.py (the replay compare) and tools/launcher_check.ps1 (the launcher check) are the tools; this file only
-builds one command that runs them (at the same time, or in that order with GM_GOLIVE_OVERLAP=0) and reads their output. docs/launcher_backup/live/live_push.py is the Go live tool: it runs on
+builds one command that runs them (at the same time, or in that order with GM_GOLIVE_OVERLAP=0) and reads their output. tools/GameMonitor/live/live_push.py is the Go live tool: it runs on
 laptop2 (through gm_remote.py) only on his click and his confirm naming the game and the build.
 Worked out, not typed: the live build is the one his Start Game.bat runs (gm_recs.build), the recording the one he picks (gm_recs.recordings),
 the new build the one an agent named when it reported a fix on the fix queue ("build" on the item: the report route's field, or a path in the
@@ -27,7 +27,7 @@ import gm_visible
 KIT = gm_onboard.KIT
 COMPARE = KIT / "port" / "tools" / "replay_compare.py"
 LCHECK = KIT / "tools" / "launcher_check.ps1"
-LIVE_PUSH = KIT / "docs" / "launcher_backup" / "live" / "live_push.py"
+LIVE_PUSH = KIT / "tools" / "GameMonitor" / "live" / "live_push.py"
 LABEL = "Run the go-live checks"
 LIMIT = 3600
 ENV = {"MAIN_LAPTOP_OK": "launcher-check"}
@@ -136,7 +136,7 @@ def command(game, machine, remote_project=None, rec=None):
     if miss:
         raise ValueError(why)
     if machine != "Main laptop":
-        raise ValueError("The kit's compare and launcher check need DecompPipeline and the game's builds on %s, and where they live there is not recorded." % machine)
+        raise ValueError("The kit's compare and launcher check need PortPipeline and the game's builds on %s, and where they live there is not recorded." % machine)
     w = work(game)
     args = [a for a in r["args"] if a != "--disc" and a != r["disc"]]
     cmp_ = [sys.executable, str(COMPARE), "--disc", r["disc"], "--out", str(w / "compare"), "--old", r["live"], "--new", r["candidate"], "--replay", r["replay"],

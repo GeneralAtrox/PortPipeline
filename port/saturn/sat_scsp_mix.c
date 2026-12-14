@@ -1,6 +1,6 @@
 /* The SCSP's 32 voices: PCM from sound RAM (16 or 8 bit, looped or one-shot) at the pitch the slot registers give, shaped by
  * the envelope generator (attack, two decays, release) and the total level, sent to the left and right outputs by DISDL and
- * DIPAN. Not modelled: the DSP and its effect sends (EFSDL), the LFOs, FM between slots, noise and the key-rate scaling of the
+ * DIPAN. sat_scsp_effects.c handles DSP sends. Not modelled: the LFOs, FM between slots, noise and the key-rate scaling of the
  * envelope rates. Attack is linear in attenuation here (the chip's curve is steeper at first). Rates and times follow the
  * SCSP's published tables; the output is checked by the WAV a run writes (`--wav`), not by ear alone.
  *
@@ -16,6 +16,7 @@
 #include <math.h>
 #include <string.h>
 #include "sat_scsp.h"
+#include "sat_stems.h"
 #include "sat_sys.h"
 
 enum { NSLOTS = 32, ATTACK = 0, DECAY1, DECAY2, RELEASE };
@@ -152,6 +153,7 @@ static void envelope(Slot *s)
 void sat_mix_sample(s32 *left, s32 *right)
 {
     float l = 0.0f, r = 0.0f;
+    int wet = sat_effects_on && sat_effects_begin(1);
     for (int n = 0; n < NSLOTS; n++) {
         Slot *s = &g_slot[n];
         u32 nx;
@@ -165,6 +167,7 @@ void sat_mix_sample(s32 *left, s32 *right)
         v = (float)a + (float)(b - a) * ((float)s->frac / 65536.0f);
         total = s->att + (float)s->tl * 4.0f;
         gain = total >= 1023.0f ? 0.0f : exp2f(-total / 64.0f);
+        if (wet) sat_effects_send((u32)n, 0, v * gain);
         l += v * gain * s->gl;
         r += v * gain * s->gr;
         envelope(s);
@@ -179,6 +182,7 @@ void sat_mix_sample(s32 *left, s32 *right)
     {
         u32 mv = sat_scsp_regs[0x401] & 15u;
         float m = mv ? exp2f(-0.5f * (float)(15 - (int)mv)) : 0.0f;
+        if (wet) sat_effects_mix(1, m);
         *left = (s32)(l * m);
         *right = (s32)(r * m);
     }
@@ -189,11 +193,12 @@ void sat_mix_block(s16 *out, u32 n)
     float L[16], R[16], m;
     u32 mv = sat_scsp_regs[0x401] & 15u;
     if (n > 16u) n = 16u;
+    int wet = sat_effects_on && sat_effects_begin(n);
     for (u32 i = 0; i < n; i++) L[i] = R[i] = 0.0f;
     for (int k = 0; k < NSLOTS; k++) {
         Slot *s = &g_slot[k];
         float last = -1.0f, gain = 0.0f;
-        int loud = s->gl != 0.0f || s->gr != 0.0f;
+        int loud = wet || s->gl != 0.0f || s->gr != 0.0f;
         for (u32 i = 0; i < n && s->on; i++) {
             float total = s->att + (float)s->tl * 4.0f;
             if (total != last) last = total, gain = total >= 1023.0f ? 0.0f : exp2f(-total / 64.0f);
@@ -204,6 +209,7 @@ void sat_mix_block(s16 *out, u32 n)
                 if (s->lpctl && s->lea > s->lsa && nx > s->lea) nx = s->lsa + (nx - s->lea - 1u);
                 b = fetch(s, nx);
                 v = (float)a + (float)(b - a) * ((float)s->frac / 65536.0f);
+                if (wet) sat_effects_send((u32)k, i, v * gain);
                 L[i] += v * gain * s->gl;
                 R[i] += v * gain * s->gr;
             }
@@ -218,6 +224,7 @@ void sat_mix_block(s16 *out, u32 n)
         }
     }
     m = mv ? exp2f(-0.5f * (float)(15 - (int)mv)) : 0.0f;
+    if (wet) sat_effects_mix(n, m);
     for (u32 i = 0; i < n; i++) {
         s32 l = (s32)(L[i] * m), r = (s32)(R[i] * m);
         out[2 * i] = (s16)(l > 32767 ? 32767 : l < -32768 ? -32768 : l);
@@ -234,4 +241,11 @@ u32 sat_mix_active(void)
 
 void sat_mix_reset(void) { memset(g_slot, 0, sizeof g_slot); }
 
-void sat_mix_state(SatSt *io) { sat_st(io, g_slot, sizeof g_slot); }
+void sat_mix_state(SatSt *io)
+{
+    sat_st(io, g_slot, sizeof g_slot);
+    if (sat_st_loading(io)) {
+        sat_effects_reset();
+        sat_stems_flush();
+    }
+}

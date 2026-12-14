@@ -1,12 +1,4 @@
-/* "Copy agent prompt" (scene_dump.h): the JSON an agent gets, with the frame and the session recording beside it.
- *   task          the game and the scene fields its map names for the task, on one line
- *   problem       empty: the user says what is wrong
- *   how_to_reach  first, with a state: the port.exe command that loads the dump's save state and dumps this frame again (in
- *                 seconds; a Dreamcast's state replays: PORT_CONSOLE_STATE_REPLAY); then the command that replays the session from boot to this frame (session.c), the proof
- *   scene         the vertical blank, the frame, the pad reads, and the map's fields read from guest RAM
- *   files         what to read and edit in this scene (the map's rules), relative to files.root
- *   capture       the files written; build: the version, the executable, the arguments and the launcher
- *   host          the input devices, the output, the frame rate, and the log's warnings and last lines
+/* Shared scene dumps, F9 and scripted capture (scene_dump.h).
  * Options: --scene-dump-at V (a dump at vertical blank V), --scene-dir DIR (where; default scene_dumps in the data
  * folder), --stop-at V (exit, code 0, once the frame at vertical blank V is presented and dumped: replays),
  * --watch-ram A@V1:V2 (A hex: logs each write to guest word A, with the stack, in vertical blanks V1 to V2; the same
@@ -29,7 +21,10 @@
 #include "host.h"
 #include "scene_host.h"
 #include "scene_json.h"
+#include "netplay_ui.h"
 #include "session.h"
+#include "frame_diag.h"
+#include "rewind.h"
 
 #define PATH_CAP 520u
 #define SCENE_STATE_WAIT 60u /* vertical blanks a dump waits for its state's safe point */
@@ -64,6 +59,8 @@ typedef struct {
 int scene_dump_option(const char *arg, const char *value)
 {
     if (!value) return 0;
+    if (!strcmp(arg, "--netplay-shot")) { np_ui_capture(value); return 2; }
+    if (rewind_option(arg, value)) return 2;
     if (!strcmp(arg, "--scene-dump-at")) g_at = (u32)strtoul(value, NULL, 10);
     else if (!strcmp(arg, "--scene-dir")) strcpy_s(g_dir, sizeof g_dir, value);
     else if (!strcmp(arg, "--stop-at")) g_stop = (u32)strtoul(value, NULL, 10);
@@ -76,8 +73,6 @@ int scene_dump_option(const char *arg, const char *value)
     } else return 0;
     return 2;
 }
-
-void scene_dump_request(void) { g_requested = 1; }
 
 /* An argument for the replay command: this run's option and value, if it had one (a file: absolute, for any folder). */
 void scene_carry(Json *c, const char *opt, int file)
@@ -137,15 +132,19 @@ static void strings(Json *j, char *const *list, int n)
     json_put(j, "]");
 }
 
-static void document(Json *j, const char *base, u32 frame, int bmp, int rec, const DumpState *st)
+static void netplay_json(Json *j);
+
+static void document(Json *j, const char *base, u32 frame, int bmp, int rec, const DumpState *st, int age)
 {
     char exe[PATH_CAP], env[PATH_CAP], path[PATH_CAP], rdir[PATH_CAP];
+    const FrameInfo *hist = frame_history(age, NULL);
+    u32 vb = hist ? hist->vb : port_vblank_count();
     int argc = 0;
     char *const *argv = host_args(&argc);
     PortView v;
     scene_exe_path(exe, sizeof exe);
     sprintf_s(rdir, sizeof rdir, "%s_replay", base);
-    json_put(j, "{\n  \"format\": \"dcport_scene_dump_v1\",\n  \"task\": ");
+    json_put(j, "{\n  \"format\": \"dcport_scene_dump_v1\", \"schema_rev\": 2,\n  \"task\": ");
     Json task = {0};
     json_f(&task, "%s", port_console.game);
     for (u32 i = 0; i < scene_task_count; i++) {
@@ -156,54 +155,44 @@ static void document(Json *j, const char *base, u32 frame, int bmp, int rec, con
     }
     json_str(j, task.p, 4096);
     free(task.p);
-    json_put(j, ",\n  \"problem\": \"\",\n  \"how_to_reach\": [\n    ");
+    json_put(j, ",\n  \"problem\": \"\"");
+    sprintf_s(path, sizeof path, "%s.bmp", base);
+    frame_diag_json(j, age, bmp ? path : NULL);
+    scene_last_crash(j, port_log_path(), NULL);
+    json_put(j, ",\n  \"how_to_reach\": [\n    ");
     if (st->have) {
         sprintf_s(path, sizeof path, "%s.state", base);
-        char *cmd = scene_state_command(path, rdir, port_vblank_count());
+        char *cmd = scene_state_command(path, rdir, vb);
         json_str(j, cmd, 8192);
         free(cmd);
-        json_f(j, ",\n    \"That loads this dump's save state (capture.state, made at vertical blank %u, just before this frame)%s runs "
-                  "without a window to vertical blank %u, where it dumps the frame again into the _replay folder (a .json and a .bmp: "
-                  "compare the .bmp with capture.screenshot), and stops (exit code 0)%s. It loads on any build of this game "
-                  "with the same translated code, so a rebuilt game.exe with a fix in native or kit code takes it (the log notes the other "
-                  "build); another game or disc, other translated code or another state format refuse it, and the log says why. Nothing "
-                  "is pressed after the state's moment, and the game's native code starts from boot, not from the state. The replay "
-                  "below is the proof.\",\n    ", st->vblank, port_console.flags & PORT_CONSOLE_STATE_REPLAY ? ": this console's state is the session's recording from boot, replayed on the "
-                  "fixed clock to that moment (as long as the replay below takes), where the log's 'state: check' line says whether the "
-                  "machine matches the hashes the state holds. It then" : " and", port_vblank_count(), port_console.flags & PORT_CONSOLE_STATE_REPLAY ? "" : ", in seconds");
+        json_f(j, ",\n    \"Load state at vblank %u%s. Replay from boot below verifies the result.\",\n    ",
+               st->vblank, port_console.flags & PORT_CONSOLE_STATE_REPLAY ? " via boot replay" : "");
     } else if (st->why) {
         json_f(j, "\"No save state with this dump (%s): the replay below reaches the frame.\",\n    ", st->why);
     }
     if (rec) {
         sprintf_s(path, sizeof path, "%s.ptrec", base);
-        char *cmd = scene_replay_command(path, rdir, frame, port_vblank_count());
+        char *cmd = scene_replay_command(path, rdir, frame, vb);
         json_str(j, cmd, 8192);
         free(cmd);
-        if (port_console.no_replay)
-            json_f(j, ",\n    \"The fixed-clock replay cannot reach this frame yet for %s: %s. So that command replays this session's recording "
-                      "(the .ptrec) on the real clock, without a window, to frame %u, and writes it as frame_%06u.png in the _replay folder. It "
-                      "reaches the frame, but the picture is near this scene, not the same pixel for pixel. It stops there (exit code 0); add "
-                      "--scene-dump-at %u for a dump of that run.\"",
-                   port_console.game, port_console.no_replay, frame, frame, port_vblank_count());
-        else
-        json_f(j, ",\n    \"That replays this session from boot (the .ptrec recording) on the fixed clock, without a "
-                  "window, to frame %u (vertical blank %u), and writes it as frame_%06u.png in the _replay folder: "
-                  "it matches capture.screenshot (the .bmp) pixel for pixel. It stops there (exit code 0); add "
-                  "--scene-dump-at %u for this dump again, or drop --headless and --stop-at and add --live-input on to watch and play on (the real keyboard and pads are read only then).\"",
-               frame, port_vblank_count(), frame, port_vblank_count());
+        if (port_console.no_replay) {
+            json_put(j, ",\n    \"Real-clock approximation. See replay limitation.\", ");
+            json_str(j, port_console.no_replay, 256);
+        }
     } else {
         json_put(j, "\"No session recording (--record off, or it was cut short): reach the scene by playing.\"");
     }
     json_put(j, ",\n    ");
     json_str(j, "Play it live: build.command_line.", 64);
     json_put(j, "\n  ],\n  \"scene\": {\n");
-    json_f(j, "    \"vblank\": %u,\n    \"frame\": %u,\n    \"pad_reads\": %u,\n    \"replaying\": %s", port_vblank_count(),
-           frame, session_reads(), session_replaying() ? "true" : "false");
+    json_f(j, "    \"vblank\": %u,\n    \"frame\": %u,\n    \"pad_reads\": %u,\n    \"replaying\": %s", vb,
+           frame, hist ? hist->reads : session_reads(), session_replaying() ? "true" : "false");
     for (u32 i = 0; i < scene_field_count; i++) {
         json_f(j, ",\n    \"%s\": ", scene_fields[i].key);
         scene_field_value(j, &scene_fields[i], 0);
     }
-    console_scene_extra(j); /* the console's own state (a Saturn's VDP registers) */
+    if (hist) json_f(j, ",\"historical\":true,\"log_offset\":%llu,\"thumbnail\":\"320x180\"", hist->log_offset);
+    else console_scene_extra(j); /* the console's own state (a Saturn's VDP registers) */
     json_put(j, "\n  },\n  \"files\": {\n    \"root\": ");
     json_str(j, scene_root, PATH_CAP);
     json_put(j, ",\n    \"read\": ");
@@ -229,13 +218,11 @@ static void document(Json *j, const char *base, u32 frame, int bmp, int rec, con
                st->vblank, st->bytes);
     json_put(j, ",\n    \"replay_folder\": ");
     json_str(j, rdir, PATH_CAP);
-    if (port_console.flags & PORT_CONSOLE_FCAP) {
+    if (!hist && (port_console.flags & PORT_CONSOLE_FCAP)) {
         sprintf_s(path, sizeof path, "%s_frame", base);
         json_put(j, ",\n    \"frame_capture\": ");
         json_str(j, path, PATH_CAP);
-        json_put(j, ",\n    \"frame_capture_note\": \"the next frame recorded draw by draw (frame_capture.h): every draw, skipped draw and why, "
-                    "clear, resolve with a picture of the target, target switch and present, in order. Read it first with python "
-                    "port/tools/frame_capture_view.py <folder>\"");
+        json_put(j, ",\"frame_capture_note\":\"Next frame. Inspect with port/tools/frame_capture_view.py.\"");
     }
     json_put(j, ",\n    \"log\": ");
     json_str(j, port_log_path()[0] ? scene_full_path(port_log_path(), path, sizeof path) : "", PATH_CAP);
@@ -260,8 +247,24 @@ static void document(Json *j, const char *base, u32 frame, int bmp, int rec, con
     json_str(j, v.headless ? "headless" : host_window_state(), 32);
     json_f(j, ",\n    \"present\": \"%s\",\n    \"frames_a_second\": %.1f,\n", v.interp ? "interp" : "tick",
            (double)v.presented_fps);
-    scene_log_lists(j, port_log_path(), "    ");
-    json_put(j, "\n  }\n}\n");
+    if (!hist && j->n < 4900) {
+        u32 before = j->n;
+        scene_log_lists(j, port_log_path(), "    ");
+        if (j->n > 5520) j->n = before;
+        else before = 0;
+        if (before) json_put(j, "\"log_warnings\":[],\"log_tail\":[],\"log_truncated\":true");
+    } else json_put(j, "\"log_warnings\":[],\"log_tail\":[]");
+    json_put(j, "\n  }");
+    netplay_json(j);
+}
+
+static void netplay_json(Json *j)
+{
+    NpTelemetry net;
+    np_telemetry(np_current(), &net);
+    json_f(j, ",\n  \"netplay\":{\"mode\":\"%s\",\"peers\":%u,\"rtt_ms\":%u,\"jitter_ms\":%u,"
+           "\"loss_pct\":%u,\"delay_ticks\":%u,\"pred_window\":%u,\"rollbacks\":%u,\"resyncs\":%u}\n}\n",
+           net.mode, net.peers, net.rtt_ms, net.jitter_ms, net.loss_pct, net.delay_ticks, net.pred_window, net.rollbacks, net.resyncs);
 }
 
 /* The dump's path without its extension: <dir>\\<stamp>, or <stamp>_N for a second dump in one second. 0: no folder. */
@@ -291,52 +294,97 @@ static int dump_base(char *base)
     return 1;
 }
 
-static void dump(u32 frame, const char *base, const DumpState *st, clock_t t0)
+static int dump(u32 frame, const char *base, const DumpState *st, clock_t t0, int age)
 {
-    char path[PATH_CAP], env[PATH_CAP];
+    char path[PATH_CAP], picture[PATH_CAP], header[1024];
+    const FrameInfo *hist = frame_history(age, NULL);
+    u32 vb = hist ? hist->vb : port_vblank_count();
     Json j = {0};
     FILE *f = NULL;
-    port_log_flush(); /* the dump quotes the log's tail */
-    sprintf_s(path, sizeof path, "%s.bmp", base);
-    int bmp = console_capture_bmp(path);
+    int rec = 0, bmp;
+    port_log_flush();
+    sprintf_s(picture, sizeof picture, "%s.bmp", base);
     sprintf_s(path, sizeof path, "%s.ptrec", base);
-    char header[1024];
-    sprintf_s(header, sizeof header, "%s\nframe %u vblank %u\n", port_console.version, frame, port_vblank_count());
-    int rec = session_write(path, header);
+    sprintf_s(header, sizeof header, "%s\nframe %u vblank %u\n", port_console.version, frame, vb);
+    if (hist) bmp = frame_history_save(age, picture, path, header, &rec);
+    else {
+        bmp = console_capture_bmp(picture);
+        rec = session_write(path, header);
+    }
     sprintf_s(path, sizeof path, "%s_replay", base);
     if (rec) scene_make_dir(path);
-    if (port_console.flags & PORT_CONSOLE_FCAP) { /* the next frame, draw by draw (frame_capture.c) */
+    if (!hist && (port_console.flags & PORT_CONSOLE_FCAP)) {
         sprintf_s(path, sizeof path, "%s_frame", base);
         if (scene_make_dir(path)) fcap_arm(path);
     }
-    document(&j, base, frame, bmp, rec, st);
+    frame_history_fields(age);
+    document(&j, base, frame, bmp, rec, st, age);
+    frame_history_fields(-1);
     sprintf_s(path, sizeof path, "%s.json", base);
-    if (!j.p || fopen_s(&f, path, "wb") || !f || fwrite(j.p, 1, j.n, f) != j.n) {
-        port_log("scene: cannot write %s\n", path);
-    }
-    if (f) fclose(f);
-    /* The clipboard holds a prompt: one instruction line (as Phangrade's crash prompt leads), the JSON, then
-     * Phangrade's context for the run. */
-    Json prompt = {0};
-    json_f(&prompt, "The game \"%s\" (%s port) shows a problem at the frame captured below. Read the user's "
-                    "description of it, then investigate with this scene dump (how_to_reach replays the session to "
-                    "this frame).\n\n", port_console.game, port_console.name);
-    if (j.p) json_put(&prompt, j.p);
-    const char *ctx = scene_env("PHANGRADE_AGENT_CONTEXT", env, sizeof env);
-    u32 size = 0;
-    char *extra = ctx ? scene_read_file(ctx, 1u << 20, &size) : NULL; /* read now: Phangrade rewrites it */
-    if (extra && size) {
-        json_put(&prompt, "\nPhangrade context for this run:\n");
-        json_put(&prompt, extra);
-    }
-    free(extra);
-    int clip = j.p && prompt.p && scene_clipboard(prompt.p);
-    free(prompt.p);
+    int written = j.p && !fopen_s(&f, path, "wb") && f && fwrite(j.p, 1, j.n, f) == j.n;
+    if (f && fclose(f)) written = 0;
+    if (!written) port_log("scene: cannot write %s\n", path);
+    int skip = host_headless(), clip = !skip && scene_prompt(&j, path);
     port_log("scene: dumped %s.json at frame %u (vertical blank %u)%s%s%s; save state: %s%s, %.0f ms from the request\n", base, frame,
-             port_vblank_count(), clip ? ", copied to the clipboard" : ", NOT copied to the clipboard", bmp ? "" : ", no frame image",
-             rec ? "" : ", no session recording", st->have ? "written" : "none", st->have ? "" : st->why ? st->why : "",
+             vb, skip ? ", clipboard skipped (headless)" : clip ? ", copied to the clipboard" : ", NOT copied to the clipboard", bmp ? "" : ", no frame image",
+             rec ? "" : ", no session recording", st->have ? "written" : "none, ", st->have ? "" : st->why ? st->why : "",
              (double)(clock() - t0) * 1000.0 / CLOCKS_PER_SEC);
     free(j.p);
+    return written && (skip || clip) && bmp;
+}
+
+/* No safe point is guaranteed while the host owns the UI. A room may
+ * still be waiting at tick zero. Keep the entire prompt small enough for
+ * the clipboard and leave scripted captures and pending saves alone. */
+void scene_dump_request(void)
+{
+    if (!host_scene_paused() && !np_ui_wanted()) {
+        g_requested = 1;
+        return;
+    }
+    char base[PATH_CAP], path[PATH_CAP] = "", picture[PATH_CAP] = "";
+    u32 frame = 0, size = 0;
+    Json j = {0};
+    FILE *f = NULL;
+    port_log_flush();
+    if (dump_base(base)) {
+        sprintf_s(path, sizeof path, "%s.json", base);
+        sprintf_s(picture, sizeof picture, "%s.bmp", base);
+        if (!frame_diag_latest(picture, &frame)) picture[0] = 0;
+    }
+    json_put(&j, "{\n  \"format\":\"dcport_scene_dump_v1\",\"schema_rev\":2,\"task\":");
+    json_str(&j, port_console.game, 128);
+    json_put(&j, ",\"problem\":\"\"");
+    frame_diag_json(&j, -1, NULL);
+    json_put(&j, ",\n  \"how_to_reach\":[\"Open the indicated menu or pause during play.\"],\n  \"scene\":{");
+    json_f(&j, "\"vblank\":%u,\"paused\":%s,\"online_menu\":%s},\n  \"capture\":{\"json\":",
+           port_vblank_count(), host_scene_paused() ? "true" : "false", np_ui_wanted() ? "true" : "false");
+    json_str(&j, path, PATH_CAP);
+    json_put(&j, ",\"screenshot\":");
+    json_str(&j, picture, PATH_CAP);
+    json_f(&j, ",\"screenshot_frame\":%u},\n  \"host\":{\"log_tail\":[", frame);
+    char *tail = scene_read_file(port_log_path(), 768, &size);
+    if (tail) {
+        char *start = size == 768 ? strchr(tail, '\n') : NULL;
+        json_str(&j, start && start[1] ? start + 1 : tail, size);
+        free(tail);
+    }
+    json_put(&j, "]}");
+    netplay_json(&j);
+    int written = *path && j.p && !fopen_s(&f, path, "wb") && f && fwrite(j.p, 1, j.n, f) == j.n;
+    if (f && fclose(f)) written = 0;
+    int clip = !host_headless() && scene_prompt(&j, path);
+    port_log("scene: immediate dump %s at vblank %u, %s, %s\n", path, port_vblank_count(),
+             written ? "written" : "write failed", clip ? "copied to the clipboard" : "clipboard unavailable");
+    free(j.p);
+}
+
+int scene_history_dump(int age)
+{
+    const FrameInfo *p = frame_history(age, NULL);
+    char base[PATH_CAP];
+    DumpState st = {0, 0, 0, "scrub history"};
+    return p && dump_base(base) && dump(p->frame, base, &st, clock(), age);
 }
 
 void scene_dump_poll(u32 frame)
@@ -369,17 +417,21 @@ void scene_dump_poll(u32 frame)
     }
     if (g_fcap_on) fcap_frame_end(frame); /* a frame recorded since the last dump is written now (PORT_CONSOLE_FCAP only) */
     if (port_extra_drawing()) return;
+    screenshot_poll();
+    frame_diag_poll(frame);
+    np_ui_capture_frame();
+    rewind_frame();
     if (g_requested && !g_waiting) {
         g_requested = 0;
         g_wait_t0 = clock();
         if (dump_base(g_base)) {
             char path[PATH_CAP];
             sprintf_s(path, sizeof path, "%s.state", g_base);
-            if (!g_state_off && save_state_file_request(path)) {
+            if (!g_state_off && !np_current() && save_state_file_request(path)) {
                 g_waiting = 1, g_wait_vb = port_vblank_count();
             } else {
-                DumpState st = {0, 0, 0, g_state_off ? "--scene-state off" : "this build or its settings take no save states"};
-                dump(frame, g_base, &st, g_wait_t0);
+                DumpState st = {0, 0, 0, np_current() ? "online play" : g_state_off ? "--scene-state off" : "this build or its settings take no save states"};
+                dump(frame, g_base, &st, g_wait_t0, -1);
             }
         }
     }
@@ -388,12 +440,12 @@ void scene_dump_poll(u32 frame)
         int s = save_state_file_status(&st.vblank, &st.bytes);
         if (s == 1) {
             st.have = 1, g_waiting = 0;
-            dump(frame, g_base, &st, g_wait_t0);
+            dump(frame, g_base, &st, g_wait_t0, -1);
         } else if (s < 0 || port_vblank_count() - g_wait_vb >= SCENE_STATE_WAIT) {
             if (s == 0) save_state_file_cancel();
             st.why = s < 0 ? "the state could not be written: the log says why" : "no moment to write the state in 60 vertical blanks";
             g_waiting = 0;
-            dump(frame, g_base, &st, g_wait_t0);
+            dump(frame, g_base, &st, g_wait_t0, -1);
         }
     }
     if (g_stop && port_vblank_count() >= g_stop && !g_requested && !g_waiting) port_exit("--stop-at reached", 0);

@@ -132,6 +132,7 @@ static void dma3(uint32_t src, uint32_t dst, unsigned count, unsigned flags)
 }
 
 #include "gba_runtime_vectors.h"
+#include "gba_interp_vectors.h"
 
 static void dma_and_timers(void)
 {
@@ -222,6 +223,8 @@ int main(int argc, char **argv)
     dma_and_timers();
     sound();
     capture();
-    printf("Hardware vectors passed: 5 original groups, %u added vectors\n", vectors);
+    interp_fetch();
+    printf("Hardware vectors passed: 5 original groups, %u added vectors, %u interpreted instructions\n",
+           vectors, interp_count);
     return 0;
 }

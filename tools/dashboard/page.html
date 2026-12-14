@@ -121,7 +121,7 @@ function renderGames() {
     const r = road(G), P = G.progress || {}, bugs = (P.bugs || []).filter(b => b.state !== "fixed");
     const waits = D.work.filter(w => w.state !== "done" && (w.games || []).includes(G.name));
     return `<div class="panel"><div class="game-head"><b>${esc(P.game || G.name)}</b>
-      <span class="pct">${esc(G.console)} · ${esc(P.framework || "DecompPipeline")} · updated ${esc(G.parts.map(p => p.updated).sort().pop())}</span></div>
+      <span class="pct">${esc(G.console)} · ${esc(P.framework || "PortPipeline")} · updated ${esc(G.parts.map(p => p.updated).sort().pop())}</span></div>
       <div class="road">${r.steps.map((s, i) => `<div class="step ${s[2] ? "done" : i === r.cur ? "now" : i < r.cur || s[4] === "part" ? "part" : ""}">
         <span class="n">${s[0]}</span><span class="v">${esc(s[1])}</span>
         ${s[3] !== undefined && !s[2] ? `<span class="meter"><i style="width:${s[3]}%"></i></span>` : ""}</div>`).join("")}</div>

@@ -9,7 +9,7 @@ import struct
 import numpy as np
 
 from dc_raster_ref import HEIGHT, WIDTH, _level_offset
-from dc_ta_ref import FOG_VERTEX, PCW_TEXTURE, argb
+from dc_ta_ref import PCW_TEXTURE, argb
 
 DEPTH = ("never", "less", "equal", "less_equal", "greater", "not_equal", "greater_equal", "always")
 CULL = ("none", "none", "back", "front")
@@ -90,8 +90,6 @@ class FrameCapture:
         for i, (_, _, lists) in enumerate(scene):
             for list_id, batches in lists.items():
                 for state, _, tris in batches:
-                    if (state[2] >> 22) & 3 == FOG_VERTEX:
-                        self.skip(i, list_id, "FOG_COL_VERT: uses the table fog colour", expected=False)
                     top = max(top, max((p[2] for tri in tris for p, _, _ in tri), default=0.))
         scale = np.float32(1 / top if top > 0 else 1)
         self.depth = min(np.float32(self.pack.bg_z) * scale, 1.)

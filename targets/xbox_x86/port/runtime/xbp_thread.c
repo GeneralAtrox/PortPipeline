@@ -1,6 +1,6 @@
 /* The title's threads as host fibers, scheduled by priority as the console's kernel does: a thread runs until it
  * waits on something not yet signalled, delays, yields, is suspended or ends, or until its time slice ends
- * (xbp_thread_slice, counted in backward jumps) while another ready thread of its priority or higher waits; then the
+ * (xbp_thread_slice, counted in backward jumps) while another ready thread of its priority or higher waits or a worker has aged; then the
  * ready threads of the highest priority run in turn. Waiting threads are given turns to check their waits. Each has its own registers (XbCpu),
  * guest stack, KTHREAD (with its TLS block) and call stack for the report; switching sets the processor block's
  * current thread. Thread 0 is the boot thread that runs the XBE's entry point. A round in which no thread made progress
@@ -9,11 +9,16 @@
  * Nearest existing: targets/gamecube_ppc/port/runtime/gc_thread.c (the Dolphin OS's threads as fibers, switched by
  * its own context calls); here the kernel's waits are the switch points. */
 #include <windows.h>
+#include <limits.h>
 #include <string.h>
 #include <stdio.h>
 #include <stdlib.h>
 #include "xbp.h"
 #include "base.h"
+#include "play_stats.h"
+#if defined(__SANITIZE_ADDRESS__)
+#include <sanitizer/common_interface_defs.h>
+#endif
 
 #define THREADS 64u
 #define KTHREAD_BYTES 0x1000u
@@ -22,9 +27,15 @@ enum { T_FREE, T_READY, T_WAIT, T_DELAY, T_SUSPENDED, T_DONE };
 
 typedef struct XbpThread {
     void *fiber;
+#if defined(__SANITIZE_ADDRESS__)
+    ULONG_PTR low, high;
+    void *fake;
+#endif
     XbCpu cpu;
     u32 id, state, handle, kthread, sysr, start, ctx, stack_top, wait_on, depth, susp, stack_block, refs;
     s32 prio;
+    u32 boost; /* xbp_thread_pace */
+    u32 missed_slices;
     u64 wake, ran_ms, turns;
     u32 stack[512];
 } XbpThread;
@@ -32,8 +43,37 @@ typedef struct XbpThread {
 static XbpThread s_t[THREADS];
 static u32 s_n, s_cur, s_switches, s_made, s_ended;
 static u64 s_idle_ms;
+static u32 s_boosts;
 static void *s_sched;
 static int s_progress;
+
+#if defined(__SANITIZE_ADDRESS__)
+/* Win32 exposes a fiber's stack bounds only on that fiber. Its first visit
+ * reports them to the scheduler before running any guest code. */
+static const void *sched_bottom;
+static size_t sched_size;
+static void *sched_fake;
+
+static void resume_guest(XbpThread *t)
+{
+    if (!t->high) SwitchToFiber(t->fiber);
+    __sanitizer_start_switch_fiber(&sched_fake, (void *)t->low, t->high - t->low);
+    SwitchToFiber(t->fiber);
+    __sanitizer_finish_switch_fiber(sched_fake, NULL, NULL);
+}
+
+static void resume_scheduler(XbpThread *t)
+{
+    __sanitizer_start_switch_fiber(t->state == T_DONE ? NULL : &t->fake, sched_bottom, sched_size);
+    SwitchToFiber(s_sched);
+    __sanitizer_finish_switch_fiber(t->fake, &sched_bottom, &sched_size);
+}
+#else
+#define resume_guest(t) SwitchToFiber((t)->fiber)
+#define resume_scheduler(t) SwitchToFiber(s_sched)
+#endif
+
+#include "xbp_rewind_fibers.h"
 
 XbCpu *xbp_cur_cpu(void) { return s_n ? &s_t[s_cur].cpu : &xbp_cpu; }
 void xbp_thread_progress(void) { s_progress = 1; }
@@ -56,15 +96,21 @@ __declspec(noreturn) void xbp_thread_exit(void)
     s_ended++;
     wr32(t->kthread + 4u, 1); /* a wait on the thread is satisfied */
     s_progress = 1;
-    SwitchToFiber(s_sched);
+    resume_scheduler(t);
     xbp_stop("thread", "an ended thread was resumed", t->id);
 }
 
 static void WINAPI fiber_main(void *p)
 {
     XbpThread *t = (XbpThread *)p;
+#if defined(__SANITIZE_ADDRESS__)
+    GetCurrentThreadStackLimits(&t->low, &t->high);
+    SwitchToFiber(s_sched);
+    __sanitizer_finish_switch_fiber(NULL, &sched_bottom, &sched_size);
+#endif
     XbCpu *c = &t->cpu;
     if (t->id == 0) {
+        if (xbp_state_active) xbp_state_begin();
         c->esp -= 4u;
         wr32(c->esp, 0xFFFFFFF0u); /* the entry's return address: the host's C stack returns */
         xb_call(c, t->start);
@@ -96,10 +142,14 @@ static XbpThread *make(u32 slot, u32 kthread, u32 sysr, u32 start, u32 ctx, u32 
     t->id = s_made++, t->kthread = kthread, t->sysr = sysr, t->start = start, t->ctx = ctx, t->stack_top = stack_top;
     t->cpu.esp = stack_top - 16u, t->cpu.fs_base = XBP_KBLK + XBP_K_PCR;
     t->cpu.mxcsr = 0x1F80u, t->cpu.fcw = 0x27Fu, t->cpu.fempty = 0xFFu;
-    t->fiber = CreateFiberEx(64u << 10, FIBER_RESERVE, FIBER_FLAG_FLOAT_SWITCH, fiber_main, t);
-    if (!t->fiber) xbp_stop("thread", "no host fiber for a guest thread", t->id);
     t->state = T_READY;
     return t;
+}
+
+static void start_fiber(XbpThread *t)
+{
+    t->fiber = CreateFiberEx(64u << 10, FIBER_RESERVE, FIBER_FLAG_FLOAT_SWITCH, fiber_main, t);
+    if (!t->fiber) xbp_stop("thread", "no host fiber for a guest thread", t->id);
 }
 
 u32 xbp_thread_new(u32 sysr, u32 start, u32 ctx, u32 stack_size, u32 tls_size, int suspended)
@@ -168,6 +218,7 @@ u32 xbp_thread_suspend(u32 h)
     u32 prev;
     if (!t) return 0;
     prev = t->susp + (t->state == T_SUSPENDED);
+    t->missed_slices = 0;
     t->susp++;
     if (t == &s_t[s_cur]) xbp_thread_yield(XBP_Y_YIELD, 0, 0);
     return prev;
@@ -194,7 +245,7 @@ void xbp_thread_yield(int kind, u64 wake, u32 wait_on)
     t->state = kind == XBP_Y_WAIT ? T_WAIT : kind == XBP_Y_DELAY ? T_DELAY : T_READY;
     t->wake = wake, t->wait_on = wait_on, t->depth = xbp_call_depth_get();
     if (kind != XBP_Y_WAIT) s_progress = 1; /* time passes for a delay or a yield */
-    SwitchToFiber(s_sched);
+    resume_scheduler(t);
 }
 
 static void sample(void) /* XBP_TRACE_SLICES=n: the running thread's innermost calls at its first n time slices */
@@ -219,10 +270,26 @@ void xbp_thread_preempt(void) /* the console switches at once to a higher priori
 {
     u64 now = xbp_now_ms();
     for (u32 i = 0; i < s_n; i++)
-        if (i != s_cur && ready(&s_t[i], now) && s_t[i].prio > s_t[s_cur].prio) {
+        if (i != s_cur && ready(&s_t[i], now) && s_t[i].prio + (s32)(s_t[i].boost != 0) > s_t[s_cur].prio) {
             xbp_thread_yield(XBP_Y_YIELD, 0, 0);
             return;
         }
+}
+
+/* A busy poll can depend on a lower priority worker. Count only expired CPU
+ * slices, never voluntary yields or wall time. Give a runnable worker that
+ * missed four slices one dispatch, without changing its guest base priority. */
+#define STARVED 4u
+static s32 dispatch_priority(const XbpThread *t)
+{
+    return t->missed_slices >= STARVED ? INT_MAX : t->prio + (s32)(t->boost != 0);
+}
+
+/* Present's scanout wait: other threads run meanwhile; boosted like a vertical-blank wake, so it wins its own priority back */
+void xbp_thread_pace(u64 wake)
+{
+    s_t[s_cur].boost = 1;
+    xbp_thread_yield(XBP_Y_DELAY, wake, 0);
 }
 
 void xbp_thread_slice(void)
@@ -230,8 +297,12 @@ void xbp_thread_slice(void)
     u32 other = 0;
     u64 now = xbp_now_ms();
     sample();
-    for (u32 i = 0; i < s_n && !other; i++) /* a waiting thread gets its turn to check its wait */
-        other = i != s_cur && (ready(&s_t[i], now) || (s_t[i].state == T_WAIT && !s_t[i].susp)) && s_t[i].prio >= s_t[s_cur].prio;
+    for (u32 i = 0; i < s_n; i++) {
+        XbpThread *t = &s_t[i];
+        if (i == s_cur || t->susp || (!ready(t, now) && t->state != T_WAIT)) continue;
+        if (t->prio < s_t[s_cur].prio && t->missed_slices < STARVED) t->missed_slices++;
+        if (dispatch_priority(t) >= s_t[s_cur].prio) other = 1;
+    }
     if (other) xbp_thread_yield(XBP_Y_YIELD, 0, 0);
 }
 
@@ -255,24 +326,42 @@ void xbp_threads_run(u32 entry)
         s32 top = -0x7FFFFFFF;
         s_progress = 0;
         for (u32 i = 0; i < s_n; i++)
-            if (ready(&s_t[i], now) && s_t[i].prio > top) top = s_t[i].prio;
+            if (ready(&s_t[i], now) && dispatch_priority(&s_t[i]) > top) top = dispatch_priority(&s_t[i]);
         for (u32 i = 0; i < s_n; i++) {
             XbpThread *t = &s_t[i];
             if (t->state == T_DONE && t->fiber) { /* its stack (and TLS) back, as the kernel frees them; the KTHREAD stays */
-                DeleteFiber(t->fiber), t->fiber = NULL;
+                retire(t->fiber), t->fiber = NULL;
                 if (t->stack_block) xbp_free(t->stack_block), t->stack_block = 0;
             }
             if (t->state == T_DONE || t->state == T_FREE) continue;
             live++;
             if (t->state == T_SUSPENDED || t->susp) continue;
-            if (ready(t, now) && t->prio < top) continue; /* a higher priority thread is ready */
+            if (ready(t, now) && dispatch_priority(t) < top) continue; /* a higher priority thread is ready */
             if ((t->state == T_DELAY || (t->state == T_WAIT && t->wake)) && now < t->wake) {
                 if (t->wake < next) next = t->wake;
                 if (t->state == T_DELAY) continue;
             }
+            if (t->missed_slices >= STARVED) {
+                if (s_boosts++ < 8u)
+                    port_log("thread %u: priority %d aged after %u slices at frame %u\n",
+                             t->id, t->prio, t->missed_slices, xbp_frame_number());
+            }
+            t->missed_slices = 0, t->boost = 0;
             s_cur = i;
             bind(t);
-            SwitchToFiber(t->fiber);
+            if (!t->fiber) start_fiber(t);
+            resume_guest(t);
+#ifdef RW_FIBERS
+            while (s_visit) {
+                s_visit = 0;
+                s_round.live = live, s_round.now = now, s_round.next = next, s_round.top = top;
+                rw_scheduler();
+                live = s_round.live, now = s_round.now, next = s_round.next, top = s_round.top;
+                i = s_cur;
+                t = &s_t[i];
+                resume_guest(t);
+            }
+#endif
             xbp_disc_io_poll();
             s_switches++, t->turns++, t->ran_ms += xbp_now_ms() - now, now = xbp_now_ms();
         }
@@ -282,7 +371,13 @@ void xbp_threads_run(u32 entry)
             now = xbp_now_ms();
             if (next > now) { /* not the tick: every thread waits */
                 DWORD ms = (DWORD)(next - now < 10u ? next - now : 10u);
-                pace_sleep_us((u64)ms * 1000u), s_idle_ms += ms; /* the base's sleep */
+                if (xbp_deterministic_clock) *host_virt_ptr() += (u64)ms * (VIRT_HZ / 1000u);
+                else if (!xbp_state_loading) {
+                    play_stats_idle(1);
+                    pace_sleep_us((u64)ms * 1000u / port_speed_rate());
+                    play_stats_idle(0);
+                }
+                s_idle_ms += ms;
             }
         }
     }

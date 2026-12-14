@@ -1,4 +1,4 @@
-"""DecompPipeline: behaviour-checked function decompilation with locked-down LLM agents.
+"""PortPipeline: behaviour-checked function decompilation with locked-down LLM agents.
 
 Every command works on one project workspace (a folder with project.json):
   python decomp.py --project DIR setup [--force]      build the Ghidra project + catalog (once)

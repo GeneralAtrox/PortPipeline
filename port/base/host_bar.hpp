@@ -42,12 +42,13 @@ void text(HDC dc, HFONT f, const std::wstring &s, RECT r, COLORREF c, UINT how);
 std::wstring plain(const wchar_t *text, std::wstring *keys, wchar_t *mnemonic);
 
 // The bar's parts. A menu title is its index in Layout::titles (0 and up).
-enum Part : int { kNone = -1, kMark = -2, kName = -3, kPillPart = -4, kCopy = -5, kMin = -6, kMax = -7, kClose = -8 };
+enum Part : int { kNone = -1, kMark = -2, kName = -3, kPillPart = -4, kCopy = -5, kMin = -6, kMax = -7, kClose = -8, kScrub = -9 };
 
 struct Layout {
     int w = 0, h = 0;
     unsigned dpi = 96;
-    RECT mark{}, name{}, pill{}, copy{}, min{}, max{}, close{};
+    RECT mark{}, name{}, pill{}, scrub{}, copy{}, min{}, max{}, close{};
+    bool copy_label = false;
     std::vector<RECT> titles;        // the menu titles, left to right
     std::vector<int> index;          // each title's position in the menu bar's HMENU
     std::vector<std::wstring> label; // each title's words
@@ -71,7 +72,7 @@ int hit(const Layout &l, int x, int y); // a Part
 struct Item {
     UINT id = 0;
     HMENU sub = nullptr;
-    std::wstring label, keys;
+    std::wstring label, keys, detail;
     wchar_t mnemonic = 0;
     bool sep = false, grey = false, checked = false;
     int y = 0, h = 0; // in the menu's list

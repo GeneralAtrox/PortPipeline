@@ -74,6 +74,21 @@ void fullscreen_key(bool on)
 }
 
 // a new pixel size: the output resized (gfx_resize), timed
+// When an overlay closes during App > Pause, there is no next game frame
+// to replace its last image. Re-present the existing frame without a tick.
+void redraw_paused()
+{
+    auto *rtv = gfx_back_rtv();
+    if (!rtv || !g_gfx.frame || !g_gfx.swap) return;
+    const float black[4]{0, 0, 0, 1};
+    ID3D11Resource *back = nullptr;
+    rtv->GetResource(&back);
+    g_gfx.ctx->ClearRenderTargetView(rtv, black);
+    g_gfx.ctx->CopySubresourceRegion(back, 0, g_gfx.frame_x, g_gfx.frame_y, 0, g_gfx.frame, 0, nullptr);
+    back->Release();
+    g_gfx.swap->Present(1, 0);
+}
+
 void output_resize(unsigned w, unsigned h)
 {
     LARGE_INTEGER a;

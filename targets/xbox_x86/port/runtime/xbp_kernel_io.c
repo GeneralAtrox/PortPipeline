@@ -53,7 +53,7 @@ static u32 k_full_info(XbCpu *c)
     return 0;
 }
 
-static u32 open_path(u32 ph, u32 attrs, u32 iosb, u32 disp, u32 opts)
+static u32 open_path(u32 access, u32 ph, u32 attrs, u32 iosb, u32 disp, u32 opts)
 {
     char name[260], full[300];
     XbpDiscEnt e;
@@ -61,7 +61,7 @@ static u32 open_path(u32 ph, u32 attrs, u32 iosb, u32 disp, u32 opts)
     xbp_astr(rd32(attrs + 4u), name, sizeof name);
     resolve(name, rd32(attrs), full, sizeof full);
     if (xbp_hdd_path(full)) {
-        u32 st = xbp_hdd_open(full, ph, iosb, disp, opts);
+        u32 st = xbp_hdd_open(full, access, ph, iosb, disp, opts);
         if (st && st != 0xC0000035u) port_log("file: %s answers %08x\n", full, st);
         return st;
     }
@@ -83,8 +83,8 @@ static u32 open_path(u32 ph, u32 attrs, u32 iosb, u32 disp, u32 opts)
     return 0;
 }
 
-static u32 k_create_file(XbCpu *c) { return open_path(KARG(0), KARG(2), KARG(3), KARG(7), KARG(8)); }
-static u32 k_open_file(XbCpu *c) { return open_path(KARG(0), KARG(2), KARG(3), 1, KARG(5)); }
+static u32 k_create_file(XbCpu *c) { return open_path(KARG(1), KARG(0), KARG(2), KARG(3), KARG(7), KARG(8)); }
+static u32 k_open_file(XbCpu *c) { return open_path(KARG(1), KARG(0), KARG(2), KARG(3), 1, KARG(5)); }
 
 static int hdd(XbCpu *c, u32 *r, int what)
 {
@@ -110,9 +110,9 @@ static int match(const char *m, const char *s) /* a file mask: * and ? as on the
 
 /* NtQueryDirectoryFile(h, event, apc, ctx, iosb, info, len, class, mask, restart) on a disc folder: one
  * FILE_DIRECTORY_INFORMATION per call, the folder's cursor in the handle (c), its mask kept per handle */
+static char masks[16][64];
 static u32 k_list(XbCpu *c)
 {
-    static char masks[16][64];
     XbpObj *o = xbp_obj(KARG(0));
     u32 r, iosb = KARG(4), info = KARG(5), len = KARG(6), nl;
     char name[256], *mask = masks[KARG(0) % 16u];
@@ -334,4 +334,10 @@ void xbp_kio_report(void)
     xbp_hdd_report();
     port_log("files: %u opens, %u not found, %u reads, %llu bytes\n", s_opens, s_misses, reads, (unsigned long long)bytes);
     for (u32 i = 0; i < s_misses && i < 8u; i++) port_log("  not found: %s\n", s_missed[i]);
+}
+
+#include "xbp_rewind_internal.h"
+void rw_io(RwState *s)
+{
+    RW(s_link); RW(s_target); RW(s_nlinks); RW(masks);
 }

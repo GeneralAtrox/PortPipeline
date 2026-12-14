@@ -24,7 +24,7 @@ import sys
 import time
 
 HERE = pathlib.Path(__file__).resolve().parents[1]
-DP = HERE.parents[2]  # the DecompPipeline checkout this translator is part of
+DP = HERE.parents[2]  # the PortPipeline checkout this translator is part of
 sys.path.insert(0, str(DP))
 from core import toolcfg  # noqa: E402
 PROJECTS = pathlib.Path(toolcfg.load(DP).get("projects_dir") or DP.parent)  # config "projects_dir", as the scorecard

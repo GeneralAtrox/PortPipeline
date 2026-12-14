@@ -68,12 +68,6 @@ int console_lockstep_time(HostTime *t)
     return 0;
 }
 
-const PortMenuItem *console_menu_extra(unsigned *count)
-{
-    *count = 0;
-    return NULL;
-}
-
 void console_pads_changed(void) {}
 
 /* The Xbox controller's buttons, each assignable (Input > Controls); the extra host buttons start unassigned */

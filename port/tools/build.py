@@ -173,7 +173,7 @@ def msvc_env(cache):
         if vc and toolcfg.cache_current(cache, env, vc, cfg):  # another vcvars, toolset or cl: loaded again
             return env
     if not found:
-        raise SystemExit("no 32-bit Visual Studio environment: set VCVARS32, or \"vcvars\" in DecompPipeline/"
+        raise SystemExit("no 32-bit Visual Studio environment: set VCVARS32, or \"vcvars\" in PortPipeline/"
                          "config.local.json (vcvars32.bat is looked for beside it)")
     rc, out = run(toolcfg.vcvars_command(vc, cfg), 180)
     env = {k: v for k, v in (line.split("=", 1) for line in out.splitlines() if "=" in line) if kept(k)}
@@ -301,7 +301,7 @@ def main():
     vcpkg = game_config.vcpkg_root()
     if not vcpkg:
         raise SystemExit("no vcpkg for the kit's host libraries (vcpkg.json): set VCPKG_ROOT, or \"vcpkg\" in "
-                         "DecompPipeline/config.local.json (a vcpkg checkout)")
+                         "PortPipeline/config.local.json (a vcpkg checkout)")
     game_o2 = a.game_o2 or cfg["game_o2"]
     slow = build / "tx_slow_first.txt"  # txc objects over 30 s in the last build here, slowest first (--tx-slow-first)
     build_steps.write_slow(bdir / ".ninja_log", slow)  # a folder built before has the latest seconds: kept for a fresh one

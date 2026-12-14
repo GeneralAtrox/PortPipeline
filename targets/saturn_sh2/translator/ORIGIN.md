@@ -1,13 +1,13 @@
 # sh2-translate: origin
 
-The Saturn SH-2 translator, the user's own code (every commit by GeneralAtrox), moved into DecompPipeline on
+The Saturn SH-2 translator, the user's own code (every commit by GeneralAtrox), moved into PortPipeline on
 2026-10-22 from its own repository:
 
 - repository: `<projects>/External/sh2-translate`, branch `saturn-games`
 - commit: `0b28828` ("Saturn games: GCC jump tables in more shapes, low-RAM overlays, two compile fixes"), 10 commits
 
 Taken as committed (`git archive 0b28828`), less its `.gitignore` (DP's covers `out/`). One change on import: the
-tools found DecompPipeline at a fixed machine path; they now use the checkout this folder is part of.
+tools found PortPipeline at a fixed machine path; they now use the checkout this folder is part of.
 
 `sh2translate/` is the translator; `../translate.py` is DP's adapter (docs/TRANSLATOR_STAGE.md), which the
 translator stage runs from here unless config.local.json `translators` names another folder. `tools/` are its
@@ -15,4 +15,9 @@ judge, coverage, overlay and decoder-check scripts;
 
 `regress/grandia_field.json` (new here): the C of every function with a harness in Grandia's FIELD.BIN workspace
 (84), as sh2-translate 0b28828 wrote it in its own repository before the import (sha256, first 16 hex digits).
-The copy here writes the same C for all 84; the test keeps it so.
+83 still use the import hashes. The exception is the free-running timer poll at 060398cc.
+The loop retains a hardware address across its back edge. Commit 478cc08b changed its
+byte access from rd8 to tc_hw_read8, as required by the hardware register model.
+The exact C hashes were reproduced with the translator packages archived from 8e76b176
+and 478cc08b against the same FIELD.BIN and harness. The row preserves the import
+hash separately and pins the hardware-aware translation from 478cc08b.

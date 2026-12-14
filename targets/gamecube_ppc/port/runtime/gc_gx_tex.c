@@ -5,6 +5,7 @@
  * register: entries of 16 bits in IA8, RGB565 or RGB5A3.
  *
  * Nearest existing: targets/xbox360_ppc/port/runtime/xb_format.h (the Xbox 360's formats, a different set and tiling). */
+#include "gc_rewind_internal.h"
 #include <string.h>
 #include "gc_gx_fcap.h"
 
@@ -138,3 +139,8 @@ void gx_tmem_load(u32 offset, const u8 *data, u32 size)
 
 u32 gx_tlut_loads(void) { return s_tlut_loads; }
 u32 gx_tlut_gen(void) { return s_tlut_gen; }
+
+void gc_state_gx_tex(GcState *s)
+{
+    GC_FIELD(s_tmem); GC_FIELD(s_tlut_gen);
+}

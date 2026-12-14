@@ -165,7 +165,7 @@ void port_extra_thread_begin(int wanted)
     SetThreadPriority(t, THREAD_PRIORITY_ABOVE_NORMAL);
     CloseHandle(t);
     g_up = 1;
-    gfx_present_nowait(gfx_present_nowait_wanted()); /* a Present never waits for the display holding gfx_lock */
+    gfx_present_nowait(gfx_present_nowait_wanted() ? 2 : 0); /* a Present never waits for the display holding gfx_lock */
     port_log("frame_extra: in-between frames on a thread of their own (--present-thread)\n");
 }
 

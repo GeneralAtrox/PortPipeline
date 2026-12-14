@@ -1,4 +1,4 @@
-/* DecompPipeline GameCube runtime implementation: guest MEM1 (big endian), loaded from the DOL's sections like
+/* PortPipeline GameCube runtime implementation: guest MEM1 (big endian), loaded from the DOL's sections like
  * the oracle's Ghidra program; the write set, the call log and the report (instruction helpers: tc_ppc.c). */
 #include <stdio.h>
 #include <stdlib.h>

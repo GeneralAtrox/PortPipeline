@@ -12,6 +12,7 @@
  * adds the module to a game whose registry names one of them and whose game.json has "console". */
 #include "platform.h"
 #include "port_config.h"
+#include "dc_rewind_region.h"
 
 #if !defined(PORT_CONSOLE_COUNTRY) || !defined(PORT_CONSOLE_LANGUAGE) || !defined(PORT_CONSOLE_BROADCAST)
 #error "sdk/sy_sys.c needs game.json \"console\": {\"country\", \"language\", \"broadcast\"}"
@@ -30,10 +31,14 @@ typedef struct {
 #define SOUND_MODE_KEY "game.sound_mode" /* the console keeps this in its flash; here, the port's settings */
 
 static s32 g_sound_mode, g_sound_mode_read; /* 0 stereo, 1 mono */
+static s32 g_rtc_server_mode;
 static u64 g_timer_base;
 
 /* The port is a VGA box: 640x480 progressive at 60 Hz, so the game reads no broadcast standard from the cable. */
 s32 syCblCheck(void) { return CBL_VGA; }
+
+/* The lower-level Shinobi entry extracts the same two PDTRA cable bits. */
+s32 syCblCheckCable(void) { return syCblCheck(); }
 
 void syHwInit(void) {}
 
@@ -91,7 +96,17 @@ s32 Sy_CfgGetBroadcast(s32 *broadcast)
     return CFG_OK;
 }
 
-s32 syRtcInit(void) { return 0; }
+s32 syRtcInit(void)
+{
+    g_rtc_server_mode = 0;
+    return 0;
+}
+
+/* Shinobi stores the mode in one word. The caller reads it back to decide
+ * whether to switch between active (0) and passive (1) RTC service. */
+void syRtcSetServerMode(s32 mode) { g_rtc_server_mode = mode; }
+
+s32 syRtcGetStat(void) { return g_rtc_server_mode; }
 
 void syRtcFinish(void) {}
 
@@ -113,9 +128,9 @@ s32 syRtcGetDate(void *out)
     return 0;
 }
 
-void Sy_TimerStart(void) { g_timer_base = host_ticks(TIMER_HZ); }
+void Sy_TimerStart(void) { g_timer_base = port_guest_ticks(TIMER_HZ); }
 
-s32 Sy_TimerGetCount(void) { return session_timer((s32)(u32)(host_ticks(TIMER_HZ) - g_timer_base)); }
+s32 Sy_TimerGetCount(void) { return session_timer((s32)(u32)(port_guest_ticks(TIMER_HZ) - g_timer_base)); }
 
 /* syTmrGen*: TCNT2 counts down from what syTmrGenSetCount stored (minus the count) while started, at Pphi over 4 <<
  * (2 * clock); syTmrGenGetCount reads its complement, the ticks counted, as the library does (~TCNT2). */
@@ -128,7 +143,7 @@ static u64 g_gen_mark, g_gen_part; /* Pphi ticks: the last settle, and the ones 
 
 static void gen_settle(void)
 {
-    u64 now = host_ticks(PPHI_HZ), div = 4ull << (2u * g_gen_clock);
+    u64 now = port_guest_ticks(PPHI_HZ), div = 4ull << (2u * g_gen_clock);
     if (g_gen_running) {
         u64 ticks = now - g_gen_mark + g_gen_part;
         g_gen_tcnt -= (u32)(ticks / div);

@@ -4,7 +4,7 @@
 //
 // Script args: 0 output file. Run by targets/xbox360_ppc/tools/gate_scan.py, which adds the header that binds the
 // list to the scripts and the catalog it was made from.
-//@category DecompPipeline
+//@category PortPipeline
 import ghidra.app.script.GhidraScript;
 import ghidra.program.model.address.*;
 import ghidra.program.model.listing.*;

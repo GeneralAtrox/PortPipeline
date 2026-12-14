@@ -1,5 +1,18 @@
 /* xb_d3d_draw.h's entry_draw, the device reset (one translation unit with xb_d3d.c, for its state; here for the 400-line cap) */
 
+#ifdef XB_DEV_DEPTHCONTROL
+void xb_depth_surface(u32 dev, u32 surface);
+#endif
+
+/* The device's texture slots are guest pointers, separate from the fetch constants.
+ * SetTexture (82742d00) writes the current fence to the previous header at +8.
+ * Reset unbinds all 26 slots (8274f4f4), so a later bind cannot stamp storage
+ * that has since been freed and reused. A null bind leaves the fetch words alone. */
+static void reset_texture_slots(u32 dev)
+{
+    memset(tc_base + dev + 0x3100u, 0, 26 * sizeof(u32));
+}
+
 /* Too Human's device reset (device): first stop 829a4aa0 right after the devices, then on the render thread between frames. A render
  * target is set to none only when it is not the device's own colour surface (+0x39f0), the depth surface only when it is not the
  * device's own (+0x39e8); then samplers, streams, shaders and indices to none, as 821c6920 */
@@ -14,7 +27,16 @@ static int device_reset_entry(const TcArgs *a, u64 *r3)
     }
     for (i = 0; i < 4; i++)
         if (s_target[i] != own) { s_target[i] = 0; s_target_host[i] = 0; wr32(dev + 0x3098 + 4 * i, 0); xb_gpu_bind_target(i, 0); }
-    if (s_depth != own_depth) { s_depth = 0; wr32(dev + 0x30a8, 0); xb_gpu_bind_depth(0); }
+    if (s_depth != own_depth) {
+        s_depth = 0;
+#ifdef XB_DEV_DEPTHCONTROL
+        xb_depth_surface(dev, 0);
+#else
+        wr32(dev + 0x30a8, 0);
+#endif
+        xb_gpu_bind_depth(0);
+    }
+    reset_texture_slots(dev);
     memset(s_texture, 0, sizeof s_texture);
     memset(s_stream, 0, sizeof s_stream);
     s_bound_decl = s_bound_vs = s_bound_ps = s_indices = 0;

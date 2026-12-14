@@ -1,6 +1,6 @@
 # Definition of done
 
-DecompPipeline (DP) exists so that every console the user chooses to support gets a full toolset and an extremely
+PortPipeline (abbreviated DP in this guide) exists so that every console the user chooses to support gets a full toolset and an extremely
 optimised workflow: no duplicate work, not a second spent unless it is productive, so that very complicated projects
 can be taken on. Too Human (Xbox 360, about 94,000 functions) is the baseline project.
 

@@ -10,6 +10,7 @@ Nearest existing: targets/xbox360_ppc/port/tools/shader_convert.py - it makes th
 is at its size allowance, so the row's layout moved here with the new field).
 """
 import re
+import struct
 
 import shader_extra
 from shader_decode import old_fetch_grid, old_fetch_semantics
@@ -41,12 +42,72 @@ def vertex_texture_slots(c, sh):
     return sum(2 << slot for slot in sh.samplers) if sh.vs_fetch else 1
 
 
+def vertex_grid(sh):
+    """Recognise XDK 3529 vertex-ID prologues that wrap every fetch to a mesh row.
+
+    Return the width constant plus one and its lane. The high bit distinguishes
+    this from the older fixed divisor. The shader still needs the original ID
+    to select its corner, even when multiple IDs fetch the same attributes.
+    """
+    if sh.kind != "vs" or sh.c["container"][:3] != b"\x10\x2a\x11" or not sh.vfetch or sh.uses_mx:
+        return 0, 0
+    steps = sh.steps
+    start = next((i for i, (kind, _, _) in enumerate(steps) if kind == "fetch"), 0)
+    if start not in (2, 8):
+        return 0, 0
+    if any(kind != "alu" or cf["op"] != 1 for kind, _, cf in steps[:start]):
+        return 0, 0
+    fetches = [words for kind, words, _ in steps if kind == "fetch" and not words[0] & 31]
+    if any(words[0] & 0xc0000fe0 for words in fetches) or len(fetches) != len(sh.vfetch):
+        return 0, 0
+    if any(kind != "fetch" for kind, _, _ in steps[start:start + len(fetches)]):
+        return 0, 0
+    ops = [tuple(words) for _, words, _ in steps[:start]]
+    reg = (ops[0][2] >> 8) & 255
+    if reg in sh.literal_regs:
+        return 0, 0
+    # SGE, MAD: subtract c[N].x once for the second copy.
+    if ops == [(0xc8010005, 0x006c6c00, 0x86000000 | reg << 8),
+               (0xc8010000, 0x046c6c6c, 0x6b000500 | reg << 16)]:
+        return 0x80000000 | (reg + 1), 0
+    # MAD, FLOOR, MUL, ADD: index -= floor(index * c[N].y + c[N].w) * c[N].z.
+    # The following MOVA and three constant loads only populate corner data.
+    if (ops[:5] == [(0xc8010001, 0x006cb11b, 0x8b000000 | reg << 8 | reg),
+                    (0x34100100, 0x0000006c, 0x22000001),
+                    (0xc8020000, 0x006cc600, 0x81010000 | reg << 8),
+                    (0xc8010000, 0x026cb100, 0xc0000000),
+                    (0x5c100100, 0x0000006c, 0x22000001)]
+            and all((a & 0xffff003f) in (0xc8020005, 0xc8040005, 0xc8080005)
+                    and b >> 24 == 0xe0 and c >> 24 == 2 for a, b, c in ops[5:])):
+        return 0x80000000 | (reg + 1), 2
+    return 0, 0
+
+
+def xg_fetch_semantics(c, offsets):
+    """Match XGRegisterVertexShader's patch records to the fetches in execution order."""
+    data = c["container"]
+    if not offsets or data[:3] != b"\x10\x2a\x11":
+        return []
+    start = struct.unpack_from(">I", data, 24)[0]
+    if not start or start + 36 > len(data):
+        return []
+    prefix, = struct.unpack_from(">I", data, start)
+    skip, count = struct.unpack_from(">II", data, start + 24)
+    at = start + 4 * (skip + 9)
+    if not count or at + 4 * count > len(data):
+        return []
+    words = struct.unpack_from(f">{count}I", data, at)
+    by_offset = {prefix + 12 * (word & 0xfff): (word >> 12) & 0xff for word in words}
+    return [by_offset.get(offset, 0x100) for offset in offsets]
+
+
 def row(c, sh, text_ref, gs, fetch, places, text):
     """One converted shader's row of xb_shader_table, as declared in runtime/xb.h."""
     co, cl, go, gl = places
     semantics = old_fetch_semantics(c, sh.fetch_at)
+    width, quotient = old_fetch_grid(c, sh.steps, sh.literal_regs) if semantics else vertex_grid(sh)
+    semantics = semantics or xg_fetch_semantics(c, sh.fetch_at)
     sem = ", ".join("0x%xu" % (usage + 1) for usage in semantics) if semantics else "0"
-    width, quotient = old_fetch_grid(c, sh.steps, sh.lit) if semantics else (0, 0)
     return "    {0x%08xu, %d, %d, %d, %s, %s, {%s}, 0, %du, %du, %du, %du, 0x%016xull, 1, %d, {%s}, %du, 0x%xu, 0x%08xu, %d, %d}," % (
         c["addr"], c["kind"] == "ps", len(sh.vfetch), sh.n_interp_in, text_ref, gs, fetch, co, cl, go, gl, groups(text),
         vertex_texture_slots(c, sh), sem, width, quotient, shader_extra.ucode_hash(c), sh.uses_mx,

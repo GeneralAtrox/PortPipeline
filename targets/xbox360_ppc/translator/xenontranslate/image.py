@@ -1,4 +1,4 @@
-"""An Xbox 360 executable's loaded image as a big-endian address space: the decrypted, decompressed image DecompPipeline's
+"""An Xbox 360 executable's loaded image as a big-endian address space: the decrypted, decompressed image PortPipeline's
 Xbox 360 workspace keeps (image.bin, loaded at image.json's load_address), read only."""
 from __future__ import annotations
 

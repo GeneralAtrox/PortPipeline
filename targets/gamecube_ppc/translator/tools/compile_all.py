@@ -1,5 +1,5 @@
 """Translate every function of the executable (state/function_bodies.txt) and compile each with MSVC exactly as
-DecompPipeline's GameCube build does (/O1 /fp:strict /W4 /WX /TC against the target's tc_rt.h), after DP's lint.
+PortPipeline's GameCube build does (/O1 /fp:strict /W4 /WX /TC against the target's tc_rt.h), after DP's lint.
 No judge: this shows how much of the game the translator turns into C that DP accepts to build, and why the rest
 does not, grouped by cause.
 
@@ -21,7 +21,7 @@ import threading
 import time
 
 HERE = pathlib.Path(__file__).resolve().parents[1]
-DP = pathlib.Path(__file__).resolve().parents[4]  # the DecompPipeline checkout this translator is part of
+DP = pathlib.Path(__file__).resolve().parents[4]  # the PortPipeline checkout this translator is part of
 sys.path.insert(0, str(HERE))
 
 

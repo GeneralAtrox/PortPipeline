@@ -8,7 +8,7 @@ usage: py -3.12 gen_xbox_x86.py translate --ws WORKSPACE --out DIR [--jobs N]  (
        py -3.12 gen_xbox_x86.py bringup   (all four, the same options)
 
 WORKSPACE is the title's xbx86 workspace (tools/catalog_inputs.py: image.bin, image.json, catalog_inputs.json).
-PORT_DIR is the game's port folder (outside DecompPipeline): game.json {"id", "name"} and lib/xdk_functions.tsv
+PORT_DIR is the game's port folder (outside PortPipeline): game.json {"id", "name"} and lib/xdk_functions.tsv
 (tools/libmatch.py --out PORT_DIR/lib): the XDK names that say which functions are the cut libraries (xbp_bound.py).
 Output (DIR): ws/ (the port's workspace: xbp_overlay.py), tx/ (C per function, translate.json), gen/tables.c, obj/, xbp_run.exe, run.log (+ .stop, .touched),
 port.json. Translated code is the judge's form unchanged (one function form, registers in XbCpu, the stack in guest
@@ -48,23 +48,27 @@ def _own_project():
 _own_project()
 os.environ["XBX86_PORT"] = "1"  # the translator's port mode: the console's own instructions and x87 transcendentals
 import xbp_bound  # noqa: E402
-from xbp_bound_ltcg import texture_state_slot  # noqa: E402
+from xbp_bound_ltcg import ambient_slot, texture_state_slot  # noqa: E402
 import xbp_overlay  # noqa: E402
+import xbp_nativise  # noqa: E402
+import xbp_x87_block  # noqa: E402
 import xbp_tx  # noqa: E402
 
 BASE = REPO / "port" / "base"
 RUNTIME = KIT / "runtime"
 SHARED = XB / "runtime"
-KIT_RUNTIME = ["xbp_mem.c", "xbp_call.c", "xbp_xbe.c", "xbp_disc.c", "xbp_disc_io.c", "xbp_kernel.c", "xbp_kernel_mem.c", "xbp_kernel_sync.c",
-               "xbp_kernel_io.c", "xbp_kernel_hdd.c", "xbp_kernel_apc.c", "xbp_kernel_xc.c", "xbp_thread.c", "xbp_hle.c", "xbp_libc.c", "xbp_libc_fmt.c", "xbp_main.c", "console_xbox.c",
+KIT_RUNTIME = ["xbp_display.c", "xbp_mem.c", "xbp_call.c", "xbp_hook.c", "xbp_xbe.c", "xbp_disc.c", "xbp_disc_io.c", "xbp_kernel.c", "xbp_kernel_mem.c", "xbp_kernel_sync.c",
+               "xbp_kernel_io.c", "xbp_kernel_hdd.c", "xbp_kernel_apc.c", "xbp_kernel_xc.c", "xbp_thread.c", "xbp_rewind.c", "xbp_state.c", "xbp_state_tape.c", "xbp_hle.c", "xbp_libc.c", "xbp_libc_fmt.c", "xbp_main.c", "console_xbox.c",
                "xbp_cpu.c", "xbp_d3d.c", "xbp_d3d_push.c", "xbp_d3d_push_vtx.c", "xbp_d3d_res.c", "xbp_d3d_state.c", "xbp_d3d_draw.c", "xbp_d3d_gpu.c",
-    "xbp_d3d_tex.c", "xbp_d3d_shot.c", "xbp_d3d_vsh.c", "xbp_d3d_query.c", "xbp_d3d_block.c",
-    "xbp_d3d_fcap.c", "xbp_d3d_pack.c", "xbp_sj.c", "xbp_dsound.c", "xbp_dsound_mix.c"]
+    "xbp_d3d_tex.c", "xbp_d3d_shot.c", "xbp_d3d_vsh.c", "xbp_d3d_query.c", "xbp_d3d_block.c", "xbp_d3d_overlay.c",
+    "xbp_d3d_fcap.c", "xbp_d3d_pack.c", "xbp_sj.c", "xbp_dsound.c", "xbp_dsound_mix.c", "xbp_net.c"]
 SHARED_RUNTIME = [SHARED / n for n in ("xb_kernel_stubs.c", "xb_x87.c", "xb_x87_conv.c", "xb_x87_num.c", "xb_x87_trans.c")]
 BASE_LIBS = ["user32.lib", "gdi32.lib", "winmm.lib", "kernel32.lib", "shell32.lib", "advapi32.lib", "ole32.lib", "d3d11.lib",
              "dxgi.lib", "dxguid.lib", "comctl32.lib", "bcrypt.lib", "dbghelp.lib", "ws2_32.lib", "d3dcompiler.lib"]
 COMMON_FLAGS = ["/utf-8", "/DNOMINMAX", "/DWIN32_LEAN_AND_MEAN", "/DXBP_PORT"]
 CXX_FLAGS = ["/std:c++20", "/EHsc", "/permissive-"]
+# MSVC's optimiser can take minutes per unit when fast accessors are forced into very large functions.
+INLINE_MEM_MAX_BYTES = 256 * 1024
 
 
 def cstr(s):
@@ -80,7 +84,9 @@ class Kit:
         self.wsdir, self.out = pathlib.Path(a.ws).resolve(), pathlib.Path(a.out).resolve()
         self.game = pathlib.Path(a.game_dir).resolve() if getattr(a, "game_dir", None) else None
         self.signatures = a.xdk_signatures
-        self.tx, self.gen, self.obj = self.out / "tx", self.out / "gen", self.out / "obj"
+        self.passes = a.nativise
+        self.variant = self.out / ("nativise-" + "-".join(sorted(self.passes))) if self.passes else self.out
+        self.tx, self.gen, self.obj = self.out / "tx", self.out / "gen", self.variant / "obj"
         for d in (self.tx, self.gen, self.obj):
             d.mkdir(parents=True, exist_ok=True)
         self.wsdir, self.salt = xbp_overlay.overlay(self.wsdir, self.out / "ws", not getattr(a, "no_patches", False))
@@ -98,6 +104,8 @@ class Kit:
         ws = workspace.Workspace(self.wsdir)
         rows = json.loads((self.tx / "translate.json").read_text(encoding="utf-8"))["rows"]
         cut, notes = xbp_bound.roles(self.game / "lib" / "xdk_functions.tsv", lambda a: func.purge(ws, a))
+        thunks = xbp_bound.misnamed_thunks(ws, self.game / "lib" / "xdk_functions.tsv", cut)
+        notes.append(f"{len(thunks)} game thunks into D3DX left translated: {[f'{a:08x}' for a in thunks[:6]]}")
         arg_regs = {}
         layout = (0, 0, 0, 0)
         if self.signatures:
@@ -158,6 +166,7 @@ class Kit:
         out += [f"const char xbp_game_id[] = {cstr(self.gj.get('id', self.info['title_id']))};",
                 f"const char xbp_game_name[] = {cstr(self.gj.get('name', self.info['title']))};",
                 f"const u32 xbp_d3d_index_data_slot = 0x{xbp_bound.index_data_slot(ws, cut):08x}u;",
+                f"const u32 xbp_d3d_ambient_slot = 0x{ambient_slot(ws):08x}u;",
                 f"const u32 xbp_d3d_tss_slot = 0x{texture_state_slot(ws, cut):08x}u;",
                 "const u32 xbp_d3d_device_layout[4] = {" + ", ".join(f"0x{v:08x}u" for v in layout) + "};",
                 f"const u32 xbp_d3d_vblank_offset = 0x{xbp_bound.vblank_event_offset(ws, layout):08x}u;",
@@ -170,6 +179,7 @@ class Kit:
         p = self.gen / "tables.c"
         if not p.exists() or p.read_text(encoding="utf-8") != text:
             p.write_text(text, encoding="utf-8")
+        xbp_nativise.write_bindings(self.gen / "direct_bindings.json", text, ents)
         by_role = {}
         for _, _, role, _, _ in ents:
             by_role[role] = by_role.get(role, 0) + 1
@@ -192,43 +202,99 @@ class Kit:
         cl = shutil.which("cl.exe", path=next((v for k, v in env.items() if k.upper() == "PATH"), ""))
         if not cl:
             sys.exit("cl.exe not found in the Visual Studio environment")
-        exe = self.out / "xbp_run.exe"
-        sdl = build_saturn.sdl3(exe, "x64-windows")
+        exe = self.variant / "xbp_run.exe"
+        sdl = build_saturn.sdl3(self.out / exe.name, "x64-windows")
         base = sorted(BASE.glob("*.c")) + sorted(BASE.glob("*.cpp")) + sorted(BASE.glob("third_party/*.cpp"))
         text, sm = scene_map.scene_map_c({"dir": self.game}, "", "", header=""), self.gen / "scene_map.c"
         if not sm.exists() or sm.read_text(encoding="utf-8") != text:
             sm.write_text(text, encoding="utf-8")
         rows = json.loads((self.tx / "translate.json").read_text(encoding="utf-8"))["rows"]
         tx_c = sorted(self.tx / "c" / f"{a}.c" for a, r in rows.items() if r["status"] == "ok")
+        inline_mem = {s.name for s in tx_c if s.stat().st_size <= INLINE_MEM_MAX_BYTES}
+        print(f"inline RAM and x87: {len(inline_mem)} units, {len(tx_c) - len(inline_mem)} large units use reference helpers")
+        if "direct_call" in self.passes or (self.gen / "direct_bindings.json").exists():
+            tx_c = xbp_nativise.direct_sources(tx_c, self.gen, self.variant / "c")
+        tx_c = xbp_x87_block.sources(tx_c, inline_mem, self.variant / "x87")
+        print(f"native expression and polling blocks: {sum(s.parent == self.variant / 'x87' for s in tx_c)} units")
         gen_c, kit_c = sorted(self.gen.glob("*.c")), [RUNTIME / n for n in KIT_RUNTIME] + SHARED_RUNTIME
+        strict = [s for s in base if s.name in ("port_addon.c", "host_menu_extra.cpp", "host_settings.cpp")]
+        base = [s for s in base if s not in strict]
+        kit_c.extend(strict)
+        # Give each add-on's addon.c a distinct object name, even on an incremental build.
+        addon_deps = {}
+        if self.game and (addons := self.game / "addons").is_dir():
+            header = max((p.stat().st_mtime for p in addons.rglob("*.h")), default=0)
+            for source in sorted(addons.rglob("*.c")):
+                unit = self.obj / ("addon_" + "__".join(source.relative_to(addons).parts))
+                if unit in addon_deps:
+                    sys.exit(f"ambiguous add-on object name: {unit.stem}")
+                include = f'#include "{source.as_posix()}"\n'
+                if not unit.exists() or unit.read_text(encoding="utf-8") != include:
+                    unit.write_text(include, encoding="utf-8")
+                addon_deps[unit] = max(source.stat().st_mtime, header)
+                kit_c.append(unit)
+        # Per-release modules ship separately from game registries. Select by
+        # the workspace XBE, then verify the actual disc in the module at boot.
+        from xbp_bundled import bundle
+        unit, modified = bundle(KIT / "addons", self.info.get("xbe_sha256"), self.variant, self.obj, self.game)
+        kit_c.append(unit)
+        addon_deps[unit] = modified
         incs = [RUNTIME, SHARED, BASE, sdl / "include"]
-        flags = ["/nologo", "/c", "/O1", "/fp:strict", "/MP", *COMMON_FLAGS, *(f"/I{i}" for i in incs), f"/Fo{self.obj}\\"]
+        flags = ["/nologo", "/c", "/fp:strict", "/MP", *COMMON_FLAGS, *(f"/I{i}" for i in incs), f"/Fo{self.obj}\\"]
+        # Bind only a unique SDK export in this build, including incremental
+        # installs that bring existing translated C and direct-call tables.
+        symbols = self.game / "lib/xdk_functions.tsv" if self.game else None
+        load_surface = xbp_bound.named(symbols, "D3DXLoadSurfaceFromMemory") if symbols else 0
+        upload = self.obj / "xbp_upload_address.h"
+        define = f"#define XBP_LOAD_SURFACE 0x{load_surface:08x}u\n"
+        if not upload.exists() or upload.read_text() != define:
+            upload.write_text(define, encoding="ascii")
+        addon_deps[RUNTIME / "xbp_call.c"] = upload.stat().st_mtime
         newest_rhs = max(p.stat().st_mtime for p in RUNTIME.glob("*.h"))
         newest_shs = max(p.stat().st_mtime for p in SHARED.glob("*.h"))
+        tx_headers = ["xbp_ram_fast.h", "xbp_inline_mem.h", "xbp_inline_x87.h", "xbp_x87_block.h"]
+        tx_headers.append("xbp_direct_call.h")
+        newest_txh = max((RUNTIME / name).stat().st_mtime for name in tx_headers)
         kit_flags_changed = pathlib.Path(__file__).stat().st_mtime
         newest_bh = max(p.stat().st_mtime for p in BASE.glob("*.h*"))
         stale = []
+        tx_sources = set(tx_c)
         for s in kit_c + base + gen_c + tx_c:
             o = self.obj / (s.stem + ".obj")
             stat = o.stat() if o.exists() else None
             ot = stat.st_mtime if stat and stat.st_size else 0
-            if ot < max(s.stat().st_mtime, newest_shs, newest_rhs if s in gen_c or s in kit_c else 0,
+            if ot < max(s.stat().st_mtime, addon_deps.get(s, 0), newest_shs, newest_rhs if s in gen_c or s in kit_c else 0,
+                        newest_txh if s in tx_sources else 0,
                         newest_bh if s in base or s in kit_c else 0,
-                        kit_flags_changed if s in kit_c else 0):
+                        kit_flags_changed if s not in base else 0):
                 stale.append(s)
         t0, warns = time.time(), []
-        (self.out / "build.log").write_text("", encoding="utf-8")
-        kit_stale = [s for s in stale if s in kit_c]
-        other_stale = [s for s in stale if s not in kit_c]
-        batches = [(kit_stale, ["/W4", "/WX"])] if kit_stale else []
-        batches += [(other_stale[at:at + 1500], ["/W3", *CXX_FLAGS]) for at in range(0, len(other_stale), 1500)]
+        (self.variant / "build.log").write_text("", encoding="utf-8")
+        kit_stale = [s for s in stale if s in kit_c or s in gen_c]
+        tx_stale = [s for s in stale if s in tx_sources]
+        base_stale = [s for s in stale if s in base]
+        batches = []
+        for suffix, lang in [(".c", ["/std:c11"]), (".cpp", CXX_FLAGS)]:
+            if files := [s for s in kit_stale if s.suffix == suffix]:
+                batches.append((files, ["/W4", "/WX", "/O2", f"/FI{upload}", *lang]))
+        for suffix, lang in [(".c", ["/std:c11"]), (".cpp", CXX_FLAGS)]:
+            if files := [s for s in base_stale if s.suffix == suffix]:
+                batches.append((files, ["/W4", "/WX", "/O1", *lang]))
+        plain_stale = [s for s in tx_stale if s.name not in inline_mem]
+        inline_stale = [s for s in tx_stale if s.name in inline_mem]
+        # Schedule expensive /O2 units first. Otherwise every batch can
+        # leave a single optimizer running while all other cores are idle.
+        inline_stale.sort(key=lambda source: -source.stat().st_size)
+        batches += [(plain_stale[at:at + 1500], ["/W4", "/WX", "/O1"]) for at in range(0, len(plain_stale), 1500)]
+        batches += [(inline_stale[at:at + 1500], ["/W4", "/WX", "/O2", "/FIxbp_inline_mem.h", "/FIxbp_inline_x87.h"])
+                    for at in range(0, len(inline_stale), 1500)]
         compiled = 0
         for sources, options in batches:
-            rsp = self.out / "cl.rsp"
+            rsp = self.variant / "cl.rsp"
             write_response(rsp, [*flags, *options, *sources])
             rc, log, reason = paths.run_bounded([cl, f"@{rsp}"], 3000, cwd=self.out, env=env)
             warns += [ln for ln in log.splitlines() if re.search(r"warning C\d+", ln)]
-            with (self.out / "build.log").open("a", encoding="utf-8") as f:
+            with (self.variant / "build.log").open("a", encoding="utf-8") as f:
                 f.write(log)
             if rc != 0 or reason:
                 errs = [ln for ln in log.splitlines() if re.search(r"error C\d+|fatal error", ln)]
@@ -237,14 +303,14 @@ class Kit:
             print(f"  compiled {compiled}/{len(stale)} ({time.time() - t0:.0f} s)", flush=True)
         t1 = time.time()
         objs = [self.obj / (s.stem + ".obj") for s in tx_c + gen_c + kit_c + base]
-        rsp = self.out / "link.rsp"
+        rsp = self.variant / "link.rsp"
         write_response(rsp, ["/nologo", f"/Fe{exe}", *objs, *BASE_LIBS, sdl / "lib" / "SDL3.lib"])
-        rc, log, reason = paths.run_bounded([cl, f"@{rsp}", "/link", f"/MAP:{self.out / 'xbp_run.map'}", "/STACK:268435456"],
+        rc, log, reason = paths.run_bounded([cl, f"@{rsp}", "/link", f"/MAP:{self.variant / 'xbp_run.map'}", "/STACK:268435456"],
                                             1200, cwd=self.out, env=env)
-        (self.out / "link.log").write_text(log, encoding="utf-8")
+        (self.variant / "link.log").write_text(log, encoding="utf-8")
         if rc != 0 or reason:
             sys.exit("link failed: " + (reason or "") + "\n" + "\n".join([ln for ln in log.splitlines() if "error" in ln][:25]))
-        shutil.copy2(sdl / "bin" / "SDL3.dll", self.out / "SDL3.dll")
+        shutil.copy2(sdl / "bin" / "SDL3.dll", self.variant / "SDL3.dll")
         lw = [ln for ln in log.splitlines() if "warning" in ln]
         print(f"built {exe.name}: {len(stale)} sources compiled in {t1 - t0:.0f} s ({len(warns)} compiler warnings), linked "
               f"{len(objs)} objects ({len(tx_c)} translated functions) in {time.time() - t1:.0f} s ({len(lw)} linker warnings)")
@@ -254,12 +320,12 @@ class Kit:
     # ------------------------------------------------------------------------------------------ run
     def run(self, iso, seconds):
         from core import paths
-        log = self.out / "run.log"
+        log = self.variant / "run.log"
         for p in (log, pathlib.Path(str(log) + ".stop")):
             p.unlink(missing_ok=True)
         t0 = time.time()
-        rc, out, reason = paths.run_bounded([str(self.out / "xbp_run.exe"), "--headless", "--size", "640x480", "--iso", str(iso),
-                                             "--log", str(log), "--seconds", str(seconds)], seconds + 60, cwd=self.out)
+        rc, out, reason = paths.run_bounded([str(self.variant / "xbp_run.exe"), "--headless", "--size", "640x480", "--iso", str(iso),
+                                             "--log", str(log), "--seconds", str(seconds)], seconds + 60, cwd=self.variant)
         txt = log.read_text(encoding="utf-8", errors="replace") if log.exists() else out
         keep = [ln for ln in txt.splitlines() if ln.startswith(("STOP", "EXIT", "touched", "kernel", "library", "call stack",
                                                                    "last calls", "registers", "start", "xbe", "tls", "thread",
@@ -280,6 +346,8 @@ def main():
     ap.add_argument("--jobs", type=int, default=8)
     ap.add_argument("--seconds", type=int, default=15)
     ap.add_argument("--no-patches", action="store_true", help="translate the workspace as it is (xbp_overlay.py's patches off)")
+    ap.add_argument("--nativise", type=xbp_nativise.parse, default="off",
+                    help="build with inline_mem, direct_call, both (all or on), or neither (off, the default)")
     a = ap.parse_args()
     k = Kit(a)
     if a.cmd in ("translate", "bringup"):

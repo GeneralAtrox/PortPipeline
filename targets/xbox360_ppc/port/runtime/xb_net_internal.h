@@ -49,6 +49,7 @@ int xb_connect_async(u32 ip, const u8 *kid);
 void xb_disconnect(int host);
 void xb_enum_closed(u32 token);
 void xb_tunnel_prepare(u32 ip);
+u32 xb_tunnel_ip(u32 ip);
 void xb_flush_send(const struct sockaddr_in *addr);
 void xb_tunnel_flush(const struct sockaddr_in *addr);
 u32 xb_live_request(u32 msg, u32 p, u32 len);

@@ -90,6 +90,17 @@ static u32 address(unsigned seat)
     return 0x7ff40001u+seat;
 }
 
+/* A directory join gives the host a stable virtual address. Full Auto
+ * translates the host's own XNADDR again after the handshake, then
+ * compares it with recvfrom's source on every race update. */
+u32 xb_tunnel_ip(u32 ip)
+{
+    AcquireSRWLockShared(&lock);
+    if (room && !is_host && ip != xb_ip && ip == addresses[0]) ip = XB_HOST_IP;
+    ReleaseSRWLockShared(&lock);
+    return ip;
+}
+
 static Route *find_route(u8 seat, u16 peer_port, int type, u16 local_port)
 {
     for (unsigned i = 0; i < XB_COUNT(routes); ++i) {
@@ -237,7 +248,7 @@ void xb_tunnel_receive(void *ctx, u32 tick, u8 channel, u16 kind, const void *da
         (packet.to >= NP_MAX_PLAYERS && packet.to != ALL)) return;
     if (is_host && packet.from != np_chan_stamp(room)->seat) return;
     AcquireSRWLockExclusive(&lock);
-    if (is_host || packet.from) addresses[packet.from] = packet.ip;
+    addresses[packet.from] = packet.ip;
     seen[packet.from] = GetTickCount64();
     if (is_host && packet.to != self) np_chan_send_event(room,frame,kind,&packet,size);
     if (kind != HELLO && packet.source && packet.dest && (packet.to == self || packet.to == ALL))

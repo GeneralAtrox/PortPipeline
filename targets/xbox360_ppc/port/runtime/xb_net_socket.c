@@ -39,6 +39,14 @@ static int fail(int error)
 
 typedef struct sockaddr_in Addr;
 
+/* A wildcard listener can be shadowed by a system service bound to
+ * 127.0.0.1 on the same port (Soulcalibur IV, TCP 1001). Give the
+ * title its own loopback address while retaining its guest port. */
+static u32 title_loopback(void)
+{
+    return htonl(0x7f360000u | (GetCurrentProcessId() & 0xffffu));
+}
+
 /* Only deliver tunneled traffic to an actual title socket. */
 int xb_local_endpoint(u16 port, int type, Addr *out)
 {
@@ -285,11 +293,25 @@ static int socket_call(unsigned ord, const TcArgs *a)
     case 9: case 10: case 14:
         if (ord == 14) rc = store_socket(accept(s,sa,&size));
         else rc = ord == 9 ? getsockname(s,sa,&size) : getpeername(s,sa,&size);
+        if (ord == 9 && addr.sin_addr.s_addr == title_loopback()) addr.sin_addr.s_addr = INADDR_ANY;
         if (rc >= 0) save_addr(&addr,x,y);
         return rc;
     case 11: case 12:
         if (!load_addr(&addr,x,y)) return fail(WSAEFAULT);
-        if (ord == 12 && !xb_route(s,&addr)) return fail(WSAENOBUFS);
+        if (ord == 11 && addr.sin_addr.s_addr == INADDR_ANY && addr.sin_port) {
+            int type, n = sizeof type;
+            if (!getsockopt(s,SOL_SOCKET,SO_TYPE,(char *)&type,&n) && type == SOCK_STREAM)
+                addr.sin_addr.s_addr = title_loopback();
+        }
+        if (ord == 12) {
+            Addr local;
+            int type, n = sizeof type;
+            if (addr.sin_addr.s_addr == htonl(INADDR_LOOPBACK) &&
+                !getsockopt(s,SOL_SOCKET,SO_TYPE,(char *)&type,&n) && type == SOCK_STREAM &&
+                xb_local_endpoint(addr.sin_port,type,&local) && local.sin_addr.s_addr == title_loopback())
+                addr = local;
+            else if (!xb_route(s,&addr)) return fail(WSAENOBUFS);
+        }
         return ord == 11 ? bind(s,sa,size) : connect(s,sa,size);
     case 13: return listen(s,(int)x);
     case 15: return select_sets(a);

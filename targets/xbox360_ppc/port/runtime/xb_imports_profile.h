@@ -39,7 +39,9 @@ static u32 listener_new(u32 mask)
         note_to(k, 9, 1), note_to(k, 9, 0), note_to(k, 0xA, 1), note_to(k, 0xA, 1);
         port_log("import xam#650 listener %u (mask %08x): the start-up notes posted (system interface 1, 0; sign-in mask 1, twice)\n", k, mask);
     }
-    if ((mask & 2u) && xb_net_enabled()) note_to(k, 0x02000001u, 0);
+    /* XN_LIVE_CONNECTIONCHANGED carries a logon status, not S_OK.
+     * Too Human 82827aa8 sets its connected flag only on this value. */
+    if ((mask & 2u) && xb_net_enabled()) note_to(k, 0x02000001u, 0x001510f0u);
     ReleaseSRWLockExclusive(&s_note_lock);
     return t;
 }
@@ -179,25 +181,35 @@ static int xam_profile(const XbImp *imp, const TcArgs *a, u64 *r3, f64 *f1)
             u32 title = (u32)a->r[0], user = (u32)a->r[1], nx = (u32)a->r[2], xuids = (u32)a->r[3], n = (u32)a->r[4], ids = (u32)a->r[5];
             u32 psize = (u32)a->r[6], buf = (u32)a->r[7], ov = (u32)a->s[0], need = 8, extra, i;
             static int said;
-            if (title != 0 || (nx && (nx != 1 || !xb_profile_id(rd64(xuids)))) || (!nx && user != 0)) return 0;   /* another title or user: stop */
-            if (n < 1 || n > 32 || !psize || !ids) { *r3 = 0x57u; return 1; }   /* ERROR_INVALID_PARAMETER, as the console */
+            /* Live reads (e.g. Soulcalibur IV's roster) name remote XUIDs.
+             * Return fresh records for each, never the local user's stored data. */
+            u32 users = nx ? nx : 1;
+            if (title != 0 || (!nx && user != 0)) return 0;
+            if (!n || n > 32 || users > 16 || !psize || !ids ||
+                !xb_mem_readable(psize,4) || !xb_mem_readable(ids,4*n) ||
+                (nx && (!xuids || !xb_mem_readable(xuids,8*nx)))) {
+                *r3 = ERROR_INVALID_PARAMETER;
+                return 1;
+            }
+            if (nx && !xb_net_enabled() && (nx != 1 || !xb_profile_id(rd64(xuids)))) return 0;
             for (i = 0; i < n; i++) {
                 u32 id = rd32(ids + 4 * i), type = id >> 28;
-                need += 40u + (type == 4 || type == 6 ? (id >> 16) & 0xFFFu : 0);
+                need += users * (40u + (type == 4 || type == 6 ? (id >> 16) & 0xFFFu : 0));
             }
             if (said < 8) {
                 said++;
-                port_log("import xam#537 XamUserReadProfileSettings title %08x user %u, %u ids:", title, user, n);
+                port_log("import xam#537 XamUserReadProfileSettings title %08x user %u, %u XUIDs, %u ids:", title, user, nx, n);
                 for (i = 0; i < n; i++) port_log(" %08x", rd32(ids + 4 * i));
-                port_log("; buffer %08x of %u, need %u%s\n", buf, rd32(psize), need, buf && rd32(psize) >= need ? ": no stored value (vibration default)" : ": asks the size");
+                port_log("; buffer %08x of %u, need %u%s\n", buf, rd32(psize), need, buf && rd32(psize) >= need ? ": fresh profile defaults" : ": asks the size");
             }
             if (!buf || rd32(psize) < need) { wr32(psize, need); *r3 = 0x7Au; return 1; }   /* ERROR_INSUFFICIENT_BUFFER with the size */
+            if (!xb_mem_readable(buf,need)) { *r3 = ERROR_INVALID_PARAMETER; return 1; }
             memset(tc_base + buf, 0, need);
-            wr32(buf, n);
+            wr32(buf, users*n);
             wr32(buf + 4, buf + 8);
-            for (i = 0, extra = buf + 8 + 40u * n; i < n; i++) {
-                u32 id = rd32(ids + 4 * i), type = id >> 28, s = buf + 8 + 40u * i;
-                if (nx) wr64(s + 8, rd64(xuids));
+            for (i = 0, extra = buf + 8 + 40u * users*n; i < users*n; i++) {
+                u32 id = rd32(ids + 4 * (i%n)), type = id >> 28, s = buf + 8 + 40u * i;
+                if (nx) wr64(s + 8, rd64(xuids + 8*(i/n)));
                 else wr32(s + 8, user);
                 wr32(s + 16, id);
                 wr8(s + 24, (u8)type);

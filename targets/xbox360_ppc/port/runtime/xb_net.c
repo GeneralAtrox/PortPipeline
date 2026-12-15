@@ -123,7 +123,7 @@ static u32 translate(unsigned ord, u32 x, u32 y, u32 z)
     if (ord == 57 && ip-XB_DIR_IP < 32) {
         if (!xb_connect_async(ip,valid(y,8) ? guest(y) : NULL)) return WSAEHOSTUNREACH;
         ip = XB_HOST_IP;
-    }
+    } else if (ord == 57) ip = xb_tunnel_ip(ip);
     if (ord == 63 && ip == XB_HOST_IP) xb_disconnect(0);
     AcquireSRWLockExclusive(&peer_lock);
     unsigned i = 0;

@@ -307,6 +307,16 @@ static int xam_call(const XbImp *imp, const TcArgs *a, u64 *r3, f64 *f1)
         port_log("import xam#750 achievement list answered none\n");
         *r3 = 0x12;
         return 1;
+    case 778: {   /* XamParseGamerTileKey(XUSER_DATA*, title, large, small) */
+        u32 data = (u32)a->r[0];
+        /* A fresh profile has no gamer picture. Soulcalibur IV 823c0040
+         * skips XamReadTileToTexture on a failed parse. */
+        if (!data || !xb_mem_readable(data,16) || rd8(data) != 4 || !rd32(data+8))
+            *r3 = ERROR_INVALID_PARAMETER;
+        else
+            *r3 = ERROR_NOT_SUPPORTED;
+        return 1;
+    }
     case 757: {   /* XamReadTileToTexture(type, title, tile, user, buffer, stride, height, overlapped). */
         static int said;
         if (!a->r[4] || (u32)a->r[3] != 0) { *r3 = 0x57u; return 1; }

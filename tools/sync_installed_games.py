@@ -26,6 +26,7 @@ from types import SimpleNamespace
 ROOT = Path(__file__).resolve().parents[1]
 sys.path.insert(0, str(ROOT))
 from core import toolcfg
+from port.tools.build_steps import work_root
 
 WORK = ROOT.parent
 HOME = next((p for p in ROOT.parents if (p / "Integrations").is_dir() and (p / "Base").is_dir()),
@@ -39,13 +40,14 @@ TARGETS = {"dreamcast": ("DreamCast", "dreamcast_sh4", "Dreamcast"), "saturn": (
 PINBALL = "Pokemon Pinball - Ruby _ Sapphire (Europe) (En,Fr,De,Es,It)"
 SDL = GAMES / "GBA" / PINBALL / "port/vcpkg_installed/x64-windows"
 REGIONS = ("Europe", "USA", "Japan")
+JOBS = min(20, max(6, (os.cpu_count() or 8) - 4))
 LIB = {}
 
 def add(key, console, folder, exe, source="", title="", **options):
     directory, target, platform = TARGETS[console]
     root = GAMES / directory / folder
     name = title or folder
-    LIB[key] = dict(root=root, exe=root / exe, source=root / source if source else "", target=target,
+    LIB[key] = dict(key=key, root=root, exe=root / exe, source=root / source if source else "", target=target,
                     console=console, platform=platform, title=name, short="".join(c for c in name if c.isupper())[:4]
                     or name[:2], color=0x284158 + len(LIB) * 0x010202, **options)
 
@@ -152,6 +154,7 @@ def register(selected):
             entries.pop(key, None)
             continue
         row = game.copy()
+        row.pop("key")
         for field in ("image", "gameDir", "shaderDir"):
             if field in row:
                 row[field] = row["root"] / row[field]
@@ -173,15 +176,26 @@ def git(*args):
     return sp.check_output(["git", *args], cwd=ROOT, text=True, timeout=10).strip()
 
 
-def revisions(games):
+INPUTS = read(ROOT / "tools/sync_inputs.json")
+
+
+def target_paths(g):
+    return INPUTS["targets"][g["target"]] + INPUTS["games"].get(g.get("key"), [])
+
+
+def revisions(games, *, by_game=False):
+    """The committed-sync wrapper looks up a single game by target. A batch needs per-game keys."""
     head = git("rev-parse", "HEAD")
-    paths = ["port/base/"] + sorted({"targets/"+g["target"]+"/" for g in games if g["target"]})
+    base = tuple(INPUTS["base"])
+    groups = {g["key"] if by_game else g["target"]: tuple(target_paths(g)) for g in games if g["target"]}
+    paths = {base, *groups.values()}
     with ThreadPoolExecutor(8) as pool:
-        commits = list(pool.map(lambda path: git("log", "-1", "--format=%H", head, "--", path), paths))
-    if not all(commits):
-        raise ValueError("No commit for " + paths[commits.index("")])
-    return {p.split("/")[1]: dict(join4_head=head, port_base_commit=commits[0], target_commit=h)
-            for p, h in zip(paths[1:], commits[1:])}
+        commits = dict(zip(paths, pool.map(lambda group: git("log", "-1", "--format=%H", head, "--", *group), paths)))
+    for group, commit in commits.items():
+        if not commit:
+            raise ValueError("No commit for " + ", ".join(group))
+    return {key: dict(join4_head=head, port_base_commit=commits[base], target_commit=commits[group])
+            for key, group in groups.items()}
 
 
 def files(g):
@@ -257,7 +271,8 @@ def xbox360(key, out):
         return run([sys.executable, ROOT / "targets/xbox360_ppc/port/games/puzzle_quest_2/rebuild.py", LIB[key]["root"]], out)
     # Reuse the verified guest objects. Recompile the shared host and runtime from this checkout.
     tag = dict(toohuman="th", vivapinata="vp", kameo="k", fullauto="fa", soulcaliburiv="sc")[key]
-    src = ROOT / ".work/ff5" / tag
+    shared = work_root(ROOT / "port")
+    src = shared / "ff5" / tag
     lines = (src / "link.rsp").read_text().splitlines()
     units = set()
     batches = ["strict"] if tag == "th" else ["O1", "O2"]
@@ -266,17 +281,24 @@ def xbox360(key, out):
     base = ROOT / "port/base"
     runtime = ROOT / "targets/xbox360_ppc/port/runtime"
     sources = [*base.glob("*.c"), *base.glob("*.cpp"), *runtime.glob("*.c")]
-    options = {b: (src / (b+".rsp")).read_text().splitlines() for b in batches}
+    def options_for(path):
+        # The saved commands name the live checkout. Compile committed sources in the mirror.
+        text = path.read_text()
+        for folder in ("port", "targets"):
+            text = text.replace(str(shared.parent / folder) + "\\", str(ROOT / folder) + "\\")
+        return text.splitlines()
+
+    options = {b: options_for(src / (b+".rsp")) for b in batches}
     known = {Path(x) for opts in options.values() for x in opts if x.endswith((".c", ".cpp"))}
     for batch, opts in options.items():
         if batch == "O1":
-            opts += [x for x in (src.parent / "th/strict.rsp").read_text().splitlines()
+            opts += [x for x in options_for(src.parent / "th/strict.rsp")
                      if x.endswith(("imgui_build.cpp", "tc_ppc.c"))]
         if batch == batches[0]:
             opts.extend(str(p) for p in sorted(sources) if p not in known)
-        opts = ["/MP6" if x == "/MP" else x for x in opts]
+        opts = [f"/MP{JOBS}" if re.fullmatch(r"/MP\d*", x) else x for x in opts]
         units.update(Path(x).stem+".obj" for x in opts if x.endswith((".c", ".cpp")))
-        (out / (batch+".rsp")).write_text("\n".join(opts))
+        (out / (batch+".rsp")).write_text("\n".join(sp.list2cmdline([x]) if '"' not in x else x for x in opts))
     lines.extend(sorted(units - {Path(x).name for x in lines}))
     (out / "link.rsp").write_text("\n".join(Path(x).name if Path(x).name in units else x for x in lines))
     msvc(out, ["cl @"+b+".rsp" for b in batches] + ["link @link.rsp"])
@@ -322,7 +344,7 @@ def build_dragon_force(gen, exe, game_src):
         builder = importlib.util.module_from_spec(spec)
         spec.loader.exec_module(builder)
         builder.subprocess = SimpleNamespace(run=sp.run, list2cmdline=command)
-        code = builder.run(gen, exe, check=False, jobs=4, game_src=game_src)
+        code = builder.run(gen, exe, check=False, jobs=JOBS, game_src=game_src)
         if code:
             raise sp.CalledProcessError(code, "build_saturn.py")
     except SystemExit as e:
@@ -334,7 +356,7 @@ def build_dragon_force(gen, exe, game_src):
 def build(key, g):
     console, root, exe = g["console"], g["root"], g["exe"]
     kit = ROOT / "targets" / g["target"]
-    out = ROOT / ".work/installed" / key
+    out = work_root(ROOT / "port") / "installed" / key
     out.mkdir(parents=True, exist_ok=True)
     py = [sys.executable, "-B"]
     if console == "xbox360":
@@ -351,7 +373,7 @@ def build(key, g):
                 shutil.copy2(src / name, out / name)
         tool = "gen_xbox_x86.py" if xbox else "gen_gc.py"
         run([*py, kit / "port/tools" / tool, "build", "--ws", src/"ws", "--out", out,
-             "--game-dir", game, "--jobs", "6"], ROOT)
+             "--game-dir", game, "--jobs", str(JOBS)], ROOT)
     elif console == "dreamcast":
         game = root / "port"
         if not (game / "game.json").is_file():
@@ -365,11 +387,11 @@ def build(key, g):
                 shutil.copytree(gen, staged)
         # build.py regenerates stale sync_gen/tx wrappers whenever the translated C changes.
         run([*py, ROOT/"port/tools/build.py", "--game", game, "--build-dir", "sync",
-             "--no-build-gc", "--jobs", "6"], ROOT)
+             "--no-build-gc", "--jobs", str(JOBS), "--tx-objects", "--tx-slow-first"], ROOT)
         out = game / "build/sync"
     elif key == "robopit":
         run([*py, root/"port/build.py", "--out", out, "--exe", exe.name], ROOT, DP_ROOT=str(ROOT))
-        return [(out/name, exe.parent/name) for name in (exe.name, "SDL3.dll", "image.bin")]
+        return install_pairs(out, exe, "SDL3.dll", "image.bin")
     elif console == "saturn":
         gen = dict(saturnbomberman="saturn-100pct-all5/bm/off", dragonforce="saturn-audio-sweep/monarchs/off",
                    dragonforceeu="saturn-100pct-all5/eu-auto/off", dragonforce2="saturn-audio-sweep/kingdoms/off",
@@ -381,11 +403,13 @@ def build(key, g):
             build_dragon_force(generated, out/exe.name, src)
         else:
             extra = ["--game-src", root/".work/auto/game_src"] if key == "saturnbomberman" else []
-            run([*py, ROOT/"port/tools/build_saturn.py", "--gen", WORK/gen, "--exe", out/exe.name, *extra], ROOT)
+            run([*py, ROOT/"port/tools/build_saturn.py", "--gen", WORK/gen, "--exe", out/exe.name,
+                 "--jobs", str(JOBS), *extra], ROOT)
     elif console == "gba":
         run([*py, kit/"translator/gba_translate.py", g["source"], "--out", out/"arm.c", "--parts", "16",
              "--nativise", "off"], ROOT)
-        run([*py, kit/"port/tools/gba_port_build.py", "--exe", out/exe.name, "--sdl", SDL, *sorted(out.glob("arm_*.c"))], ROOT)
+        run([*py, kit/"port/tools/gba_port_build.py", "--exe", out/exe.name, "--sdl", SDL,
+             "--jobs", str(JOBS), *sorted(out.glob("arm_*.c"))], ROOT)
     elif console == "genesis":
         for region in REGIONS:
             shutil.copy2(WORK/"md-sonic3-wide-right-fix/combined.pcs", out/(region+".pcs"))
@@ -397,13 +421,27 @@ def build(key, g):
         (out / "clock_table.exe").unlink(missing_ok=True)
         run([*py, kit/"verify_installed.py", out, "--roms", root/"roms"], ROOT)
         return [(out/p.name, p) for p in [*list(files(g))[1:], root/"runtime/SDL3.dll", root/"runtime/manifest.json"]]
-    return [(out/exe.name, exe)]
+    return install_pairs(out, exe)
+
+
+def install_pairs(out, exe, *extras):
+    pairs = [(out/name, exe.parent/name) for name in (exe.name, *extras)]
+    active, gc = out/"mod_obj/active.txt", out/"obj/gc_mod_config.h"
+    if active.is_file() and active.read_text().strip() == "disabled":
+        return pairs
+    if gc.is_file() and "GC_LUA_MODS" not in gc.read_text():
+        return pairs
+    if (out/"mods/design_map.json").is_file():
+        for name in ("design_map.json", "mod.lua", "reference/design_vanilla.lua"):
+            pairs.append((out/"mods"/name, exe.parent/"mods"/name))
+    return pairs
 
 
 def install(pairs):
     backups = []
     try:
         for src, dest in pairs:
+            dest.parent.mkdir(parents=True, exist_ok=True)
             with tempfile.NamedTemporaryFile(dir=dest.parent, delete=False) as f:
                 temp = Path(f.name)
             backup = dest.with_suffix(dest.suffix+".previous")
@@ -479,14 +517,14 @@ def main():
         return register(selected)
     if args.stamp_current and not (args.game or args.console):
         parser.error("Select the verified builds with --game or --console")
-    revs = revisions(selected.values())
+    revs = revisions(selected.values(), by_game=True)
     print(f"{'GAME':20} {'CONSOLE':12} STATUS")
     failed = False
     for key, g in selected.items():
         if not g["target"]:
             print(f"{key:20} {g['console']:12} independent (no pipeline target)")
             continue
-        rev = revs[g["target"]]
+        rev = revs[key]
         state = status(g, rev, args.verify)
         if key in HELD or key in PINNED:
             note = "boot failed, held" if key in HELD else "release held"
@@ -494,7 +532,7 @@ def main():
             continue
         try:
             if args.stamp_current or (args.sync and state in ("STALE", "UNSTAMPED")):
-                paths = ["port/base", "targets/"+g["target"]]
+                paths = [*INPUTS["base"], *target_paths(g), "tools/sync_inputs.json"]
                 if git("status", "--porcelain", "--", *paths):
                     raise ValueError("uncommitted build inputs")
                 if args.sync:
@@ -502,8 +540,7 @@ def main():
                     pairs = build(key, g)
                     if before != {p: metadata(p) for p in files(g) if p.exists()}:
                         raise ValueError("another installer changed this game during sync")
-                    after = revisions([g])[g["target"]]
-                    if after != rev or git("status", "--porcelain", "--", *paths):
+                    if git("rev-parse", "HEAD") != rev["join4_head"] or git("status", "--porcelain", "--", *paths):
                         raise ValueError("build inputs changed during sync")
                     install(pairs)
                 stamp(g, rev)

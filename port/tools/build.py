@@ -292,8 +292,7 @@ def main():
         else:
             (gen / "overlays" / "overlays.cmake").unlink(missing_ok=True)
     if not os.environ.get("DECOMP_PROJECT") and cfg["decomp"] and (cfg["decomp"] / "project.json").is_file():
-        # the cached environment's check reads the pipeline config through core.paths, which needs a project: a second
-        # run in a build folder stopped with "no project" outside one (gen_port.py makes the same choice)
+        # core.paths needs a project when checking the cached environment, as in gen_port.py.
         os.environ["DECOMP_PROJECT"] = str(pathlib.Path(cfg["decomp"]).resolve())
     env = msvc_env(build / "msvc_env_x86.json")
     bdir = build / bname
@@ -309,7 +308,7 @@ def main():
     switched = [build_steps.cached_on(bdir, n) != v for n, v in (("PORT_GAME_O2", game_o2), ("PORT_ASAN", a.asan),
                 ("PORT_TX_OBJECTS", a.tx_objects), ("PORT_TX_SLOW_FIRST", a.tx_slow_first))]
     cc = compiler_cache.Cache(KIT, bdir, (gen, bdir, game, KIT, cfg["decomp"]), env)  # DP_COMPILER_CACHE (sccache)
-    switched.append(cc.switched)
+    switched.extend((cc.switched, build_steps.lua_overrides(bdir, cc)))
     share = os.environ.get("DP_VCPKG_SHARE", "0" if a.no_vcpkg_share else "1") == "1"
     vargs, shared = build_steps.vcpkg_share(KIT, vcpkg, "x86-windows", bdir, env, share, a.progress)
     if not configured_from_kit(bdir) or any(switched):

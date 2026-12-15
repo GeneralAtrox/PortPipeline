@@ -14,14 +14,37 @@ endif()
 
 # PORT_READABLE (the game's readable C), PORT_READABLE_INCLUDE, PORT_RD_RT (the target's rd_rt.h folder),
 # PORT_SDK_SOURCES (the kit's sdk/ modules game.json chose), PORT_GAME_SOURCES (game.json sources)
-if(DEFINED ENV{PORT_LUA_MAP})
+# gen_port writes <game>/build/{gen,<variant>_gen}. Watch for maps added after the first configure.
+get_filename_component(PORT_GAME_DIR "${PORT_GEN}/../.." ABSOLUTE)
+file(GLOB game_map CONFIGURE_DEPENDS "${PORT_GAME_DIR}/addons/lua_mods/design_map.json")
+set(PORT_LUA_MAP_OVERRIDE "$ENV{PORT_LUA_MAP}" CACHE INTERNAL "Explicit design map")
+set(PORT_LUA_IMAGE_OVERRIDE "$ENV{PORT_LUA_IMAGE}" CACHE INTERNAL "Explicit local binary")
+if(NOT PORT_LUA_MAP_OVERRIDE AND game_map)
+  set(ENV{PORT_LUA_MAP} "${game_map}")
+endif()
+if(NOT "$ENV{PORT_LUA_MAP}" STREQUAL "")
+  if(NOT PORT_LUA_IMAGE_OVERRIDE)
+    file(READ "${PORT_GAME_DIR}/game.json" game_json)
+    string(JSON decomp GET "${game_json}" decomp)
+    get_filename_component(decomp "${decomp}" ABSOLUTE BASE_DIR "${PORT_GAME_DIR}")
+    file(READ "${decomp}/project.json" project_json)
+    string(JSON binary GET "${project_json}" binary)
+    get_filename_component(binary "${binary}" ABSOLUTE BASE_DIR "${decomp}")
+    set(ENV{PORT_LUA_IMAGE} "${binary}")
+    set_property(DIRECTORY APPEND PROPERTY CMAKE_CONFIGURE_DEPENDS "${PORT_GAME_DIR}/game.json" "${decomp}/project.json")
+  endif()
+  get_filename_component(map_dir "$ENV{PORT_LUA_MAP}" DIRECTORY)
+  file(GLOB sample CONFIGURE_DEPENDS "${map_dir}/mod.lua")
   find_package(Python3 REQUIRED COMPONENTS Interpreter)
   execute_process(COMMAND "${Python3_EXECUTABLE}" "${CMAKE_CURRENT_SOURCE_DIR}/tools/lua_kit.py"
                   "${CMAKE_CURRENT_BINARY_DIR}" "${PORT_GEN}" COMMAND_ERROR_IS_FATAL ANY)
   include("${CMAKE_CURRENT_BINARY_DIR}/lua_files.cmake")
   set_property(DIRECTORY APPEND PROPERTY CMAKE_CONFIGURE_DEPENDS "${PORT_GEN}/port_files.cmake"
-               "${CMAKE_CURRENT_SOURCE_DIR}/tools/lua_kit.py")
+               "${CMAKE_CURRENT_SOURCE_DIR}/tools/lua_kit.py" ${sample})
 else()
+  if(EXISTS "${CMAKE_CURRENT_BINARY_DIR}/mod_obj/active.txt")
+    file(WRITE "${CMAKE_CURRENT_BINARY_DIR}/mod_obj/active.txt" "disabled")
+  endif()
   include("${PORT_GEN}/port_files.cmake")
 endif()
 file(GLOB PORT_GENERATED CONFIGURE_DEPENDS "${PORT_GEN}/stubs_*.c" "${PORT_GEN}/dispatch_*.c"
@@ -232,7 +255,7 @@ add_custom_command(OUTPUT ${PORT_SHADER_HEADERS}
 
 add_executable(port ${PORT_HOST} ${PORT_RUNTIME} ${PORT_TX_RUNTIME} ${PORT_SDK_SOURCES} ${PORT_GAME_SOURCES} ${PORT_GENERATED} "${PORT_GEN}/port_entry.c"
                ${PORT_SHADER_HEADERS})
-if(DEFINED ENV{PORT_LUA_MAP})
+if(NOT "$ENV{PORT_LUA_MAP}" STREQUAL "")
   include("${CMAKE_CURRENT_BINARY_DIR}/lua_sources.cmake")
   set_property(DIRECTORY APPEND PROPERTY CMAKE_CONFIGURE_DEPENDS "$ENV{PORT_LUA_MAP}" "$ENV{PORT_LUA_IMAGE}")
 endif()

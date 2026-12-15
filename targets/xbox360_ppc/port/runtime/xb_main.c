@@ -295,13 +295,12 @@ static int kit_option(const char *a, const char *v, KitRun *r)
         char *end;
         unsigned long long value = strtoull(v, &end, 16);
         r->entry = *end || value > UINT32_MAX ? 0 : (u32)value;
-    }
-    else if (!strcmp(a, "--log")) r->log = v;
+    } else if (!strcmp(a, "--log")) r->log = v;
     else if (!strcmp(a, "--seconds")) r->seconds = (unsigned)atoi(v);
     else if (!strcmp(a, "--volume")) audio_set_volume(atoi(v), 0);
     else if (!strcmp(a, "--fixed-clock")) host_set_fixed_clock(atoi(v) != 0);
     else if (!strcmp(a, "--wait-loops")) xb_wait_option(v);   /* the nativiser's wait_loops: pause (default) or off (xb_wait.c) */
-    else if (!strcmp(a, "--game-dir") || !strcmp(a, "--save-dir")) (void)0;
+    else if (!strcmp(a, "--game-dir")) (void)0;
     else return 0;
     return 2;
 }
@@ -312,14 +311,16 @@ int port_main(int argc, char **argv)
     TcArgs a;
     host_set_args(argc, argv);
     xb_audio_begin();
-    if (!MOD_REGISTER()) return 2;
-    if (!xb_display_register()) return 2;
+    if (!MOD_REGISTER() || !xb_display_register()) return 2;
     for (int i = 1, used; i < argc; i += used) {
         const char *o = argv[i], *v = i + 1 < argc ? argv[i + 1] : NULL;
         used = mod_arg(o, v);
         if (!used) used = audio_stems_option(o, v);
         if (!used) used = xb_display_option(o, v);
-        if (!used && !strcmp(o, "--dump-frames")) {
+        if (!used && !strcmp(o, "--save-dir")) {
+            if (!v || !*v || strlen(v) >= MAX_PATH || _putenv_s("XB_SAVE_DIR", v)) used = -1;
+            else host_set_save_dir(v), used = 2;
+        } else if (!used && !strcmp(o, "--dump-frames")) {
             if (frame_list(v, 0) < 0) used = -1;
             else dump_frames = v, used = 2;
         }

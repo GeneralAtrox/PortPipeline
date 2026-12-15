@@ -195,7 +195,7 @@ class Kit:
             print("  " + n)
 
     # ------------------------------------------------------------------------------------------ build
-    def build(self):
+    def build(self, jobs=None):
         from core import check as core_check, paths
         sys.path.insert(0, str(REPO / "port" / "tools"))
         import build_saturn
@@ -250,7 +250,7 @@ class Kit:
         kit_c.append(unit)
         addon_deps[unit] = modified
         incs = [RUNTIME, SHARED, BASE, sdl / "include"]
-        flags = ["/nologo", "/c", "/fp:strict", "/MP", *COMMON_FLAGS, *(f"/I{i}" for i in incs), f"/Fo{self.obj}\\"]
+        flags = ["/nologo", "/c", "/fp:strict", f"/MP{jobs or ''}", *COMMON_FLAGS, *(f"/I{i}" for i in incs), f"/Fo{self.obj}\\"]
         import lua_kit
         mod_stamp = lua_kit.configure("xbe", self.out, kit_c, flags, self.wsdir / "image.bin", self.game)
         for unit in kit_c:
@@ -359,7 +359,7 @@ def main():
     ap.add_argument("--game-dir")
     ap.add_argument("--xdk-signatures", help="same-XBE XDK signatures CSV for D3D library calls, including LTCG")
     ap.add_argument("--iso")
-    ap.add_argument("--jobs", type=int, default=8)
+    ap.add_argument("--jobs", type=int)
     ap.add_argument("--seconds", type=int, default=15)
     ap.add_argument("--no-patches", action="store_true", help="translate the workspace as it is (xbp_overlay.py's patches off)")
     ap.add_argument("--nativise", type=xbp_nativise.parse, default="off",
@@ -367,11 +367,11 @@ def main():
     a = ap.parse_args()
     k = Kit(a)
     if a.cmd in ("translate", "bringup"):
-        k.translate(a.jobs)
+        k.translate(a.jobs or 8)
     if a.cmd in ("port", "bringup"):
         k.port()
     if a.cmd in ("build", "bringup"):
-        k.build()
+        k.build(a.jobs)
     if a.cmd in ("run", "bringup"):
         k.run(a.iso, a.seconds)
 

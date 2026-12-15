@@ -18,7 +18,8 @@ def prepare(game, out, *, workspace="pq2", config=None):
     runtime = kit / "port/runtime"
     sdl = build / "vcpkg_installed/x64-windows"
     includes = [kit / "runtime", runtime, port, base, sdl / "include"]
-    flags = ["/nologo", "/c", "/fp:strict", "/MP6", "/DTC_PORT", "/DTC_FMA_FUSED=1",
+    jobs = min(20, max(6, (os.cpu_count() or 8) - 4))
+    flags = ["/nologo", "/c", "/fp:strict", f"/MP{jobs}", "/DTC_PORT", "/DTC_FMA_FUSED=1",
              "/std:c++20", "/EHsc", "/permissive-", "/utf-8", "/DNOMINMAX",
              "/DWIN32_LEAN_AND_MEAN", "/W4", "/WX", "/D_CRT_SECURE_NO_WARNINGS",
              "/external:anglebrackets", "/external:W0", *[f'/I"{path}"' for path in includes]]

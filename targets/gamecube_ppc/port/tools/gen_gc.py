@@ -313,7 +313,7 @@ class Kit:
             raise ValueError("disc metadata does not match the translated main DOL")
         return info["version"], info["size"], info["sha256"]
 
-    def build(self):
+    def build(self, jobs=None):
         import gc_build
         rev, size, digest = self.disc_identity()
         if not 0 <= rev <= 255 or not 256 <= size <= 0xffffffff or not re.fullmatch("[0-9a-f]{64}", digest):
@@ -324,7 +324,7 @@ class Kit:
                 f'const char gc_main_sha256[] = "{digest}";\n')
         if not path.exists() or path.read_text() != text:
             path.write_text(text, encoding="ascii")
-        gc_build.build(self, BASE, RUNTIME, GC, REPO, KIT_RUNTIME, SHARED_RUNTIME, CXX_FLAGS, BASE_LIBS)
+        gc_build.build(self, BASE, RUNTIME, GC, REPO, KIT_RUNTIME, SHARED_RUNTIME, CXX_FLAGS, BASE_LIBS, jobs)
 
     # ------------------------------------------------------------------------------------------ run
     def run(self, iso, seconds, shots=None, script=None, card=None):
@@ -352,7 +352,7 @@ def main():
     ap.add_argument("--out", required=True)
     ap.add_argument("--game-dir")
     ap.add_argument("--iso")
-    ap.add_argument("--jobs", type=int, default=8)
+    ap.add_argument("--jobs", type=int)
     ap.add_argument("--nativise", type=gc_nativise.parse, metavar="off|PASS[,PASS]",
                     help="opt-in port-form passes: inline_mem,direct_call (default for port and bringup: off)")
     ap.add_argument("--seconds", type=int, default=15)
@@ -365,12 +365,12 @@ def main():
     a = ap.parse_args()
     k = Kit(a)
     if a.cmd in ("translate", "bringup"):
-        k.translate(a.jobs)
+        k.translate(a.jobs or 8)
     rebuild = a.cmd in ("build", "run") and a.nativise is not None
     if a.cmd in ("port", "bringup") or rebuild:
         k.port()
     if a.cmd in ("build", "bringup") or rebuild:
-        k.build()
+        k.build(a.jobs)
     if a.cmd in ("run", "bringup"):
         k.run(a.iso, a.seconds, a.shot_frames, a.input, a.card)
 

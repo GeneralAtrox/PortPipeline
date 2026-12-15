@@ -70,8 +70,8 @@ def client_fault(rc, out):
 def _found(kit):
     """The sccache.exe the default uses: .work/sccache/bin (or sccache.exe) in the kit's folder or any folder above it,
     or C:/dpx/DecompPipeline/sccache/bin (MAGNUS); None when there is none (then the build is as before)."""
-    for d in [kit.parent, *kit.parent.parents]:
-        for f in (d / ".work" / BIN, d / ".work" / "sccache" / "sccache.exe"):
+    for d in dict.fromkeys([build_steps.work_root(kit), *(p / ".work" for p in kit.parents)]):
+        for f in (d / BIN, d / "sccache" / "sccache.exe"):
             if f.is_file():
                 return f
     f = pathlib.Path("C:/dpx/DecompPipeline") / BIN
@@ -83,7 +83,7 @@ def _exe(kit):
         return None
     if ON == "auto":
         return _found(kit)
-    exe = _found(kit) or kit.parent / ".work" / BIN if ON == "1" else pathlib.Path(ON)
+    exe = _found(kit) or build_steps.work_root(kit) / BIN if ON == "1" else pathlib.Path(ON)
     if not exe.is_file():
         raise SystemExit(f"DP_COMPILER_CACHE={ON}: no sccache.exe at {exe} (github.com/mozilla/sccache releases, "
                          "x86_64-pc-windows-msvc; or DP_COMPILER_CACHE=0)")
@@ -136,7 +136,8 @@ class Cache:
         if self.exe:
             base = sorted({str(pathlib.Path(d).resolve()) for d in dirs if d}, key=len, reverse=True)
             port = 4300 + int(hashlib.sha256(str(pathlib.Path(bdir).resolve()).lower().encode()).hexdigest(), 16) % 600
-            self.env = dict(env, SCCACHE_DIR=os.environ.get("SCCACHE_DIR") or str(kit.parent / ".work" / "sccache" / "cache"),
+            cache = build_steps.work_root(kit) / "sccache" / "cache"
+            self.env = dict(env, SCCACHE_DIR=os.environ.get("SCCACHE_DIR") or str(cache),
                             SCCACHE_BASEDIRS=";".join(base), SCCACHE_SERVER_PORT=str(port), SCCACHE_DIRECT="false",
                             SCCACHE_IDLE_TIMEOUT=os.environ.get("SCCACHE_IDLE_TIMEOUT", "120"),
                             SCCACHE_CACHE_SIZE=os.environ.get("SCCACHE_CACHE_SIZE", "5G"))

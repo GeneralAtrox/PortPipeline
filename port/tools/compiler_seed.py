@@ -22,9 +22,11 @@ import re
 import shutil
 import subprocess
 
+import build_steps
+
 KEPT = ("CMakeCCompiler.cmake", "CMakeCXXCompiler.cmake", "CMakeRCCompiler.cmake")
 SKIP_ENV = {"TEMP", "TMP", "NUMBER_OF_PROCESSORS", "PROCESSOR_ARCHITECTURE", "PROCESSOR_IDENTIFIER", "PROCESSOR_LEVEL",
-            "PROCESSOR_REVISION"}
+            "PROCESSOR_REVISION", "DP_SHARED_WORK_ROOT"}
 TOOLS = ("cl.exe", "link.exe", "rc.exe", "mt.exe", "lib.exe")
 
 
@@ -74,7 +76,7 @@ def seed(kit, bdir, env, *extra):
     if not ver:
         return [], "off", lambda: None
     k = key(env, ver, *extra)
-    root = kit.parent / ".work" / "compiler_detect"
+    root = build_steps.work_root(kit) / "compiler_detect"
     tree, made = root / k, pathlib.Path(bdir) / "CMakeFiles" / ver
     if (tree / ".complete").is_file():
         own = pathlib.Path(bdir) / "CMakeFiles" / "compiler_seed"  # a copy in the folder: a re-run never needs the store

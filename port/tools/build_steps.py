@@ -153,6 +153,12 @@ def order_check(ninja_file, listed):
     return ok
 
 
+def work_root(kit):
+    """Committed mirrors can reuse the source checkout's .work caches."""
+    shared = os.getenv("DP_SHARED_WORK_ROOT")
+    return pathlib.Path(shared).resolve() if shared else kit.parent / ".work"
+
+
 def vcpkg_key(kit, vcpkg, triplet, env):
     """What decides the installed tree: the manifest (vcpkg.json with its builtin-baseline, vcpkg-configuration.json),
     the triplet, the vcpkg checkout (git HEAD, vcpkg.exe size and time) and the MSVC toolset."""
@@ -182,14 +188,14 @@ def vcpkg_share(kit, vcpkg, triplet, bdir, env, on, quiet):
     tree; of two builds publishing at once one rename wins and the other's copy is removed. A published tree is never
     written again. A folder set up on a tree that is not this key's (vcpkg.json, vcpkg or the toolset changed, or the
     switch turned off) loses its CMake cache and is set up again."""
-    root = kit.parent / ".work" / "vcpkg_installed"
+    root = work_root(kit) / "vcpkg_installed"
     key = vcpkg_key(kit, vcpkg, triplet, env) if on else None
     tree = root / key if key else None
     cache = bdir / "CMakeCache.txt"
     if cache.is_file():
         m = re.search(r"^VCPKG_INSTALLED_DIR:\w+=(.*)$", cache.read_text(encoding="utf-8", errors="replace"), re.M)
         used = pathlib.Path(m.group(1)).resolve() if m else None
-        if used and used.parent == root.resolve() and (not tree or used != tree.resolve()):
+        if used and (used.parent == root.resolve() or (used / ".vcpkg_key").is_file()) and used != tree:
             cache.unlink()
             shutil.rmtree(bdir / "CMakeFiles", ignore_errors=True)
     quiet = quiet or cache.is_file()  # the lines below only for a folder about to be set up
@@ -231,4 +237,12 @@ def cached_on(bdir, name):
     """Whether this build folder was set up with option name on (PORT_GAME_O2: the launcher's folder outlives a game.json
     change; PORT_ASAN: --asan given to a folder set up without it, or the other way)."""
     return cache_value(bdir, name) == "ON"
+
+
+def lua_overrides(bdir, cc):
+    """Pass current overrides through the filtered MSVC environment, outside the toolchain cache."""
+    names = ("PORT_LUA_MAP", "PORT_LUA_IMAGE")
+    overrides = {k: pathlib.Path(os.environ[k]).resolve().as_posix() for k in names if os.getenv(k)}
+    cc.env = dict(cc.env, **overrides)
+    return any((cache_value(bdir, k + "_OVERRIDE") or "") != overrides.get(k, "") for k in names)
 

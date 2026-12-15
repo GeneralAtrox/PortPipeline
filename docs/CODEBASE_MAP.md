@@ -118,8 +118,8 @@ Both merge gates check each section’s source fingerprint. See [TOOLS.md](TOOLS
 
 ## port/tools (129 files)
 
-<!-- 56644d20a2595405 -->
-- `port/tools/build.py` (400) Generate, configure and build a game's port `run, main`
+<!-- ea8a69fbd4327cc2 -->
+- `port/tools/build.py` (399) Generate, configure and build a game's port `run, main`
 - `port/tools/gen_port.py` (403) Generate a game's port files from its decomp workspace and… `main, defined_names`
 - `port/tools/gen_saturn.py` (733) Saturn port generator `main, exit_regs`
 - `port/tools/nativiser.py` (400) The nativiser (docs/NATIVISER.md) `main, make_copy`
@@ -148,7 +148,7 @@ Both merge gates check each section’s source fingerprint. See [TOOLS.md](TOOLS
 
 ## targets/gamecube_ppc (179 files)
 
-<!-- 657e4847edd99adf -->
+<!-- 74c3d2c4123e43c6 -->
 - `targets/gamecube_ppc/hooks.py` (275) GameCube PowerPC hooks `run_check, stamp_scope`
 - `targets/gamecube_ppc/translate.py` (99) DP's translator contract `main, summaries_ready`
 - `targets/gamecube_ppc/ghidra_scripts/TcCatalog.java` (167) Writes a JSON catalog of every function with difficulty features `TcCatalog, readString`
@@ -226,18 +226,18 @@ Both merge gates check each section’s source fingerprint. See [TOOLS.md](TOOLS
 
 ## targets/xbox360_ppc (362 files)
 
-<!-- e293d9ae1fccfb58 -->
+<!-- a118719976ee4878 -->
 - `targets/xbox360_ppc/hooks.py` (64) Xbox 360 hooks (core/target_hooks) `run_check, build_sandbox`
 - `targets/xbox360_ppc/translate.py` (90) DP's translator contract `main, summaries_ready`
 - `targets/xbox360_ppc/ghidra_scripts/TcCatalog.java` (178) Writes a JSON catalog of every function with difficulty features `TcCatalog, readString`
 - `targets/xbox360_ppc/ghidra_scripts/TcOracle.java` (400) The emulator oracle `TcOracle, Result`
 - `targets/xbox360_ppc/ghidra_scripts/TcPrepare.java` (368) Prepares one Xbox 360 function for decompilation `TcPrepare, summary`
 - `targets/xbox360_ppc/port/games/mega_man_10/xb_game.h` (12) What the kit knows of this game by address.
-- `targets/xbox360_ppc/port/games/puzzle_quest_2/rebuild.py` (55) Rebuild the Puzzle Quest 2 host against the verified local guest… `prepare, rebuild`
+- `targets/xbox360_ppc/port/games/puzzle_quest_2/rebuild.py` (56) Rebuild the Puzzle Quest 2 host against the verified local guest… `prepare, rebuild`
 - `targets/xbox360_ppc/port/games/renegade_ops/join.py` (105) Join translated Renegade Ops XEX workspaces before compiling the… `join, shader_bundle`
 - `targets/xbox360_ppc/port/games/too_human/xb_native_th.c` (148) Too Human: native rewrites of translated game functions. `fn_82a03608`
 - `targets/xbox360_ppc/port/games/viva_pinata/refresh_shaders.py` (36) Rebuild the paired Viva Pinata shader inputs for the cached-… `refresh`
-- `targets/xbox360_ppc/port/runtime/xb_main.c` (398) The kit's start-up `port_main, KitRun`
+- `targets/xbox360_ppc/port/runtime/xb_main.c` (399) The kit's start-up `port_main, KitRun`
 - `targets/xbox360_ppc/port/runtime/xb_mem.c` (351) Guest memory: one 4 GB host reserve; the regions the game has… `xb_mem_init, xb_mem_readable`
 - `targets/xbox360_ppc/port/tests/run_xb_net.py` (90) Run a test-instrumented Xbox 360 title twice with isolated data… `main, fixture`
 - `targets/xbox360_ppc/port/tools/survey.py` (97) Survey of a loaded Xbox 360 image `survey, main`
@@ -252,7 +252,7 @@ Both merge gates check each section’s source fingerprint. See [TOOLS.md](TOOLS
 
 ## targets/xbox_x86 (264 files)
 
-<!-- d580de5500fa198f -->
+<!-- a57371bc583a6f2d -->
 - `targets/xbox_x86/hooks.py` (43) Original Xbox hooks `run_check, prepare`
 - `targets/xbox_x86/translate.py` (43) DP's translator contract `main`
 - `targets/xbox_x86/ghidra_scripts/XbFloat.java` (25) The xmm side of the slice judge's answer key `XbFloat`
@@ -281,7 +281,7 @@ Both merge gates check each section’s source fingerprint. See [TOOLS.md](TOOLS
 
 ## tools (168 files)
 
-<!-- a20973ce874536e5 -->
+<!-- 0cbab0f85592e08d -->
 - `tools/doctor.py` (39) Workspace consistency check `main`
 - `tools/game_setup.py` (399) One command from a Dreamcast `main, sha256`
 - `tools/gen_codebase_map.py` (228) Locate source definitions and generate the tracked codebase… `main, sources`

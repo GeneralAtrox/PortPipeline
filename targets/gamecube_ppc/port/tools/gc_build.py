@@ -11,7 +11,7 @@ import time
 import gc_nativise
 
 
-def build(self, BASE, RUNTIME, GC, REPO, KIT_RUNTIME, SHARED_RUNTIME, CXX_FLAGS, BASE_LIBS):
+def build(self, BASE, RUNTIME, GC, REPO, KIT_RUNTIME, SHARED_RUNTIME, CXX_FLAGS, BASE_LIBS, jobs=None):
     from core import check as core_check, paths
     sys.path.insert(0, str(REPO / "port" / "tools"))
     import build_saturn
@@ -102,7 +102,7 @@ def build(self, BASE, RUNTIME, GC, REPO, KIT_RUNTIME, SHARED_RUNTIME, CXX_FLAGS,
     kit_c.extend(strict)
     base = [s for s in base if s not in strict]
     incs = [RUNTIME, GC / "runtime", BASE, sdl / "include"]
-    flags = ["/nologo", "/c", "/fp:strict", "/MP", "/DTC_GC_PORT", *(f"/I{i}" for i in incs),
+    flags = ["/nologo", "/c", "/fp:strict", f"/MP{jobs or ''}", "/DTC_GC_PORT", *(f"/I{i}" for i in incs),
              f"/Fo{self.obj}\\"]
     flags += lua_flags
     newest_h = max(p.stat().st_mtime for p in list(RUNTIME.glob("*.h")) + [GC / "runtime" / "tc_rt.h"])

@@ -1,0 +1,56 @@
+{
+  "base": [
+    ":(glob)port/base/*.c", ":(glob)port/base/*.cpp",
+    ":(glob)port/base/*.h", ":(glob)port/base/*.hpp",
+    "port/base/third_party/*.cpp", "port/base/third_party/*.h"
+  ],
+  "targets": {
+    "dreamcast_sh4": [
+      "port/runtime/", "port/pvr/", "port/sdk/", "port/base/media/",
+      "port/CMakeLists.txt", "port/native.cmake", "port/vcpkg.json",
+      "targets/dreamcast_sh4/runtime/", "targets/dreamcast_sh4/runtime_rd/",
+      "targets/dreamcast_sh4/port/wince/", "port/tools/lua_kit.py", "port/addons/lua_mods/"
+    ],
+    "saturn_sh2": [
+      "port/saturn/", ":(exclude)port/saturn/tools/", "port/tools/build_saturn.py",
+      "targets/saturn_sh2/runtime/", "targets/saturn_sh2/port/",
+      "port/tools/lua_kit.py", "port/addons/lua_mods/"
+    ],
+    "gamecube_ppc": [
+      "targets/gamecube_ppc/port/runtime/", "targets/gamecube_ppc/runtime/",
+      "targets/gamecube_ppc/port/tools/gen_gc.py", "targets/gamecube_ppc/port/tools/gc_build.py",
+      "targets/gamecube_ppc/port/tools/gc_lua.py", "port/addons/lua_mods/"
+    ],
+    "xbox_x86": [
+      "targets/xbox_x86/port/runtime/", "targets/xbox_x86/runtime/",
+      "targets/xbox_x86/port/addons/", "targets/xbox_x86/port/tools/gen_xbox_x86.py",
+      "port/tools/lua_kit.py", "port/addons/lua_mods/"
+    ],
+    "xbox360_ppc": [
+      "targets/xbox360_ppc/port/runtime/", "targets/xbox360_ppc/runtime/"
+    ],
+    "gba_arm7": [
+      "targets/gba_arm7/port/runtime/", "targets/gba_arm7/runtime/",
+      "targets/gba_arm7/port/tools/gba_port_build.py"
+    ],
+    "genesis_m68k": [
+      "targets/genesis_m68k/build_host.py", "targets/genesis_m68k/build.py",
+      "targets/genesis_m68k/block_emit.py", "targets/genesis_m68k/gen_nativise.py",
+      "targets/genesis_m68k/*.h", "targets/genesis_m68k/*.hpp",
+      "targets/genesis_m68k/machine.c", "targets/genesis_m68k/gen_host.c",
+      "targets/genesis_m68k/gen_hook.c", "targets/genesis_m68k/audio/audio.cpp",
+      "targets/genesis_m68k/addons/"
+    ]
+  },
+  "games": {
+    "dragonforce": ["targets/saturn_sh2/games/dragon_force_us/"],
+    "deathrow": ["targets/xbox_x86/port/games/deathrow/"],
+    "toohuman": ["targets/xbox360_ppc/port/games/too_human/"],
+    "vivapinata": ["targets/xbox360_ppc/port/games/viva_pinata/"],
+    "puzzlequest2": ["targets/xbox360_ppc/port/games/puzzle_quest_2/"],
+    "renegadeops": [
+      "targets/xbox360_ppc/port/games/renegade_ops/",
+      "targets/xbox360_ppc/port/games/puzzle_quest_2/rebuild.py"
+    ]
+  }
+}

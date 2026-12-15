@@ -47,7 +47,11 @@ extern "C" void host_phangrade_start(void)
     if (n == 0 || n >= 32768 || !std::filesystem::path(path).is_absolute()) return;
     g_ini = path;
     g_ready = CreateEventW(nullptr, TRUE, FALSE, nullptr);
-    HANDLE thread = g_ready ? CreateThread(nullptr, 0, poll, nullptr, 0, nullptr) : nullptr;
+    // Reserve a small stack explicitly: 32-bit console exes link with /STACK:16MB,
+    // and passing 0 here would reserve 16 MB of low VA space for a tiny polling thread.
+    HANDLE thread = g_ready
+        ? CreateThread(nullptr, 256 * 1024, poll, nullptr, STACK_SIZE_PARAM_IS_A_RESERVATION, nullptr)
+        : nullptr;
     if (!thread) return;
     WaitForSingleObject(g_ready, 5000); // the sessions are seeded before any stream
     CloseHandle(thread);

@@ -331,7 +331,6 @@ static int start_main(int argc, char **argv)
     if (audio_stems_finish() || port_addons_list_requested()) return 0;
     port_log_open(log);
     game_log_start();
-    host_phangrade_start();
     dc_state_start();
     port_speed_allow(1);
 #ifdef PORT_CHECKED
@@ -348,6 +347,8 @@ static int start_main(int argc, char **argv)
     if (!syMapOperandRam()) return PORT_EXIT_FAILED;
 #endif
     if (!guest_mem_init() || !sh4_rt_init(fsca)) return PORT_EXIT_FAILED;
+    /* Start Phangrade volume thread after fixed guest/extra RAM views are mapped (0x08000000). */
+    host_phangrade_start();
     if (!dc_addons_start()) return PORT_EXIT_FAILED;
     /* An explicit retail comparison for a game with registered add-ons must
      * also bypass the optional guest-code dispatch accelerator. Indirect

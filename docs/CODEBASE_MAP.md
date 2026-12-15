@@ -47,7 +47,7 @@ Both merge gates check each section’s source fingerprint. See [TOOLS.md](TOOLS
 
 ## port/base (235 files)
 
-<!-- ef94f96b20159c6b -->
+<!-- 6cb24f2bcb53e910 -->
 - `port/base/audio_out.c` (316) The sound output (audio_out.h) `audio_out_open, audio_out_steer`
 - `port/base/game_options.c` (207) Per-game options (console.h PortOption) `port_option_find, port_options_option`
 - `port/base/host_main.cpp` (184) The program's entry `main, option`
@@ -82,12 +82,12 @@ Both merge gates check each section’s source fingerprint. See [TOOLS.md](TOOLS
 
 ## port/runtime (107 files)
 
-<!-- b0f6db3d09710781 -->
+<!-- d479e919fe40d8a4 -->
 - `port/runtime/aica.c` (395) The AICA's voices and CD input (aica.h), mixed in software. `aica_next_frames, aica_limit_mix`
 - `port/runtime/console_dc.c` (237) The Dreamcast kit's side of the port base `MenuCheck, console_guest_ptr`
 - `port/runtime/dispatch.c` (297) Calls into guest code. `dispatch_count, dispatch_report`
 - `port/runtime/guest_mem.c` (394) Guest RAM: one 16 MB shared section mapped at 0x8c000000 `guest_mem_init, dc_utlb_array`
-- `port/runtime/main.c` (379) Dreamcast port kit `port_main, port_exit`
+- `port/runtime/main.c` (380) Dreamcast port kit `port_main, port_exit`
 - `port/runtime/gfx/dc_draw.c` (127) The base owns frame and draw lifetimes. `dc_draw_copy, dc_draw_configure`
 - `port/runtime/tx/tx_rt.c` (396) Translator C in the port `TxWord, port_tx_u2f`
 

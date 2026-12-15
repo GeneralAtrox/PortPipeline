@@ -13,6 +13,7 @@ import psutil
 from PIL import Image
 
 import blackbox_win as win
+from blackbox_profiles import load_game_route
 from blackbox_session import Session, Window
 
 now = time.perf_counter
@@ -28,12 +29,48 @@ def emit(stream, data):
     stream.flush()
 
 
+class AttachedProc:
+    """Minimal Popen-compatible wrapper around an already-running process."""
+
+    def __init__(self, pid):
+        self.pid = int(pid)
+        self._proc = psutil.Process(self.pid)
+
+    def poll(self):
+        return None if self._proc.is_running() and self._proc.status() != psutil.STATUS_ZOMBIE else 0
+
+
+def find_attached(desktop, spec):
+    """Attach to an already-running game by PID or process/window-title substring."""
+    target = str(spec).strip()
+    if target.isdigit():
+        proc = AttachedProc(int(target))
+        if not desktop.windows(proc):
+            raise RuntimeError(f'attached pid {proc.pid} has no visible window')
+        return proc
+    needle = target.lower()
+    for p in psutil.process_iter(['pid', 'name']):
+        try:
+            proc = AttachedProc(p.info['pid'])
+        except psutil.Error:
+            continue
+        name = (p.info.get('name') or '').lower()
+        wins = desktop.windows(proc)
+        if not wins:
+            continue
+        if needle in name or any(needle in desktop.title(h).lower() for h in wins):
+            return proc
+    raise RuntimeError(f'no running game window matched {spec!r}')
+
+
 class GameWindow(Window):
-    def __init__(self, desktop, proc, input_mode):
+    def __init__(self, desktop, proc, input_mode, frame_size=(320, 240), keys=None):
         super().__init__()
         self.desktop = desktop
         self.proc = proc
         self.input_mode = input_mode
+        self.frame_size = tuple(frame_size)
+        self.keys = dict(win.KEYS if keys is None else keys)
         self.latest = {}
 
     def hwnd(self):
@@ -43,7 +80,7 @@ class GameWindow(Window):
         return found[0]
 
     def _grab(self):
-        return win.window_image(self.hwnd()).resize((320, 240), Image.Resampling.LANCZOS)
+        return win.window_image(self.hwnd()).resize(self.frame_size, Image.Resampling.LANCZOS)
 
     def describe(self):
         return dict(self.latest)
@@ -52,10 +89,10 @@ class GameWindow(Window):
         if action == 'WAIT':
             time.sleep(hold)
         elif self.input_mode == 'post':
-            win.post_key(self.hwnd(), action, hold)
+            win.post_key(self.hwnd(), action, hold, keys=self.keys)
         else:
             with win.INPUT_LOCK:
-                self.desktop.key(self.proc, win.KEYS[action], hold)
+                self.desktop.key(self.proc, self.keys[action], hold)
 
     def pids(self):
         children = psutil.Process(self.proc.pid).children(recursive=True)
@@ -149,23 +186,36 @@ def press_play(desktop, proc, window, out, button):
 
 
 def run_job(desktop, game, trial, label, pool, freezer=None, guard=True,
-            input_mode='foreground', max_decisions=45, max_seconds=120, candidate=None):
+            input_mode='foreground', max_decisions=45, max_seconds=120, candidate=None,
+            console=None, attach=None):
     out = Path(label)
     out.mkdir()
-    route = json.loads(Path('guides', game + '.json').read_text())
+    route = load_game_route(game, console=console)
+    profile = route['_profile']
     errors = []
-    meta = dict(game=game, trial=trial, utc=time.strftime('%Y-%m-%dT%H:%M:%SZ', time.gmtime()),
+    meta = dict(game=game, console=profile['console'], trial=trial,
+                utc=time.strftime('%Y-%m-%dT%H:%M:%SZ', time.gmtime()),
                 errors=errors, input=input_mode, freeze_think=freezer is not None, guard=guard,
+                frame_size=list(profile['frame_size']),
                 endpoints=[e.url for e in pool.endpoints])
     start = base = now()
     proc = recorder = session = None
+    attached = False
     meter = gpu_meter(out, start)
     try:
         spec = route.get('launch', {})
-        button = spec.get('play_button', PLAY_BUTTON)     # null: the game starts without a launcher
-        proc = desktop.launch(game, spec, out)
+        attach_target = attach if attach is not None else spec.get('attach')
+        if attach_target is not None:
+            proc = find_attached(desktop, attach_target)
+            attached = True
+            button = None
+        else:
+            button = profile['play_button']
+            proc = desktop.launch(game, spec, out)
         meta['pid'] = proc.pid
-        window = GameWindow(desktop, proc, input_mode)
+        meta['attached'] = attached
+        window = GameWindow(desktop, proc, input_mode,
+                            frame_size=profile['frame_size'], keys=profile['keys'])
         if button:
             time.sleep(3)
             press_play(desktop, proc, window, out, button)
@@ -208,7 +258,8 @@ def run_job(desktop, game, trial, label, pool, freezer=None, guard=True,
         if meter:
             meter.terminate()
             meter.wait()
-        desktop.close(proc)
+        if not attached:
+            desktop.close(proc)
         meta['exit_after_close'] = proc.poll() if proc else None
         write(out / 'run.json', meta)
         if trial == 1:

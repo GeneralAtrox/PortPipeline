@@ -182,7 +182,9 @@ class CycleGuard:
         if action not in self.taboo:
             return action, False
         family = next((f for f in FAMILIES if action in f), [])
-        order = dict.fromkeys(family + NUDGES)
+        non_wait = [c for c in choices if c != 'WAIT']
+        tail = ['WAIT'] if 'WAIT' in choices else []
+        order = dict.fromkeys(family + [n for n in NUDGES if n != 'WAIT'] + non_wait + tail)
         allowed = [a for a in order if a in choices and a not in self.taboo]
         if not allowed:
             return action, False

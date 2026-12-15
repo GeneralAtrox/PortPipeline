@@ -126,7 +126,12 @@ def target(proc):
             current = u.GetForegroundWindow()
             if current:
                 thaw_foreground(pid(current))
-            u.SetForegroundWindow(hwnd)
+            if not u.SetForegroundWindow(hwnd) or u.GetForegroundWindow() not in mine:
+                # Windows blocks SetForegroundWindow from background processes until an Alt tap.
+                u.keybd_event(0x12, 0, 0, 0)
+                u.keybd_event(0x12, 0, 2, 0)
+                u.BringWindowToTop(hwnd)
+                u.SetForegroundWindow(hwnd)
         finally:
             if attached:
                 u.AttachThreadInput(thread, other, False)

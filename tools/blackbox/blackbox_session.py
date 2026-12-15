@@ -9,6 +9,7 @@ import time
 from contextlib import contextmanager
 from pathlib import Path
 
+from blackbox_profiles import hold_for_profile
 from cycle_guard import CycleGuard, changed_pct, thumb, transition
 
 SCENES = ['intro', 'menu', 'select', 'ready', 'play', 'other']
@@ -61,7 +62,7 @@ class Window:
             self.is_frozen = False
 
 
-SYSTEM = """Play the N64 game from the current screenshot. Choose one legal input.
+SYSTEM = """{role} Choose one legal input.
 Return JSON with exactly two string fields: s is the scene and a is the action.
 Classify the scene as intro (movie or title), menu (text choices), select (character grid
 or file selection), ready (confirmed, loading or countdown), play (controllable with HUD),
@@ -72,7 +73,8 @@ Controls: {controls}"""
 
 def system_prompt(route):
     """The part that stays the same all game, so the server can keep it cached."""
-    text = SYSTEM.format(game=route.get('title', route['game']), schema=route['schema'],
+    role = route.get('_profile', {}).get('system_role', 'Play the N64 game from the current screenshot.')
+    text = SYSTEM.format(role=role, game=route.get('title', route['game']), schema=route['schema'],
                          controls=route['controls']['prompts'][0])
     if route.get('rules'):
         text += '\n' + route['rules']
@@ -98,8 +100,9 @@ def build_payload(image, route, prompt, frame_path=None):
         frame_path.write_bytes(buffer.getvalue())
     url = 'data:image/png;base64,' + base64.b64encode(buffer.getvalue()).decode()
     choices = route['controls']['buttons']
+    scenes = route.get('scenes', SCENES)
     schema = dict(type='object',
-                  properties={SCENE_KEY: dict(type='string', enum=SCENES),
+                  properties={SCENE_KEY: dict(type='string', enum=scenes),
                               ACTION_KEY: dict(type='string', enum=choices)},
                   required=[SCENE_KEY, ACTION_KEY], additionalProperties=False)
     content = [dict(type='image_url', image_url=dict(url=url)), dict(type='text', text=prompt)]
@@ -107,7 +110,7 @@ def build_payload(image, route, prompt, frame_path=None):
                 chat_template_kwargs=dict(enable_thinking=False),
                 messages=[dict(role='system', content=system_prompt(route)),
                           dict(role='user', content=content)],
-                grammar=minified_grammar(SCENES, choices))
+                grammar=minified_grammar(scenes, choices))
 
 
 def minified_grammar(scenes, choices):
@@ -128,10 +131,8 @@ def reply_parser(choices):
     return parse
 
 
-def hold_for(action, scene):
-    if action in ('START', 'A', 'B') or action.startswith('C_'):
-        return 0.11
-    return 0.35 if scene == 'play' else 0.15
+def hold_for(action, scene, route=None):
+    return hold_for_profile(action, scene, route)
 
 
 class Session:
@@ -225,7 +226,7 @@ class Session:
                       loops=[kind for kind, _ in found], skipped_frames=skipped,
                       prompt=prompt, system_prompt=payload['messages'][0]['content'],
                       raw=answer['raw'], source='lumine',
-                      i=index, hold=hold_for(action, answer['scene']),
+                      i=index, hold=hold_for(action, answer['scene'], self.route),
                       **info, **described)
         self._send(record, lost_after)
         record['released'] = self.clock() - self.start

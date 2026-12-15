@@ -28,7 +28,8 @@ Keep games, models and results outside the repository. Run everything from one f
 
 ```text
 <run>/
-  guides/<game>.json          one guide per game
+  profiles/<console>.json   optional console profile overrides
+  guides/<console>/<game>.json  or guides/<game>.json (one guide per game)
   <game>_self_map.json        only for trial 2 (replay)
   <game>/<game>.exe           or wherever the guide's launch.exe points
   Lumine2-EN.Q4_K_M.gguf      and Lumine2-EN.mmproj-Q8_0.gguf
@@ -74,6 +75,8 @@ plays from a cold start. Trial 2 first replays the game's self-map.
 | `--sessions N` | one per slot, at most 4 | Game windows at once. |
 | `--endpoint URL` | `http://127.0.0.1:11568` | Repeatable: least loaded healthy server, with failover. |
 | `--erase-slots` | off | Empty every server slot first, for timed trials. |
+| `--console NAME` | guide's `console` or `n64` | Console profile override (`n64`, `dreamcast`, `saturn`, `gamecube`, `gba`, `genesis`, `xbox`, `xbox360`, `pc`). |
+| `--attach TARGET` | off | Attach to an already-running game by PID or window/process substring (skips launch and close). |
 | `--max-decisions` | 45 | Per job. |
 | `--max-seconds` | 120 | Per job, plus the request in flight. |
 | `--input foreground\|post` | foreground | `post` sends keys without focus. Some games ignore them. |
@@ -94,24 +97,31 @@ wait SECONDS                  pick ROM       close          quit          (join 
 
 The loop ends itself after `--seconds` (default 1800).
 
-## Game guide
+## Console and game profiles
 
-`guides/<game>.json`:
+Settings resolve in order (later overrides earlier):
+
+1. **Built-in console profile** (`blackbox_profiles.py`): `n64` (default if omitted), `dreamcast` (`dc`), `saturn`, `gamecube` (`gc`), `gba`, `genesis` (`md`), `xbox`, `xbox360` (`x360`), `pc` (`windows`). Each supplies `system_role`, `frame_size`, `play_button`, `keys`, `tap_buttons`, `hold`, and default `controls`.
+2. **Optional console override**: `<run>/profiles/<console>.json`.
+3. **Game guide**: `<run>/guides/<console>/<game>.json` (infers `console` from the subfolder) or `<run>/guides/<game>.json`.
 
 ```json
 {
   "schema": "phangrade.qa_route.v1",
-  "game": "smash",
-  "title": "supersmashbros",
+  "console": "pc",
+  "game": "vampire_survivors",
+  "title": "Vampire Survivors",
+  "frame_size": [384, 216],
   "rules": "Screen -> scene -> best input: ...",
-  "launch": {"exe": "supersmashbros/supersmashbros.exe"},
+  "launch": {"attach": "Vampire Survivors"},
   "controls": {
-    "buttons": ["START", "A", "B", "UP", "DOWN", "LEFT", "RIGHT", "WAIT"],
-    "prompts": ["A confirms, B backs out. Directions move stick. WAIT releases keys."]
+    "buttons": ["CONFIRM", "CANCEL", "UP", "DOWN", "LEFT", "RIGHT", "WAIT"],
+    "keys": {"CONFIRM": "ENTER", "CANCEL": "ESC"},
+    "prompts": ["CONFIRM selects, CANCEL backs out/pauses. WASD moves. WAIT releases keys."]
   },
   "steps": [
-    {"id": "entry", "goal": "Skip the title. Main menu: A on 1P Mode, then A on 1P Game."},
-    {"id": "play", "goal": "Approach the opponent and attack with A or B."}
+    {"id": "entry", "goal": "Dismiss warnings and start a run."},
+    {"id": "play", "goal": "Move around enemies and collect XP gems."}
   ]
 }
 ```
@@ -119,9 +129,9 @@ The loop ends itself after `--seconds` (default 1800).
 - `steps[0]` is used until the model calls a screen `play`, then `steps[1]`. Write both.
 - `title` and `rules` are optional. With the system text, schema and controls they form the fixed
   prefix the server caches, so keep anything that changes in `steps`.
-- Buttons and their keys: `START` Enter, `A` X, `B` Z, `UP DOWN LEFT RIGHT` W S A D,
-  `C_UP C_DOWN C_LEFT C_RIGHT` I K J L, `WAIT` no key. These are the recompiled N64 games' defaults.
-- The system text says "N64 game". Change `SYSTEM` in `blackbox_session.py` for another console.
+- `controls.keys` overrides the console profile's key bindings per game; values accept Win32 VK integers or key names (`ENTER`, `ESC`, `SPACE`, `W`, `A`, `S`, `D`, `LSHIFT`, `F1`, etc.).
+- `controls.hold` optionally overrides `tap`, `menu`, `play`, or per-button `buttons` hold durations.
+- Omitting `console` keeps full backward compatibility with existing N64 guides (`n64` profile, `320×240`, N64 key map, `[0.88, 0.93]` launcher button).
 
 `launch` is optional:
 

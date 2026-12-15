@@ -2,6 +2,7 @@
 Nearest existing: tools/qa/vlm_explore.py - steers a port through its step pipe; this needs no hook in the game.
 
   blackbox_vlm.py GAME TRIAL LABEL [GAME TRIAL LABEL ...]
+                  [--console NAME] [--attach PID_OR_TITLE]
                   [--sessions N] [--endpoint http://host:port]... [--parallel K]
                   [--freeze-think] [--input foreground|post] [--no-guard] [--erase-slots]
 
@@ -39,6 +40,8 @@ def arguments(argv):
                         help='no transition skip and no taboo (baseline comparison)')
     parser.add_argument('--erase-slots', action='store_true',
                         help="empty the servers' KV slots first (timed trials)")
+    parser.add_argument('--console', help='console profile override (e.g. n64, dreamcast, pc)')
+    parser.add_argument('--attach', help='attach to an already-running game (PID or title/process substring)')
     parser.add_argument('--max-decisions', type=int, default=45)
     parser.add_argument('--max-seconds', type=float, default=120)
     args = parser.parse_args(argv)
@@ -81,7 +84,8 @@ def main(argv=None):
         return run_job(desktop, game, trial, label, pool, freezer=freezer,
                        guard=not args.no_guard, input_mode=args.input,
                        max_decisions=args.max_decisions, max_seconds=args.max_seconds,
-                       candidate=f'{game}_{label}_candidate.json' if shared else None)
+                       candidate=f'{game}_{label}_candidate.json' if shared else None,
+                       console=args.console, attach=args.attach)
 
     try:
         with ThreadPoolExecutor(workers) as executor:

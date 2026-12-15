@@ -97,9 +97,13 @@ def window_image(hwnd):
         ReleaseDC(None, screen)
 
 
-def post_key(hwnd, action, hold):
+def post_key(hwnd, action, hold, keys=None):
     """Send a key to one window without focusing it. Not every game reads posted keys."""
-    virtual = KEYS[action]
+    if isinstance(action, int):
+        virtual = action
+    else:
+        table = KEYS if keys is None else keys
+        virtual = table[action]
     scan = MapVirtualKeyW(virtual, 0)
     PostMessageW(hwnd, WM_KEYDOWN, virtual, 1 | scan << 16)
     time.sleep(hold)

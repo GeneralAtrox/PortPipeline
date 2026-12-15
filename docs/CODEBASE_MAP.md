@@ -311,10 +311,10 @@ Both merge gates check each section’s source fingerprint. See [TOOLS.md](TOOLS
 - `tools/GameMonitor/app/web/nativiser.js` (41) Game Monitor, slice 4: step 4 (Nativiser). `nativTop, nativSlow`
 - `tools/GameMonitor/live/gitssh.py` (10) ssh for git (GIT_SSH_COMMAND) when the remote is laptop2
 
-## tools/blackbox (10 files)
+## tools/blackbox (11 files)
 
-<!-- 21d37f31736a93ef -->
-- `tools/blackbox/blackbox_vlm.py` (101) Black-box VLM playtester `main, write`
+<!-- 92ef138d12e1643c -->
+- `tools/blackbox/blackbox_vlm.py` (105) Black-box VLM playtester `main, write`
 - `tools/blackbox/server.py` (104) Start llama-server hidden for the black-box runner and stop it… `serve, main`
 
 ## tools/design_discover (5 files)

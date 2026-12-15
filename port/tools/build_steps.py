@@ -29,6 +29,28 @@ NAMES = {"gen_port": "gen", "gen_inputs": "gen", "gen_overlays": "overlays", "sy
 NINJA_LINE = re.compile(r"^\[\d+/\d+\] ", re.M)
 
 
+def asan_dll(env, dest):
+    """--asan: the AddressSanitizer runtime the linker chose (clang_rt.asan_dynamic-i386.dll, on the x86 tools' PATH),
+    copied beside port.exe."""
+    for d in next((v for k, v in env.items() if k.upper() == "PATH"), "").split(os.pathsep):
+        f = pathlib.Path(d) / "clang_rt.asan_dynamic-i386.dll"
+        if d and f.is_file():
+            shutil.copy2(f, dest / f.name)
+            return f
+    raise SystemExit("--asan: no clang_rt.asan_dynamic-i386.dll on the 32-bit tools' PATH (Visual Studio's C++ AddressSanitizer)")
+
+
+def hook_sites(game, gen, undo=False):
+    """A game folder with addons/hook_sites.json: stage its address-only hook sites and the add-ons' sources
+    into gen's file list (targets/dreamcast_sh4/tools/hook_sites.py). Without this a launcher or agent build compiles the
+    retail game and silently drops tc_coop and the other add-ons. undo: put the retail file list back (gen_inputs.confirm)."""
+    if not (pathlib.Path(game) / "addons" / "hook_sites.json").is_file():
+        return
+    sys.path.insert(0, str(pathlib.Path(__file__).resolve().parents[2] / "targets" / "dreamcast_sh4" / "tools"))
+    import hook_sites as sites
+    (sites.restore if undo else sites.generate)(*((gen,) if undo else (game, gen)))
+
+
 def name_of(cmd):
     cmd = [str(c) for c in cmd]
     if pathlib.Path(cmd[0]).stem.lower() == "cmake":

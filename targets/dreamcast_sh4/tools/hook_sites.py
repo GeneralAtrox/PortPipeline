@@ -50,6 +50,13 @@ def site(text, name, addr, slot):
     return body, decl
 
 
+def restore(gen):
+    """Put the retail file list back, as gen_port.py leaves it, so a rerun of it can be compared (generate stages it again)."""
+    cm, original = Path(gen) / "port_files.cmake", Path(gen) / "sites" / "retail.cmake"
+    if original.exists() and "# Dreamcast hook sites\n" in cm.read_text(encoding="utf-8"):
+        put(cm, original.read_text(encoding="utf-8"))
+
+
 def generate(game, gen):
     game, gen = Path(game), Path(gen)
     folder = game / "addons"

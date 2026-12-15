@@ -187,17 +187,6 @@ def msvc_env(cache):
     return env
 
 
-def asan_dll(env, dest):
-    """--asan: the AddressSanitizer runtime the linker chose (clang_rt.asan_dynamic-i386.dll, on the x86 tools' PATH),
-    copied beside port.exe."""
-    for d in next((v for k, v in env.items() if k.upper() == "PATH"), "").split(os.pathsep):
-        f = pathlib.Path(d) / "clang_rt.asan_dynamic-i386.dll"
-        if d and f.is_file():
-            shutil.copy2(f, dest / f.name)
-            return f
-    raise SystemExit("--asan: no clang_rt.asan_dynamic-i386.dll on the 32-bit tools' PATH (Visual Studio's C++ AddressSanitizer)")
-
-
 def configured_from_kit(bdir):
     """True when bdir is a configured build of this kit's CMakeLists.txt with the vcpkg toolchain; a build folder
     configured otherwise (an older layout) loses its cache so that it is configured afresh."""
@@ -266,6 +255,8 @@ def main():
         stamp = os.environ.get("DP_GEN_STAMP", "0" if a.no_gen_stamp else "1") == "1"
         same, why = gen_inputs.unchanged(gen, gen_args) if stamp else (False, "")
         check = same and gen_inputs.due(gen, a.run)  # the stamp's built-in check: gen_port.py runs anyway
+        if check:
+            build_steps.hook_sites(game, gen, undo=True)  # gen_port.py writes the retail file list: compare with that
         before = gen_inputs.outputs(gen) if check else None
         rc, gen_out = 0, f"gen_port.py not run: nothing it read changed ({why}; gen_inputs.py)\n"
         if not same or check:
@@ -291,6 +282,7 @@ def main():
                 raise SystemExit(f"gen_overlays.py failed ({rc})")
         else:
             (gen / "overlays" / "overlays.cmake").unlink(missing_ok=True)
+        build_steps.hook_sites(game, gen)  # addons/hook_sites.json: the add-ons' sites and sources, before CMake reads the list
     if not os.environ.get("DECOMP_PROJECT") and cfg["decomp"] and (cfg["decomp"] / "project.json").is_file():
         # core.paths needs a project when checking the cached environment, as in gen_port.py.
         os.environ["DECOMP_PROJECT"] = str(pathlib.Path(cfg["decomp"]).resolve())
@@ -366,7 +358,7 @@ def main():
     if cfg.get("pack_builds"):  # game.json pack_builds: the packs a game makes from its own art and the disc, beside port.exe
         pack_builds.build_all(cfg, bdir, disc, lambda cmd, t: run(cmd, t))
     if a.asan:
-        asan_dll(env, bdir)
+        build_steps.asan_dll(env, bdir)
     if a.run:
         if not disc:
             raise SystemExit("--run needs a disc image: --disc, or game.json disc")

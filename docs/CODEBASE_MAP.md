@@ -281,7 +281,7 @@ Both merge gates check each section’s source fingerprint. See [TOOLS.md](TOOLS
 
 ## tools (168 files)
 
-<!-- 0083ea1421e63f36 -->
+<!-- a20973ce874536e5 -->
 - `tools/doctor.py` (39) Workspace consistency check `main`
 - `tools/game_setup.py` (399) One command from a Dreamcast `main, sha256`
 - `tools/gen_codebase_map.py` (228) Locate source definitions and generate the tracked codebase… `main, sources`

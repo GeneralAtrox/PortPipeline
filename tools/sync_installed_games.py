@@ -359,14 +359,13 @@ def build(key, g):
         variant = dict(toycommander="tcstage", spawn="recovery1212", powerstone2="combined1212",
                        soulcalibur="recoveryclean").get(key, "onboard")
         gen = game / "build" / (variant+"_gen")
-        extra = []
         if key != "vigilante8" and gen.is_dir():  # V8 regenerates its local game_tx bindings and SQ includes.
             staged = game / "build/sync_gen"
             if not staged.is_dir():
                 shutil.copytree(gen, staged)
-            extra = ["--no-gen"]
+        # build.py regenerates stale sync_gen/tx wrappers whenever the translated C changes.
         run([*py, ROOT/"port/tools/build.py", "--game", game, "--build-dir", "sync",
-             "--no-build-gc", "--jobs", "6", *extra], ROOT)
+             "--no-build-gc", "--jobs", "6"], ROOT)
         out = game / "build/sync"
     elif key == "robopit":
         run([*py, root/"port/build.py", "--out", out, "--exe", exe.name], ROOT, DP_ROOT=str(ROOT))

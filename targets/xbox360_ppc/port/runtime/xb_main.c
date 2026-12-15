@@ -10,8 +10,10 @@
 #include "xb_net.h"
 #include "xb_game.h"
 #include "console.h"
+#include "region_guard.h"
 #include "game_log.h"
 #include "scene_dump.h"
+#include "mod_support.h"
 #include "scene_host.h"
 #include "frame_capture.h"   /* fcap_arm: XB_FCAP_AT */
 #include "session.h"
@@ -23,9 +25,7 @@
 #include <math.h>
 #include "xb_display_options.h"
 #include "xb_audio_stems.h"
-
 int pg_native_menu_take(int *tag, int *index);
-
 void xb_report(void)
 {
     FILE *f = NULL;
@@ -40,7 +40,6 @@ void xb_report(void)
         fclose(f);
     }
 }
-
 /* XB_VMX_CHECK=1: per vector helper, the calls and those whose SSE result differs from the scalar one in any of its 16
  * bytes (the scalar helpers record no VSCR[SAT], so there is no SAT bit to compare) */
 #define VMX_IDS 128
@@ -74,7 +73,6 @@ static DWORD WINAPI vmx_check_logger(LPVOID p)
         vmx_check_report("at");
     }
 }
-
 void port_exit(const char *why, int code)
 {
     static LONG exiting;
@@ -289,12 +287,15 @@ typedef struct KitRun {
     unsigned seconds;
 } KitRun;
 
-/* This kit's own options; the arguments taken, 0 if not ours. --game-dir and --save-dir are read where they are used (host_arg). */
 static int kit_option(const char *a, const char *v, KitRun *r)
 {
     if (!v) return 0;
     if (!strcmp(a, "--image")) r->image = v;
-    else if (!strcmp(a, "--entry")) r->entry = (u32)strtoul(v, NULL, 16);
+    else if (!strcmp(a, "--entry")) {
+        char *end;
+        unsigned long long value = strtoull(v, &end, 16);
+        r->entry = *end || value > UINT32_MAX ? 0 : (u32)value;
+    }
     else if (!strcmp(a, "--log")) r->log = v;
     else if (!strcmp(a, "--seconds")) r->seconds = (unsigned)atoi(v);
     else if (!strcmp(a, "--volume")) audio_set_volume(atoi(v), 0);
@@ -311,10 +312,12 @@ int port_main(int argc, char **argv)
     TcArgs a;
     host_set_args(argc, argv);
     xb_audio_begin();
+    if (!MOD_REGISTER()) return 2;
     if (!xb_display_register()) return 2;
     for (int i = 1, used; i < argc; i += used) {
         const char *o = argv[i], *v = i + 1 < argc ? argv[i + 1] : NULL;
-        used = audio_stems_option(o, v);
+        used = mod_arg(o, v);
+        if (!used) used = audio_stems_option(o, v);
         if (!used) used = xb_display_option(o, v);
         if (!used && !strcmp(o, "--dump-frames")) {
             if (frame_list(v, 0) < 0) used = -1;
@@ -340,10 +343,9 @@ int port_main(int argc, char **argv)
     xb_launch_init();
     game_log_start();
     host_phangrade_start();
-    if (!run.image || !run.entry) {
-        port_log("usage: xbox_run --image IMAGE.bin --entry HEX [--log LOG] [--seconds N] [--addons on|off] [--internal-res auto|WxH|1x..4x] [--aspect auto|W:H]\n");
-        return 2;
-    }
+    HANDLE guard;
+    int code = xb_verify_media(run.image, run.entry, &guard);
+    if (code) return code;
     port_speed_allow(1);
     xb_net_init();
     display_init(argc, argv);
@@ -352,13 +354,11 @@ int port_main(int argc, char **argv)
         g_gfx.aspect = 16.0f / 9.0f;
     }
 #ifdef XB_D3D_STATES_3529
-    /* The guest's submitting threads share the device context even in headless replays. */
-    gfx_lock_on();
+    gfx_lock_on(); /* the submitting threads share the device context */
 #endif
-    if (!xb_mem_init(run.image, 0x82000000u)) {
-        port_log("cannot set up guest memory from %s\n", run.image);
-        return 2;
-    }
+    int ready = xb_mem_init(run.image, 0x82000000u);
+    CloseHandle(guard);
+    if (!ready) return port_media_fail(1, "Cannot set up guest memory from %s.", run.image);
 #ifdef XB_GAME_DIAGNOSTICS
     XB_GAME_DIAGNOSTICS();
 #endif
@@ -388,8 +388,6 @@ int port_main(int argc, char **argv)
     }
 #endif
     xb_prof_start();
-    /* No pad read here: the base decides once whether the host's devices can be read, at the first read, and before the window
-     * opens the answer would be no for the whole run. xb_tick_end reads them. */
     time_stamp_start();
     memset(&a, 0, sizeof a);
     a.sp[0] = 0x700FFF00u;

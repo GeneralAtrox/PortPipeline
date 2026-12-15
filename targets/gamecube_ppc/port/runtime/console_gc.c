@@ -6,6 +6,7 @@
 #include <string.h>
 #include "gc_gx_fcap.h"
 #include "console.h"
+#include "region_guard.h"
 #include "scene_json.h"
 #include "scene_dump.h"
 #include "present.h"
@@ -15,7 +16,7 @@
 void gc_lua_capture(void);
 #endif
 
-const PortConsole port_console = {"gamecube", "GameCube", "GameCube", "gamecube kit 0", 640u, 480u, 60u, PORT_CONSOLE_FCAP | PORT_CONSOLE_SPEED | PORT_CONSOLE_STATE_REPLAY, 2u,
+const PortConsole port_console = {"gamecube", "GameCube", gc_game_name, "gamecube kit 0", 640u, 480u, 60u, PORT_CONSOLE_FCAP | PORT_CONSOLE_SPEED | PORT_CONSOLE_STATE_REPLAY, 2u,
                                   "the kit has no fixed-clock replay yet"};
 const PortOptions port_console_options = {NULL, 0u};
 
@@ -109,7 +110,21 @@ int console_install(const char *image, const char *work, const char *assets)
     return -1;
 }
 
-int console_check_image(const char *image) { return port_install_fail(5, "%s: the GameCube kit has no launcher path yet", image); }
+extern const u32 gc_disc_revision;
+
+int console_check_image(const char *image)
+{
+    int code = gc_dvd_open(image);
+    if (code) return code;
+    const u8 *hdr = gc_disc_header();
+    char detected[96], supported[96];
+    port_desc_gc_hdr(hdr, 0x440, detected, sizeof detected);
+    if (strlen(gc_game_id) != 6 || memcmp(hdr, gc_game_id, 6) || hdr[7] != gc_disc_revision) {
+        snprintf(supported, sizeof supported, "%s revision %u", gc_game_id, gc_disc_revision);
+        return port_media_mismatch(detected, supported);
+    }
+    return gc_verify_dols(detected);
+}
 
 int console_present_option(const char *arg, const char *value)
 {

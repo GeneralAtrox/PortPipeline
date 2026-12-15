@@ -1,6 +1,6 @@
 /* v2 transports room traffic, including when peers cannot route to one
  * another's LAN IPs. Loopback endpoints keep native Winsock readiness and
- * overlapped semantics. The frame thread alone calls np_chan_*.
+ * overlapped semantics. Outbound sends are serialized by lock.
  * Port fields are network order. A route names a guest socket, never an
  * arbitrary host service. */
 #include "xb_net_internal.h"
@@ -24,7 +24,7 @@ typedef struct {
     Addr endpoint;
     int type, listener, connecting, closing;
     u32 queued;
-    u8 buffer[16384];
+    u8 buffer[256*1024];
 } Route;
 
 static SRWLOCK lock = SRWLOCK_INIT;
@@ -40,6 +40,7 @@ static struct {
 } fragments[NP_MAX_PLAYERS];
 static u8 self;
 static int is_host;
+static u32 pending;
 static u32 frame;
 
 static void drop(Route *r)
@@ -48,23 +49,38 @@ static void drop(Route *r)
     memset(r,0,sizeof *r);
 }
 
+void xb_tunnel_prepare(u32 ip)
+{
+    AcquireSRWLockExclusive(&lock);
+    pending = ip;
+    ReleaseSRWLockExclusive(&lock);
+}
+
 void xb_tunnel_set(NpSession *session)
 {
     AcquireSRWLockExclusive(&lock);
-    for (unsigned i = 0; i < XB_COUNT(routes); ++i) drop(routes+i);
+    /* While joining, Winsock holds initial datagrams and stream opens
+     * on the loopback endpoints. Preserve them until the seat is known. */
+    if (!session || !pending)
+        for (unsigned i = 0; i < XB_COUNT(routes); ++i)
+            if (routes[i].s) drop(routes+i);
     memset(addresses,0,sizeof addresses);
     memset(fragments,0,sizeof fragments);
     room = session;
     if (room) {
         is_host = np_is_host(room);
         self = (u8)np_slot(room);
+        addresses[0] = pending;
+        seen[0] = GetTickCount64();
     }
+    pending = 0;
     ReleaseSRWLockExclusive(&lock);
 }
 
 static u32 address(unsigned seat)
 {
     if (seat == ALL) return INADDR_BROADCAST;
+    if (!is_host && !seat) return XB_HOST_IP;
     u32 ip = addresses[seat];
     if (ip && ip != xb_ip) {
         for (unsigned i = 0; i < NP_MAX_PLAYERS; ++i)
@@ -117,8 +133,8 @@ int xb_route(SOCKET s, Addr *addr)
     int ok = 1;
     u32 ip = ntohl(addr->sin_addr.s_addr);
     AcquireSRWLockExclusive(&lock);
-    if (room && (ip != INADDR_LOOPBACK || xb_ip == INADDR_LOOPBACK)) {
-        int seat = -1;
+    if ((room || pending) && (ip != INADDR_LOOPBACK || xb_ip == INADDR_LOOPBACK)) {
+        int seat = (pending || !is_host) && ip == XB_HOST_IP ? 0 : -1;
         for (int i = 0; i < NP_MAX_PLAYERS; ++i) {
             if (i == self || !addresses[i]) continue;
             if (ip == INADDR_BROADCAST) seat = ALL;
@@ -221,7 +237,7 @@ void xb_tunnel_receive(void *ctx, u32 tick, u8 channel, u16 kind, const void *da
         (packet.to >= NP_MAX_PLAYERS && packet.to != ALL)) return;
     if (is_host && packet.from != np_chan_stamp(room)->seat) return;
     AcquireSRWLockExclusive(&lock);
-    addresses[packet.from] = packet.ip;
+    if (is_host || packet.from) addresses[packet.from] = packet.ip;
     seen[packet.from] = GetTickCount64();
     if (is_host && packet.to != self) np_chan_send_event(room,frame,kind,&packet,size);
     if (kind != HELLO && packet.source && packet.dest && (packet.to == self || packet.to == ALL))
@@ -235,7 +251,7 @@ static void pump(Route *r)
     Addr local;
     int len = sizeof local;
     if (r->type == SOCK_DGRAM) {
-        static u8 bytes[UDP_MAX]; /* single frame thread */
+        static u8 bytes[UDP_MAX]; /* protected by lock */
         for (int j = 0; j < 32; ++j) {
             int n = recvfrom(r->s,(char *)bytes,UDP_MAX,0,(struct sockaddr *)&local,&len);
             if (n < 0) break;
@@ -286,6 +302,22 @@ static void pump(Route *r)
             return;
         }
     }
+}
+
+/* The channel publishes immediately to the transport and wakes its UDP
+ * worker. Drain only the addressed loopback route, never advance a frame
+ * or run game callbacks on the sender thread. */
+void xb_tunnel_flush(const Addr *addr)
+{
+    AcquireSRWLockExclusive(&lock);
+    for (unsigned i = 0; room && i < XB_COUNT(routes); ++i) {
+        Route *r = routes+i;
+        if (r->s && r->type == SOCK_DGRAM && r->endpoint.sin_port == addr->sin_port) {
+            pump(r);
+            break;
+        }
+    }
+    ReleaseSRWLockExclusive(&lock);
 }
 
 void xb_tunnel_tick(u32 tick)

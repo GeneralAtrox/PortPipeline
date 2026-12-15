@@ -1,6 +1,7 @@
 /* The only code that runs Lua. Each entry starts a fresh protected instruction budget.
  * No script object contains a host address, guest address, or a mutable mapping. */
 #include <stdlib.h>
+#include <float.h>
 #include <string.h>
 #include "lua.h"
 #include "lauxlib.h"
@@ -81,6 +82,30 @@ static int on(lua_State *L)
     return luaL_error(L, "unknown event");
 }
 
+static int scale_f32(lua_State *L)
+{
+    if (!lua_isinteger(L, 1) || !lua_isinteger(L, 2)) return luaL_error(L, "integer bits and percentage required");
+    lua_Integer raw = lua_tointeger(L, 1), pct = lua_tointeger(L, 2);
+    if (raw < 0 || raw > UINT32_MAX || pct < 0 || pct > 9999) return luaL_error(L, "invalid scale");
+    u32 bits = (u32)raw;
+    float x;
+    memcpy(&x, &bits, 4);
+    if ((bits & 0x7f800000u) == 0x7f800000u) return luaL_error(L, "nonfinite input");
+    float origin = 0;
+    if (lua_gettop(L) == 3) {
+        lua_Integer old = lua_tointeger(L, 3);
+        if (!lua_isinteger(L, 3) || old < 0 || old > UINT32_MAX ||
+            (old & 0x7f800000u) == 0x7f800000u) return luaL_error(L, "invalid prior bits");
+        u32 prior = (u32)old;
+        memcpy(&origin, &prior, 4);
+    }
+    double scaled = origin + ((double)x - origin) * (double)pct / 100.0;
+    if (scaled > FLT_MAX || scaled < -FLT_MAX) return luaL_error(L, "scale overflow");
+    if (pct != 100) { x = (float)scaled; memcpy(&bits, &x, 4); }
+    lua_pushinteger(L, bits);
+    return 1;
+}
+
 static void sandbox(lua_State *L)
 {
     /* Install an allow-list as _ENV. String methods also resolve through the string metatable.
@@ -111,6 +136,7 @@ static void sandbox(lua_State *L)
     lua_pushcfunction(L, on); lua_setfield(L, -2, "on");
     lua_setfield(L, -2, "Hooks");
     lua_newtable(L);
+    lua_pushcfunction(L, scale_f32); lua_setfield(L, -2, "scale_f32");
     lua_pushcfunction(L, random_number); lua_setfield(L, -2, "random");
     lua_setfield(L, -2, "Mod");
 }

@@ -25,7 +25,7 @@ typedef struct {
     u32 image,width,size,tlut,changed;
 } Tmem;
 typedef struct {
-    u32 count,used;
+    u32 count,used,image; /* image: the guest color buffer composed, 0 if unknown */
     Vertex v[MAX_VERTS];
     Scissor clip[MAX_VERTS/3+1];
     u32 source[MAX_VERTS]; /* perspective vertex address + 1, zero for screen space */
@@ -52,5 +52,9 @@ void gbi_sky(void);
 void gbi_hud(void);
 void gbi_gradient(void);
 void monitor_write(u32 image);
+/* Rasterize frame.v[first..] into a color image in RDRAM, up to `rows`. */
+void target_write(u32 first,u32 addr,u32 width,u32 size,u32 rows);
+int target_set(u32 addr,u32 width,u32 size);
+void target_flush(void);
 void capture_task(const char *path,u32 data,u32 size);
 int replay_task(const char *path);

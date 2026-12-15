@@ -38,6 +38,18 @@ def capture(folder, source, frame, audio=None, image=None, extra=None):
     (folder / "provenance.json").write_text(json.dumps(info, indent=2), encoding="utf-8")
 
 
+def attach(folder, **second):
+    """Add a second emulator's captures (parallel_image, parallel_audio) to an existing reference."""
+    path = folder / "provenance.json"
+    info = json.loads(path.read_text(encoding="utf-8"))
+    for kind, src in second.items():
+        if src:
+            dest = folder / (kind + src.suffix.lower())
+            shutil.copyfile(src, dest)
+            info["files"][kind] = dict(file=dest.name, sha256=digest(dest))
+    path.write_text(json.dumps(info, indent=2), encoding="utf-8")
+
+
 def load(folder, frame):
     if not folder.exists():
         return {}
@@ -68,9 +80,13 @@ if __name__ == "__main__":
     parser.add_argument("--source", required=True, help="emulator/version or golden provenance")
     parser.add_argument("--image", type=Path)
     parser.add_argument("--audio", type=Path)
+    parser.add_argument("--parallel-image", type=Path, help="ParaLLEl-N64 capture, for the two-emulator gate")
+    parser.add_argument("--parallel-audio", type=Path)
     parser.add_argument("--root", default=BASELINES, type=Path)
     args = parser.parse_args()
     game = json.loads((SCENES / f"{args.game}.json").read_text(encoding="utf-8"))
     scene = next(s for s in game["scenes"] if s["id"] == args.scene)
-    capture(args.root / game["console"] / game["game"] / scene["id"],
-            args.source, scene["frame"], args.audio, args.image)
+    folder = args.root / game["console"] / game["game"] / scene["id"]
+    if args.image or args.audio or not folder.exists():
+        capture(folder, args.source, scene["frame"], args.audio, args.image)
+    attach(folder, parallel_image=args.parallel_image, parallel_audio=args.parallel_audio)

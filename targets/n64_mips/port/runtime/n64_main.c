@@ -8,6 +8,7 @@
 #include "session.h"
 #include "cart.h"
 #include "scene_dump.h"
+#include "mod_support.h"
 #include "save_state.h"
 #include "frame_capture.h"
 
@@ -50,8 +51,28 @@ static int round_trip(void) {
 }
 
 
+#ifdef DP_QA_BOUNDARY
+/* Gate 5B: move the host's clock and jitter its schedule. Neither may reach the guest, so the state hash at
+ * the end must match an unperturbed run's. */
+static int qa_perturbed;
+static void qa_start(void) {
+    const char *v=getenv("DP_BOUNDARY_PERTURB");
+    qa_perturbed=v && !strcmp(v,"clock");
+    if (!qa_perturbed) return;
+    *host_virt_ptr()+=17ull*VIRT_HZ;
+    port_log("QA boundary: clock +17 seconds, host schedule jitter\n");
+}
+static void qa_tick(void) { if (qa_perturbed && m.vi%37==0) host_sleep_ms(1+(m.vi/37)%3); }
+static void qa_state(void) { port_log("QA state: %016llx VI %u\n",machine_hash(),m.vi); }
+#else
+static void qa_start(void) {}
+static void qa_tick(void) {}
+static void qa_state(void) {}
+#endif
+
 void port_exit(const char *why,int code) {
     port_log("%s\n",why);
+    qa_state();
     if (save_path && net_local_save() && !save_flush(save_path)) code=1;
     audio_close();
     host_stopped(why,code,HOST_STOPPED_AUTO);
@@ -84,6 +105,7 @@ int port_main(int argc,char **argv) {
     int recover_v1=0;
     save_path=save;
     const char *wav=NULL;
+    if (!MOD_REGISTER()) return 2;
     stems_init();
     for (int i=1;i<argc;i++) {
         const char *a=argv[i],*v=argv[i+1];
@@ -93,7 +115,9 @@ int port_main(int argc,char **argv) {
             i++;
             continue;
         }
-        int n=input_live_option(a,v);
+        int n=mod_arg(a,v);
+        if (!n) n=port_addons_option(a,v);
+        if (!n) n=input_live_option(a,v);
         if (!n) n=gfx_option(a,v);
         if (!n) n=rewind_option(a,v);
         if (!n) n=audio_stems_option(a,v);
@@ -123,6 +147,7 @@ int port_main(int argc,char **argv) {
         else if (!strcmp(a,"--rewind-check")) check=(u32)atoi(v);
         else if (!strcmp(a,"--measure-from")) measure=(u32)atoi(v);
         else if (!strcmp(a,"--wav")) wav=v;
+        else if (!strcmp(a,"--wav-from")) audio_wav_from=(u32)atoi(v);
         else if (!strcmp(a,"--trace")) trace=v;
         else if (!strcmp(a,"--replay-task")) replay=v;
         else if (!strcmp(a,"--ref")) ref=v;
@@ -145,7 +170,8 @@ int port_main(int argc,char **argv) {
         if (!g_gfx.headless) return 2;
         save_path=NULL;
     }
-    if (console_check_image(disc) || !n64_boot(disc,mem)) return 4;
+    int media_code=n64_boot(disc,mem);
+    if (media_code) return media_code;
     m.ee_size=ee_size;
     m.rumble=rumble;
     /* A recording contains pad reads, not the initial EEPROM. Only load
@@ -161,7 +187,9 @@ int port_main(int argc,char **argv) {
     if (trace) profile(trace);
     host_set_fixed_clock(g_gfx.headless);
     if (g_gfx.headless || ninputs) input_live_option("--live-input","off");
+    port_addons_init(!g_gfx.headless);
     state_register();
+    qa_start();
     if (!g_gfx.headless) net_register();
     port_speed_allow(!g_gfx.headless);
     if (!gfx_init()) return 3;
@@ -204,6 +232,7 @@ int port_main(int argc,char **argv) {
         }
         if (render) scene_dump_poll(m.vi);
         save_state_tick(m.vi);
+        qa_tick();
         if (save_state_pending) {
             int loaded=recover_v1 ? recover_sm64_state() : save_state_poll();
             if (loaded) port_log("restored VI %u\n",m.vi);
@@ -211,7 +240,7 @@ int port_main(int argc,char **argv) {
             recover_v1=0;
         }
         if (g_gfx.headless) host_virt_to_tick();
-        else if (port_speed()!=PORT_SPEED_FREE) pace_next_tick(60,NULL);
+        else if (port_speed()!=PORT_SPEED_FREE) pace_next_rate(46875000u,vi_period(),NULL);
     }
     QueryPerformanceCounter(&now);
     measure_report();
@@ -220,6 +249,7 @@ int port_main(int argc,char **argv) {
     if (check || recover_v1) failed=1;
     u64 elapsed=(u64)((now.QuadPart-start.QuadPart)*1000000/hz.QuadPart);
     audio_close();
+    qa_state();
     port_log("VI=%u gfx=%u audio=%u fallback=%llu static=%llu elapsed_us=%llu\n",
              m.vi,m.gfx,m.audio,fallback,translated,elapsed);
     if (save_path && net_local_save() && !save_flush(save_path)) {
@@ -227,6 +257,7 @@ int port_main(int argc,char **argv) {
         failed=1;
     }
     profile(NULL);
+    port_addons_shutdown();
     gfx_shutdown();
     return failed;
 }

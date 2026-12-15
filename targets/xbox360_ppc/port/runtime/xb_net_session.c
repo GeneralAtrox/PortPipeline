@@ -33,7 +33,7 @@ static void publish(Session *s)
 static void withdraw(Session *s)
 {
     if (s->token && s->token == published) {
-        memset(&xb_host.room,0,sizeof xb_host.room);
+        memset(&xb_host,0,sizeof xb_host);
         published = 0;
     }
 }
@@ -41,12 +41,17 @@ static void withdraw(Session *s)
 void xb_net_closed(u32 token)
 {
     AcquireSRWLockExclusive(&xb_room_lock);
+    xb_enum_closed(token);
+    int stop = -1;
     for (unsigned i = 0; i < XB_COUNT(sessions); ++i)
-        if (sessions[i].token == token) {
+        if (token && sessions[i].token == token) {
+            if (token == published) stop = 1;
+            else if (!(sessions[i].flags & 1) && sessions[i].state != 4 && sessions[i].slots[0]) stop = 0;
             withdraw(sessions+i);
             memset(sessions+i,0,sizeof(Session));
         }
     ReleaseSRWLockExclusive(&xb_room_lock);
+    if (stop >= 0) xb_disconnect(stop);
 }
 
 void xb_invite(const XbRoom *room)
@@ -121,52 +126,6 @@ static u32 attributes(u32 msg, u32 p, u32 size)
     return 0;
 }
 
-static u32 search(u32 msg, u32 p)
-{
-    u32 offset = msg == 0x65 ? 36 : msg == 0x1b || msg == 0x60 ? 12 : 24;
-    u32 size = rd32(p+offset), out = rd32(p+offset+4);
-    u32 limit = msg == 0x1b ? 1 : rd32(p+(msg == 0x60 ? 4 : 8));
-    if (limit > 32) limit = 32;
-    if (!out || size < 8) {
-        wr32(p+offset,8+limit*(92+16*32));
-        return ERROR_INSUFFICIENT_BUFFER;
-    }
-    if (!valid(out,size)) return ERROR_INVALID_PARAMETER;
-    XbRoom rooms[32];
-    int n = xb_find_rooms(rooms,32);
-    u32 count = 0, end = size & ~3u;
-    for (int i = 0; i < n && count < limit; ++i) {
-        const XbRoom *r = rooms+i;
-        if (msg == 0x1b && memcmp(guest(p+4),r->info,8)) continue;
-        if (msg == 0x60) {
-            u32 ids = rd32(p+8), k = 0;
-            if (!valid(ids,limit*8)) return ERROR_INVALID_PARAMETER;
-            while (k < limit && memcmp(guest(ids+8*k),r->info,8)) ++k;
-            if (k == limit) continue;
-        }
-        u32 bytes = r->nprop*24u + r->nctx*8u;
-        if (end < 8+92*(count+1)+bytes) {
-            if (!count) { wr32(p+offset,100+bytes); return ERROR_INSUFFICIENT_BUFFER; }
-            break;
-        }
-        u32 result = out+8+92*count++;
-        memcpy(guest(result),r->info,XB_INFO);
-        memcpy(guest(result+60),r->slots,16);
-        wr32(result+76,r->nprop);
-        wr32(result+80,r->nctx);
-        end -= bytes;
-        u32 props = out+end, ctx = props+24*r->nprop;
-        wr32(result+84,r->nprop ? props : 0);
-        wr32(result+88,r->nctx ? ctx : 0);
-        memcpy(guest(props),r->properties,r->nprop*24u);
-        memcpy(guest(ctx),r->contexts,r->nctx*8u);
-    }
-    wr32(out,count);
-    wr32(out+4,count ? out+8 : 0);
-    port_log("XSession: search returned %u room(s)\n",count);
-    return 0;
-}
-
 static u32 details(Session *s, u32 p)
 {
     u32 n = rd32(p+4), out = rd32(p+8), need = 128+16*s->count;
@@ -222,7 +181,30 @@ static u32 members(Session *s, u32 p, int join)
     return 0;
 }
 
-static u32 operate(Session *s, u32 msg, u32 p)
+static u32 arbitrate(const Session *s, u32 p)
+{
+    if (!valid(p,28)) return ERROR_INVALID_PARAMETER;
+    u32 out = rd32(p+24), need = 8+32*s->count;
+    if (!out || rd32(p+20) < need) {
+        wr32(p+20,need);
+        return ERROR_INSUFFICIENT_BUFFER;
+    }
+    if (!valid(out,need)) return ERROR_INVALID_PARAMETER;
+    memset(guest(out),0,need);
+    wr32(out,s->count);
+    wr32(out+4,s->count ? out+8 : 0);
+    for (u32 i = 0; i < s->count; ++i) {
+        u32 record = out+8+24*i, user = out+8+24*s->count+8*i;
+        wr64(record,s->member[i].id);
+        wr32(record+8,1);
+        wr32(record+12,1);
+        wr32(record+16,user);
+        wr64(user,s->member[i].id);
+    }
+    return 0;
+}
+
+static u32 operate(Session *s, u32 msg, u32 p, int *stop)
 {
     switch (msg) {
     case 0x10: case 0x1e: {
@@ -240,14 +222,31 @@ static u32 operate(Session *s, u32 msg, u32 p)
             xb_address(info+8,xb_ip);
             s->nonce = rd64(info+44);
             if (create && rd32(p+24)) wr64(rd32(p+24),s->nonce);
-            if (s->flags & 0x28) published = s->token;
+            published = s->token; /* Live and System Link */
         } else if (create && rd32(p+24)) s->nonce = rd64(rd32(p+24));
         memcpy(s->info,guest(info),XB_INFO);
         port_log("XSession: %s %016llx flags %08x\n",create ? "create" : "migrate",rd64(info),s->flags);
         break;
     }
-    case 0x11: withdraw(s); s->state = 4; return 0;
-    case 0x12: case 0x13: return members(s,p,msg == 0x12);
+    case 0x11:
+        if (s->token == published) *stop = 1;
+        else if (!(s->flags & 1)) *stop = 0;
+        withdraw(s);
+        s->state = 4;
+        return 0;
+    case 0x12: case 0x13: {
+        u32 rc = members(s,p,msg == 0x12);
+        if (!rc && msg == 0x13 && !(s->flags & 1) && rd32(p+8)) {
+            /* In a four-player room, another guest leaving is not a
+             * disconnect from the host. */
+            static const u8 zero[8] = {0};
+            for (u32 i = 0; i < rd32(p+4); ++i)
+                if (!memcmp(xb_remote.room.owner,zero,8) ||
+                    !memcmp(xb_remote.room.owner,guest(rd32(p+8)+8*i),8)) *stop = 0;
+        }
+        return rc;
+    }
+    case 0x1a: return arbitrate(s,p);
     case 0x14: s->state = 2; break;
     case 0x15: s->state = 3; break;
     case 0x18:
@@ -263,7 +262,7 @@ static u32 operate(Session *s, u32 msg, u32 p)
     return 0;
 }
 
-static u32 dispatch(unsigned ord, u32 msg, u32 p, u32 len)
+static u32 dispatch(unsigned ord, u32 msg, u32 p, u32 len, int *stop)
 {
     if (ord == 790) {
         if (!valid(p,4)) return ERROR_INVALID_PARAMETER;
@@ -292,10 +291,10 @@ static u32 dispatch(unsigned ord, u32 msg, u32 p, u32 len)
         if (!rd32(p+4)) return ERROR_INVALID_PARAMETER;
         memcpy(guest(rd32(p+4)),invitation.info,XB_INFO);
         return 0;
-    case 0x1a: case 0x1f: case 0x20: case 0x25: case 0x26: return 0;
+    case 0x1f: case 0x20: case 0x25: case 0x26: return 0;
     }
     for (unsigned i = 0; i < XB_COUNT(sessions); ++i)
-        if (sessions[i].token && sessions[i].token == rd32(p)) return operate(sessions+i,msg,p);
+        if (sessions[i].token && sessions[i].token == rd32(p)) return operate(sessions+i,msg,p,stop);
     return ERROR_INVALID_HANDLE;
 }
 
@@ -309,9 +308,10 @@ int xb_session(unsigned ord, const TcArgs *a, u64 *result)
         if (arg(a,0) == 0xfb && (msg >> 16) == 11) {
             msg &= 0xffff;
             if (msg != 6 && msg != 7 && msg != 0x41 && msg != 0x60 && msg != 0x65 &&
-                msg != 0x25 && msg != 0x26 && (msg < 0x10 || msg > 0x20)) return 0;
+                msg != 0x25 && msg != 0x26 && (msg < 0x10 || msg > 0x21)) return 0;
         } else if (arg(a,0) != 0xfc || (msg != 0x58003 && msg != 0x58004 &&
-                   msg != 0x58006 && msg != 0x58023)) return 0;
+                   msg != 0x58006 && msg != 0x58023 && msg != 0x5800e &&
+                   msg != 0x58020 && msg != 0x5801e)) return 0;
     }
     u32 rc;
     if (msg && msg < 0x58000 && !valid(p,len && len < 128 ? len : 4)) {
@@ -319,11 +319,15 @@ int xb_session(unsigned ord, const TcArgs *a, u64 *result)
         return 1;
     }
     if (msg == 0x16 || msg == 0x1c || msg == 0x1b || msg == 0x60 || msg == 0x65)
-        rc = search(msg,p);
+        rc = xb_search(msg,p);
+    else if (msg == 0x21 || msg == 0x5800e || msg == 0x58020 || msg == 0x5801e)
+        rc = xb_live_request(msg,p,len);
     else {
         AcquireSRWLockExclusive(&xb_room_lock);
-        rc = dispatch(ord,msg,p,len);
+        int stop = -1;
+        rc = dispatch(ord,msg,p,len,&stop);
         ReleaseSRWLockExclusive(&xb_room_lock);
+        if (stop >= 0) xb_disconnect(stop);
     }
     if (async && arg(a,2)) rc = xb_overlapped_finish(arg(a,2),rc,0);
     *result = XB_STATUS(rc);

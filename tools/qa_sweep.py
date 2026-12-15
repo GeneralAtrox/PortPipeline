@@ -9,6 +9,7 @@ import os
 import mmap
 from pathlib import Path
 import re
+import shutil
 import socket
 import subprocess
 import sys
@@ -36,6 +37,15 @@ def resolve(game):
              for key in ("exe", "source")}
     if "image" in entry:
         paths["image"] = entry["root"] / entry["image"]
+    # QA builds (tools/qa/n64_build.py, relink_build.py) carry the boundary probe.
+    built, name = ROOT/".work/qa-builds"/game["console"]/slug, paths["exe"].name
+    if (built/name).is_file():
+        paths["exe"] = built/name
+        if (built/"cart.z64").is_file():
+            paths["source"] = built/"cart.z64"
+    asan = built.with_name(slug+"-asan")/name
+    if asan.is_file():
+        paths["asan"] = asan
     for key in paths:
         override = os.getenv(f"DP_QA_{slug.upper()}_{key.upper()}")
         if override:
@@ -44,8 +54,9 @@ def resolve(game):
 
 
 class Runner:
-    def __init__(self, game, scene, paths, out, timeout):
+    def __init__(self, game, scene, paths, out, timeout, extra_args=()):
         self.game, self.scene, self.paths = game, scene, paths
+        self.extra_args = extra_args  # port options every run of this Runner adds (tools/qa/level_sweep.py)
         self.console = game["console"]
         self.frame = scene["frame"]
         self.stop = scene.get("vblank", self.frame + 2)
@@ -58,7 +69,7 @@ class Runner:
         self.out, self.timeout = out, timeout
         self.temp = out / "temp"
         self.temp.mkdir()
-        for key in ("state", "replay"):
+        for key in ("state", "replay", "seed_state"):
             if key in scene and qa_baselines.digest(ROOT/scene[key]) != scene[key+"_sha256"]:
                 raise ValueError(f"changed {key} input")
         with paths["exe"].open("rb") as stream, mmap.mmap(stream.fileno(), 0, access=mmap.ACCESS_READ) as exe:
@@ -71,7 +82,8 @@ class Runner:
         xbox, gc, n64 = c == "xbox", c == "gamecube", c == "n64"
         wide, stem = opts.get("wide"), opts.get("stem")
         audit = xbox and (wide or role or stem)
-        cmd = [self.paths["exe"]]
+        save_dir = opts.get("save_dir")
+        cmd = [self.paths["asan" if opts.get("asan") else "exe"]]
         if cmd[0].suffix == ".py":
             cmd.insert(0, sys.executable)
         cmd += ["--no-window" if audit else "--headless", "--no-dialog", "--live-input", "off",
@@ -83,18 +95,25 @@ class Runner:
             if audit:
                 cmd.append("--xbox-display-audit")
         elif n64:
-            cmd += ["--volatile", "--measure-from", str(max(1, n-120)), *self.game.get("args", [])]
+            cmd += [*(["--save-dir", save_dir] if save_dir else ["--volatile"]),
+                    "--measure-from", str(max(1, n-120)), *self.game.get("args", [])]
+            if "audio_window" in s:
+                cmd += ["--wav-from", str(max(0, n-s["audio_window"]))]
         else:
             cmd += ["--fixed-clock", "1"]
         if "image" in self.paths:
             cmd += ["--image", self.paths["image"]]
         if c == "saturn":
-            cmd += ["--fallback", "on", "--save", folder/"save.bin"]
+            cmd += ["--fallback", "on", "--save", (save_dir or folder)/"save.bin"]
+        elif save_dir and not n64:
+            cmd += ["--save-dir", save_dir]
         if opts.get("restore"):
             cmd += ["--state-load", f"1:{self.out/'seed/states/slot1.state'}"]
         elif "replay" in s or "state" in s:
             if "replay" in s:
                 cmd += ["--replay", ROOT/s["replay"]]
+                if "seed_state" in s:  # the recording continues from this state
+                    cmd += ["--state-load", f"1:{ROOT/s['seed_state']}"]
             else:
                 cmd += ["--state-load", f"1:{ROOT/s['state']}"]
         elif role != "guest":
@@ -140,7 +159,7 @@ class Runner:
             cmd += ["--state-save", f"{max(1, n-90)}:1", "--state-load", f"{n}:1"]
         if opts.get("seed"):
             cmd += ["--state-save", f"{max(1, n-60)}:1"]
-        return list(map(str, cmd))
+        return list(map(str, [*cmd, *self.extra_args]))
 
     def start(self, name, perturb=False, **opts):
         folder = self.out/name
@@ -153,6 +172,9 @@ class Runner:
             env["DP_QA_RELOAD"] = "1"
         if perturb:
             env["DP_BOUNDARY_PERTURB"] = "clock"
+        if "seed_saves" in self.scene and not opts.get("save_dir"):  # a writable copy per run
+            shutil.copytree(ROOT/self.scene["seed_saves"], folder/"saves")
+            opts["save_dir"] = folder/"saves"
         cmd = self.command(folder, **opts)
         (folder/"command.json").write_text(json.dumps(cmd, indent=2), encoding="utf-8")
         with (folder/"stdout.log").open("wb") as log:
@@ -251,7 +273,7 @@ def sweep(args, game, scene):
     row = dict(game=slug, console=game["console"], scene=sid, frame=scene["frame"],
                evidence=folder.relative_to(args.out).as_posix())
     paths = resolve(game)
-    missing = [f"Missing {k} {p}" for k, p in paths.items() if not p.is_file()]
+    missing = [f"Missing {k} {p}" for k, p in paths.items() if k != "asan" and not p.is_file()]
     if missing:
         return dict(row, status="SKIP", gates={"capture": dict(status="SKIP", missing=missing)})
     try:

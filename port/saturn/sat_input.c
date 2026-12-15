@@ -109,6 +109,13 @@ void sat_pad_state(SatSt *io)
     sat_st(io, &g_seats, sizeof g_seats);
 }
 
+static u32 g_attach;
+void sat_pad_attach(int port2) { g_attach = port2 ? 2u : 0u; }
+static int g_rooms_pads;
+void sat_menu_rooms(int players) { g_rooms_pads = players; }
+int sat_menu_rooms_pads(void) { return g_rooms_pads; }
+u32 sat_menu_rooms_sp(u32 r15) { return g_rooms_pads ? r15 : 0u; }
+
 u32 sat_pad_data(u32 data[2])
 {
     HostPad pad[HOST_PADS];
@@ -127,7 +134,7 @@ u32 sat_pad_data(u32 data[2])
     for (u32 p = 0; p < 4; p++) g_seat[p] = (~sat_pad_word(&pad[p]) & 0xffffu) | 0x0700u;
     data[0] = g_seat[0], data[1] = g_seat[1], g_seats = there;
     sat_game_pad(data); /* the game's own change to what it reads (sat_hooks.h), after the seats kept the host's */
-    return there & 3u;
+    return (there | g_attach) & 3u;
 }
 
 /* each vertical blank (sat_vdp.c sat_vblank_in, before the game's interrupt): a game whose hook asks (sat_hooks.h pads_wanted)

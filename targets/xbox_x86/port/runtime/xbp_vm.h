@@ -15,8 +15,22 @@ static u32 s_vm_reserved, s_vm_committed;
 u32 xbp_vm_alias[PAGES]; /* physical frame to virtual address, zero if identity mapped */
 /* Indexed by the full guest page number. Only the first 32 KiB of this
  * zero-initialized table need backing. Track the next page too, so unaligned
- * accesses can't spill into a virtual alias. Derived, never serialized. */
+ * accesses can't spill into a virtual alias. Derived, never serialized.
+ * A committed page of the title's virtual range has a span too: xbp_vm is
+ * xbp_mem + VM_BASE (xbp_mem.c), so it is read straight at xbp_mem + addr. */
 u16 xbp_direct_span[1u << 20];
+
+static void vm_span_virtual(u32 i)
+{
+    xbp_direct_span[(VM_BASE >> 12) + i] = !xbp_vm_frame[i] ? 0 :
+        i + 1u < PAGES && xbp_vm_frame[i + 1u] ? 8192 : 4096;
+}
+
+static void vm_virtual_changed(u32 i)
+{
+    vm_span_virtual(i);
+    if (i) vm_span_virtual(i - 1u);
+}
 
 static void vm_span(u32 page)
 {
@@ -35,6 +49,7 @@ static void vm_alias(u32 page, u32 address)
 static void vm_spans_init(void)
 {
     for (u32 i = 16; i < PAGES; i++) vm_span(i);
+    for (u32 i = 0; i < PAGES; i++) vm_span_virtual(i);
 }
 
 u8 *xbp_vm_view(u32 addr, u32 bytes)
@@ -91,6 +106,7 @@ static u32 vm_commit(u32 pb, u32 ps, u32 a, u32 size, u32 prot)
         vm_alias(frame, VM_ADDR(i));
         s_vm_prot[i] = prot;
         memset(xbp_vm + (i << 12), 0, 4096u);
+        vm_virtual_changed(i);
         s_vm_committed++;
     }
     wr32(pb, VM_ADDR(p)), wr32(ps, (end - p) << 12);
@@ -110,6 +126,7 @@ static u32 vm_free(u32 pb, u32 ps, u32 type)
             vm_alias(xbp_vm_frame[i] >> 12, 0);
             release(xbp_vm_frame[i]);
             xbp_vm_frame[i] = s_vm_prot[i] = 0;
+            vm_virtual_changed(i);
             s_vm_committed--;
         }
         if (type == 0x8000u) s_vm_base[i] = 0;

@@ -61,6 +61,7 @@ int sat_net_option(const char *a, const char *v)
 #include "np_discover.h"
 #include "save_state.h"
 #include "port_addon.h"
+#include "np_match.h"
 #define S sat_net
 static LONGLONG g_deadline;
 static NpConfig config;
@@ -217,6 +218,7 @@ static void connected(NpSession *s)
     S.s = s, S.on = 1, S.host = np_is_host(s), S.tick = np_first_tick(s);
     if (S.host) np_preferred_address(at, sizeof at);
     sat_online_begin(S.host ? at : config.join);
+    if (S.host) np_match_unlist(); else np_match_close(); /* sat_room.c */
     game_log_line("netplay: %d seats, player %d, first tick %u, delay %d, check every %d, lag %d jitter %d",
                   S.players, np_slot(s)+1, S.tick, np_delay(s), np_hash_every(s), config.test_lag, config.test_jitter);
 }

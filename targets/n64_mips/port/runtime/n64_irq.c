@@ -23,7 +23,7 @@ void advance(u32 ticks) {
     /* Complete the RSP once the guest has taken a pending DP interrupt. */
     if (m.sp_due && m.clock>=m.sp_due && !(m.mi[2]&m.mi[3]&DP)) sp_complete();
     if (m.clock>=m.next_vi) {
-        m.next_vi+=VI_PERIOD;
+        m.next_vi+=vi_period();
         m.vi++;
         m.mi[2]|=VI;
         n64_vi();

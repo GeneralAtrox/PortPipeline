@@ -4,8 +4,8 @@
  * of the game's), at two window dots a Saturn dot, wider than the 4:3 screen in a wide window (the board's edges
  * mirrored beside it), then the list the screen's code remakes each frame: rectangles, the menus' dark panel (shaded as
  * sat_panel.c shades the game's own), cells of the game's text plane as the game named them (its small and large type,
- * at half or whole size: the letters' own dots and colours, read from VDP2 as the composer reads them), the two marks
- * the small type lacks (? and %, drawn here in its colours) and pictures (robots, sat_robopic.c). The game runs on
+ * at half or whole size: the letters' own dots and colours, read from VDP2 as the composer reads them), the marks
+ * the small type lacks (?, % and /, drawn here in its colours) and pictures (robots, sat_robopic.c). The game runs on
  * underneath (its frame start and step, pads, sound and vertical blanks); only the picture is the screen's. In-between
  * frames (sat_inb.c) stop while a screen is up.
  *
@@ -33,8 +33,9 @@ static u32 *g_base, *g_px, g_pw, g_ph, g_side; /* the board at half dots (sides 
 static u32 g_ink[16][2], g_inked;              /* each palette slot's letter and shadow colours (g_inked: found) */
 static int g_plane = -2;                       /* the text plane (-1: not found) */
 
-/* the two marks the small type has not got, 8 wide and 7 tall (a row a byte, the left dot the top bit) */
-static const u8 k_mark[2][7] = {{0x78, 0xc4, 0x0c, 0x18, 0x30, 0x00, 0x30}, {0xc6, 0xcc, 0x18, 0x30, 0x66, 0xc6, 0x00}};
+/* the three marks the small type has not got, 8 wide and 7 tall (a row a byte, the left dot the top bit) */
+static const u8 k_mark[3][7] = {{0x78, 0xc4, 0x0c, 0x18, 0x30, 0x00, 0x30}, {0xc6, 0xcc, 0x18, 0x30, 0x66, 0xc6, 0x00},
+                                {0x06, 0x0c, 0x18, 0x30, 0x60, 0xc0, 0x00}};
 
 void sat_screen_open(void)
 {
@@ -85,11 +86,11 @@ int sat_screen_text(int x, int y, const char *s, u32 slot, int scale)
     for (; *s; s++, x += 8 * scale) {
         Op *o;
         if (*s == ' ') continue;
-        if (*s != '?' && *s != '%') {
+        if (*s != '?' && *s != '%' && *s != '/') {
             if ((o = add(CELL, x, y, 8 * scale, 8 * scale)) != NULL) o->a = sat_menu_cell(*s, slot), o->b = red, o->scale = (u8)scale;
             continue;
         }
-        if ((o = add(MARK, x, y, 8 * scale, 8 * scale)) != NULL) o->a = *s == '%', o->b = slot | red, o->scale = (u8)scale;
+        if ((o = add(MARK, x, y, 8 * scale, 8 * scale)) != NULL) o->a = *s == '%' ? 1 : *s == '/' ? 2 : 0, o->b = slot | red, o->scale = (u8)scale;
     }
     return x - x0;
 }
@@ -207,7 +208,7 @@ static void ink(const SatPlane *g, u32 slot)
 
 static void draw_mark(const SatPlane *g, const Op *o)
 {
-    const u8 *m = k_mark[o->a & 1u];
+    const u8 *m = k_mark[o->a % 3u];
     u32 k = o->b & 15u;
     int s = o->scale;
     if (!(g_inked & (1u << k))) ink(g, o->b);

@@ -1,8 +1,17 @@
-/* The base owns overlay rooms. A title creating a peer session directly
- * also gets an advertised LAN room. Only the frame thread pumps v2. */
+/* Only the frame thread starts and pumps sessions. Address translation
+ * installs a loopback route immediately, even before the next frame. */
 #include "xb_net_internal.h"
+#include "port_addon.h"
+#include "save_state.h"
 
-static NpSession *automatic, *active;
+static SRWLOCK control = SRWLOCK_INIT;
+static NpSession *active, *retired;
+static NpMatchRoom target;
+static u32 selected;
+static int ready, signalled;
+static char game_id[32];
+static u8 digest[NET_DIGEST];
+static SOCKET reservation = INVALID_SOCKET;
 static NpGame game;
 static NpConfig config;
 static u32 tick;
@@ -29,8 +38,7 @@ static void unpack(void *ctx, u8 bucket, const void *data, u32 size)
     AcquireSRWLockExclusive(&xb_room_lock);
     xb_remote = ad;
     ReleaseSRWLockExclusive(&xb_room_lock);
-    static const u8 zero[8] = {0};
-    xb_invite(memcmp(ad.room.info,zero,8) ? &ad.room : NULL);
+    /* A browser join is already in progress. Never synthesize an invite. */
 }
 
 static const PortAddonNetOps ops = {
@@ -44,63 +52,216 @@ static void log_line(void *ctx, const char *line)
     port_log("XNet: %s\n",line);
 }
 
-void xb_rooms_init(void)
+static const char *slug(void)
 {
-    game.players = NP_MAX_PLAYERS;
+    switch (xb_title) {
+    case 0x4d5307d2: return "kameo-x360";
+    case 0x4d5307f2: return "vivapinata-x360";
+    case 0x4d5307de: return "toohuman-x360";
+    case 0x4e4d07e0: return "soulcaliburiv-x360";
+    case 0x534507d5: return "fullauto-x360";
+    }
+    return NULL;
+}
+
+static void unreserve(void)
+{
+    if (reservation != INVALID_SOCKET) closesocket(reservation);
+    reservation = INVALID_SOCKET;
+}
+
+/* Reserve the normal port from boot, so a second local profile is
+ * distinct before either instance has opened a session. */
+static int reserve(void)
+{
+    struct sockaddr_in addr = {0};
+    int n = sizeof addr;
+    reservation = socket(AF_INET,SOCK_DGRAM,IPPROTO_UDP);
+    if (reservation == INVALID_SOCKET) return 0;
+    addr.sin_family = AF_INET;
+    addr.sin_port = htons(XB_NP_PORT);
+    if (!bind(reservation,(struct sockaddr *)&addr,n)) return 0;
+    int collision = WSAGetLastError() == WSAEADDRINUSE;
+    addr.sin_port = 0;
+    if (!collision || bind(reservation,(struct sockaddr *)&addr,n) ||
+        getsockname(reservation,(struct sockaddr *)&addr,&n)) {
+        unreserve();
+        return 0;
+    }
+    config.port = ntohs(addr.sin_port);
+    config.advertise = 0;
+    return 1;
+}
+
+int xb_rooms_init(void)
+{
+    if (slug()) snprintf(game_id,sizeof game_id,"%s",slug());
+    else snprintf(game_id,sizeof game_id,"x360-%08x",xb_title);
+    game.players = xb_title == 0x4d5307f2 || xb_title == 0x534507d5 ? 4 :
+                   xb_title == 0x4d5307d2 || xb_title == 0x4d5307de || xb_title == 0x4e4d07e0 ? 2 : NP_MAX_PLAYERS;
     game.input_size = 1;
     game.addon = &ops;
     game.log = log_line;
     config.port = XB_NP_PORT;
     config.advertise = 1;
+    config.internet = 1;
+    config.probe_reply = xb_advert_reply;
     config.pred_max = -1;
-    memcpy(config.digest,&xb_title,4);
-    np_live_register(&game,&config);
+    u32 identity[] = {xb_title,save_state_this_build(),port_addons_net_mask()};
+    memcpy(config.digest,identity,sizeof identity);
+    np_match_digest(&config,1,digest);
+    return reserve();
+}
+
+static void close_room(void)
+{
+    xb_tunnel_set(NULL);
+    np_lobby_leave();
+    np_lobby_flush(500);
+    /* np_start installs a thread-local np_current. A guest import may
+     * run elsewhere, so leave the actual free to the owning frame. */
+    if (active) retired = active;
+    active = NULL;
+    ready = host = signalled = 0;
+    selected = tick = 0;
+    retry = 0;
+    AcquireSRWLockExclusive(&xb_room_lock);
+    memset(&xb_remote,0,sizeof xb_remote);
+    ReleaseSRWLockExclusive(&xb_room_lock);
+}
+
+void xb_disconnect(int hosting)
+{
+    AcquireSRWLockExclusive(&control);
+    if (hosting ? host : selected != 0) close_room();
+    ReleaseSRWLockExclusive(&control);
+}
+
+int xb_connect_async(u32 ip, const u8 *kid)
+{
+    AcquireSRWLockExclusive(&control);
+    XbAdvert ad;
+    if (!active && !selected && xb_directory_get(ip,&target,&ad,NULL)) {
+        /* A retained browser row can outlive a slot. Accept its fallback
+         * key after a real reply, but never dial a replacement room. */
+        u64 hash = xb_hash(target.id);
+        u8 fallback[8];
+        memcpy(fallback,&hash,8);
+        fallback[0] = 0x90;
+        if (!kid || !memcmp(ad.room.info,kid,8) || (target.listed && !memcmp(fallback,kid,8))) {
+            selected = ip;
+            xb_tunnel_prepare(ip);
+        }
+    }
+    int ok = selected == ip;
+    ReleaseSRWLockExclusive(&control);
+    return ok;
+}
+
+static void advertise(const XbRoom *room)
+{
+    char code[NP_LOBBY_CODE], signal[NP_LOBBY_CODE];
+    u32 slots[4];
+    memcpy(slots,room->slots,sizeof slots);
+    u32 used = _byteswap_ulong(slots[2]);
+    u32 max = used+_byteswap_ulong(slots[0]);
+    if (max > (u32)game.players) max = (u32)game.players;
+    if (max < 2) { np_lobby_leave(); return; }
+    if (!used) used = 1;
+    if (np_join_code(active,code,sizeof code) == 2)
+        np_lobby_announce(game_id,digest,"Player",(int)used,(int)max,code,NULL);
+    if (np_lobby_poll_signal(signal,sizeof signal) && np_punch(active,signal))
+        port_log("XSession: received lobby signal, punching back\n");
+}
+
+static void collect(void)
+{
+    if (retired) np_close(retired,0);
+    retired = NULL;
+}
+
+static void advance(void)
+{
+    XbRoom room;
+    static const u8 zero[8] = {0};
+    AcquireSRWLockShared(&xb_room_lock);
+    room = xb_host.room;
+    ReleaseSRWLockShared(&xb_room_lock);
+    int publish = memcmp(room.info,zero,8) != 0;
+    if ((host && !publish) || (selected && publish)) close_room();
+    collect();
+    if (!publish && !selected) {
+        xb_directory_tick(game_id,digest);
+        return;
+    }
+    if (!active) {
+        if (GetTickCount64() < retry) return;
+        NpConfig cfg = config;
+        if (publish) {
+            unreserve();
+            xb_directory_stop();
+        } else cfg.join = target.join;
+        active = np_start(&game,&cfg);
+        if (!active) {
+            if (selected) close_room();
+            else retry = GetTickCount64()+2000;
+            return;
+        }
+        host = publish;
+        if (host) {
+            np_set_setup(active,NULL,0);
+            if (cfg.advertise) xb_probe_start();
+            xb_tunnel_set(active);
+            ready = 1;
+        }
+    }
+    if (host) advertise(&room);
+    else {
+        char code[NP_LOBBY_CODE];
+        if (!signalled && *target.id && np_join_code(active,code,sizeof code) == 2) {
+            np_lobby_send_signal(target.id,code);
+            signalled = 1;
+        }
+        if (!ready) {
+            int status = np_join(active,15000);
+            if (status == NP_WAIT) return;
+            if (status == NP_STOP) { close_room(); return; }
+            xb_tunnel_set(active);
+            ready = 1;
+        }
+    }
+    np_chan_pump(active,++tick);
+    xb_tunnel_tick(tick);
+    if (!host) {
+        NpTelemetry stats;
+        np_telemetry(active,&stats);
+        if (!stats.peers) close_room();
+    }
+}
+
+/* Serialize the sender with channel dispatch (which also updates per-peer
+ * acknowledgements). A pending dial leaves early sends in the socket. */
+void xb_flush_send(const struct sockaddr_in *addr)
+{
+    if (addr->sin_addr.s_addr != htonl(INADDR_LOOPBACK)) return;
+    AcquireSRWLockShared(&control);
+    if (ready) xb_tunnel_flush(addr);
+    ReleaseSRWLockShared(&control);
 }
 
 void xb_rooms_tick(void)
 {
-    NpSession *ui = NULL;
-    if (InterlockedExchange(&xb_request_ui,0)) np_ui_request(1);
-    int status = np_live_poll(&ui,NULL);
-    AcquireSRWLockShared(&xb_room_lock);
-    static const u8 zero[8] = {0};
-    int publish = memcmp(xb_host.room.info,zero,8) != 0;
-    ReleaseSRWLockShared(&xb_room_lock);
-    if (automatic && (!publish || ui || status == NP_WAIT)) {
-        np_close(automatic,0);
-        automatic = NULL;
-    }
-    if (publish && !ui && !automatic && status != NP_WAIT && GetTickCount64() >= retry) {
-        automatic = np_start(&game,&config);
-        if (automatic) {
-            np_set_setup(automatic,NULL,0);
-            port_log("XSession: advertising LAN room on %d\n",config.port);
-        }
-        retry = GetTickCount64()+2000;
-    }
-    NpSession *current = ui ? ui : automatic;
-    if (current != active) {
-        active = current;
-        xb_tunnel_set(current);
-        xb_invite(NULL);
-        host = current && np_is_host(current);
-        tick = 0;
-        AcquireSRWLockExclusive(&xb_room_lock);
-        memset(&xb_remote,0,sizeof xb_remote);
-        ReleaseSRWLockExclusive(&xb_room_lock);
-        if (current) port_log("XSession: v2 %s, seat %d\n",host ? "host" : "guest",np_slot(current));
-    }
-    if (publish && !(tick % 60)) xb_probe_start();
-    if (current) {
-        np_chan_pump(current,++tick);
-        xb_tunnel_tick(tick);
-    }
+    AcquireSRWLockExclusive(&control);
+    advance();
+    ReleaseSRWLockExclusive(&control);
 }
 
 void xb_rooms_shutdown(void)
 {
-    xb_tunnel_set(NULL);
-    if (automatic) np_close(automatic,0);
-    automatic = active = NULL;
-    np_live_register(NULL,NULL);
+    AcquireSRWLockExclusive(&control);
+    close_room();
+    collect();
+    unreserve();
+    xb_directory_stop();
+    ReleaseSRWLockExclusive(&control);
 }

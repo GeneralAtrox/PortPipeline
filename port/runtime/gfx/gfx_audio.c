@@ -39,7 +39,13 @@
 extern const int dc_extended_audio_lead;
 const int dc_extended_audio_lead_default = 0;
 #pragma comment(linker, "/alternatename:_dc_extended_audio_lead=_dc_extended_audio_lead_default")
-static u32 headroom(void) { return dc_extended_audio_lead ? 2u * BASE_HEADROOM : BASE_HEADROOM; }
+static u32 headroom(void)
+{
+    /* Giga Wing stage 5 can leave 52 ms between puts. Use the four-blank
+     * real-time lead for this title as well, without advancing the fixed clock. */
+    int extended = dc_extended_audio_lead || !strcmp(PORT_GAME_ID, "GigaWing");
+    return extended ? 2u * BASE_HEADROOM : BASE_HEADROOM;
+}
 static const s16 silence[2 * 2 * BASE_HEADROOM] = {0};
 #define QUEUE_HARD (LOOKAHEAD_MAX * 1.5 * 4u + 4 * TICK_BYTES) /* bytes: the stream's own limit */
 #define SLOW_SCENE_GAP (1.5 / PORT_VBLANK_HZ) /* a mean gap over this is a slow scene: 40 blanks a second */
@@ -57,6 +63,7 @@ static AudioOut *g_stream;
 static int g_started, g_deferred;
 #include "dc_rewind_region.h"
 static u64 g_ticks; /* vertical blanks mixed */
+static int g_tick_task; /* the mix is in the blank's task table: saved and restored with that table */
 #pragma data_seg()
 #pragma bss_seg()
 /* The output counts underruns at the device, including time spent in a host capture. */
@@ -280,8 +287,9 @@ static void key_log(u32 v, u64 frame, int on, u32 level, u32 pan, u32 step, u32 
 void audio_start(void)
 {
     if (g_started) {
-        /* Replaying boot restores the task table, but keeps the host device. */
-        if (dc_net_silent()) port_add_vblank_task(tick, NULL);
+        /* A restore to boot (a room opening or a join) brings back a task table without the mix, but keeps the
+         * host device: put the task back, or this copy stops mixing and its sound state leaves the others'. */
+        if (!g_tick_task) g_tick_task = 1, port_add_vblank_task(tick, NULL);
         return;
     }
     dc_rewind_barrier();
@@ -305,5 +313,6 @@ void audio_start(void)
     port_log("audio: %u Hz stereo, mixed at each vertical blank; output %s%s%s\n", AICA_RATE,
              g_stream ? "to the default device" : g_deferred ? "at the first real-time tick" : "off", g_dump != INVALID_HANDLE_VALUE ? ", dumped to " : "",
              g_dump != INVALID_HANDLE_VALUE ? g_dump_path : "");
+    g_tick_task = 1;
     port_add_vblank_task(tick, NULL);
 }

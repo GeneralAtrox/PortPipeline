@@ -53,12 +53,14 @@ void host_fast_end(void);   /* ... then real time again from the time reached (b
 /* A console's pacing loop (its wait for the next tick) moves the virtual clock through these. */
 u64 *host_virt_ptr(void);        /* the virtual time (port_extra_state saves it around an in-between frame) */
 void host_virt_to_tick(void);    /* --fixed-clock: to the next tick boundary */
+void host_virt_restore(u64 virt); /* --fixed-clock: back to a checkpoint's time (base/qa_step.c) */
 void host_tick_real(void);       /* real time: the tick boundary just reached is now */
 void host_clear_fixed(void);     /* --fast-until reached: real time from here */
 typedef int (*PaceIdle)(u64 deadline_us); /* something to do in the wait; 0: nothing now */
 void pace_nap_until(u64 deadline_us, int extra); /* pace.c: a short sleep toward the deadline (host_ticks at 1 MHz); extra: 1 ms at most */
 int pace_option(const char *arg, const char *value); /* pace.c: --catch-up on|off; returns the arguments used */
 void pace_next_tick(u32 hz, PaceIdle idle);      /* to the next 1/hz s boundary of the real clock; then host_tick_real */
+void pace_next_rate(u32 hz, u32 per, PaceIdle idle); /* the same at hz/per ticks a second (the N64's 59.826) */
 void pace_wait_us(u64 us);                       /* this long on the game's clock: the real one's at Game speed 100 % */
 void pace_sleep_us(u64 us);                      /* a high-resolution sleep of about this long, no spin */
 u32 host_tick_phase(int look);   /* how far into the tick the clock is, 0..65535 (65536: late) */

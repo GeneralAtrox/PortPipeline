@@ -24,7 +24,7 @@ static int unpack(void *ctx,const u8 *data,u32 n) {
     Machine copy;
     memcpy(&copy,data,sizeof(copy));
     if (copy.ram_size!=m.ram_size || copy.ee_size!=m.ee_size || copy.next_vi<=copy.clock ||
-        copy.next_vi-copy.clock>VI_PERIOD || !span(copy.cpu.pc,4) || (copy.cpu.pc&3)) return 0;
+        copy.next_vi-copy.clock>2*VI_PERIOD || !span(copy.cpu.pc,4) || (copy.cpu.pc&3)) return 0;
     m=copy;
     memcpy(ram,data+sizeof(m),m.ram_size);
     remote_state=1;

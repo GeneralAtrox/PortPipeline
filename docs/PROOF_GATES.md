@@ -645,7 +645,7 @@ Promotion establishes reproducible input. It grants no fidelity verdict.
 
 | Gate | Evidence and failure condition |
 |---|---|
-| 1 · Mix and stems | Compare duration, RMS and mid/high tilt against reference audio. Flag unmatched silence of at least 10 ms and excess ceiling or soft-knee hits. Mute each audible bus against an enabled control. An unchanged mix or total silence fails. |
+| 1 · Mix and stems | Against reference audio compare duration, RMS, left/right balance and mid/high tilt (each within 2.5 dB) and the median spectral correlation (at least 0.965). Flag unmatched silence of at least 10 ms and excess ceiling or soft-knee hits. An emulator reference is first lined up within `audio_shift_s` (default 2 s). Mute each audible bus against an enabled control. An unchanged mix or total silence fails. |
 | 2A · Native frame | Compare like-sized RGB at the nominated tick. The default limit is 0.5% changed pixels beyond the noise threshold. N64 scenes compare against an [ares-64](REFERENCE_EMULATORS.md) capture instead. Both are area-averaged to 320×240 and scored with the scene's `ares` RGB MAE and luma SSIM limits. A reference that ares-64 did not produce fails, so the port's own scalar renderer can never serve as the answer key. |
 | 2B · Wide world | Inspect each wing of a 16:9 or 16:10 render. Less than 5% nonblack coverage on either side suggests a retained 4:3 scissor. A scene with `"wide_seam": true` must also pass `gfx_oracle.py --check-wide-seam` (no backdrop bleed or boundary seam). |
 | 2C · Flicker | Look across 12 frames for A/B/A pixel reversals above 0.5%. Inspect the offending triple. |
@@ -653,14 +653,22 @@ Promotion establishes reproducible input. It grants no fidelity verdict.
 | 3 · Frame time | Require `make_ms` p99 at most 16.67 ms, worst frame within the scene stall limit (default 50 ms), and zero interpreter fallback. |
 | 4 · Lockstep | Compare confirmed hashes on scripted Xbox or Dreamcast peers. Xbox uses 2560×1600 at 1× MSAA against 1280×720 at 2×. Any desync, resync or unequal final hash fails. |
 | 5A · Repeated loads | Compare three loads for working-set, handle, temporary-file and available GPU resource growth. Distinguish in-process reloads, verified Dreamcast restores and cold process peaks. Cold peaks cannot establish in-process leak freedom. |
-| 5B · Boundary perturbation | Exercise the host clock on one peer only and require the same guest state as the control. |
+| 5B · Boundary perturbation | Perturb the host clock on one peer only, or on a second run of a scene with no peers, and require the same guest state as the control. |
+| 5C · Save randomiser | Boot the scene with no save, all `00`, all `FF`, empty, truncated, random, bit-flipped and valid save files. No crash, hang, AddressSanitizer report or file outside the save folder; a valid save must load again. |
 
 **Gate 5B, Determinism Leak Skeleton.** Build with `DP_QA_BOUNDARY`. The runner sets
 `DP_BOUNDARY_PERTURB=clock` on the second peer to add 17 seconds modulo 60 before guest time
 replaces the host input. Confirm the clock marker appears on that peer alone. A difference
 after replacement identifies a host dependency. Preserve the first mismatch even after recovery.
 A missing hook or unsupported peer transport leaves coverage partial. Replay and state imports
-need a separate scripted scene to exercise these peer gates.
+need a separate scripted scene to exercise these peer gates. A scripted scene with no peers runs
+twice instead, and the state hash, frames and sound of the two runs must be identical.
+
+**Gate 5C, Save Randomiser.** [save_fuzz.py](../tools/qa/save_fuzz.py) takes the save files from the
+manifest's `saves` or, on N64, from the cartridge's `cart.h`. The valid save comes from the
+scene's own cold run or from `save_fixture`. Each case's seed is a hash of `DP_QA_FUZZ_SEED`, game,
+scene, case and file name, and the report records it. It uses the AddressSanitizer build when
+there is one. A scene that writes no save file is partial.
 
 ### Expand coverage and isolate a failure
 
@@ -679,5 +687,6 @@ and `save_sweep_report.py` reports coverage. Reproduce a failure by mutation ID 
 
 Run `py -3.12 -m unittest tests/test_qa_sweep_plants.py` to exercise the CLI against a controlled
 producer. The plants include a louder crowd, dropout, dead mute, clipped wings, flicker,
-add-on leakage, frame delays, divergent peers, resource growth and a leaking boundary return.
+add-on leakage, frame delays, divergent peers, resource growth, a leaking boundary return, a muted
+channel, a clipped mix and a crash on a corrupted save.
 Check that each trips its assigned gate. This validates the detector, independently of game coverage.

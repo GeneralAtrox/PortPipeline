@@ -220,6 +220,7 @@ static void draw(u32 prim, const u8 *src, u32 nsrc, const Layout *l, const u16 *
         if (!room(hi - lo, count * 3u + 6u)) return;
     }
     if (!l->rhw) xbp_d3d_wvp(wvp);
+    xbp_fixed_prepare();
     for (u32 i = lo; i < hi; i++) xform(l, src + (size_t)i * l->stride, wvp, &s_hv[i - lo]);
     ni = build(prim, count, s_order, &topo);
     if (idx)

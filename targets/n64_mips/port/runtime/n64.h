@@ -39,13 +39,24 @@ static inline u8 *span(u32 a,u32 n) {
     a &= 0x1fffffffu;
     return a<=m.ram_size && n<=m.ram_size-a ? ram+a : NULL;
 }
-int n64_boot(const char *path,u32 size);
+int n64_load_cart(const char *path,u8 **data,u32 *length);
+int n64_verify_cart(const u8 *data,u32 length);
+int n64_boot(const char *path,u32 size); /* zero on success, otherwise the launcher exit code */
 void n64_map(void);
 void advance(u32 ticks);
 void exception(Cpu *c,u32 code,int delay);
 void irq_poll(Cpu *c);
 void n64_vi(void);
 void pi_dma(u32 len,int to_cart);
+/* CP0 Count ticks (46.875 MHz) per VI field: (V_SYNC+1) half lines of (H_SYNC+1) video clocks each. NTSC 240p is
+ * 526 x 3094 at 48.681812 MHz (59.826 Hz), NTSC 480i 525 x 3094 (59.94 Hz); PAL has its own video clock.
+ * VI_PERIOD until the game programs both registers. */
+static inline u32 vi_period(void) {
+    u32 half_lines=m.vi_reg[6]&0x3ff, line=m.vi_reg[7]&0xfff;
+    if (half_lines<0x100 || line<0x800) return VI_PERIOD;
+    u64 video=half_lines>550?49656530u:48681812u;
+    return (u32)(((half_lines+1ull)*(line+1)*46875000u+video)/(2*video));
+}
 u32 flash_status(void);
 void flash_command(u32 command);
 void si_dma(int receive);

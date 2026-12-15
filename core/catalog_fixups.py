@@ -8,6 +8,11 @@ SETTLED = "census_rounds.tsv"  # TcCensus: the fixups run to a fixed point, and 
 ROUNDS = 24  # the bound on those rounds; reaching it is a fault (require_settled), never a census
 
 
+def seed_args(over):
+    """TcSeed reserves its first two arguments. Use the same normalized exclusions as TcOverride."""
+    return ["-", "-", str(over)] if over.is_file() else []
+
+
 def _fixups(cfg):
     """TcOverride: hand-checked corrections from project.json "catalog_overrides" ({"data"|"not_entry"|"entry":
     [addr, ...], "entry_tables": [{"addr", "count"}]}, written to state/catalog_overrides.txt). TcPools: literal
@@ -47,7 +52,7 @@ def _fixups(cfg):
     games = ",".join(f"{lo:x}-{hi:x}" for lo, hi in paths.game_ranges(paths.config()))
     st = paths.STATE
     # kind, output, script, arguments. "log": the output lists what that run changed; "report": what stands (TcCensus)
-    seed = [("-", "-", "TcSeed.java", [])] if cfg.get("seed_functions") and cfg.get("catalog_settle") else []
+    seed = [("-", "-", "TcSeed.java", seed_args(over))] if cfg.get("seed_functions") and cfg.get("catalog_settle") else []
     chain = [*seed, ("-", "-", "TcOverride.java", [str(over)]),
              ("log", st / "pool_functions.tsv", "TcPools.java", ["fix", str(st / "pool_functions.tsv"), str(over)]),
              ("log", st / "dead_functions.tsv", "TcDead.java", [str(st / "dead_functions.tsv"), str(over)]),

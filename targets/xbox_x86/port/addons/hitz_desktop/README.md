@@ -13,10 +13,10 @@ Use Author's Selection, or pass individual switches such as
   and Escape backs out. Advanced Options also supports X to rename a custom
   slot, with the retail text keyboard's own characters and length. Paste
   goes through a bounded queue. Control keys keep their place in that queue.
-* **Online** sits below the helmet on the main menu when live rooms are
-  available. Click it, press Y, or move left and press A or Start. Right
-  returns focus to the mode list. Hosting or joining restarts the game
-  with a temporary match profile. App > Online also works during play.
+* **Online** is drawn and driven by `nhlhitz_online_ui`: a lowercase button at the top of the main
+  menu's stack (Up from exhibition, Down from options, or click it) opening one screen with Host Room
+  over the open rooms. With that add-on off, Online sits below the helmet as before: click it, press Y,
+  or move left and press A or Start. App > Online also works during play.
 * On the main menu move over a mode to highlight it or click to select.
   A stationary pointer leaves the pad's choice alone. Wheel up/down navigates,
   right click goes back, and left click confirms. Choose Teams also has

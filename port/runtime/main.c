@@ -40,10 +40,12 @@
 #include <string.h>
 #include <windows.h>
 #include "port.h"
+#include "region_guard.h"
 #include "platform.h"
 #include "gfx/gfx.h"
 #include "host.h"
 #include "scene_dump.h"
+#include "mod_support.h"
 #include "session.h"
 #include "game_log.h"
 #include "lockstep.h"
@@ -65,13 +67,17 @@
 #include "path_utf8.h"
 #endif
 
+#ifdef PORT_SY_OCRAM
+int syMapOperandRam(void);
+#endif
+
 static HANDLE g_game_thread;
 static DWORD g_seconds = 20; /* --seconds: the watchdog; 0 none (the host passes 0 for a launcher's play run) */
 static int g_thunks = 1; /* --thunks on|off: dispatch.c's jump thunks */
 static volatile LONG g_exiting;
 
 /* Text on the stack (a message being formatted or shown): runs of 16 or more printable characters. */
-static void log_stack_strings(const u32 *sp, u32 bytes)
+static void log_stack_strings(const uintptr_t *sp, u32 bytes)
 {
     const char *p = (const char *)sp, *end = p + bytes;
     MEMORY_BASIC_INFORMATION mi;
@@ -97,28 +103,32 @@ static void log_game_thread(void)
     memset(&c, 0, sizeof c);
     c.ContextFlags = CONTEXT_CONTROL | CONTEXT_INTEGER;
     if (SuspendThread(g_game_thread) == (DWORD)-1 || !GetThreadContext(g_game_thread, &c)) return;
+#ifdef _WIN64
+    uintptr_t ip = c.Rip, stack = c.Rsp;
+#else
+    uintptr_t ip = c.Eip, stack = c.Esp;
+#endif
     HMODULE m = GetModuleHandleW(NULL);
     const IMAGE_NT_HEADERS *nt = (const IMAGE_NT_HEADERS *)((const u8 *)m + ((const IMAGE_DOS_HEADER *)m)->e_lfanew);
     uintptr_t img = (uintptr_t)m, lo = img + nt->OptionalHeader.BaseOfCode, hi = lo + nt->OptionalHeader.SizeOfCode;
     /* Which module the thread is in: port.exe, or a system or driver DLL (a wait, a write, the GPU driver), named so
      * that a hang outside port.exe is not read as one in the last port.exe caller the scan below finds. */
     if (GetModuleHandleExA(GET_MODULE_HANDLE_EX_FLAG_FROM_ADDRESS | GET_MODULE_HANDLE_EX_FLAG_UNCHANGED_REFCOUNT,
-                           (LPCSTR)(uintptr_t)c.Eip, &in) && in)
+                           (LPCSTR)ip, &in) && in)
         port_module_file_name(in, path, sizeof path);
     const char *name = strrchr(path, '\\') ? strrchr(path, '\\') + 1 : path;
-    port_log("game thread: eip %s+%08x (port.exe+%08x) esp %08lx\n", name, (u32)(c.Eip - (uintptr_t)in),
-             (u32)(c.Eip - img), c.Esp);
+    port_log("game thread: ip %s+%08Ix (port.exe+%08Ix) sp %08Ix\n", name, ip - (uintptr_t)in, ip - img, stack);
     /* Words on the stack that point into port.exe's code, to the end of the stack's region: return addresses, and
      * stale ones that an earlier call left in a frame (a driver's frames can be deep, so the scan goes past 1 KB). */
     port_log("  port.exe code addresses on the stack (live callers, and stale ones from earlier calls):\n");
-    const u32 *sp = (const u32 *)(uintptr_t)c.Esp;
-    u32 words = 0x8000u / 4u, left = 256u; /* the old 1 KB if the region cannot be read */
+    const uintptr_t *sp = (const uintptr_t *)stack;
+    u32 words = 0x8000u / sizeof *sp, left = 1024u / sizeof *sp; /* the old 1 KB if the region cannot be read */
     if (VirtualQuery(sp, &mi, sizeof mi))
-        left = (u32)((const u8 *)mi.BaseAddress + mi.RegionSize - (const u8 *)sp) / 4u;
+        left = (u32)(((const u8 *)mi.BaseAddress + mi.RegionSize - (const u8 *)sp) / sizeof *sp);
     if (left < words) words = left;
     for (u32 i = 0, n = 0; i < words && n < 160; i++)
         if (sp[i] >= lo && sp[i] < hi) {
-            port_log("  stack+%04x: port.exe+%08x\n", i * 4, (u32)(sp[i] - img));
+            port_log("  stack+%04x: port.exe+%08x\n", (u32)(i * sizeof *sp), (u32)(sp[i] - img));
             n++;
         }
     log_stack_strings(sp, 0x2000);
@@ -200,23 +210,13 @@ static int load_boot(const char *image, const char *dump)
     PortDisc *d = disc_open(image);
     char boot[32];
     u32 size = 0;
-    if (!d) {
-        port_log("disc: cannot open %s\n", image);
-        return PORT_EXIT_DISC;
-    }
-    if (PORT_BOOT_FILE[0]) { /* game.json "boot_file" */
-        strncpy_s(boot, sizeof boot, PORT_BOOT_FILE, _TRUNCATE);
-    } else if (!disc_boot_name(d, boot, sizeof boot)) {
-        port_log("disc: no IP.BIN boot file name\n");
-        disc_close(d);
-        return PORT_EXIT_OTHER_GAME;
-    }
-    u8 *data = disc_read_file(d, boot, &size);
-    if (!data || !guest_load(PORT_IMAGE_BASE, data, size)) {
-        port_log("disc: cannot load %s\n", boot);
+    u8 *data;
+    if (!d) return port_media_fail(4, "Cannot open Dreamcast image %s.", image);
+    int code = dc_verify_boot(d, boot, &data, &size);
+    if (code || !guest_load(PORT_IMAGE_BASE, data, size)) {
         free(data);
         disc_close(d);
-        return PORT_EXIT_OTHER_GAME;
+        return code ? code : port_media_fail(5, "Cannot load %s into guest RAM.", boot);
     }
     disc_set_run(d); /* kept open for the game's gdFs reads */
     disc_loose_start(image); /* after the boot file is read: a loose file never replaces it */
@@ -296,7 +296,8 @@ static int start_main(int argc, char **argv)
     for (int i = 1, used; i < argc; i += used) {
         const char *a = argv[i], *v = i + 1 < argc ? argv[i + 1] : NULL;
         if (v && !strcmp(a, "--addons") && !strcmp(v, "off")) retail = 1;
-        used = audio_stems_option(a, v); /* --addons off also goes to the registry */
+        used = mod_arg(a, v);
+        if (!used) used = audio_stems_option(a, v); /* --addons off also goes to the registry */
         if (!used) used = dc_display_option(a, v);
         if (!used) used = port_addons_option(a, v);
         if (used < 0) return PORT_EXIT_FAILED;
@@ -336,14 +337,16 @@ static int start_main(int argc, char **argv)
 #ifdef PORT_CHECKED
     _RTC_SetErrorFuncW(rtc_report);
 #endif
-    if (!image) {
-        port_log("usage: port --disc <image.cue|image.gdi> [--seconds N] [--log FILE] [--check-fsca FILE]\n");
-        return PORT_EXIT_FAILED;
-    }
+    if (!image) return port_media_fail(4, "Supply a Dreamcast .cue or .gdi with --disc.");
     if (must && !port_stub_must_work(must)) {
         port_log("must-work list: cannot read %s\n", must);
         return PORT_EXIT_FAILED;
     }
+#ifdef PORT_SY_OCRAM
+    /* Claim the fixed 7c001000 window before the graphics driver can
+     * occupy it. The SDK call at hardware startup is idempotent. */
+    if (!syMapOperandRam()) return PORT_EXIT_FAILED;
+#endif
     if (!guest_mem_init() || !sh4_rt_init(fsca)) return PORT_EXIT_FAILED;
     if (!dc_addons_start()) return PORT_EXIT_FAILED;
     /* An explicit retail comparison for a game with registered add-ons must

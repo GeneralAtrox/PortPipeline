@@ -154,3 +154,12 @@ u32 sat_task_continue(u32 addr, u32 top, u32 result)
     if (sat_task_return) port_exit("task: missing translated continuation", 1);
     return r;
 }
+
+/* 1 while a call of fn is open on the master SH-2: a hook can tell which screen of the game is calling */
+int sat_call_open(u32 fn)
+{
+    const SatCpu *c = &g_cpu[MASTER];
+    for (int k = 0; k < c->depth && k < 512; k++)
+        if ((c->stack[k] & 0xdfffffffu) == fn) return 1;
+    return 0;
+}

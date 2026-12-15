@@ -2,7 +2,7 @@
   "game": "starfox64",
   "title": "Star Fox 64",
   "console": "n64",
-  "folder": "N64/StarFox64",
+  "folder": "N64/Wave2/sf",
   "args": [
     "--f3dex",
     "--nead",
@@ -71,7 +71,8 @@
         "frame": 6496,
         "mae_max": 7.09,
         "ssim_min": 0.756
-      }
+      },
+      "audio_window": 600
     },
     {
       "id": "cockpit",
@@ -83,7 +84,8 @@
         "frame": 7040,
         "mae_max": 9.46,
         "ssim_min": 0.848
-      }
+      },
+      "audio_window": 600
     }
   ]
 }

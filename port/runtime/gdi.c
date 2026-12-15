@@ -7,12 +7,10 @@
 #include <ctype.h>
 #include <stdlib.h>
 #include <string.h>
-#include "port.h"
-#include "platform.h"
 #include "work_count.h"
 #include "play_stats.h"
-#include "port_config.h"
 #include "gdi_int.h"
+#include "qa_force.h"
 
 #define HD_LBA 45000u
 #define RAW 2352u
@@ -37,7 +35,7 @@ struct PortDisc {
     Track t[MAX_TRACKS];
     int n;
     TocTrack toc[MAX_TRACKS];
-    int ntoc;
+    int ntoc, read_error;
 };
 
 static void add_toc(PortDisc *d, u32 num, u32 lba, u32 data)
@@ -206,18 +204,12 @@ static int read_sectors(PortDisc *d, u32 lba, u32 count, u8 *out)
 {
     disc_lock(1);
     int ok = read_locked(d, lba, count, out);
+    if (!ok) d->read_error = 1;
     return disc_lock(0), ok;
 }
 
-int disc_boot_name(PortDisc *d, char *out, int cap)
-{
-    u8 ip[DATA];
-    if (cap < 2 || !read_sectors(d, HD_LBA, 1, ip)) return 0;
-    int n = 0;
-    for (int i = 0x60; i < 0x70 && ip[i] > ' ' && n < cap - 1; i++) out[n++] = (char)ip[i];
-    out[n] = 0;
-    return n > 0;
-}
+int disc_read_error(const PortDisc *d) { return d->read_error; }
+int disc_read_ip(PortDisc *d, u8 ip[DATA]) { return read_sectors(d, HD_LBA, 1, ip); }
 
 static u32 le32(const u8 *p) { return p[0] | (p[1] << 8) | (p[2] << 16) | ((u32)p[3] << 24); }
 
@@ -234,6 +226,7 @@ int gdi_root_dir(PortDisc *d, u32 *lba, u32 *size)
  * self and parent records) until visit returns nonzero. Returns -1 if it cannot be read, else visit's last result. */
 static int walk_dir(PortDisc *d, u32 lba, u32 size, DirVisit visit, void *ctx)
 {
+    if (size > UINT32_MAX - DATA) return -1;
     u32 sectors = (size + DATA - 1) / DATA;
     u8 *buf = (u8 *)malloc((size_t)sectors * DATA);
     int stop;
@@ -249,6 +242,10 @@ static int walk_dir(PortDisc *d, u32 lba, u32 size, DirVisit visit, void *ctx)
             continue;
         }
         const u8 *r = buf + i;
+        if (n < 34 || n > size - i || !r[32] || r[32] > n - 33) {
+            stop = -1;
+            break;
+        }
         u32 nl = r[32], len = 0;
         HostDirEnt e;
         e.lba = le32(r + 2);
@@ -268,46 +265,7 @@ static int walk_dir(PortDisc *d, u32 lba, u32 size, DirVisit visit, void *ctx)
     return stop;
 }
 
-typedef struct {
-    const char *name;
-    size_t len;
-    HostDirEnt *out;
-} FindCtx;
-
-static int find_visit(void *ctx, const HostDirEnt *e)
-{
-    FindCtx *f = (FindCtx *)ctx;
-    if (strlen(e->name) != f->len || _strnicmp(e->name, f->name, f->len)) return 0;
-    *f->out = *e;
-    return 1;
-}
-
-/* Finds name (one path component, case-insensitive) in the directory at lba/size. */
-int gdi_find_entry(PortDisc *d, u32 lba, u32 size, const char *name, size_t len, HostDirEnt *out)
-{
-    FindCtx f = {name, len, out};
-    return walk_dir(d, lba, size, find_visit, &f) == 1;
-}
-
-u8 *disc_read_file(PortDisc *d, const char *path, u32 *size_out)
-{
-    HostDirEnt e;
-    if (!gdi_root_dir(d, &e.lba, &e.size)) return NULL;
-    for (const char *p = path; *p;) {
-        size_t len = strcspn(p, "/");
-        if (!gdi_find_entry(d, e.lba, e.size, p, len, &e)) return NULL;
-        p += len;
-        if (*p == '/') p++;
-    }
-    u32 sectors = (e.size + DATA - 1) / DATA;
-    u8 *buf = (u8 *)malloc((size_t)sectors * DATA + 1);
-    if (!buf || !read_sectors(d, e.lba, sectors, buf)) {
-        free(buf);
-        return NULL;
-    }
-    *size_out = e.size;
-    return buf;
-}
+#include "gdi_lookup.h"
 
 /* The disc gdFs reads at run time (platform.h). */
 static PortDisc *g_run_disc;

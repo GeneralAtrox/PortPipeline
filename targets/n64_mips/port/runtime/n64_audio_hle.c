@@ -61,6 +61,28 @@ static void resample(u32 flags,u32 pitch,u32 addr) {
     for (u32 j=0;j<8;j+=2) put16(state+j,(u16)sample(src+j));
     put16(state+8,(u16)phase);
 }
+/* POLEF, the filter libultra's reverb low-pass runs: y[n] = g*x[n] + h1*y[n-2] + h2*y[n-1] in Q14, clamped.
+ * The book LOADADPCM left holds eight h1 then eight h2: that recursion unrolled over an 8-sample block, so
+ * h2[j] also weighs (times g) the input j+1 samples back in the block. The state is the last four outputs
+ * (POLEF_STATE, 8 bytes); the newest two seed the next call unless A_INIT. */
+static void polef(u32 flags,s16 gain,u32 addr) {
+    u8 *state=span(addr,8);
+    u32 bytes=(a.count+15)&~15u;
+    if (!state || !bytes || !fits(a.input,bytes) || !fits(a.output,bytes)) return;
+    s32 l1=0,l2=0;
+    if (!(flags&1)) { l1=(s16)be16(state+4); l2=(s16)be16(state+6); }
+    for (u32 n=0;n<bytes;n+=16) {
+        s16 x[8];
+        for (u32 j=0;j<8;j++) x[j]=sample(a.input+n+2*j);
+        for (u32 j=0;j<8;j++) {
+            s64 v=(s64)gain*x[j]+(s64)a.book[j]*l1+(s64)a.book[8+j]*l2;
+            for (u32 k=0;k<j;k++) v+=(((s64)a.book[8+j-1-k]*gain)>>14)*x[k];
+            store(a.output+n+2*j,v>>14);
+        }
+        l1=sample(a.output+n+12); l2=sample(a.output+n+14);
+    }
+    memcpy(state,a.buf+a.output+bytes-8,8);
+}
 typedef struct {
     s32 volume[2],goal[2],ramp[2];
     s16 dry,wet;
@@ -242,6 +264,7 @@ void audio_task(u32 data,u32 size) {
         }
         case 12: mix(dst,n,a.count,clamp16((s64)((float)(s16)pos*reverb_gain())),1); break;
         case 13: stereo(dst,n,a.output,a.count); break;
+        case 14: if (!nead) polef(flags,(s16)pos,addr); break;
         case 15: a.loop=addr; break;
         }
     }

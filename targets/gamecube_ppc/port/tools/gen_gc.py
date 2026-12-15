@@ -92,6 +92,7 @@ class Kit:
         # Harness signatures can hide live registers at an indirect call. Native calls use the executable's ABI.
         self.ws = workspace.Workspace(self.wsdir, generic_signatures=True)
         self.gj = json.loads((self.game / "game.json").read_text(encoding="utf-8")) if self.game else {}
+        self.iso = getattr(a, "iso", None)
         self.variant = a.variant
         self.nativise = getattr(a, "nativise", None)
         manifest = self.wsdir / "disc" / "link.json"
@@ -271,8 +272,58 @@ class Kit:
             p.write_text(text, encoding="utf-8")
 
     # ------------------------------------------------------------------------------------------ build
+    def disc_identity(self):
+        """Hash the physical DOL, never the linked REL workspace or a selected payload."""
+        project = self.ws.project
+        boot = project.get("boot_dol")
+        link = self.wsdir / "disc" / "link.json"
+        reference = (json.loads(link.read_text(encoding="utf-8"))["main_dol"]["sha256"] if link.exists()
+                     else project["binary_sha256"])
+        record = self.wsdir / "disc" / "disc.json"
+        if "disc_identity" in project:
+            info = project["disc_identity"]
+        elif record.exists() and not boot:
+            meta = json.loads(record.read_text(encoding="utf-8"))
+            info = dict(meta["main_dol"], version=meta["header"]["version"])
+        else:
+            # Older staged REL workspaces lack a revision. Use only a disc whose
+            # translated executable matches the workspace, never infer revision 0.
+            from gc_port_rels import gcdisc
+            candidates = [pathlib.Path(self.iso)] if self.iso else []
+            if not candidates and self.game:
+                root = self.game.parent
+                candidates = [p for d in (root, root / "ISOs", root / ".work/disc") if d.is_dir()
+                              for p in d.iterdir() if p.suffix.lower() in (".iso", ".gcm", ".ciso")]
+            identities = set()
+            for path in candidates:
+                disc = gcdisc.Disc(path)
+                try:
+                    if disc.header()["game_id"] != self.gj.get("id"):
+                        continue
+                    dol = disc.dol()
+                    selected = disc.read(boot["offset"], boot["size"]) if boot else dol
+                    if gcdisc.sha(selected) == reference:
+                        identities.add((disc.head[7], len(dol), gcdisc.sha(dol)))
+                finally:
+                    disc.close()
+            if len(identities) != 1:
+                raise ValueError("supply --iso for the exact disc used to stage this GameCube workspace")
+            return identities.pop()
+        if not boot and info["sha256"] != reference:
+            raise ValueError("disc metadata does not match the translated main DOL")
+        return info["version"], info["size"], info["sha256"]
+
     def build(self):
         import gc_build
+        rev, size, digest = self.disc_identity()
+        if not 0 <= rev <= 255 or not 256 <= size <= 0xffffffff or not re.fullmatch("[0-9a-f]{64}", digest):
+            raise ValueError("invalid GameCube revision or main DOL identity")
+        path = self.gen / "disc_identity.c"
+        text = ('#include "gc_port.h"\n'
+                f'const u32 gc_disc_revision = {rev}u, gc_main_size = {size}u;\n'
+                f'const char gc_main_sha256[] = "{digest}";\n')
+        if not path.exists() or path.read_text() != text:
+            path.write_text(text, encoding="ascii")
         gc_build.build(self, BASE, RUNTIME, GC, REPO, KIT_RUNTIME, SHARED_RUNTIME, CXX_FLAGS, BASE_LIBS)
 
     # ------------------------------------------------------------------------------------------ run

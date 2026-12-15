@@ -61,6 +61,11 @@ void pvr_parts_scene(void);
 
 /* pvr_draw.c: draws a scene's passes into the frame target. Returns 0 when nothing could be drawn. */
 int pvr_render(const PvrPass *passes, u32 count);
+/* Uploads made with lists already in the SDK's buffers. */
+typedef struct PvrLateUpload {
+    u32 at, bytes, format;
+} PvrLateUpload;
+int pvr_render_buffered(const PvrPass *pass, const PvrLateUpload *uploads, u32 n);
 void pvr_render_part(void); /* the next render draws a view into the frame, not its last (KM_RENDER_NOFLIP) */
 int pvr_read_frame(void *rgb565, u32 width, u32 height); /* the last frame, scaled to width x height; 0 if none */
 

@@ -41,6 +41,8 @@ enum {
     PORT_CONSOLE_SPEED = 16, /* fast forward (base/speed.c): the console runs its clock port_speed() times as fast (Game > Fast forward) */
     PORT_CONSOLE_STATE_REPLAY = 32, /* a save state is the session recording from boot, replayed on load (a Dreamcast's,
                                        runtime/dc_state.c): a scene dump's state command takes the replay's time and says so */
+    PORT_CONSOLE_STEP_SAFE = 64,   /* a presented frame is a state safe point, so --step-ipc may save and load there
+                                      (base/qa_step.c): the N64 and Mega Drive kits only */
 };
 
 extern const PortConsole port_console;

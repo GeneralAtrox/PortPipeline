@@ -17,10 +17,12 @@
 #include <cstdio>
 #include <cstdlib>
 #include <cstring>
+#include <io.h>
 #include <string>
 #include <vector>
 #include <windows.h>
 #include "host.h"
+#include "region_guard.h"
 #include "host_internal.hpp"
 #include "path_utf8.h"
 
@@ -86,6 +88,8 @@ extern "C" int host_headless(void) { return headless; }
 
 int main(int, char **)
 {
+    // Batch console writes during shader creation. The file log still flushes per line.
+    if (_isatty(_fileno(stdout))) std::setvbuf(stdout, nullptr, _IOFBF, 65536);
     // Paths are UTF-8 (port/CONTRACT.md "Paths"): the command line is taken wide and handed on as UTF-8, and the C
     // library's narrow opens read UTF-8, so a disc or folder outside the ANSI code page (a Japanese disc name on an
     // English Windows) opens. LC_CTYPE only: numbers print and parse as before. Before anything opens a file.
@@ -160,8 +164,8 @@ int main(int, char **)
     if (assets) {
         char image[1024];
         if (!port_find_image(assets, image, sizeof image)) {
-            std::fprintf(stderr, "error: no disc image (.cue or .gdi) in %s\n", assets);
-            host_stopped("no disc image (.cue or .gdi) in the --assets folder", 4, HOST_STOPPED_AUTO);
+            port_media_fail(4, "No readable game image in %s.", assets);
+            host_stopped(port_startup_error(), 4, HOST_STOPPED_AUTO);
             return 4;
         }
         args.insert(args.end(), {"--disc", image});
@@ -172,6 +176,9 @@ int main(int, char **)
     list.push_back(nullptr);
     int code = port_main(static_cast<int>(args.size()), list.data());
     // A start-up the kit gave up on (no disc, no device, no boot file): its log says why; the window says so too.
-    if (code) host_stopped("the start-up stopped before the game ran (the log above says why)", code, HOST_STOPPED_AUTO);
+    if (code) {
+        const char *why = port_startup_error();
+        host_stopped(why ? why : "the start-up stopped before the game ran (the log above says why)", code, HOST_STOPPED_AUTO);
+    }
     return code;
 }

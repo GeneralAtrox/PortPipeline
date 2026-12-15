@@ -3,7 +3,7 @@
 #include <stdlib.h>
 #include <string.h>
 #include <windows.h>
-#include <bcrypt.h>
+#include "region_guard.h"
 #include "port.h"
 #include "platform.h"
 #include "gfx/gfx.h"
@@ -162,14 +162,6 @@ const PortMenuItem *console_menu_extra(unsigned *count)
 void console_pads_changed(void) { pad_style_poll(); }
 
 /* ---- the launcher contract: is this disc the game (base/install.c does the rest) ---- */
-static int sha256_hex(const u8 *data, u32 size, char out[65])
-{
-    u8 digest[32];
-    if (!BCRYPT_SUCCESS(BCryptHash(BCRYPT_SHA256_ALG_HANDLE, NULL, 0, (PUCHAR)data, size, digest, sizeof digest))) return 0;
-    for (int i = 0; i < 32; i++) sprintf_s(out + 2 * i, 3, "%02x", digest[i]);
-    return 1;
-}
-
 int console_install(const char *image, const char *work, const char *assets) /* the disc copy (install.c) */
 {
     (void)image;
@@ -178,26 +170,57 @@ int console_install(const char *image, const char *work, const char *assets) /* 
     return -1;
 }
 
-int console_check_image(const char *image)
+/* Setup and play hash exactly the bytes play will load, before any loose files or thunks. */
+int dc_verify_boot(PortDisc *d, char boot[32], u8 **data, u32 *size)
 {
     static const char *const accepted[] = PORT_BOOT_SHA256;
-    char boot[32], sha[65];
-    u32 size = 0;
+    u8 ip[2048];
+    char detected[128], sha[65];
+    *data = NULL;
+    if (!disc_read_ip(d, ip)) return port_media_fail(4, "Cannot read the Dreamcast data track.");
+    if (!port_desc_dc_ip(ip, sizeof ip, detected, sizeof detected))
+        return port_media_mismatch(detected, "a Dreamcast GD-ROM");
+    if (PORT_BOOT_FILE[0]) strncpy_s(boot, 32, PORT_BOOT_FILE, _TRUNCATE);
+    else {
+        int n = 0;
+        while (n < 16 && ip[0x60+n] > ' ') ++n;
+        memcpy(boot, ip + 0x60, n);
+        boot[n] = 0;
+    }
+    if (!boot[0]) return port_media_fail(5, "%s has no boot file name.", detected);
+    *data = disc_read_file(d, boot, size);
+    if (!*data && disc_read_error(d)) return port_media_fail(4, "Cannot read %s from %s.", boot, detected);
+    if (!*data) return port_media_fail(5, "%s has no boot file %s.", detected, boot);
+    if (!port_sha256_hex(*data, *size, sha)) return port_media_fail(1, "Cannot hash %s.", boot);
+    port_log("media: %s, %s SHA-256 %s\n", detected, boot, sha);
+    if (!accepted[0][0]) return 0; /* legacy development builds without a digest */
+    for (unsigned i = 0; accepted[i][0]; ++i) {
+        if (!strcmp(accepted[i], sha)) {
+            port_region_select(i);
+            return 0;
+        }
+    }
+#ifdef PORT_REGION_LABELS
+    return port_media_mismatch(detected, PORT_REGION_LABELS);
+#else
+    char supported[160];
+    snprintf(supported, sizeof supported, "%s with boot SHA-256 starting %.16s%s", PORT_GAME_ID, accepted[0],
+             accepted[1][0] ? " or another listed boot" : "");
+    return port_media_mismatch(detected, supported);
+#endif
+}
+
+int console_check_image(const char *image)
+{
+    char boot[32];
+    u8 *data;
+    u32 size;
     PortDisc *d = disc_open(image);
-    if (!d) return port_install_fail(5, "%s is not a Dreamcast GD-ROM image", image);
-    if (PORT_BOOT_FILE[0]) strncpy_s(boot, sizeof boot, PORT_BOOT_FILE, _TRUNCATE);
-    else if (!disc_boot_name(d, boot, sizeof boot)) boot[0] = 0;
-    u8 *data = boot[0] ? disc_read_file(d, boot, &size) : NULL;
-    disc_close(d);
-    if (!data) return port_install_fail(5, "%s is not %s: it has no boot file %s", image, PORT_GAME_NAME, boot);
-    int hashed = sha256_hex(data, size, sha);
+    if (!d) return port_media_fail(4, "Cannot open Dreamcast image %s.", image);
+    int code = dc_verify_boot(d, boot, &data, &size);
     free(data);
-    if (!hashed) return port_install_fail(1, "cannot hash the boot file");
-    port_log("setup: %s boot file %s, SHA-256 %s\n", image, boot, sha);
-    if (!accepted[0][0]) return 0;
-    for (int i = 0; accepted[i][0]; i++)
-        if (!strcmp(accepted[i], sha)) return 0;
-    return port_install_fail(5, "%s is another game or region than this port's %s (boot file SHA-256 %s)", image, PORT_GAME_NAME, sha);
+    disc_close(d);
+    return code;
 }
 
 /* ---- the pad: the controller's buttons, each taking any host button (Input > Controls, base/input_bind.c). The game reads

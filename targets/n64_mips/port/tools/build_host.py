@@ -21,11 +21,11 @@ def compile_in(out, commands):
     subprocess.run(["cmd", "/c", str(script)], cwd=out, check=True)
 
 
-def build_host(out):
+def build_host(out, extra=""):
     host = out / "host"
     host.mkdir(parents=True, exist_ok=True)
     shutil.copyfile(sdl / "bin/SDL3.dll", out / "SDL3.dll")
-    flags = f'/nologo /MP4 /c /W4 /WX /O2 /utf-8 /I"{base}" /I"{sdl / "include"}"'
+    flags = f'/nologo /MP4 /c /W4 /WX /O2 /utf-8 {extra} /I"{base}" /I"{sdl / "include"}"'
     cpp = "/EHsc /std:c++20 /permissive- /DNOMINMAX /DWIN32_LEAN_AND_MEAN /Dport_find_image=n64_find_image"
     compile_in(host, [
         f'cl {flags} /std:c11 /fp:strict "{base}/*.c"',

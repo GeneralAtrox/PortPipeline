@@ -43,7 +43,7 @@ enum { XBP_ROLE_NONE, XBP_ROLE_D3D, XBP_ROLE_D3D_CREATE, XBP_ROLE_PRESENT, XBP_R
        XBP_ROLE_XIN_OTHER, XBP_ROLE_REFUSED, XBP_ROLE_KERNEL_JMP, XBP_ROLE_LIBC, XBP_ROLE_XIN_CAPS, XBP_ROLE_COUNT };
 enum { XBP_LIBC_NONE, XBP_LIBC_MEMMOVE, XBP_LIBC_STRCPY, XBP_LIBC_STRSTR, XBP_LIBC_ALLDIV, XBP_LIBC_ALLREM,
        XBP_LIBC_AULLDIV, XBP_LIBC_AULLREM, XBP_LIBC_AULLDVRM, XBP_LIBC_AULLSHR, XBP_LIBC_ALLSHR, XBP_LIBC_QPC,
-       XBP_LIBC_DEBUGSTR, XBP_LIBC_OUTPUT, XBP_LIBC_WOUTPUT, XBP_LIBC_SETJMP, XBP_LIBC_LONGJMP,
+       XBP_LIBC_DEBUGSTR, XBP_LIBC_OUTPUT, XBP_LIBC_WOUTPUT, XBP_LIBC_SETJMP, XBP_LIBC_LONGJMP, XBP_LIBC_LSTRCPYNA,
        XBP_LIBC_COUNT }; /* XBP_ROLE_LIBC's operation, in its purge field */
 
 /* gen/tables.c (gen_xbox_x86.py) */
@@ -115,7 +115,8 @@ void xbp_xbe_section_unload(u32 hdr);
 typedef struct XbpDiscEnt {
     u32 sector, size, dir;
 } XbpDiscEnt;
-int xbp_disc_open(const char *iso);
+int xbp_disc_open(const char *iso); /* 0 open, 4 unreadable, 5 wrong format */
+int xbp_verified_xbe(const char *iso, u8 **file, u32 *size);
 int xbp_disc_find(const char *path, XbpDiscEnt *e); /* path below the disc's root ("media\\x.bin"; "" the root) */
 int xbp_disc_entry(const XbpDiscEnt *d, u32 index, char *name, u32 cap, XbpDiscEnt *out); /* a folder's index-th entry */
 u32 xbp_disc_sectors(void); /* the game partition's 2048-byte sectors */

@@ -16,7 +16,7 @@ void np_identity(NpSession *s, const NpConfig *cfg)
     w32(b+1, key(port_console.id));
     w32(b+5, key(port_console.game));
     w32(b+9, save_state_this_build());
-    w32(b+13, port_addons_active_mask());
+    w32(b+13, port_addons_net_mask());
     memcpy(b+17, cfg->code_digest, NET_DIGEST);
     memcpy(b+49, cfg->mod_digest, NET_DIGEST);
     b[81] = (uint8_t)s->players;

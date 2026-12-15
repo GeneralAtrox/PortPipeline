@@ -20,6 +20,10 @@ NpSession *live;
 NpDiscovery *scanner;
 int controller, port = 27840, delay = 3, request;
 bool open, join, connecting, internet = true;
+bool quiet; /* the game's own screen drives the session (np_live_host, np_live_join) */
+uint8_t setup_blob[16];
+uint32_t setup_size;
+bool native_room; /* the live room came from a title's own screen: its end is reported there */
 char reply[96]{};
 char direct[128]{}, ip[48]{}, notice[180]{};
 
@@ -46,15 +50,17 @@ void launch(bool guest)
 {
     request = guest ? 2 : 1;
     *notice = 0;
-    open = false;
+    open = quiet = false;
 }
 }
 
 extern "C" void np_live_register(const NpGame *g, const NpConfig *defaults)
 {
     leave();
+    np_native_leave();
     np_ui_done();
     request = 0;
+    quiet = false;
     *ip = *reply = 0;
     game = g ? *g : NpGame{};
     config = defaults ? *defaults : NpConfig{};
@@ -64,42 +70,84 @@ extern "C" void np_live_register(const NpGame *g, const NpConfig *defaults)
 
 extern "C" int np_live_available() { return game.players >= 2; }
 
+extern "C" void np_live_host(int online, int ticks, const void *setup, uint32_t len)
+{
+    setup_size = setup && len <= sizeof setup_blob ? len : 0;
+    if (setup_size) std::memcpy(setup_blob, setup, setup_size);
+    internet = online != 0;
+    delay = std::clamp(ticks, 0, 12);
+    launch(false);
+    quiet = true;
+}
+
+extern "C" void np_live_join(const char *target)
+{
+    std::snprintf(direct, sizeof direct, "%s", target ? target : "");
+    launch(true);
+    quiet = true;
+}
+
+extern "C" void np_live_leave()
+{
+    request = 3;
+    open = false;
+}
+
+extern "C" NpSession *np_live_session() { return live; }
+extern "C" const char *np_live_error() { return quiet ? notice : ""; }
+extern "C" void np_live_refresh(const NpGame *g, const NpConfig *c) { game = *g, config = *c; }
+
+extern "C" NpSession *np_ui_start(const char *join_to, int udp_port, int input_delay, int public_room)
+{
+    config.port = udp_port, config.delay = input_delay, config.internet = public_room;
+    config.advertise = 1, config.wait_first = 0;
+    config.join = join_to;
+    NpGame adapter = game;
+    if (!adapter.addon) adapter.addon = port_addons_net_ops();
+    return np_start(&adapter, &config);
+}
+
+extern "C" const NpConfig *np_ui_config() { return &config; }
+
+extern "C" void np_ui_adopt(NpSession *session, int seat)
+{
+    leave();
+    live = session, controller = seat;
+    native_room = true, open = quiet = false;
+}
+
 extern "C" int np_live_poll(NpSession **session, int *seat)
 {
     *session = nullptr;
+    if (request) np_native_leave(); /* the shared panel takes over from a title's held room */
+    if (np_native_hold()) return NP_GO;
     if (seat) *seat = controller;
     if (request == 3) leave();
     if ((request == 1 || request == 2) && !live && np_live_available()) {
-        config.port = port;
-        config.delay = delay;
-        config.advertise = 1;
-        config.internet = internet;
         *reply = 0;
-        config.wait_first = 0;
-        config.join = request == 2 ? direct : nullptr;
-        NpGame adapter = game;
-        if (!adapter.addon) adapter.addon = port_addons_net_ops();
-        live = np_start(&adapter, &config);
+        native_room = false;
+        live = np_ui_start(request == 2 ? direct : nullptr, port, delay, internet);
         if (!live) std::snprintf(notice, sizeof notice, "Could not open UDP port %d or resolve the host.", port);
         else {
             connecting = request == 2;
-            open = true;
-            if (!connecting) np_set_setup(live, nullptr, 0);
+            open = !quiet;
+            if (!connecting) np_set_setup(live, quiet ? setup_blob : nullptr, quiet ? setup_size : 0);
             host_online_match(!connecting, connecting ? "joining" : "hosting");
         }
     }
     request = 0;
     if (live && connecting) {
         int r = np_join(live, config.internet ? 90000 : 15000);
-        if (r == NP_WAIT) return NP_WAIT;
+        if (r == NP_WAIT) return quiet ? NP_GO : NP_WAIT; /* quiet: the game runs on while joining */
         if (r == NP_GO) connecting = open = false, host_online_match(0, "in a room");
     }
     if (live && open && !connecting) np_service(live);
     if (live && np_end(live)) {
         std::snprintf(notice, sizeof notice, "%s", np_diagnostic(live));
         leave();
+        if (native_room) np_native_fail(notice), *notice = 0;
     }
-    if (*notice && !open) np_ui_request(join);
+    if (*notice && !open && !quiet) np_ui_request(join);
     *session = live;
     return NP_GO;
 }
@@ -137,70 +185,7 @@ extern "C" void np_ui_done()
 }
 
 namespace {
-void copy_value(const char *label, const char *value)
-{
-    ImGui::PushID(label);
-    ImGui::TextDisabled("%s", label);
-    ImGuiID id = ImGui::GetID("copy");
-    bool copied = copied_id == id && ImGui::GetTime() < copied_until;
-    float width = em(5);
-    bool inline_copy = room() > ImGui::CalcTextSize(value).x + width + em(1);
-    if (inline_copy) ImGui::AlignTextToFramePadding();
-    ImGui::TextWrapped("%s", value);
-    if (inline_copy) ImGui::SameLine(0, em(.75f));
-    if (ImGui::Button(copied ? "Copied###copy" : "Copy###copy", {width, 0})) {
-        ImGui::SetClipboardText(value);
-        copied_id = id;
-        copied_until = ImGui::GetTime() + 1.5;
-    }
-    ImGui::PopID();
-}
-
-template<size_t N>
-bool entry(const char *label, const char *hint, char (&text)[N])
-{
-    ImGui::PushID(label);
-    ImGui::SetNextItemWidth(-em(5) - ImGui::GetStyle().ItemSpacing.x);
-    bool enter = ImGui::InputTextWithHint("##code", hint, text, N, ImGuiInputTextFlags_EnterReturnsTrue);
-    ImGui::SameLine();
-    if (ImGui::Button("Paste", {em(5), 0})) {
-        if (const char *s = ImGui::GetClipboardText()) {
-            auto value = host::trim(s);
-            if (value.size() < N) std::snprintf(text, N, "%s", value.c_str());
-            else std::snprintf(notice, sizeof notice, "The pasted text is too long.");
-        }
-    }
-    ImGui::PopID();
-    return enter;
-}
-
-bool primary(const char *label, bool enabled = true)
-{
-    ImGui::BeginDisabled(!enabled);
-    ImGui::PushStyleColor(ImGuiCol_Button, teal);
-    bool click = ImGui::Button(label, {0, em(1.9f)});
-    ImGui::PopStyleColor();
-    ImGui::EndDisabled();
-    return click;
-}
-
-void banner(const char *title, const char *detail)
-{
-    float w = room(), inset = em(.95f);
-    auto pos = ImGui::GetCursorScreenPos();
-    float h = em(3.1f) + ImGui::CalcTextSize(detail, nullptr, false, w - 2 * inset).y;
-    card(h, true);
-    ImGui::SetCursorScreenPos({pos.x + inset, pos.y + em(.55f)});
-    ImGui::PushFont(bold());
-    ImGui::TextColored(accent, "%s", title);
-    ImGui::PopFont();
-    ImGui::SetCursorScreenPos({pos.x + inset, pos.y + em(2.25f)});
-    ImGui::PushTextWrapPos(ImGui::GetCursorPosX() + w - 2 * inset);
-    ImGui::TextDisabled("%s", detail);
-    ImGui::PopTextWrapPos();
-    ImGui::SetCursorScreenPos({pos.x, pos.y + h});
-    ImGui::Dummy({0, em(.25f)});
-}
+#include "netplay_widgets.hpp"
 
 void modes()
 {

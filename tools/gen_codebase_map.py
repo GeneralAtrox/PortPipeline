@@ -25,6 +25,7 @@ main dispatch console_dc aica guest_mem gdfs kamui2_scene maple_pad sy_sys
 gba_translate sat_main sat_audio sat_input sat_mem sat_vdp1 sat_vdp2
 autoonboard onboard_stages onboard_selfcheck test_gen_codebase_map gm_jobs gm_onboard gm_queue
 doctor game_setup gen_codebase_map jobreg landing_gate merge_check port_map route_check
+blackbox_vlm
 hooks translate TcCatalog TcOracle TcPrepare runner rd_runner
 gc_main gc_gx_efb gc_gx_submit gc_mem gba_main gen_host differential
 xb_main xb_display xb_mem xbp_main xbp_display xbp_dsound_mix

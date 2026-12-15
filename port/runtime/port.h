@@ -80,7 +80,9 @@ void guest_p4_report(void); /* QACR0/1 at exit, and whether they leave area 3 */
 typedef struct PortDisc PortDisc;
 PortDisc *disc_open(const char *path);
 void disc_close(PortDisc *d);
-int disc_boot_name(PortDisc *d, char *out, int cap); /* IP.BIN's boot file name */
+int disc_read_error(const PortDisc *d);
+int disc_read_ip(PortDisc *d, u8 ip[2048]);
+int dc_verify_boot(PortDisc *d, char boot[32], u8 **data, u32 *size);
 /* Reads a file of the ISO 9660 volume (path relative to the root, '/' separated) into a malloc'd buffer. */
 u8 *disc_read_file(PortDisc *d, const char *path, u32 *size_out);
 void disc_loose_start(const char *image); /* game.json loose_dir / --loose-dir, beside image (gdi.c) */

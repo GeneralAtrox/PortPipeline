@@ -104,6 +104,7 @@ typedef struct Nat {
     int hosting, attempt, server, remaining, coded;
     uint32_t probe, punch;
     uint8_t request[20];
+    int (*probe_reply)(void *, int);
     NpCode self, target;
 } Nat;
 
@@ -168,6 +169,7 @@ int np_nat_open(NpUdp *u, const NpConfig *c, NpTransport *t)
     if (!a) return -1;
     a->refs = 1;
     a->hosting = u->hosting;
+    a->probe_reply = c->probe_reply;
     a->coded = coded;
     struct sockaddr_in local;
     int n = sizeof local;
@@ -258,6 +260,17 @@ int np_nat_packet(NpUdp *u, const struct sockaddr_in *from, const uint8_t *b, in
             np_stun_reply(b,n,a->request,&a->self.wan)) {
             a->probe = now_ms(u)+15000;
             a->attempt = 0;
+        }
+        return 1;
+    }
+    if (n > 12 && a->hosting && a->probe_reply && !memcmp(b,"PG2\x02",4)) {
+        uint8_t packet[NET_MAX_MSG];
+        if (n > (int)sizeof packet || memcmp(b+4,&a->self.nonce,8)) return 1;
+        memcpy(packet,b,(size_t)n);
+        int bytes = a->probe_reply(packet+12,n-12);
+        if (bytes > 0 && bytes <= n-12) {
+            packet[3] = 3;
+            sendto(u->s,(const char *)packet,bytes+12,0,(const struct sockaddr *)from,sizeof *from);
         }
         return 1;
     }

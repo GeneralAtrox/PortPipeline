@@ -1,0 +1,48 @@
+{
+  "game": "deathrow",
+  "title": "Deathrow",
+  "console": "xbox",
+  "net": true,
+  "scenes": [
+    {
+      "id": "title",
+      "frame": 150,
+      "fast": true,
+      "world": false,
+      "input": "START@20+4,START@40+4,START@60+4,START@80+4,START@100+4,START@120+4,START@140+4"
+    },
+    {
+      "id": "menu",
+      "frame": 640,
+      "fast": false,
+      "world": false,
+      "input": "START@20+4,START@40+4,START@60+4,START@80+4,START@100+4,START@120+4,START@140+4,START@160+4,START@180+4,START@200+4,START@220+4,START@240+4,START@260+4,START@280+4,LEFT@360+1,A@390+2,START@470+2,DOWN@550+1,RIGHT@590+1,A@620+2"
+    },
+    {
+      "id": "lineup",
+      "frame": 1500,
+      "fast": false,
+      "world": false,
+      "input": "START@20+4,START@40+4,START@60+4,START@80+4,START@100+4,START@120+4,START@140+4,START@160+4,START@180+4,START@200+4,START@220+4,START@240+4,START@260+4,START@280+4,LEFT@360+1,A@390+2,START@470+2,DOWN@550+1,RIGHT@590+1,A@620+2,DOWN@660+1,A@700+2,A@750+2,A@800+2,A@850+2,A@900+2,A@950+2,A@1000+2,A@1050+2,A@1100+2,A@1150+2,A@1200+2,A@1250+2,A@1300+2,A@1350+2,A@1400+2,A@1450+2,LEFT@1470+1"
+    },
+    {
+      "id": "single_match",
+      "frame": 2300,
+      "fast": true,
+      "world": true,
+      "input": "START@20+4,START@40+4,START@60+4,START@80+4,START@100+4,START@120+4,START@140+4,START@160+4,START@180+4,START@200+4,START@220+4,START@240+4,START@260+4,START@280+4,LEFT@360+1,A@390+2,START@470+2,DOWN@550+1,RIGHT@590+1,A@620+2,DOWN@660+1,A@700+2,A@750+2,A@800+2,A@850+2,A@900+2,A@950+2,A@1000+2,A@1050+2,A@1100+2,A@1150+2,A@1200+2,A@1250+2,A@1300+2,A@1350+2,A@1400+2,A@1450+2,LEFT@1470+1,START@1510+2,A@1570+2,START@1650+2,A@1750+2,LSRIGHT@1880+40,LSUP@1960+50,A@2050+2,A@2150+2,A@2250+2",
+      "stems": [
+        "music",
+        "sfx",
+        "voices"
+      ]
+    },
+    {
+      "id": "arena",
+      "frame": 2600,
+      "fast": false,
+      "world": true,
+      "input": "START@20+4,START@40+4,START@60+4,START@80+4,START@100+4,START@120+4,START@140+4,START@160+4,START@180+4,START@200+4,START@220+4,START@240+4,START@260+4,START@280+4,LEFT@360+1,A@390+2,START@470+2,DOWN@550+1,RIGHT@590+1,A@620+2,DOWN@660+1,A@700+2,A@750+2,A@800+2,A@850+2,A@900+2,A@950+2,A@1000+2,A@1050+2,A@1100+2,A@1150+2,A@1200+2,A@1250+2,A@1300+2,A@1350+2,A@1400+2,A@1450+2,LEFT@1470+1,START@1510+2,A@1570+2,START@1650+2,A@1750+2,LSRIGHT@1880+40,LSUP@1960+50,A@2050+2,A@2150+2,A@2250+2"
+    }
+  ]
+}

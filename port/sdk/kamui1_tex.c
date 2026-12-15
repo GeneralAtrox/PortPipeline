@@ -229,6 +229,7 @@ KMSTATUS kmLoadTexture(KMSURFACEDESC *surface, const u32 *texture, s32 bAutoMipM
     const u8 *src = texture ? host((u32)(uintptr_t)texture) : NULL;
     if (bAutoMipMap == 1 || bDither == 1) return K1_INVALID;
     if (!src || !s->surface) return K1_ERROR;
+    k1_note_upload(s->surface, s->size, s->pixel_format);
     if (s->surface_type == SURFACE_SMALL_VQ) {
         u32 mip = (s->flags & FLAG_MIPMAP) != 0u, code = edge_code(s->width, s->width);
         u32 book = g_small_vq_book[mip][code];

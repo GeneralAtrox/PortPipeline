@@ -8,6 +8,7 @@ import numpy as np
 
 from port.tools import audio_oracle, motion_check
 from tools import qa_baselines
+from tools.qa import save_fuzz
 
 
 def verdict(metrics, issues=(), missing=()):
@@ -19,23 +20,46 @@ def audio(r, ref):
     x = audio_oracle.load(r.out/"capture"/r.audio)
     metrics = {}
     issues, missing = [], []
-    if "audio" in ref:
+    if "audio" not in ref:
+        metrics = audio_oracle.levels(x)
+        metrics["rms_dbfs_cand"] = metrics.pop("rms_dbfs")
+        missing.append(r.scene.get("no_reference", "no reference audio for balance or dropout comparison"))
+    else:
         y = audio_oracle.load(ref["audio"])
-        metrics.update(audio_oracle.ambience(x, y))
+        emulator = ref.get("reference", {}).get("emulator")
+        lag, slack = 0, 1200
+        if emulator:
+            # Another emulator's loads take other times, and its VI is 59.94 Hz to the port's 60.
+            lag = audio_oracle.shift(x, y, r.scene.get("audio_shift_s", 2.0))
+            slack += len(y)//100
+        if abs(len(x)-len(y)) > slack:
+            issues.append("different capture durations")
+        x, y = x[max(-lag, 0):], y[max(lag, 0):]
+        n = min(len(x), len(y))
+        x, y = x[:n], y[:n]
+        # An emulator's silence can sit a few steps off zero; count it as silence for the gaps.
+        heard = audio_oracle.np.where(abs(y) <= 8, 0, y) if emulator else y
+        metrics.update(audio_oracle.ambience(x, heard), shift_ms=lag/48)
+        _, p, q = audio_oracle.align(x, y)
+        metrics.update(audio_oracle.similarity(p, q), channel_delta_db=audio_oracle.channels(p, q))
         delta = metrics["rms_dbfs_cand"] - metrics["rms_dbfs_ref"]
         metrics["rms_delta_db"] = delta
-        if abs(len(x)-len(y)) > 1200:
-            issues.append("different capture durations")
+        metrics["ceiling_delta_pct"] = metrics["ceiling_hit_pct"] - audio_oracle.levels(y)["ceiling_hit_pct"]
+        if metrics["rms_dbfs_ref"] < -70:
+            missing.append("the reference window is silent: it proves no sound")
         if abs(delta) > 2.5:
             issues.append("RMS delta > 2.5 dB")
+        left, right = metrics["channel_delta_db"]
+        if abs(left-right) > 2.5:
+            issues.append("one channel differs by > 2.5 dB (muted or unbalanced)")
         if abs(metrics["mid_high_tilt_db"]) > 2.5:
             issues.append("mid/high tilt > 2.5 dB")
         if metrics["unmatched_silence_gaps"]:
             issues.append("unmatched silence >= 10 ms")
-    else:
-        metrics = audio_oracle.levels(x)
-        metrics["rms_dbfs_cand"] = metrics.pop("rms_dbfs")
-        missing.append("no reference audio for balance or dropout comparison")
+        if metrics["spectral_median"] < .965:
+            issues.append("median spectral cosine < 0.965")
+        if metrics["ceiling_delta_pct"] > .05:
+            issues.append("clipping above the reference")
     if metrics["ceiling_hit_pct"] > .50:
         issues.append("ceiling hits > 0.50%")
     if metrics["soft_knee_pct"] > r.scene.get("soft_knee_limit_pct", 5):
@@ -154,8 +178,38 @@ def perf(log, scene):
     return verdict(metrics, issues, missing)
 
 
+def boundary(r):
+    """Gate 5B without peers: the same scene again with the host boundary perturbed. The state
+    hash, the frames and the sound must be byte for byte the unperturbed run's."""
+    if not r.boundary:
+        return verdict({}, missing=["build lacks DP_BOUNDARY_PERTURB hook"])
+    r.run("perturbed", perturb=True)
+    if "QA boundary:" in r.log("capture"):
+        return verdict({}, ["the unperturbed run was perturbed"])
+    if "QA boundary:" not in r.log("perturbed"):
+        return verdict({}, missing=["the scene never read a perturbed host input"])
+
+    def outputs(name):
+        state = re.findall(r"QA state: ([0-9a-f]+)", r.log(name))
+        sound = r.out/name/r.audio
+        return dict(state=state[-1] if state else None, frames=[p.read_bytes() for p in frames(r, name)],
+                    audio=sound.read_bytes() if sound.is_file() else None)
+
+    a, b = outputs("capture"), outputs("perturbed")
+    moved = [key for key in a if a[key] != b[key]]
+    metrics = dict(state=[a["state"], b["state"]], compared=[k for k in a if a[k] is not None], moved=moved)
+    issues = [f"perturbed {', '.join(moved)} differ"] if moved else []
+    if moved and (r.out/"reload2").is_dir():
+        again = outputs("reload2")
+        metrics["unperturbed_repeat_differs"] = [k for k in a if a[k] != again[k]]
+    return verdict(metrics, issues)
+
+
 def lockstep(r, perturb=False):
-    if not r.game.get("net") or "replay" in r.scene or "state" in r.scene:
+    scripted = "replay" not in r.scene and "state" not in r.scene
+    if perturb and scripted and not r.game.get("net"):
+        return boundary(r)
+    if not r.game.get("net") or not scripted:
         return verdict({}, missing=["no scripted peer hash transport for this scene"])
     if perturb and not r.boundary:
         return verdict({}, missing=["build lacks DP_BOUNDARY_PERTURB hook"])
@@ -251,6 +305,25 @@ def cycles(r, first):
     return result
 
 
+def dual(r, ref):
+    """Gate 2A dual: the port against ares-64 and ParaLLEl-N64 together (tools/qa/dual_oracle.py)."""
+    from tools.qa import dual_oracle
+    results, issues, missing = {}, [], []
+    for kind, key in (("visual", "image"), ("audio", "audio")):
+        if "parallel_"+key not in ref:
+            continue
+        if key not in ref:
+            missing.append(f"no ares-64 {key} reference beside the ParaLLEl-N64 one")
+            continue
+        port = frames(r, "capture")[r.frame-r.first] if key == "image" else r.out/"capture"/r.audio
+        result = results[kind] = dual_oracle.classify(port, ref[key], ref["parallel_"+key], kind)
+        if result["status"] == "CONFIRMED_PORT_BUG":
+            issues.append(f"{kind}: the emulators agree and the port matches neither")
+        elif result["status"] != "PASS":
+            missing.append(f"{kind}: {result['status']}")
+    return verdict(results, issues, missing)
+
+
 def evaluate(r, ref):
     first = r.run("capture")
     log = r.log("capture")
@@ -259,7 +332,10 @@ def evaluate(r, ref):
               "2A": lambda: parity(r, ref), "2B": lambda: wings(r),
               "2C": lambda: flicker(r), "2D": lambda: purity(log),
               "3": lambda: perf(log, r.scene), "4": lambda: lockstep(r),
-              "5A": lambda: cycles(r, first), "5B": lambda: lockstep(r, True)}
+              "5A": lambda: cycles(r, first), "5B": lambda: lockstep(r, True),
+              "5C": lambda: save_fuzz.gate(r, verdict)}
+    if "parallel_image" in ref or "parallel_audio" in ref:
+        checks["2A dual"] = lambda: dual(r, ref)
     for name, check in checks.items():
         try:
             gates[name] = check()

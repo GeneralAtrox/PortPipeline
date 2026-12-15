@@ -24,6 +24,7 @@
 #include "base.h"
 #include "console.h"
 #include "session.h"
+#include "qa_trace.h"
 #include "netplay.h"
 #include "session_priv.h"
 #if __has_include("port_config.h")
@@ -151,6 +152,7 @@ void session_pad(HostPad *pad)
         port_log("session: the recording ends at pad read %u (vertical blank %u); %s from here\n", read,
                  port_vblank_count(), input_live() ? "live input" : "no input (--live-input on reads the real pads)");
     }
+    if (!g_session_replay) qa_trace_pad(pad, port_vblank_count());
     if (read == 0 || memcmp(pad, &g_last, sizeof g_last)) {
         PadEntry e = {read, session_input_vblank(), pad->buttons, pad->l, pad->r, pad->x, pad->y};
         session_put(&session_rec[PAD], &e, sizeof e);

@@ -98,8 +98,16 @@ static __forceinline void tc_stdcx(u32 a, u64 v)
  * sync forbids that too, so it is a locked instruction. lwsync does not need one on this host, but the compiler must
  * also not move a guest load or store across it, and a locked instruction is the one thing it is sure to respect: it
  * is stronger than lwsync asks, never weaker. eieio orders stores only: a store fence. */
-static __forceinline void tc_sync(u32 a, u32 z) { (void)a; (void)z; __faststorefence(); }
-static __forceinline void tc_lwsync(u32 a, u32 z) { (void)a; (void)z; __faststorefence(); }
+static __forceinline void tc_sync(u32 a, u32 z)
+{
+    (void)a; (void)z;
+#ifdef _M_IX86
+    _mm_mfence(); /* MSVC exposes __faststorefence only on x64. */
+#else
+    __faststorefence();
+#endif
+}
+static __forceinline void tc_lwsync(u32 a, u32 z) { tc_sync(a, z); }
 static __forceinline void tc_eieio(u32 a, u32 z) { (void)a; (void)z; _mm_sfence(); }
 #else
 /* Guest memory, big endian. */

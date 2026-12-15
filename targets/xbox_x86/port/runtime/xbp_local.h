@@ -13,7 +13,13 @@ typedef struct XbpLocal {
     void (*pick)(int tag, int index);
     void (*blit)(void);
     void (*overlay)(void);
+    /* A second layer for a menu add-on over the title's own adapter: screen_input runs after input (with the CPU
+     * offline, without online), screen_overlay draws after overlay. While modal the screen holds the pads. */
+    void (*screen_input)(XbCpu *offline, HostPad *pad, s8 online_motion[2]);
+    void (*screen_overlay)(void);
+    int modal;
 } XbpLocal;
 extern XbpLocal xbp_local;
+void xbp_local_overlay(void); /* overlay, then screen_overlay */
 void xbp_local_sprite(void *view, void *blend, float x, float y, float w, float h);
 #endif

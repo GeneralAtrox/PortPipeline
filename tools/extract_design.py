@@ -64,7 +64,12 @@ def sections(spec, binary):
             if len(data) != size:
                 raise ValueError("truncated DOL")
         else:
-            raise ValueError("invalid format or endian")
+            if __package__:
+                from . import design_formats
+            else:
+                import design_formats
+            data = stream.read()
+            spans = design_formats.spans(spec, data, integer)
     if "sha256" in spec and hashlib.sha256(data).hexdigest() != spec["sha256"]:
         raise ValueError("wrong binary revision")
     return data, spans
@@ -72,7 +77,7 @@ def sections(spec, binary):
 
 def location(spans, addr, width, code=False):
     offsets = [off + addr - start for start, size, off, executable in spans
-               if start <= addr and addr + width <= start + size and executable == code]
+               if start <= addr and addr + width <= start + size and (executable is None or executable == code)]
     if len(offsets) != 1:
         raise ValueError(f"unmapped or ambiguous address: {addr:#x}")
     return offsets[0]
@@ -117,7 +122,12 @@ def generate(spec, binary):
             lua.append(f"Design.{group}.{key} = {literal}  -- {comment(field)}")
     for index, (event, hook) in enumerate(spec.get("events", {}).items()):
         address = integer(hook["address"])
-        location(spans, address, 4, spec["format"] == "dol")
+        if spec["format"] == "n64_rom":
+            # Overlays can execute anywhere in RDRAM. They have no stable ROM offset.
+            if address & 3 or not 0x80000000 <= address < 0x80800000:
+                raise ValueError("invalid N64 hook address")
+        else:
+            location(spans, address, 1 if spec["format"] == "xbe" else 4, spec["format"] != "flat")
         phase = hook["phase"]
         if phase not in ("pre", "post", "around") or address in functions or index >= 64:
             raise ValueError("invalid phase, duplicate or excessive hook")

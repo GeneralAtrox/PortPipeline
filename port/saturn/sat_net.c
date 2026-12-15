@@ -10,6 +10,8 @@
 #include "game_log.h"
 #include "host.h"
 #include "netplay_ui.h"
+#include "np_match.h"
+#include "np_lobby.h"
 
 SatNet sat_net;
 #define S sat_net
@@ -164,6 +166,7 @@ void sat_net_end(void)
     static int done;
     NpSummary m;
     if (done) return;
+    np_match_unlist(), np_lobby_flush(1500); /* a title's own room leaves the public list (sat_room.c) */
     if (!S.s) { np_live_register(NULL, NULL); return; }
     done = 1;
     np_summary(S.s, &m);

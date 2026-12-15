@@ -98,6 +98,7 @@ static void pump(int sliced)
  * (and starved the audio mixed per blank). --catch-up off: the old wait, for comparison. */
 static int g_catch_up = 1;
 static u64 g_due;
+static u32 g_due_hz, g_due_per; /* the rate g_due counts in */
 
 int pace_option(const char *arg, const char *value)
 {
@@ -121,7 +122,15 @@ static void stall_read(void)
     else g_stall_every = 0;
 }
 
-void pace_next_tick(u32 hz, PaceIdle idle)
+/* v * num / den without overflowing on a long session. */
+static u64 scale(u64 v, u64 num, u64 den) { return v / den * num + v % den * num / den; }
+/* The game's clock in ticks of per/hz s. per 1 is the whole-hertz count. */
+static u64 rate_ticks(u32 hz, u32 per)
+{
+    return per == 1u ? game_ticks(hz) : scale(game_ticks(1000000u), hz, 1000000u) / per;
+}
+
+void pace_next_rate(u32 hz, u32 per, PaceIdle idle)
 {
     static int drop_old = -1;   /* PACE_DROP_NOW=0: a dropped blank waits for the boundary after now, as before 2026-11-14 (pace.h) */
     u64 next, due_us, stalled_at = 0, late = 0;
@@ -135,10 +144,14 @@ void pace_next_tick(u32 hz, PaceIdle idle)
     if (g_stall_every && ++g_stall_ticks % g_stall_every == 0) {
         ms = g_stall_ms + (++g_stall_k * 7u) % 17u;
         pace_wait_us((u64)ms * 1000u);
-        stalled_at = host_ticks(1000000u), late = game_ticks(hz) - g_due;
+        stalled_at = host_ticks(1000000u), late = rate_ticks(hz, per) - g_due;
     }
-    next = pace_next(&g_due, game_ticks(hz), g_catch_up && drop_old ? 2 : g_catch_up), due_us = next * 1000000u / hz;
-    while (game_ticks(hz) < next) {
+    /* Tick numbers of one rate mean nothing at another (a new video mode): count on from now. */
+    if (g_due_hz && (g_due_hz != hz || g_due_per != per)) g_due = rate_ticks(hz, per);
+    g_due_hz = hz, g_due_per = per;
+    next = pace_next(&g_due, rate_ticks(hz, per), g_catch_up && drop_old ? 2 : g_catch_up);
+    due_us = scale(next * per, 1000000u, hz);
+    while (rate_ticks(hz, per) < next) {
         u64 at = real_due(due_us, &sliced);
         if (!idle || !idle(at)) pace_nap_until(at, idle != NULL);
         pump(sliced);
@@ -148,6 +161,8 @@ void pace_next_tick(u32 hz, PaceIdle idle)
                  drop_old ? "old" : "now", (double)(host_ticks(1000000u) - stalled_at) / 1000.0);
     host_tick_real();
 }
+
+void pace_next_tick(u32 hz, PaceIdle idle) { pace_next_rate(hz, 1u, idle); }
 
 void pace_wait_us(u64 us)
 {

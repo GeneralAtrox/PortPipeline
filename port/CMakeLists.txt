@@ -14,13 +14,26 @@ endif()
 
 # PORT_READABLE (the game's readable C), PORT_READABLE_INCLUDE, PORT_RD_RT (the target's rd_rt.h folder),
 # PORT_SDK_SOURCES (the kit's sdk/ modules game.json chose), PORT_GAME_SOURCES (game.json sources)
-include("${PORT_GEN}/port_files.cmake")
+if(DEFINED ENV{PORT_LUA_MAP})
+  find_package(Python3 REQUIRED COMPONENTS Interpreter)
+  execute_process(COMMAND "${Python3_EXECUTABLE}" "${CMAKE_CURRENT_SOURCE_DIR}/tools/lua_kit.py"
+                  "${CMAKE_CURRENT_BINARY_DIR}" "${PORT_GEN}" COMMAND_ERROR_IS_FATAL ANY)
+  include("${CMAKE_CURRENT_BINARY_DIR}/lua_files.cmake")
+  set_property(DIRECTORY APPEND PROPERTY CMAKE_CONFIGURE_DEPENDS "${PORT_GEN}/port_files.cmake"
+               "${CMAKE_CURRENT_SOURCE_DIR}/tools/lua_kit.py")
+else()
+  include("${PORT_GEN}/port_files.cmake")
+endif()
 file(GLOB PORT_GENERATED CONFIGURE_DEPENDS "${PORT_GEN}/stubs_*.c" "${PORT_GEN}/dispatch_*.c"
      "${PORT_GEN}/scene_map.c" "${PORT_GEN}/fsca_table.c" "${PORT_GEN}/port_media.c")
 file(GLOB PORT_RUNTIME CONFIGURE_DEPENDS runtime/*.c runtime/gfx/*.c pvr/*.c)
 # runtime/maple_bus.c keeps its memory cards in sdk/vmu_flash.c's layout: built in once, whether or not game.json "sdk" lists it
 if(NOT "${PORT_SDK_SOURCES}" MATCHES "vmu_flash\.c")
   list(APPEND PORT_RUNTIME sdk/vmu_flash.c)
+endif()
+# Only titles using SH-4 operand RAM need its fixed address before graphics startup.
+if("${PORT_SDK_SOURCES}" MATCHES "(^|/)sy_ocram[.]c(;|$)")
+  set_property(SOURCE runtime/main.c APPEND PROPERTY COMPILE_DEFINITIONS PORT_SY_OCRAM=1)
 endif()
 # The port base (base/, README.md "The port base"): the window, menu bar, settings, log, session, scene dump, pads and
 # clock every console kit stands on. Its C joins the kit's C; its C++20 is the desktop host: entry, data folder,
@@ -219,6 +232,10 @@ add_custom_command(OUTPUT ${PORT_SHADER_HEADERS}
 
 add_executable(port ${PORT_HOST} ${PORT_RUNTIME} ${PORT_TX_RUNTIME} ${PORT_SDK_SOURCES} ${PORT_GAME_SOURCES} ${PORT_GENERATED} "${PORT_GEN}/port_entry.c"
                ${PORT_SHADER_HEADERS})
+if(DEFINED ENV{PORT_LUA_MAP})
+  include("${CMAKE_CURRENT_BINARY_DIR}/lua_sources.cmake")
+  set_property(DIRECTORY APPEND PROPERTY CMAKE_CONFIGURE_DEPENDS "$ENV{PORT_LUA_MAP}" "$ENV{PORT_LUA_IMAGE}")
+endif()
 target_include_directories(port BEFORE PRIVATE "${PORT_GEN}/include" "${PORT_READABLE_INCLUDE}" runtime runtime/tx pvr
                            sdk base "${PORT_RD_RT}" "${PORT_SHADERS}")
 # base/host_libm.h first in every host C++ file: the CRT's inline sinf etc. under host names, apart from the game's

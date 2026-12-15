@@ -91,6 +91,7 @@ static const char *dr_prompt(void)
 
 static void dr_overlay(void)
 {
+    if (xbp_local.modal) return;
     const char *label = dr_prompt();
     u32 w = g_gfx.frame_w, h = g_gfx.frame_h;
     if (!label || !g_gfx.frame || w < 320 || h < 240) return;

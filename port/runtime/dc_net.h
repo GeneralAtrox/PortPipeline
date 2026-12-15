@@ -2,6 +2,8 @@
 #include "base.h"
 void dc_net_init(void);
 void dc_net_shutdown(void);
+/* Outside a room: re-read the seats and the add-on digest after an add-on changed (port_addon_set). */
+void dc_net_refresh_config(void);
 int dc_net_poll(void);
 int dc_net_direct(void);
 int dc_net_silent(void);

@@ -228,7 +228,7 @@ GAME_KEYS = {
                    'proven by replay. A table of equal entries may add `"stride"`, `"max"` and `"counts"` (FUNC@INSN sites '
                    "where the original entry count is compiled in): there the count, and the table's listed ends, follow "
                    '`g_move_count[k]` (port.h; 0 = the original count)'),
-    "tx_edits": ('Optional name of a .json file beside game.json: `{"prelude": [C lines], "edits": [{"func": addr, "insn": addr, '
+    "tx_edits": ('Optional name of a .json file beside game.json, or a list of them (preludes and edits joined in order): `{"prelude": [C lines], "edits": [{"func": addr, "insn": addr, '
                  '"find": text, "replace": text, "why": text}]}`, text edits of the game to build-folder copies of its translated C '
                  '(`tools/tx_edits.py`), each at one instruction and found exactly once or the build stops. Applied before `move_tables`'),
     "pack_builds": ('Optional: `{NAME: {"tool": builder script, "inputs": folder it builds from}}`, both relative to '

@@ -5,6 +5,7 @@
 
 #include "gc_gx_dev.h"
 #include "frame_capture.h"
+#include "scene_radar.h"
 
 #define GX_TMEM_SIZE 0x100000u
 #define GX_PACK_TMEM 0x10000000u
@@ -33,6 +34,7 @@ u32 gx_tex_digest(u32 map, char hex[65]);
 extern int gx_replay_plant;
 #endif
 void gx_fcap_begin(void);
+void gx_radar(u32 tag, const GxVtx *v, u32 count, const D3D11_VIEWPORT *vp, const D3D11_RECT *sc);
 void gx_fcap_skip(u32 prim, u32 count, const char *reason, int expected);
 void gx_fcap_clear(int all);
 void gx_fcap_draw(u32 prim, u32 count, const GxVtx *v, const D3D11_VIEWPORT *vp, const D3D11_RECT *sc);

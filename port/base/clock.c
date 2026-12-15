@@ -123,6 +123,12 @@ void host_sleep_ms(u32 ms) { Sleep(ms); }
 u64 *host_virt_ptr(void) { return &g_virt; } /* port_extra_state saves it around an in-between frame */
 void host_virt_to_tick(void) { g_virt = g_vblank_virt = (g_virt / VIRT_PER_TICK + 1u) * VIRT_PER_TICK; }
 void host_tick_real(void) { g_vblank_virt = port_guest_ticks(VIRT_HZ); }
+/* A --fixed-clock rollback: the time and its last vertical blank together, so host_tick_phase stays right. */
+void host_virt_restore(u64 virt)
+{
+    g_virt = virt;
+    g_vblank_virt = virt / VIRT_PER_TICK * VIRT_PER_TICK;
+}
 void host_clear_fixed(void) { g_fixed_clock = 0; }
 
 u32 host_tick_phase(int look)

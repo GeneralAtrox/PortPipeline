@@ -80,6 +80,7 @@ typedef struct K1SysConfig {
 
 /* kamui1_scene.c */
 s32 kmSetSystemConfiguration(void *config); /* the documented call; a game's display set-up shim calls it */
+void k1_note_upload(u32 at, u32 bytes, u32 format);
 u32 k1_list_start(u32 list);                /* a list's start (P2), 0 before the vertex buffer exists */
 const K1SysConfig *k1_config(void);         /* the system configuration, NULL before kmSetSystemConfiguration */
 u32 k1_texture_bytes(const K1SysConfig *c); /* the configuration's texture memory in bytes */

@@ -10,6 +10,7 @@
 #include <string.h>
 #include "xb.h"
 #include "console.h"
+#include "region_guard.h"
 #include "xb_display.h"
 #include "game_log.h"
 #include "host.h"
@@ -99,12 +100,15 @@ void console_watch(u32 word, u32 tick)
     (void)tick;
 }
 
-/* --poke-ram: none yet (0: scene_dump.c logs that the address is not in the game's memory and stops poking) */
+/* --poke-ram and --qa-ram: one byte of committed, writable guest memory (0: the address is not that) */
 int console_poke(u32 addr, u8 value)
 {
-    (void)addr;
-    (void)value;
-    return 0;
+    MEMORY_BASIC_INFORMATION mi;
+    u8 *p = tc_base + addr;
+    if (!VirtualQuery(p, &mi, sizeof mi) || mi.State != MEM_COMMIT || (mi.Protect & PAGE_GUARD) ||
+        !(mi.Protect & (PAGE_READWRITE | PAGE_WRITECOPY | PAGE_EXECUTE_READWRITE | PAGE_EXECUTE_WRITECOPY))) return 0;
+    *p = value;
+    return 1;
 }
 
 /* ---- the answer-key emulator: none ---- */
@@ -274,8 +278,75 @@ void xb_pad_log(u32 user, const XbPadState *pad)
     ReleaseSRWLockExclusive(&lock);
 }
 
-/* ---- the launcher contract: not reached yet. The game comes as an extracted package and a code image, and base/install.c
- * looks for a disc image, so nothing installs through it until that is settled ---- */
+extern const char xb_expected_sha256[];
+extern const u32 xb_expected_entry, xb_expected_title, xb_expected_media;
+
+static int verify_xex(const char *image)
+{
+    /* Match the game's mount precedence in xb_file.c. With no mount use
+     * catalog_inputs.py's workspace layout, next to image.bin. */
+    char path[2048], detected[128], supported[128];
+    const char *dir = getenv("XB_GAME_DIR");
+    if (!dir) dir = host_arg("--game-dir");
+    int len;
+    if (dir && *dir) len = snprintf(path, sizeof path, "%s\\default.xex", dir);
+    else {
+        const char *leaf = image + strlen(image);
+        while (leaf > image && leaf[-1] != '\\' && leaf[-1] != '/') --leaf;
+        len = snprintf(path, sizeof path, "%.*sdefault.xex", (int)(leaf-image), image);
+    }
+    if (len < 0 || (size_t)len >= sizeof path) return port_media_fail(4, "The path to default.xex is too long.");
+    FILE *f = port_fopen(path, "rb");
+    if (!f) return port_media_fail(4, "Cannot open %s.", path);
+    u8 head[24];
+    int ok = fread(head, 1, sizeof head, f) == sizeof head;
+    u32 size = ok ? (u32)head[8]<<24 | (u32)head[9]<<16 | (u32)head[10]<<8 | head[11] : 0;
+    u8 *data = NULL;
+    if (ok && !memcmp(head, "XEX2", 4) && size >= sizeof head && size <= 16u*1024u*1024u) {
+        data = malloc(size);
+        if (data) {
+            memcpy(data, head, sizeof head);
+            ok = fread(data + sizeof head, 1, size - sizeof head, f) == size - sizeof head;
+        } else ok = 0;
+    }
+    fclose(f);
+    if (!ok) {
+        free(data);
+        return port_media_fail(4, "Cannot read the outer XEX header from %s.", path);
+    }
+    u32 title, media;
+    int valid = port_desc_xex2(data, size, detected, sizeof detected, &title, &media);
+    free(data);
+    if (valid && title == xb_expected_title && media == xb_expected_media) return 0;
+    snprintf(supported, sizeof supported, "XEX2 title %08X, media %08X", xb_expected_title, xb_expected_media);
+    return port_media_mismatch(detected, supported);
+}
+
+int xb_verify_media(const char *image, u32 entry, void **guard)
+{
+    if (!image) return port_media_fail(4, "No Xbox 360 image.bin was supplied.");
+    if (entry != xb_expected_entry)
+        return port_media_fail(5, "Entry %08X does not match %s's entry %08X.", entry, XB_GAME_NAME, xb_expected_entry);
+    HANDLE f = port_create_file(image, GENERIC_READ, FILE_SHARE_READ, NULL, OPEN_EXISTING, FILE_ATTRIBUTE_NORMAL, NULL);
+    if (f == INVALID_HANDLE_VALUE) return port_media_fail(4, "Cannot open %s.", image);
+    LARGE_INTEGER length;
+    char hash[65];
+    int code;
+    HANDLE mapping = GetFileSizeEx(f, &length) && length.QuadPart > 0 && length.QuadPart <= 0x7e000000 ?
+                     CreateFileMappingW(f, NULL, PAGE_READONLY, 0, 0, NULL) : NULL;
+    const void *bytes = mapping ? MapViewOfFile(mapping, FILE_MAP_READ, 0, 0, 0) : NULL;
+    if (!bytes) code = port_media_fail(4, "Cannot read Xbox 360 image %s.", image);
+    else if (!port_sha256_hex(bytes, (size_t)length.QuadPart, hash)) code = port_media_fail(1, "Cannot hash %s.", image);
+    else if (strcmp(hash, xb_expected_sha256))
+        code = port_media_fail(5, "Image SHA-256 %.16s... does not match %s's %.16s...", hash, XB_GAME_NAME, xb_expected_sha256);
+    else code = verify_xex(image);
+    if (bytes) UnmapViewOfFile(bytes);
+    if (mapping) CloseHandle(mapping);
+    if (code) CloseHandle(f);
+    else *guard = f;
+    return code;
+}
+
 int console_install(const char *image, const char *work, const char *assets) /* the disc copy (install.c) */
 {
     (void)image;
@@ -286,7 +357,10 @@ int console_install(const char *image, const char *work, const char *assets) /* 
 
 int console_check_image(const char *image)
 {
-    return port_install_fail(5, "%s: the Xbox 360 kit has no launcher path yet", image);
+    HANDLE guard;
+    int code = xb_verify_media(image, xb_expected_entry, &guard);
+    if (!code) CloseHandle(guard);
+    return code;
 }
 
 /* ---- the presenter's hooks: xb_gpu.c draws into g_gfx's frame target. The display add-on selects the scene shape. ---- */

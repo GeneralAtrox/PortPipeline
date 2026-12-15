@@ -24,6 +24,7 @@ void rewind_tick(u32 vb); /* save_state_tick, after file requests */
 int rewind_safe_point(int load);
 void rewind_reset(void);
 void rewind_shutdown(void);
+void rewind_scrub_on_window(void); /* separate window pump handles interactive history */
 int rewind_scrub_paused(void); /* return true to resume at the selected checkpoint */
 int rewind_evict_oldest(void); /* shared-block provider under budget pressure */
 int rewind_option(const char *arg, const char *value);

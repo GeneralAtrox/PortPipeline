@@ -6,7 +6,7 @@ extern "C" {
 typedef struct NpDiscovery NpDiscovery;
 typedef struct NpRoom {
     uint64_t nonce;
-    char address[32], game[64];
+    char address[32], game[64], lan[32]; /* lan: the host's address as its join code has it ("" from older hosts) */
     uint32_t seen;
 } NpRoom;
 NpDiscovery *np_discover_open(int port, int hosting);

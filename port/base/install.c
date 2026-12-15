@@ -14,6 +14,7 @@
 #include <windows.h>
 #include "base.h"
 #include "console.h"
+#include "region_guard.h"
 #include "host.h"
 
 #define MAX_FILES 128
@@ -33,10 +34,7 @@ int port_install_fail(int code, const char *fmt, ...)
     va_start(ap, fmt);
     vsnprintf_s(line, sizeof line, _TRUNCATE, fmt, ap);
     va_end(ap);
-    fprintf(stderr, "error: %s\n", line); /* Phangrade shows an "error:" line in its failure banner */
-    port_log("setup: %s\n", line);
-    port_log_flush();
-    return code;
+    return port_media_fail(code, "%s", line);
 }
 
 static int is_file(const char *path)

@@ -26,6 +26,32 @@ static void resume_frame(SatCpu *c, int k)
 
 enum { RESUME_NATIVE, RESUME_BLOCK, RESUME_OVERLAY };
 
+/* A translated function's call to itself is no tc_call: gen_saturn.py (BODY_SELF) makes it a direct call of its body,
+ * in its caller's frame, with r15 and the return address handed over, no stack words read, no call counted or polled
+ * and no save point. A resumed frame making that call makes it the same way, so its reads, calls and interrupt polls
+ * stay the ones translated code had (Robo Pit, online: 0604b2a8 resumed mid-VS-transition read 8 words more than the
+ * other copy, its busy poll took an interrupt one call earlier and the two copies' RAM went apart). r1..r7 stay as the
+ * caller held them (translated code reloads only r8..r14 after it); the body reads r0..r3 and T as its frame's call
+ * left them (sat_in_r), as it does natively. */
+static int resume_self(Ctx *x, int k)
+{
+    SatCpu *c = sat_cpu_cur();
+    const SatFn *f = sat_find_fn(c->stack[k - 1] & 0xdfffffffu);
+    u32 entry = sat_entry_sp, r;
+    if (!f || !f->fn || f->ovl || f->guard) return 0;
+    for (int i = 8; i < 15; i++) c->r[i] = x->R[i];
+    sat_entry_sp = x->R[15];
+    sat_pr_once(1, x->pr == SENT ? SAT_PR_NONE : x->pr); /* its body's ret_addr: the wrapper's sat_pr_in, in this frame */
+    sat_body_in();
+    r = sat_body_out(f->fn(x->R[4], x->R[5], x->R[6], x->R[7]));
+    sat_pr_once(0, 0u);
+    sat_entry_sp = entry;
+    c = sat_cpu_cur();
+    for (int i = 8; i < 15; i++) x->R[i] = c->r[i];
+    x->R[0] = r;
+    return 1;
+}
+
 /* a call from a resumed frame, made as the frame made it: r4..r7, r0..r3, and with the caller's r15 (its 8 stack words
  * read there) when the function passed it (ftop bit 0 of the frame its calls open; interpreted code always does, as
  * call_out), else from its own sp */
@@ -34,6 +60,8 @@ static void resume_call(Ctx *x, u32 target, int k, int mode)
     SatCpu *c = sat_cpu_cur();
     TcArgs a;
     u32 r;
+    if (mode == RESUME_NATIVE && k >= 1 && (target & 0xdfffffffu) == (c->stack[k - 1] & 0xdfffffffu) && resume_self(x, k))
+        return;
     /* Some overlays have a generated function but no block at the
      * call destination. Use its quiet ABI, including uncounted stack
      * reads, just as a generated overlay caller would. */

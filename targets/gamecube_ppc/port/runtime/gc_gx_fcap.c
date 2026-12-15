@@ -69,6 +69,22 @@ static u64 program_hash(int indirect, int ztex, int fog_range)
 
 static double finite_or_zero(double x) { return isfinite(x) ? x : 0; }
 
+void gx_radar(u32 tag, const GxVtx *v, u32 count, const D3D11_VIEWPORT *vp, const D3D11_RECT *sc)
+{
+    if (g_gx.xf[0x1026]) return;
+    float p[RADAR_SAMPLES][3], x = vp->Width/4, y = vp->Height/4;
+    u32 n = count < RADAR_SAMPLES ? count : RADAR_SAMPLES;
+    RadarView view = {vp->TopLeftX/2+x, vp->TopLeftY/2+y, x*0.75f, -y,
+                      (float)sc->left/2, (float)sc->top/2, (float)sc->right/2, (float)sc->bottom/2};
+    for (u32 i = 0; i < n; i++) {
+        const float *q = v[scene_radar_index(i,count)].pos;
+        p[i][0] = q[0]*(4.0f/3.0f);
+        p[i][1] = q[1];
+        p[i][2] = q[3];
+    }
+    scene_radar_project(tag,p,n,view);
+}
+
 static u32 bbox(const GxVtx *v, u32 n, const D3D11_VIEWPORT *vp, double b[4])
 {
     u32 bad = 0;

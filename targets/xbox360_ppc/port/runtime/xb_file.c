@@ -7,6 +7,7 @@
 #include "xb.h"
 #include "xb_game.h"
 #include "console.h"
+#include "qa_force.h"
 
 /* A file the game holds: a token in a range of its own, so that NtClose can tell it from a kernel handle. Its position is the host handle's, so a
  * read or write at an offset (a seek, then the transfer) holds the file's lock: Too Human's loader thread 82767520 and its render thread's stream
@@ -106,9 +107,13 @@ static int host_path(u32 attrs, char *out, unsigned room)
     }
     if (!dir) dir = host_arg("--game-dir");
     if (!dir) xb_stop("no_game_dir", "neither XB_GAME_DIR nor --game-dir is set", 0);
-    if (strlen(dir) + strlen(name) >= room) xb_stop("bad_path", "a path longer than the host's", attrs);
+    char vfs[MAX_PATH] = "\\";
+    const char *rest = name + at, *to = qa_force_vfs(rest, vfs + 1, sizeof vfs - 1); /* --qa-vfs */
+    if (!to) { out[0] = 0; return 0; }
+    if (to != rest) { for (char *c = vfs; *c; c++) if (*c == '/') *c = '\\'; rest = vfs; }
+    if (strlen(dir) + strlen(rest) >= room) xb_stop("bad_path", "a path longer than the host's", attrs);
     strcpy(out, dir);
-    strcat(out, name + at);
+    strcat(out, rest);
     n = strlen(out);
     while (n && out[n - 1] == '\\') out[--n] = 0;
     return 1;

@@ -117,7 +117,13 @@ def translate_function(image, entry, sig, facts=None, body=None, entries=None, c
     pool bytes the program writes at run time (written_code). sz_from_caller: its callers run it with FPSCR.SZ 0 or 1
     (fpscr_sz_from_caller): a body for each, chosen at entry (by_mode). sleds: {braf: slots}, the census's branch
     sleds in this function (jumptab.sleds_of)."""
+
     from .simplify import PASSES
+    if sp_input:
+        # A real callee can leave an argument register for the next call even when the
+        # harness only models its return value. Use the existing TcOut handoff in both
+        # directions. Keep the caller's signature unchanged for non-port translations.
+        sig = dataclasses.replace(sig, r_out=sig.r_out | frozenset(f"r{k}" for k in range(4, 8)))
     passes = set(PASSES if simplify is None else simplify)
 
     def make(cm, helper=False, sz=0, lean=False):

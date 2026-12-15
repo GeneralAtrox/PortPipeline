@@ -309,7 +309,8 @@ void gx_draw(u32 prim, u32 vat, u32 count, const u8 *data, u32 bytes)
         s_skipped++;
         return;
     }
-    if (!(n = triangles(prim, count, idx))) {
+    n = triangles(prim, count, idx);
+    if (!n) {
         if (g_fcap_on) gx_fcap_skip(prim, count, prim > GX_DRAW_TRIFAN ? "unhandled GX primitive" : "incomplete primitive",
                                     prim <= GX_DRAW_TRIFAN);
         s_skipped++;
@@ -341,6 +342,7 @@ void gx_draw(u32 prim, u32 vat, u32 count, const u8 *data, u32 bytes)
 #endif
         bind(cull, count, clipped);
         if (clipped) { s_clipped++; gfx_unlock(); return; }
+        if (scene_radar_active) gx_radar(s_frame_draws, s_out, count, &vp, &sc);
         gx_submit_view(&vp, &sc);
         expand(gx_submit_batch(n), idx, n, &vp, prim);
         if (gx_display_rt) gx_display_batch(n);
@@ -353,6 +355,7 @@ void gx_draw(u32 prim, u32 vat, u32 count, const u8 *data, u32 bytes)
             gx_submit_unmap();
             bind(cull, count, 0);
             if (g_fcap_on) gx_fcap_draw(prim, count, s_out, &vp, &sc);
+            if (scene_radar_active) gx_radar(s_frame_draws, s_out, count, &vp, &sc);
             gx_submit_view(&vp, &sc);
             gx_submit_draw(n);
             if (gx_display_rt) {

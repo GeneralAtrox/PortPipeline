@@ -14,8 +14,20 @@
 static LARGE_INTEGER s_freq, s_t0;
 static s64 s_elapsed;
 static PortSpeedClock s_clock;
-static volatile LONG s_role_calls[GC_ROLE_COUNT];
+/* Only the guest thread executes roles, including IRQs and fibers. */
+static volatile ULONG s_role_calls[GC_ROLE_COUNT];
 static u64 s_fixed_bias;
+static u64 s_tb_call, s_tb_value, s_bucket_end;
+
+/* An SDK probe may test elapsed time in coarser units. Only accept a
+ * time-base result immediately divided by a positive unit, and stop
+ * before the quotient can change. */
+int gc_clock_bucket(u64 *limit, u32 period)
+{
+    if (!s_bucket_end || gc_call_count() - s_tb_call > period) return 0;
+    if (s_bucket_end < *limit) *limit = s_bucket_end;
+    return 1;
+}
 
 void gc_timebase_advance(u64 ticks)
 {
@@ -23,12 +35,14 @@ void gc_timebase_advance(u64 ticks)
     else s_clock.ahead += (s64)ticks; /* max speed skips only idle time to the next IRQ */
 }
 
+u64 gc_fixed_now(void) { return gc_call_count() * 2u + s_fixed_bias; }
+
 u64 gc_timebase(void)
 {
     /* Replay checks advance with guest work. A polling loop can progress even if it does not call another function. */
     if (gc_rewind_test_clock || host_fixed_clock()) {
         s_fixed_bias += 16u;
-        return gc_call_count() * 2u + s_fixed_bias;
+        return gc_fixed_now();
     }
     return gc_state_time(gc_state_busy() ? 0 : gc_wall_time());
 }
@@ -77,6 +91,8 @@ static void u64_op(u32 op, const TcArgs *a, GcRet *o)
 {
     u64 x = (u64)a->r[0] << 32 | a->r[1], y = (u64)a->r[2] << 32 | a->r[3], r = 0;
     u32 n = a->r[2] & 63u;
+    if ((op == 0 || (op == 1 && (s64)x >= 0 && (s64)y > 0)) && y && x == s_tb_value && gc_call_count() == s_tb_call + 1u)
+        s_bucket_end = x + (y - x % y);
     switch (op) {
     case 0: r = y ? x / y : 0; break;
     case 1: r = y ? (u64)((s64)x / (s64)y) : 0; break;
@@ -93,10 +109,13 @@ static void u64_op(u32 op, const TcArgs *a, GcRet *o)
 void gc_role(const GcFn *f, const TcArgs *a, GcRet *o)
 {
     u64 tb;
-    if (f->role < GC_ROLE_COUNT) InterlockedIncrement(&s_role_calls[f->role]);
+    if (f->role < GC_ROLE_COUNT) s_role_calls[f->role]++;
     switch (f->role) {
     case GC_ROLE_TB64:
         tb = gc_timebase();
+        s_tb_call = gc_call_count();
+        s_tb_value = tb;
+        s_bucket_end = 0;
         o->kind = 3, o->r3 = (u32)(tb >> 32), o->r4 = (u32)tb;
         return;
     case GC_ROLE_TB32:
@@ -126,8 +145,8 @@ void gc_role(const GcFn *f, const TcArgs *a, GcRet *o)
 
 void gc_dev_report(void)
 {
-    port_log("os roles: time base 64-bit x%ld, 32-bit x%ld, spins x%ld, MusyX entries x%ld, 64-bit helpers x%ld; interrupts off x%ld, on x%ld, "
-             "restore x%ld; context save x%ld, load x%ld; decrementer set x%ld, read x%ld\n", s_role_calls[1], s_role_calls[2],
+    port_log("os roles: time base 64-bit x%lu, 32-bit x%lu, spins x%lu, MusyX entries x%lu, 64-bit helpers x%lu; interrupts off x%lu, on x%lu, "
+             "restore x%lu; context save x%lu, load x%lu; decrementer set x%lu, read x%lu\n", s_role_calls[1], s_role_calls[2],
              s_role_calls[3], s_role_calls[4], s_role_calls[5], s_role_calls[6], s_role_calls[7], s_role_calls[8], s_role_calls[9],
              s_role_calls[10], s_role_calls[11], s_role_calls[12]);
     gc_irq_report();
@@ -154,6 +173,7 @@ void gc_state_os(GcState *s)
     LARGE_INTEGER now;
     QueryPerformanceCounter(&now);
     if (!s->load) s_elapsed = now.QuadPart - s_t0.QuadPart;
+    GC_FIELD(s_tb_call); GC_FIELD(s_tb_value); GC_FIELD(s_bucket_end);
     GC_FIELD(s_clock); GC_FIELD(s_fixed_bias); GC_FIELD(s_elapsed);
 }
 

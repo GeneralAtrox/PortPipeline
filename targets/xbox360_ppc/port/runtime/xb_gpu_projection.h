@@ -277,6 +277,11 @@ static int sprite_layer(const XbShader *vs, const ProjectionInput *in, float rat
 static int orthographic_overlay(void)
 {
     if (depth_word_on() ? (s_dc & 0x74u) != 0x70u : xb_rs(44) != 7 || xb_rs(48)) return 0;
+#if defined(XB_D3D_STATES_2417) && XB_D3D_STATES_2417 == 0x82755130u
+    /* Kameo's scissored text projects glyphs directly from c0..3.
+     * ALWAYS with no Z writes must fit like the depth-disabled batch. */
+    if (s_vs_addr == 0x8206d568u && xb_rs(200) && screen_ortho(s_const[0])) return 1;
+#endif
     return screen_ortho(s_const[0] + 12);
 }
 
@@ -308,6 +313,10 @@ static ID3D11GeometryShader *scene_projection(unsigned prim, const XbShader *ps,
         return NULL;
     }
 #endif
+    /* Soulcalibur IV's versus outline samples a blurred copy of the
+     * already projected depth. Expanding that quad projects it twice. */
+    if (s_vs_addr == 0xfbe555c4u && s_ps_addr == 0xfbe9532au &&
+        s_tex[0] && s_tex[0]->rtv && prim == 4) return NULL;
     int oversized = separate_layer(s_vp.w / s_game_w, s_vp.h / s_game_h);
     const XbShader *vs = xb_shader_find(s_vs_addr);
     if (!vs || vs->memexport || !vs->hlsl) return NULL;

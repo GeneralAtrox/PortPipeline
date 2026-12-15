@@ -261,6 +261,7 @@ void pvr_vram_dump(u32 scene);
 
 /* pvr_tex.c */
 int pvr_yuv_option(const char *value); /* --pvr-yuv simd|table|check (pvr_twiddle.c) */
+u64 pvr_tex_writes(void);
 void pvr_tex_invalidate(u32 offset, u32 size);
 ID3D11ShaderResourceView *pvr_tex_get(u32 tcw, u32 tsp); /* NULL: draw untextured (logged) */
 /* How a texture pack's image is sampled (pvr_states.c): 0 not a pack image, PVR_PACK_MIPPED in place of a mip-mapped
@@ -307,5 +308,6 @@ extern int g_pvr_keep;
 
 /* pvr_read.c: after each render, keeps a game frame (not an in-between one) for pvr_read_frame */
 void pvr_keep_frame(void);
+void pvr_restore_tick(void);
 
 #endif

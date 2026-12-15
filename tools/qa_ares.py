@@ -71,21 +71,42 @@ def pads_for(game, scene):
     return scene.get("pads", game.get("pads", []))
 
 
+def loadable(rom, folder):
+    """ares-64 takes a game code starting with C for a 64DD disk (Ocarina of Time is CZL).
+    Give it a scratch copy coded N; the header is outside the boot checksum."""
+    data = bytearray(Path(rom).read_bytes())
+    if data[0x3b:0x3c] != b"C":
+        return rom
+    data[0x3b] = ord("N")
+    copy = folder / "cart-ares.z64"
+    copy.write_bytes(data)
+    return copy
+
+
 def capture(game, scenes, rom, out, timeout=1500):
-    """Run ares once per distinct pad route. Returns (emulator, {scene id: PNG})."""
+    """Run ares once per distinct pad route. Returns (emulator, {scene id: (PNG, WAV or None)})."""
     ares = locate()
-    groups = {}
-    for scene in scenes:
-        groups.setdefault(json.dumps(pads_for(game, scene)), []).append(scene)
+    groups = []
+    for scene in sorted(scenes, key=lambda s: s["ares"]["frame"]):
+        key, start = json.dumps(pads_for(game, scene)), scene["ares"]["frame"]-scene.get("audio_window", 0)
+        # One recording at a time: audio windows that overlap need their own run.
+        group = next((g for k, g in groups if k == key and ("audio_window" not in scene or all(
+            s["ares"]["frame"] <= start for s in g if "audio_window" in s))), None)
+        if group is None:
+            groups.append((key, group := []))
+        group.append(scene)
     shots = {}
-    for i, (key, group) in enumerate(groups.items()):
+    for i, (key, group) in enumerate(groups):
         folder = out / f"route{i}"
         shutil.rmtree(folder, ignore_errors=True)
         folder.mkdir(parents=True)
         vis = sorted({s["ares"]["frame"] for s in group})
-        args = [str(ares["runner"]), str(SCRIPT), str(rom), "ares",
+        windows = sorted({(s["ares"]["frame"]-s["audio_window"], s["ares"]["frame"])
+                          for s in group if "audio_window" in s})
+        args = [str(ares["runner"]), str(SCRIPT), str(loadable(rom, folder)), "ares",
                 json.dumps(route(json.loads(key)), separators=(",", ":")),
-                json.dumps(vis, separators=(",", ":")), "--timeout", str(timeout)]
+                json.dumps(vis, separators=(",", ":")), json.dumps(windows, separators=(",", ":")),
+                "--timeout", str(timeout)]
         env = dict(os.environ, TEMP=str(folder), TMP=str(folder))
         with (folder/"log.txt").open("w") as log:
             subprocess.run(args, cwd=folder, env=env, stdout=log, stderr=subprocess.STDOUT,
@@ -93,9 +114,13 @@ def capture(game, scenes, rom, out, timeout=1500):
                            creationflags=getattr(subprocess, "CREATE_NO_WINDOW", 0))
         for scene in group:
             png = folder / f"ares-{scene['ares']['frame']}.png"
-            if not png.is_file():
-                raise FileNotFoundError(f"ares did not save VI {scene['ares']['frame']}, see {folder/'log.txt'}")
-            shots[scene["id"]] = png
+            wav = folder / f"ares-{scene['ares']['frame']}.wav" if "audio_window" in scene else None
+            if not scene["ares"].get("image", True):
+                png = None
+            for path in filter(None, (png, wav)):
+                if not path.is_file():
+                    raise FileNotFoundError(f"ares did not save {path.name}, see {folder/'log.txt'}")
+            shots[scene["id"]] = png, wav
     return ares, shots
 
 
@@ -115,9 +140,11 @@ def bless(game, scenes, force=False, root=qa_baselines.BASELINES, out=ROOT/".wor
                 print(f"{scene['id']}: kept existing {folder} (use --force)")
                 continue
             shutil.rmtree(folder)
-        extra = dict(info, ares_frame=scene["ares"]["frame"], pads=pads_for(game, scene))
+        extra = dict(info, ares_frame=scene["ares"]["frame"], pads=pads_for(game, scene),
+                     audio_window=scene.get("audio_window"))
+        png, wav = shots[scene["id"]]
         qa_baselines.capture(folder, f"ares-64 {commit[:12]} angrylion {ares['runner'].name}",
-                             scene["frame"], image=shots[scene["id"]], extra=extra)
+                             scene["frame"], audio=wav, image=png, extra=extra)
         print(f"{scene['id']}: ares VI {scene['ares']['frame']} -> {folder}")
 
 
@@ -152,8 +179,8 @@ def score(native, reference):
 def parity(scene, ref, shot):
     """(metrics, issues, missing) for N64 Gate 2A."""
     spec = scene.get("ares")
-    if not spec:
-        return {}, [], ["no ares-64 pairing in the scene manifest"]
+    if not spec or not spec.get("image", True):
+        return {}, [], [scene.get("no_reference", "no ares-64 pairing in the scene manifest")]
     if "image" not in ref:
         return {}, [], ["no ares-64 reference; bless it with tools/qa_ares.py"]
     info = ref.get("reference", {})

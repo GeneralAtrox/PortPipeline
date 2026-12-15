@@ -6,7 +6,8 @@
 #include <stdlib.h>
 #include <string.h>
 #include "xb_net.h"
-#include "netplay_ui.h"
+#include "np_match.h"
+#include "np_lobby.h"
 #include "netplay_chan.h"
 #include "np_discover.h"
 
@@ -37,15 +38,29 @@ extern SRWLOCK xb_room_lock;
 extern XbAdvert xb_host, xb_remote;
 extern u32 xb_ip, xb_title;
 extern u64 xb_online_id;
-extern volatile LONG xb_request_ui;
+#define XB_DIR_IP 0x7ff40100u
+#define XB_HOST_IP 0x7ff40001u
+u64 xb_hash(const char *text);
+int xb_directory_get(u32 ip, NpMatchRoom *room, XbAdvert *ad, int *ms);
+void xb_directory_tick(const char *game, const u8 *digest);
+void xb_directory_stop(void);
+int xb_advert_reply(void *packet, int len);
+int xb_connect_async(u32 ip, const u8 *kid);
+void xb_disconnect(int host);
+void xb_enum_closed(u32 token);
+void xb_tunnel_prepare(u32 ip);
+void xb_flush_send(const struct sockaddr_in *addr);
+void xb_tunnel_flush(const struct sockaddr_in *addr);
+u32 xb_live_request(u32 msg, u32 p, u32 len);
+u32 xb_search(u32 msg, u32 p);
 void xb_address(u32 p, u32 ip);
 int xb_key(u32 kid, u32 key, int live);
 int xb_session(unsigned ord, const TcArgs *a, u64 *result);
 void xb_invite(const XbRoom *room);
-void xb_rooms_init(void);
+int xb_rooms_init(void);
 void xb_rooms_tick(void);
 void xb_rooms_shutdown(void);
-int xb_find_rooms(XbRoom *rooms, int capacity);
+int xb_find_rooms(XbRoom *rooms, int capacity, u32 *fallback);
 u32 xb_probe(unsigned ord, const TcArgs *a);
 void xb_probe_stop(void);
 int xb_probe_start(void);

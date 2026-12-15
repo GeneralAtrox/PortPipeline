@@ -17,6 +17,7 @@ const PortMenuItem *sat_logos_menu(void); /* sat_logos.c */
 #include "sat_game.h"
 #include "sat_net.h"
 #include "console.h"
+#include "region_guard.h"
 #include "scene_json.h"
 #include "scene_dump.h"
 #include "present_cpu.h"
@@ -246,26 +247,77 @@ int console_install(const char *image, const char *work, const char *assets) /* 
     return -1;
 }
 
-int console_check_image(const char *image)
+/* A disc's identity matters even if a development run overrides the code file. */
+static int verified_disc(const char *cue, u8 **buf, u32 *n)
 {
     u8 raw[SAT_SECTOR];
-    const u8 *hdr = raw + 16; /* the data track's first sector: its user data starts after the 16-byte sync and header */
-    if (sat_disc_open(image)) return port_install_fail(4, "%s cannot be opened as a Saturn disc image", image);
-    if (!sat_disc_read(150, raw) || memcmp(hdr, "SEGA SEGASATURN ", 16))
-        return port_install_fail(5, "%s is not a Saturn disc (no SEGA SEGASATURN header)", image);
+    const u8 *hdr = raw + 16;
+    char detected[128], why[400];
+    if (sat_disc_open(cue) || !sat_disc_read(150, raw))
+        return port_media_fail(4, "Cannot read the Saturn disc %s.", cue);
+    if (!port_desc_sat_ip(hdr, sizeof raw - 16, detected, sizeof detected))
+        return port_media_mismatch(detected, "a Saturn disc");
 #ifdef SAT_PRODUCT
-    if (memcmp(hdr + 0x20, SAT_PRODUCT, sizeof SAT_PRODUCT - 1))
-        return port_install_fail(5, "%s is another game than this port's " SAT_GAME_NAME " (product %.10s, wanted " SAT_PRODUCT ")", image,
-                                 hdr + 0x20);
-#endif
-    {
-        u8 *code = NULL;
-        u32 n = 0;
-        char why[400];
-        int bad = sat_image_from_disc(&code, &n, why, sizeof why); /* the code image's files and SHA-256 (sat_image.c) */
-        free(code);
-        if (bad > 0) return port_install_fail(bad, "%s: %s", image, why);
-        if (!bad) port_log("setup: the code image's files are on %s (%u bytes, SHA-256 as this build's)\n", image, n);
+    if (memcmp(hdr + 0x20, SAT_PRODUCT, sizeof SAT_PRODUCT - 1)) {
+        char supported[] = "Saturn product " SAT_PRODUCT;
+        size_t end = sizeof supported - 1;
+        while (end && supported[end-1] == ' ') supported[--end] = 0;
+        return port_media_mismatch(detected, supported);
     }
+#endif
+    int code = sat_image_from_disc(buf, n, why, sizeof why);
+    if (code == 5) {
+        port_log("media: %s\n", why);
+#ifdef SAT_IMAGE_SHA256
+        char supported[96];
+        snprintf(supported, sizeof supported, "the revision with code SHA-256 starting %.16s", SAT_IMAGE_SHA256);
+        return port_media_mismatch(detected, supported);
+#endif
+    }
+    if (code > 0) return port_media_fail(code, "%s: %s", cue, why);
+    return 0; /* no image_files leaves *buf NULL */
+}
+
+int console_check_image(const char *image)
+{
+    u8 *buf = NULL;
+    u32 n;
+    int code = verified_disc(image, &buf, &n);
+    free(buf);
+    return code;
+}
+
+int sat_load_verified_image(const char *cue, const char *path, int explicit_image, u8 **buf, u32 *n, char *what, size_t cap)
+{
+    if (*cue) {
+        int code = verified_disc(cue, buf, n);
+        if (code) return code;
+        if (*buf && !explicit_image) {
+            snprintf(what, cap, "built from the disc %s", cue);
+            return 0;
+        }
+        free(*buf);
+    }
+    *buf = NULL;
+    FILE *f = port_fopen(path, "rb");
+    if (!f) return port_media_fail(4, "Cannot open the code image %s.", path);
+    long len = fseek(f, 0, SEEK_END) ? -1 : ftell(f);
+    if (len > 0 && len <= 0x100000 && !fseek(f, 0, SEEK_SET)) *buf = malloc((size_t)len);
+    int ok = *buf && fread(*buf, 1, (size_t)len, f) == (size_t)len;
+    fclose(f);
+    if (!ok) {
+        free(*buf);
+        return port_media_fail(4, "Cannot read a work RAM image from %s.", path);
+    }
+    *n = (u32)len;
+#ifdef SAT_IMAGE_SHA256
+    char hash[65];
+    if (!port_sha256_hex(*buf, *n, hash) || strcmp(hash, SAT_IMAGE_SHA256)) {
+        free(*buf);
+        if (!hash[0]) return port_media_fail(1, "Cannot hash %s.", path);
+        return port_media_fail(5, "%s has SHA-256 %.16s... but %s requires %.16s...", path, hash, SAT_GAME_NAME, SAT_IMAGE_SHA256);
+    }
+#endif
+    snprintf(what, cap, "%s", path);
     return 0;
 }

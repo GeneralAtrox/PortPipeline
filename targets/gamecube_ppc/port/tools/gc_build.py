@@ -106,14 +106,16 @@ def build(self, BASE, RUNTIME, GC, REPO, KIT_RUNTIME, SHARED_RUNTIME, CXX_FLAGS,
              f"/Fo{self.obj}\\"]
     flags += lua_flags
     newest_h = max(p.stat().st_mtime for p in list(RUNTIME.glob("*.h")) + [GC / "runtime" / "tc_rt.h"])
+    variant = self.variant or "release"
     generated_headers = [RUNTIME / "gc_port.h", GC / "runtime" / "tc_rt.h"]
     manifest = self.out / "port.json"
     active = json.loads(manifest.read_text(encoding="utf-8")).get("nativise", []) if manifest.exists() else gc_nativise.PASSES
-    if "inline_mem" in active:
+    if variant == "release":
+        generated_headers.extend([RUNTIME / "gc_guest_mem.h", pathlib.Path(__file__)])
+    if variant == "release" or "inline_mem" in active:
         generated_headers.extend([RUNTIME / "gc.h", RUNTIME / "gc_inline_mem.h"])
     if "direct_call" in active:
         generated_headers.append(RUNTIME / "gc_direct_call.h")
-    variant = self.variant or "release"
     stamp = self.out / "gc_variant.txt"
     changed = (stamp.read_text() if stamp.exists() else "release") != variant
     if changed:
@@ -147,6 +149,13 @@ def build(self, BASE, RUNTIME, GC, REPO, KIT_RUNTIME, SHARED_RUNTIME, CXX_FLAGS,
     for unit, includes in cpp_includes.items():
         if unit in kit_stale:
             batches.append((["/O2", "/W4", "/WX", *CXX_FLAGS, *includes], [unit]))
+    # Keep the kit, shared sources and diagnostic builds on their usual paths.
+    if variant == "release":
+        guest = [s for s in other_stale if s.stem.startswith(("fn_", "shard_")) and self.gen in s.parents]
+        fast = set(guest)
+        other_stale = [s for s in other_stale if s not in fast]
+        batches.extend((["/O2", "/W3", *CXX_FLAGS, "/FIgc_guest_mem.h"], guest[at:at + 1500])
+                       for at in range(0, len(guest), 1500))
     batches.extend((["/O1", "/W3", *CXX_FLAGS], other_stale[at:at + 1500]) for at in range(0, len(other_stale), 1500))
     compiled = 0
     for extra_flags, sources in batches:

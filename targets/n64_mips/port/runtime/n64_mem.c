@@ -1,5 +1,6 @@
 #include "n64.h"
 #include "cart.h"
+#include "region_guard.h"
 Machine m;
 u8 ram[MAX_RAM], *rom;
 u32 rom_size;
@@ -16,22 +17,57 @@ void n64_map(void) {
     }
 }
 
-int n64_boot(const char *path,u32 size) {
-    FILE *f=fopen(path,"rb");
-    if (!f) return 0;
-    fseek(f,0,SEEK_END);
-    long n=ftell(f);
-    rewind(f);
-    if (n<0x101000 || n>0xfc00000 || (size!=MAX_RAM && size!=MAX_RAM/2)) {
-        fclose(f);
-        return 0;
+/* Match tools/n64rom.py. A filename says nothing about the byte order. */
+static int normalize(u8 *data,u32 length) {
+    u32 magic=be32(data);
+    if (magic==0x80371240u) return 1;
+    if (magic!=0x37804012u && magic!=0x40123780u) return 0;
+    u32 mask=magic==0x37804012u?1u:3u;
+    for (u32 i=0;i<length;i+=4) {
+        u8 word[4];
+        memcpy(word,data+i,4);
+        for (u32 j=0;j<4;j++) data[i+j]=word[j^mask];
     }
-    free(rom);
-    rom_size=(u32)n;
-    rom=malloc(rom_size);
-    int ok=rom && fread(rom,1,rom_size,f)==rom_size && be32(rom)==0x80371240;
+    return 1;
+}
+
+int n64_load_cart(const char *path,u8 **data,u32 *length) {
+    FILE *f=port_fopen(path,"rb");
+    if (!f) return port_media_fail(4,"Cannot open cartridge %s.",path);
+    long n=fseek(f,0,SEEK_END)?-1:ftell(f);
+    if (n<0 || fseek(f,0,SEEK_SET)) {
+        fclose(f);
+        return port_media_fail(4,"Cannot read cartridge %s.",path);
+    }
+    if (n<0x101000 || n>0xfc00000 || (n&3)) {
+        fclose(f);
+        return port_media_fail(5,"Invalid N64 cartridge size for %s.",path);
+    }
+    u8 *buf=malloc((size_t)n);
+    int ok=buf && fread(buf,1,(size_t)n,f)==(size_t)n;
     fclose(f);
-    if (!ok) return 0;
+    if (!ok) {
+        free(buf);
+        return port_media_fail(4,"Cannot read cartridge %s.",path);
+    }
+    int code=normalize(buf,(u32)n)?n64_verify_cart(buf,(u32)n):
+        port_media_fail(5,"%s is not a z64, v64 or n64 cartridge.",path);
+    if (code) {
+        free(buf);
+        return code;
+    }
+    *data=buf;
+    *length=(u32)n;
+    return 0;
+}
+
+int n64_boot(const char *path,u32 size) {
+    if (size!=MAX_RAM && size!=MAX_RAM/2) return port_media_fail(1,"Invalid N64 RAM size.");
+    u8 *buf;
+    int status=n64_load_cart(path,&buf,&rom_size);
+    if (status) return status;
+    free(rom);
+    rom=buf;
     memset(&m,0,sizeof(m));
     memset(ram,0,size);
     m.ram_size=size;
@@ -39,7 +75,7 @@ int n64_boot(const char *path,u32 size) {
     Cpu *c=&m.cpu;
     c->pc=CART_ENTRY;
     u8 *code=span(c->pc,0x100000);
-    if (!code) return 0;
+    if (!code) return port_media_fail(1,"Invalid N64 entry point.");
     memcpy(code,rom+4096,0x100000);
     c->r[20]=1;
     c->r[22]=CART_SEED;
@@ -73,7 +109,7 @@ int n64_boot(const char *path,u32 size) {
     cart_storage=CART_STORAGE;
     cart_pak=CART_PAK;
     if (cart_storage==FLASH_BYTES) memset(m.storage,0xff,FLASH_BYTES);
-    return 1;
+    return 0;
 }
 
 static u8 *slow(Cpu *c,u32 *a,u32 n,int store) {

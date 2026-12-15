@@ -7,7 +7,7 @@ import csv
 import pathlib
 import re
 
-from xbp_bound_ltcg import ltcg_roles, misnamed_thunks, ram_only_helper, sdk_leaf  # noqa: F401
+from xbp_bound_ltcg import ltcg_roles, misnamed_thunks, ram_only_helper, sdk_leaf, xinput_close  # noqa: F401
 
 ROLE_IDS = {"d3d": 1, "d3d_create": 2, "present": 3, "dsound": 4, "dsound_create": 5, "xin_init": 6, "xin_devices": 7,
             "xin_changes": 8, "xin_open": 9, "xin_state": 10, "xin_other": 11, "refused": 12, "kernel_jmp": 13, "libc": 14,
@@ -15,8 +15,8 @@ ROLE_IDS = {"d3d": 1, "d3d_create": 2, "present": 3, "dsound": 4, "dsound_create
 # XBP_LIBC_* in runtime/xbp.h: C runtime and XAPI leaf functions the host answers when the translator refuses them
 LIBC = {"memmove": 1, "memcpy": 1, "strcpy": 2, "strstr": 3, "_alldiv": 4, "_allrem": 5, "_aulldiv": 6, "_aullrem": 7,
         "_aulldvrm": 8, "_aullshr": 9, "_allshr": 10, "QueryPerformanceCounter": 11, "OutputDebugStringA": 12,
-        "_output": 13, "_woutput": 14, "_setjmp3": 15, "_setjmp": 15, "setjmp": 15, "longjmp": 16}
-SETJMP, LONGJMP = 15, 16  # longjmp is always the host's (runtime/xbp_sj.c); a setjmp call site is translated to return twice
+        "_output": 13, "_woutput": 14, "_setjmp3": 15, "_setjmp": 15, "setjmp": 15, "longjmp": 16, "lstrcpynA": 17}
+SETJMP, LONGJMP, LSTRCPYNA = 15, 16, 17  # longjmp is always the host's (runtime/xbp_sj.c); a setjmp call site is translated to return twice
 XINPUT = {"XInitDevices": "xin_init", "XGetDevices": "xin_devices", "XGetDeviceChanges": "xin_changes",
           "XInputOpen": "xin_open", "XInputGetState": "xin_state", "XInputClose": "xin_other",
           "XInputSetState": "xin_other", "XInputGetCapabilities": "xin_caps", "XInputPoll": "xin_other"}

@@ -86,6 +86,10 @@ def run(gen, exe, check, jobs, asan=False, game_src=None, extra_src=(), o1=False
     rc, res = obj / "game_version.rc", obj / "game_version.res"  # the exe's name for Windows: the game's (exe_version.py)
     rc.write_text(exe_version.rc_text(exe_version.game_name(gen, "SAT_GAME_NAME") or "Saturn game", exe.name), encoding="utf-8")
     rcline = "" if check else subprocess.list2cmdline(["rc", "/nologo", "/fo", str(res), str(rc)]) + "\r\nif errorlevel 1 exit /b 1\r\n"
+    import lua_kit
+    mod_units = []
+    lua_kit.configure("saturn_sh2", exe.parent, mod_units, cl, game=gsrc)
+    kit.extend(map(str, mod_units))
     cl += CXX_FLAGS  # for the base's C++ files (the C files ignore them)
     if check:
         cl += ["/c"] + kit + cxx

@@ -39,6 +39,7 @@ static void window_frame_shown(void)   /* xb_gpu_present */
 }
 
 #ifdef XB_D3D_STATES_3529
+#include "rewind.h"
 /* The XDK can hand the presenting device from the intro thread to the game. Keep the base's
  * window and message pump on one host thread while guest threads submit the offscreen frame. */
 static HANDLE s_window_ready, s_window_frame;
@@ -49,12 +50,15 @@ static DWORD WINAPI window_thread_3529(void *unused)
     gfx_lock_present_thread();
     gfx_lock();
     if (!gfx_open_window()) xb_stop("d3d_host", "the base's window did not open", 0);
+    rewind_scrub_on_window();
     SetEvent(s_window_ready);
     gfx_unlock();
     for (;;) {
         if (WaitForSingleObject(s_window_frame, 8) == WAIT_OBJECT_0) {
             gfx_lock();
             present_show();
+            /* Only the SDL owner can pump the modal. History is stable under gfx_lock. */
+            (void)rewind_scrub_paused();
             gfx_unlock();
         }
         gfx_pump();

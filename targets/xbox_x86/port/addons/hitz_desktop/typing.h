@@ -95,6 +95,7 @@ static unsigned hitz_next_key(u32 field)
         previous = field;
         count = next = 0;
     }
+    if (xbp_local.modal) return 0; /* a screen over the game owns the keyboard */
     pg_native_text(field != 0);
     if (!field) return 0;
     int n = pg_native_text_take(pending + count, (int)sizeof pending - (int)count);

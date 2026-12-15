@@ -39,6 +39,17 @@ CACHES = ("meta_cache.json",)  # gen_gate.MetaCache: rows of the meta.json files
 CONTENT_NAMED = re.compile(r"[\\/]state[\\/]fsca[\\/][0-9a-f]{16}\.bin$")
 
 
+
+def engine(cfg, cli_tx=None):
+    """True (and says so) when build.py should give gen_port.py --engine itself: a build with translator C (--tx or
+    game.json "translator_c"), whose engine would otherwise stay logging stubs (Power Stone 2 built without --engine
+    stubbed its whole render library). DP_TX_SKELETON=1 keeps the skeleton."""
+    if not (cli_tx or (cfg.get("translator_c") or {}).get("dir")) or os.environ.get("DP_TX_SKELETON") == "1":
+        return False
+    print("build.py: translator C: --engine on, the engine compiled rather than left as stubs (DP_TX_SKELETON=1: off)")
+    return True
+
+
 def memo_json(read):
     """read (core/paths.read_json), with each meta.json parsed once and the same dict handed to every caller (all of them
     only read it); any other file, or a call with a default, is read as before."""

@@ -5,8 +5,13 @@
 #include <bcrypt.h>
 #include <string.h>
 #include "dc_vmu.h"
+#ifdef PORT_LUA_MODS
+#include "lua_mods.h"
+#endif
 #include "dc_rewind.h"
 #include "port_addon.h"
+#include "session.h"
+#include "../sdk/vmu_flash.h"
 #pragma comment(lib, "bcrypt.lib")
 
 static char profile[32];
@@ -30,6 +35,12 @@ void dc_vmu_profile(void)
         }
         names[k] = a->name;
     }
+#ifdef PORT_LUA_MODS
+    if (!n && mod_profile() && !host_arg("--save-dir")) {
+        sprintf_s(profile, sizeof profile, "profiles/%s/", mod_profile());
+        return;
+    }
+#endif
     if (!n) return;
     for (unsigned i = 0; i < n; i++) {
         unsigned len = (unsigned)strlen(names[i]) + 1;
@@ -61,6 +72,10 @@ static void card_path(char file[64], const char *name)
 
 int dc_vmu_read(const char *name, void *data, u32 size)
 {
+    if (np_current()) { /* online: every peer starts from the same blank card, never its own files */
+        session_save_read(name, data, size, 0); /* a replay of the run gets the blank card too */
+        return 0;
+    }
     if (*profile && *profile != '!') {
         char file[64];
         card_path(file, name);
@@ -78,4 +93,32 @@ int dc_vmu_write(const char *name, const void *data, u32 size)
     card_path(file, name);
     dc_rewind_barrier();
     return host_save_write(file, data, size);
+}
+
+/* A socket's (0 A1 .. 7 D2) card image: the player's file offline, a blank card in memory online (dc_vmu_read), and
+ * loaded again each time play goes online or offline, so a room never sees a player's saves and the saves come back
+ * untouched after it. *online is what the image holds (-1: nothing yet). 0: kept; 1: loaded; 2: loaded, its root
+ * block fixed (worth writing back). tag starts the log's lines. */
+int dc_vmu_follow(u32 socket, u8 *image, int *online, const char *tag)
+{
+    char name[16] = "vmu_save_A1.bin";
+    int now = np_current() != NULL, got, fixed = 0;
+    char where = (char)('A' + socket / 2u);
+    if (*online == now) return 0;
+    name[9] = where, name[10] = (char)('1' + socket % 2u);
+    if (*online >= 0)
+        port_log("%s: %c%u: %s\n", tag, where, 1u + socket % 2u,
+                 now ? "online play: a blank card in memory, the player's file kept as it is" : "offline: the player's card again");
+    *online = now;
+    got = dc_vmu_read(name, image, VMFS_SIZE);
+    if (got != 1 || !vmfs_formatted(image)) {
+        vmfs_format(image);
+        port_log("%s: %c%u: a blank card%s\n", tag, where, 1u + socket % 2u,
+                 got < 0 ? " (not kept: a --fixed-clock run without --save-dir)" : "");
+    } else {
+        fixed = vmfs_fix_root(image);
+    }
+    port_log("%s: %c%u: memory card, %u of %u blocks free\n", tag, where, 1u + socket % 2u, vmfs_free(image),
+             VMFS_USER_BLOCKS);
+    return 1 + !!fixed;
 }

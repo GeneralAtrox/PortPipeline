@@ -7,6 +7,48 @@ static __declspec(thread) NpSession *active;
 void np_mark_live(NpSession *s) { active = s; }
 NpSession *np_current(void) { return active; }
 
+/* host, lock held */
+static uint32_t taken_seats(const NpSession *s)
+{
+    uint32_t seats = 1;
+    for (int i = 0; i < MAX_PEERS; i++) {
+        const Peer *p = &s->peer[i];
+        if (p->up && p->slot && !p->leaving && !p->lost) seats |= 1u << p->slot;
+    }
+    return seats;
+}
+
+/* host, lock held, while the setup is held back: the welcome comes only with the setup, so a waiting joiner is told
+ * its seat and who else is here. A copy that does not know the message ignores it. */
+void np_tell_seats(NpSession *s, int pi)
+{
+    Peer *p = &s->peer[pi];
+    uint8_t m[3] = {M_SEATS, (uint8_t)p->slot, (uint8_t)taken_seats(s)};
+    if (m[2] == p->seats_told) return;
+    p->seats_told = m[2];
+    send_msg(s, pi, 1, m, sizeof m);
+}
+
+void np_lobby_rtts(NpSession *s, uint32_t ms[NP_MAX_PLAYERS])
+{
+    memset(ms, 0, sizeof(*ms) * NP_MAX_PLAYERS);
+    L(s);
+    for (int i = 0; i < MAX_PEERS; ++i) {
+        const Peer *p = &s->peer[i];
+        if (!p->up || p->lost || p->leaving || (s->host && !p->slot)) continue;
+        ms[s->host ? p->slot : 0] = s->t.stats(s->t.self, i)->rtt_ms;
+    }
+    U(s);
+}
+
+uint32_t np_lobby_seats(NpSession *s)
+{
+    L(s);
+    uint32_t seats = s->host ? taken_seats(s) : s->seats;
+    U(s);
+    return seats;
+}
+
 /* One writer (game thread, lock held). Sequence is odd during publication.
  * Interlocked words also keep 32-bit builds free of torn reads. */
 void np_publish(NpSession *s)

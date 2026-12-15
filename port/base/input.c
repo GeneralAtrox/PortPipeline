@@ -36,6 +36,7 @@
 #include "console.h"
 #include "host.h"
 #include "session.h"
+#include "qa_step.h"
 #include "game_log.h"
 #include "input_priv.h"
 
@@ -209,7 +210,7 @@ static void claim_player(HostDevice *d, const PadState *s)
     if (d->player != NO_PLAYER || !(s->b || s->x || s->y || s->l >= TRIGGER_USED || s->r >= TRIGGER_USED)) return;
     for (int i = 0; i < g_dev_n; i++)
         if (g_dev[i].player != NO_PLAYER) taken |= 1u << g_dev[i].player;
-    for (int p = 0; p < g_pads_max; p++)
+    for (int p = 0, cap = port_pads_max(); p < cap; p++)
         if (!(taken & (1u << p))) {
             d->player = p;
             port_log("input: device %u is player %d\n", (unsigned)d->id, p + 1);
@@ -269,7 +270,8 @@ static void events_read(void)
 u32 host_pads_read(HostPad pad[HOST_PADS])
 {
     PadState s[HOST_PADS] = {0};
-    const u32 n = g_pads_max > HOST_GAME_PADS ? (u32)g_pads_max : (u32)HOST_GAME_PADS; /* players 1..4, or as many as the cap */
+    const int cap = port_pads_max(); /* --pads, else the game's count (port_game_max_pads) */
+    const u32 n = cap > HOST_GAME_PADS ? (u32)cap : (u32)HOST_GAME_PADS; /* players 1..4, or as many as the cap */
     KbmPad kbm = {0};
     u32 connected = input_script_players(), own = 0, load = autoload_buttons(&own); /* autoload.c: a load it drives */
     pad_style_tick();
@@ -277,7 +279,7 @@ u32 host_pads_read(HostPad pad[HOST_PADS])
         pad_virtual_tick(); /* --virtual-pad: a test driver's SDL gamepad, pressed before the devices are read */
         read_keyboard(SDL_GetKeyboardState(NULL), &kbm);
         if (kbm.any) pad_style_used(0u);
-        input_scan_devices(g_pads_max), console_pads_changed();
+        input_scan_devices(cap), console_pads_changed();
         for (int i = 0; i < g_dev_n; i++) {
             PadState one = read_device(&g_dev[i]);
             if (!device_in_use(&g_dev[i], &one)) one = (PadState){0};
@@ -319,6 +321,7 @@ u32 host_pads_read(HostPad pad[HOST_PADS])
     if (!g_right[0][0]) g_right[0][0] = (s8)(kbm.b & HOST_PAD_RS_LEFT ? -128 : kbm.b & HOST_PAD_RS_RIGHT ? 127 : 0);
     if (!g_right[0][1]) g_right[0][1] = (s8)(kbm.b & HOST_PAD_RS_UP ? -128 : kbm.b & HOST_PAD_RS_DOWN ? 127 : 0);
     port_twin_apply(pad);
+    qa_step_pad(&pad[0]);
     if (!session_inputs_deferred()) {
         session_pad(&pad[0]); /* recorded, or the replay's */
         for (u32 p = 0; p < n; p++) /* players 2..8 and the right sticks too, so a game several play replays */
@@ -328,7 +331,7 @@ u32 host_pads_read(HostPad pad[HOST_PADS])
     events_read();
     port_pad_stick_apply(pad);
     input_ex_note(pad);
-    connected &= (1u << g_pads_max) - 1u;
+    connected &= (1u << cap) - 1u;
     game_log_pads(pad, connected);
     memcpy(g_pads, pad, sizeof g_pads);
     g_pads_on = connected;
@@ -350,4 +353,4 @@ int port_pad_player(int player, HostPad *pad)
     return on;
 }
 
-int port_pads_max(void) { return g_pads_max; }
+int port_pads_max(void) { return g_pads_max ? g_pads_max : port_game_max_pads(); }

@@ -64,6 +64,25 @@ u32 k1_texture_bytes(const K1SysConfig *c) { return ((c->texture_memory_size + 7
 u32 *k1_global_param(void) { return g_head ? &g_head[HEAD_GLOBAL] : NULL; }
 u32 *k1_list_state(void) { return g_head ? &g_head[HEAD_STATE] : NULL; }
 
+/* A load can repurpose memory after both lists have been built. Only keep the
+ * uploads after the last append. Overflow or a changed list takes the normal path. */
+#define LATE_UPLOADS 128u
+static PvrLateUpload g_late[LATE_UPLOADS];
+static u32 g_end[K1_LISTS], g_late_count;
+
+void k1_note_upload(u32 at, u32 bytes, u32 format)
+{
+    if (!g_head || !bytes || at >= PVRX_VRAM_SIZE || bytes > PVRX_VRAM_SIZE - at) return;
+    if (g_head[PVRX_LIST_OPAQUE] == g_head[HEAD_START + PVRX_LIST_OPAQUE] ||
+        g_head[PVRX_LIST_TRANSLUCENT] == g_head[HEAD_START + PVRX_LIST_TRANSLUCENT]) return;
+    if (memcmp(g_end, g_head, sizeof g_end)) {
+        memcpy(g_end, g_head, sizeof g_end);
+        g_late_count = 0;
+    }
+    if (g_late_count < LATE_UPLOADS) g_late[g_late_count] = (PvrLateUpload){at, bytes, format};
+    if (g_late_count <= LATE_UPLOADS) g_late_count++;
+}
+
 /* Lays the head and the lists out in the vertex buffer; bytes[i] are the lists' wishes (scaled down if they do not
  * fit), and fills desc as Kamui does. */
 static s32 make_lists(K1VertexBuffDesc *desc, const u32 wishes[K1_LISTS], u32 direct)
@@ -81,6 +100,7 @@ static s32 make_lists(K1VertexBuffDesc *desc, const u32 wishes[K1_LISTS], u32 di
     if (direct < K1_LISTS) bytes[direct] = 0; /* its room is elsewhere: the others do not give up any of theirs */
 #endif
     for (u32 i = 0; i < K1_LISTS; i++) total += bytes[i];
+    g_late_count = 0;
     g_head = host(g_buffer);
     memset(g_head, 0, HEAD_BYTES);
     at = (g_buffer & AREA_MASK) | P2_BASE;
@@ -213,6 +233,7 @@ KMSTATUS kmRender(void)
 {
     PvrPass pass;
     if (!g_head) return K1_ERROR;
+    u32 late = g_late_count <= LATE_UPLOADS && !memcmp(g_end, g_head, sizeof g_end) ? g_late_count : 0;
     memset(&pass, 0, sizeof pass);
     for (u32 i = 0; i < K1_LISTS; i++) {
         u32 start = guest_fold(g_head[HEAD_START + i]), end = guest_fold(g_head[HEAD_TABLE + i]);
@@ -239,7 +260,8 @@ KMSTATUS kmRender(void)
         pvr_set_fog_vertex(regs[K1_FOG_COL_VERT]);
     }
     hw_check_scene(&pass, 1u);
-    pvr_render(&pass, 1u);
+    pvr_render_buffered(&pass, g_late, late);
+    g_late_count = 0;
     hw_check_rendered(&pass, 1u);
     if (k1_render_done) k1_render_done();
     return K1_OK;

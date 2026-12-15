@@ -258,6 +258,7 @@ int np_slot(const NpSession *s) { return s->host ? 0 : s->slot; }
 int np_delay(const NpSession *s) { return s->delay; }
 int np_hash_every(const NpSession *s) { return s->every; }
 uint32_t np_host_ticks(const NpSession *s) { return s->host_ticks; }
+int np_catching_up(const NpSession *s) { return !s->host && !s->ready; }
 NpEnd np_end(const NpSession *s) { return s->end; }
 uint64_t np_waited_us(const NpSession *s) { return s->waited_us; }
 
@@ -268,7 +269,7 @@ void np_set_setup(NpSession *s, const void *blob, uint32_t len)
     s->setup = len ? (uint8_t *)malloc(len) : NULL;
     s->setup_len = s->setup ? len : 0;
     if (s->setup) memcpy(s->setup, blob, len);
-    s->setup_set = 1;
+    s->setup_set = 1, s->setup_got = s->setup_len; /* np_setup gives the host its own blob too */
     U(s);
 }
 
@@ -297,6 +298,7 @@ int np_join(NpSession *s, uint32_t give_up_ms)
         s->joined = 1;
         r = NP_GO;
     } else if (s->full) s->end = NP_END_FULL, r = NP_STOP;
+    else if (s->host_left) s->end = NP_END_HOST_LEFT, r = NP_STOP; /* it said goodbye: don't reconnect */
     else if (t >= give_up_ms) s->end = NP_END_NO_HOST, r = NP_STOP;
     else if (st == NET_TIMED_OUT || st == NET_CLOSED) {
         free(s->state);

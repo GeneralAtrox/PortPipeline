@@ -64,6 +64,7 @@ static int start_note(const char *note, int want, int play_run, int in_match)
 static u32 p16(u32 a) { return (sat_peek32(a & ~3u) >> (16u - 8u * (a & 2u))) & 0xffffu; }
 static u32 p8(u32 a) { return (sat_peek32(a & ~3u) >> (24u - 8u * (a & 3u))) & 0xffu; }
 static u32 edges(void) { return ~p16(M.edge) & 0xffffu; } /* the game keeps its newly pressed buttons active-low */
+u32 sat_menu_edge_at(void) { return M.edge; }
 static u32 call(u32 fn, u32 r4, u32 r5, u32 r6, u32 r7)
 {
     TcArgs c;
@@ -147,6 +148,7 @@ typedef struct { u32 select, mode, team_mode, cursor, four, count, box[4]; } Fig
 static const FightGame F = SAT_MENUS_FIGHT;
 static int g_fight;      /* the choice is offered this run */
 static int g_last;       /* the last choice (0: 1 VS 1), where the cursor starts next time */
+void sat_menus_pick_fight(int c) { g_last = c; }
 static int g_team_wait;  /* 2 VS 2: the robot select is running with the four-robot mode */
 static u32 g_asked, g_two;
 
@@ -303,7 +305,10 @@ static void online_leave(u32 fn)
             sat_online_hub(O.x, O.y + O.rows, 1);
             if (g_extra == 2) text(O.x, O.y + O.rows + 1u, "         ", 9);
         }
-        else text(O.x, O.y + O.rows, "JOIN GAME", 9), text(O.x, O.y + O.rows + 1u, "HOST GAME", 9);
+        else {
+            text(O.x, O.y + O.rows, SAT_G(online_screen) ? "ONLINE" : "JOIN GAME", 9);
+            if (g_extra == 2) text(O.x, O.y + O.rows + 1u, "HOST GAME", 9);
+        }
     } else if (fn == O.move) { /* the game's move stops at its last item: on to the kit's lines, with its sound */
         cur = p16(g_cur_at);
         if ((edges() & DOWN) && cur == g_cur_before && cur + 1u >= O.rows && cur + 1u < O.rows + (sat_net_on() ? 1u : g_extra)) wr16(g_cur_at, (u16)(cur + 1u)), sat_menu_sound();
@@ -316,7 +321,8 @@ static void online_leave(u32 fn)
         wr16(M.edge, (u16)(p16(M.edge) | A | C | START)); /* not the hub's: its entry 12 is a debug screen */
         g_opened++;
         if (sat_net_on()) sat_online_choose();
-        else if (session_replaying()) game_log_line("menus: %s: not run while a recording is replayed", cur == O.rows ? "JOIN GAME" : "HOST GAME");
+        else if (session_replaying()) game_log_line("menus: %s: not run while a recording is replayed", SAT_G(online_screen) ? "ONLINE" : cur == O.rows ? "JOIN GAME" : "HOST GAME");
+        else if (SAT_G(online_screen)) SAT_G(online_screen)();
         else if (cur == O.rows) sat_game_lobby_join(cur, O.box);
         else sat_game_lobby_host(cur, O.box);
         wr16(M.edge, 0xffffu); /* nothing newly pressed when the hub goes on */
@@ -324,8 +330,10 @@ static void online_leave(u32 fn)
 }
 static int online_start(int play_run)
 {
-    g_extra = sat_net_on() ? 1u : 2u;
-    return g_online = start_note("*online-menu", g_online_want, play_run, sat_lobby_match);
+    g_extra = sat_net_on() || SAT_G(online_screen) ? 1u : 2u;
+    g_online = start_note("*online-menu", g_online_want, play_run, sat_lobby_match);
+    if (g_online && SAT_G(online_screen)) sat_pad_attach(1); /* from the start: the game looks for a second pad only as it starts */
+    return g_online;
 }
 static void online_end(void) { if (g_online) port_log("menus: JOIN GAME or HOST GAME opened %u times\n", g_opened); }
 static int online_is(void) { return g_online; }

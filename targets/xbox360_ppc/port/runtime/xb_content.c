@@ -4,7 +4,7 @@
 #include <windows.h>
 #include <stdlib.h>
 #include <string.h>
-#include "xb.h"
+#include "xb_net.h"
 #include "xb_game.h"
 #include "path_utf8.h"
 
@@ -20,7 +20,7 @@ typedef struct { char root[64]; char dir[MAX_PATH]; } Mount;
 static Mount s_mounts[8];
 static SRWLOCK s_lock = SRWLOCK_INIT;
 
-static void save_dir(char *out, unsigned room)
+void xb_save_dir(char *out, unsigned room)
 {
     const char *d = getenv("XB_SAVE_DIR");
     if (!d) d = host_arg("--save-dir");
@@ -48,7 +48,7 @@ static void package_dir(u32 data, char *out, unsigned room)
     size_t n;
     guest_text(data + CONTENT_NAME, name, sizeof name);
     if (!name[0] || strpbrk(name, "\\/:*?\"<>|") || strstr(name, "..")) xb_stop("bad_path", "a content package name the host cannot hold", data);
-    save_dir(out, room);
+    xb_save_dir(out, room);
     n = strlen(out);
     if (n + 1 + strlen(name) >= room) xb_stop("bad_path", "a path longer than the host's", data);
     out[n] = '\\';
@@ -144,7 +144,7 @@ static int next_package(u32 out)
         u8 record[CONTENT_DATA_SIZE];
         DWORD got = 0;
         if (s_list_find == INVALID_HANDLE_VALUE) {
-            save_dir(pattern, sizeof pattern);
+            xb_save_dir(pattern, sizeof pattern);
             strcat_s(pattern, sizeof pattern, "\\*");
             s_list_find = port_find_first_file(pattern, &fd);
             if (s_list_find == INVALID_HANDLE_VALUE) return 0;
@@ -152,7 +152,7 @@ static int next_package(u32 out)
             return 0;
         }
         if (!(fd.dwFileAttributes & FILE_ATTRIBUTE_DIRECTORY) || fd.cFileName[0] == '.') continue;
-        save_dir(path, sizeof path);
+        xb_save_dir(path, sizeof path);
         strcat_s(path, sizeof path, "\\");
         strcat_s(path, sizeof path, fd.cFileName);
         strcat_s(path, sizeof path, "\\" RECORD_NAME);
@@ -178,7 +178,7 @@ static u32 profile_blob(u32 entry, int write)
     DWORD n = 0;
     u32 key = rd32(entry + 16), p = rd32(entry + 36), len = rd32(entry + 32);
     if (key < 0x63e83ffdu || key > 0x63e83fffu || !p || len > 1000) return ERROR_INVALID_PARAMETER;
-    save_dir(path, sizeof path);
+    xb_save_dir(path, sizeof path);
     char leaf[32];
     sprintf_s(leaf, sizeof leaf, "\\profile-%08x.bin", key);
     if (strcat_s(path, sizeof path, leaf)) return ERROR_INVALID_NAME;

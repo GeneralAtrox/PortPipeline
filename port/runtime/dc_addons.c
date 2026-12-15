@@ -5,6 +5,7 @@
 #include <string.h>
 #include "gfx/gfx.h"
 #include "dc_addons.h"
+#include "mod_support.h"
 #include "dc_vmu.h"
 #include "dc_hook.h"
 #include "dc_net.h"
@@ -34,7 +35,7 @@ int dc_addons_register(void)
         "dc_display", "Enhanced display", "Fit the world to the window, internal resolution and MSAA",
         "Display", 1, 0, NULL, display_init, NULL, NULL
     };
-    return port_addon_register(&display) && spawn_register() && dc_game_register();
+    return port_addon_register(&display) && MOD_REGISTER() && spawn_register() && dc_game_register();
 }
 
 static int size(const char *v)

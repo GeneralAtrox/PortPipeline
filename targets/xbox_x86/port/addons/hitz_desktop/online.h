@@ -26,6 +26,10 @@ static void hitz_online_release(void)
  * so returning from Online cannot also launch the highlighted mode. */
 static int hitz_online_input(u32 type, HostPad *pad, const PgNativeMouse *m)
 {
+    if (port_addon_enabled("nhlhitz_online_ui")) { /* that add-on draws and drives Online itself */
+        hitz_online_reset();
+        return xbp_local.modal; /* its screen owns the pointer */
+    }
     if (type != HITZ_MAIN || (!np_live_available() && !np_ui_menu_shot())) {
         hitz_online_reset();
         return 0;

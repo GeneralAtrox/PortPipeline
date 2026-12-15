@@ -11,6 +11,7 @@
 #include "gc.h"
 #include "gc_direct_call.h"
 #include "gc_hook.h"
+#include "gc_inline_mem.h"
 #include "base.h"
 
 u32 gc_sp;
@@ -26,6 +27,10 @@ static u32 s_ntouched;
  * The watchdog only samples these aligned counters. Keep the increments
  * single-writer, without a locked read-modify-write at every guest call. */
 static volatile u64 s_calls;
+static u32 s_poll_bias; /* idle calls charged to the fixed clock, not to the executed-call counter */
+
+u32 gc_poll_phase(void) { return ((u32)s_calls + s_poll_bias) & 511u; }
+void gc_poll_skip(u32 n) { s_poll_bias = (s_poll_bias + n) & 511u; }
 #define STACK_N 512u
 static u32 s_stack[STACK_N];
 static volatile LONG s_depth;
@@ -116,7 +121,7 @@ static __forceinline int call_enter(u32 index, u32 target, const TcArgs *a, GcRe
     if (index == UINT32_MAX) gc_stop("missing_function", "a call target the tables lack", target);
     calls = s_calls + 1u;
     s_calls = calls;
-    if (calls % 512u == 0 || gc_irq_ready) gc_irq_poll(); /* a call is where an interrupt is taken */
+    if (!(((u32)calls + s_poll_bias) & 511u) || gc_irq_ready) gc_irq_poll(); /* a call is where an interrupt is taken */
     if (!s_touched[index]) {
         s_touched[index] = 1;
         s_ntouched++;
@@ -134,6 +139,46 @@ static __forceinline int call_enter(u32 index, u32 target, const TcArgs *a, GcRe
     gc_in_r12 = a->r12[0]; /* read by the callee at entry (tc_inr(12u)) before any call of its own */
     if (gc_hook_count && gc_fn_hooked[index]) w |= gc_hook_enter(index, target, a, o);
     return w;
+}
+
+/* Repeating SDK status probes mask and restore interrupts around reads.
+ * A run of identical translated calls alone can also be a decoder. */
+u32 gc_status_period(u32 *key, u64 *limit, int *block)
+{
+    u32 at = s_ring_at;
+    if (s_ncw || gc_hook_count || gc_mem_watch_word != 1u) return 0;
+    for (u32 p = 1; p <= 16; p++) {
+        u32 i = p, off = 0, restore = 0, clocks = 0;
+        while (i < RING_N && s_ring[(at - i) % RING_N] == s_ring[(at - i + p) % RING_N]) i++;
+        if (i != RING_N) continue;
+        *key = s_ring[at % RING_N];
+        *block = 1;
+        if (p == 1) {
+            /* lwz r3,offset(r13); blr. A small-data getter, not just
+             * an arbitrary function that happens to repeat. */
+            u32 pc = *key;
+            return pc - 0x80000000u <= GC_MEM1_SIZE - 8u &&
+                   rd32(pc) >> 16 == 0x806du && rd32(pc + 4u) == 0x4e800020u;
+        }
+        for (i = 0; i < p; i++) {
+            u32 slot = find(s_ring[(at - i) % RING_N]);
+            if (!slot) return 0;
+            switch (gc_fn_table[slot - 1].role) {
+            case GC_ROLE_IRQ_OFF: off++; break;
+            case GC_ROLE_IRQ_RESTORE: restore++; break;
+            case GC_ROLE_TB64:
+                if (++clocks > 1 || !gc_clock_bucket(limit, p)) return 0;
+                break;
+            case GC_ROLE_NONE: case GC_ROLE_U64: break;
+            default: return 0;
+            }
+        }
+        /* A nested probe can restore different interrupt states. Sample
+         * those over the full polling cadence unless bounded by a timer. */
+        *block = off > 1 && !clocks;
+        return off && off == restore ? p : 0;
+    }
+    return 0;
 }
 
 /* Require the entire recent call history to repeat a short period. */
@@ -252,6 +297,6 @@ void gc_call_report(void)
 void gc_state_call(GcState *s)
 {
     GC_FIELD(gc_sp); GC_FIELD(gc_rf1); GC_FIELD(gc_rf2); GC_FIELD(gc_in_r12); GC_FIELD(s_last_r3);
-    GC_FIELD(s_last_r4); GC_FIELD(s_last_f1); GC_FIELD(s_last_f2); GC_FIELD(s_calls); GC_FIELD(s_depth);
+    GC_FIELD(s_last_r4); GC_FIELD(s_last_f1); GC_FIELD(s_last_f2); GC_FIELD(s_calls); GC_FIELD(s_poll_bias); GC_FIELD(s_depth);
     GC_FIELD(s_stack); GC_FIELD(s_ring); GC_FIELD(s_ring_at);
 }

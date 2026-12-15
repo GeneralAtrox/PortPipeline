@@ -122,6 +122,41 @@ def silence_gaps(x, y):
     return int(np.count_nonzero(edges[1::2] - edges[::2] >= RATE//100))
 
 
+def shift(x, y, limit_s):
+    """Samples of y to skip (negative: of x) so that the two 10 ms energy envelopes correlate
+    best, within +-limit_s. For a reference from another emulator, whose loads take other times."""
+    def envelope(z):
+        n = len(z)//480
+        return np.sqrt(np.mean(z[:n*480].reshape(n, -1).astype('d')**2, axis=1))
+    a, b = envelope(x), envelope(y)
+
+    def score(lag):
+        p, q = a[max(-lag, 0):], b[max(lag, 0):]
+        n = min(len(p), len(q))
+        return (corr(p[:n], q[:n]) if n > 100 else -2, -abs(lag))
+
+    limit = int(limit_s*100)
+    return max(range(-limit, limit+1), key=score)*480
+
+
+def channels(x, y):
+    """Per-channel RMS of candidate minus reference in dB, one PCM step the floor."""
+    return db_difference(x, y).tolist()
+
+
+def similarity(x, y):
+    """Median and 5th percentile of 20 ms mel-spectrum cosines, and the onset correlation."""
+    n = min(len(x), len(y))
+    a, u = features(x[:n] - x[:n].mean(axis=0, dtype='d'))
+    b, v = features(y[:n] - y[:n].mean(axis=0, dtype='d'))
+    aa, bb = np.log1p(a), np.log1p(b)
+    den = np.linalg.norm(aa, axis=1)*np.linalg.norm(bb, axis=1)
+    active = np.maximum(a.max(axis=1), b.max(axis=1)) > 1
+    scores = (np.sum(aa*bb, axis=1)/np.maximum(den, 1e-12))[active]
+    low, median = np.percentile(np.clip(scores, 0, 1), [5, 50]) if len(scores) else (1., 1.)
+    return dict(spectral_median=float(median), spectral_p05=float(low), onset_r=corr(u, v))
+
+
 def levels(x):
     # Include DC and count interleaved samples, before centring or alignment.
     amplitude = np.abs(x.astype('d'))

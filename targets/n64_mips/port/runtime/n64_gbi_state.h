@@ -7,8 +7,9 @@ typedef struct {
     Matrix model[32],proj;
     u32 top,seg[16],geom,lights,other[2],cc[2],env,prim,fill,depth,image,tile;
     float scale[2],viewport[4],pixel,py;
-    Scissor clip;
-    u32 fog,factors,half;
+    Scissor clip,raw; /* raw: the scissor in color-image pixels */
+    int offscreen,screen;
+    u32 fog,factors,half,blend_color;
     u8 light[9][16];
     Vertex v[64];
     u32 source[64];

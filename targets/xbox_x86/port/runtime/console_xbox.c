@@ -5,13 +5,18 @@
  * memory here is little-endian, so the scene dump reads it in place). */
 #include <windows.h>
 #include <string.h>
+#include <stdlib.h>
 #include "xbp.h"
+#include "xbp_display.h"
 #include "console.h"
+#include "region_guard.h"
 #include "scene_json.h"
 #include "scene_dump.h"
 #include "present.h"
+#include "native_game.h"
 
-const PortConsole port_console = {"xbox", "Xbox", "Xbox", "xbox kit 0", 640u, 480u, 60u, PORT_CONSOLE_FCAP | PORT_CONSOLE_SPEED, 2u,
+const PortConsole port_console = {"xbox", "Xbox", xbp_game_name, "xbox kit 0", 640u, 480u, 60u,
+                                  PORT_CONSOLE_FCAP | PORT_CONSOLE_SPEED | PORT_CONSOLE_STATE_REPLAY, 2u,
                                   "the kit has no fixed-clock replay yet"};
 const PortOptions port_console_options = {NULL, 0u};
 
@@ -28,11 +33,8 @@ void console_replay_args(struct Json *j, int after)
     if (!after) scene_carry(j, "--iso", 1);
 }
 
-int console_capture_bmp(const char *path)
-{
-    (void)path;
-    return 0; /* nothing is drawn before M2 */
-}
+/* the frame is the base's own target (xbp_d3d_shot.c reads the same one) */
+int console_capture_bmp(const char *path) { return pg_native_capture_bmp(path); }
 
 void console_view(PortView *v)
 {
@@ -88,7 +90,35 @@ int console_install(const char *image, const char *work, const char *assets)
     return -1;
 }
 
-int console_check_image(const char *image) { return port_install_fail(5, "%s: the original Xbox kit has no launcher path yet", image); }
+extern const char xbp_expected_sha256[];
+
+int xbp_verified_xbe(const char *iso, u8 **file, u32 *size)
+{
+    char detected[128], supported[128];
+    XbpDiscEnt entry;
+    *file = NULL;
+    int code = xbp_disc_open(iso);
+    if (code) return code;
+    if (!xbp_disc_find("default.xbe", &entry) || entry.dir)
+        return port_media_fail(5, "There is no default.xbe on %s.", iso);
+    *file = xbp_disc_slurp("default.xbe", size);
+    if (!*file) return port_media_fail(4, "Cannot read default.xbe from %s.", iso);
+    if (!port_sha256_hex(*file, *size, xbp_disc_digest)) return port_media_fail(1, "Cannot hash default.xbe.");
+    if (!strcmp(xbp_disc_digest, xbp_expected_sha256)) return 0;
+    port_desc_xbe(*file, *size, detected, sizeof detected);
+    snprintf(supported, sizeof supported, "title %s with XBE SHA-256 starting %.16s", xbp_game_id, xbp_expected_sha256);
+    port_log("media: default.xbe SHA-256 %s\n", xbp_disc_digest);
+    return port_media_mismatch(detected, supported);
+}
+
+int console_check_image(const char *image)
+{
+    u8 *file;
+    u32 size;
+    int code = xbp_verified_xbe(image, &file, &size);
+    free(file);
+    return code;
+}
 
 int console_present_option(const char *arg, const char *value)
 {

@@ -13,6 +13,7 @@
  * game's library only with: gdFsInit. (sdk_auto.py: else the game's own gdFsInit and these handles would mix.) */
 #include "game.h"
 #include "platform.h"
+#include "qa_force.h"
 
 /* The library's return codes and entry flags, by value (the game compares against these numbers). */
 #define FS_ERR_OK 0
@@ -76,36 +77,7 @@ static int mount(void)
     return g_mounted;
 }
 
-/* Resolves a directory path ("\\A\\B", "A/B", "X:\\A", ".", ".."; empty or NULL is the current directory). */
-static s32 resolve_dir(const char *path, u32 *lba, u32 *size)
-{
-    const char *p = path;
-    HostDirEnt e;
-    char part[GD_NAME];
-    *lba = g_cur_lba;
-    *size = g_cur_size;
-    if (!p) return FS_ERR_OK;
-    for (const char *q = p; *q; q++)
-        if (*q == ':') p = q + 1;
-    if (is_sep(*p)) {
-        *lba = g_root_lba;
-        *size = g_root_size;
-    }
-    while (*p) {
-        int n = 0;
-        while (is_sep(*p)) p++;
-        while (*p && !is_sep(*p))
-            if (n < GD_NAME - 1) part[n++] = *p++;
-            else p++;
-        part[n] = 0;
-        if (!n || (n == 1 && part[0] == '.')) continue;
-        if (!host_disc_find(*lba, *size, part, &e)) return FS_ERR_NOTFOUND;
-        if (!e.is_dir) return FS_ERR_NOTDIR;
-        *lba = e.lba;
-        *size = e.size;
-    }
-    return FS_ERR_OK;
-}
+#include "gdfs_find.h"
 
 s32 gdFsInit(s32 maxOpen, void *work, s32 maxDirent, void *dirBuffer)
 {
@@ -186,37 +158,6 @@ s32 gdFsChangeDir(const char *dirName)
         g_cur_size = size;
     }
     return err;
-}
-
-/* Finds a file: in dirRec's entries when the name has no directory part, else through the path. */
-static s32 find_file(const char *fileName, GDFS_DIRREC dirRec, u32 *lba, u32 *size)
-{
-    const char *base = fileName;
-    HostDirEnt e;
-    char dir[256];
-    u32 dlba, dsize;
-    int n = 0;
-    s32 err;
-    for (const char *q = fileName; *q; q++)
-        if (is_sep(*q) || *q == ':') base = q + 1;
-    if (base == fileName && dirRec) {
-        for (s32 i = 0; i < dirRec->count; i++) {
-            const GdfsEntry *d = &dirRec->entries[i];
-            if ((d->flags & FS_ENTRY_DIR) || !same_name(d->name, fileName)) continue;
-            *lba = d->fad - GD_FAD_OFFSET;
-            *size = d->size;
-            return FS_ERR_OK;
-        }
-        return FS_ERR_NOTFOUND;
-    }
-    for (const char *q = fileName; q < base && n < (int)sizeof dir - 1; q++) dir[n++] = *q;
-    dir[n] = 0;
-    err = resolve_dir(n ? dir : NULL, &dlba, &dsize);
-    if (err != FS_ERR_OK) return err;
-    if (!host_disc_find(dlba, dsize, base, &e) || e.is_dir) return FS_ERR_NOTFOUND;
-    *lba = e.lba;
-    *size = e.size;
-    return FS_ERR_OK;
 }
 
 static GDFS open_file(const char *name, u32 lba, u32 size)

@@ -7,6 +7,7 @@
 #include "work_count.h"
 #include "sat_sys.h"
 #include "path_utf8.h"
+#include "qa_force.h"
 
 enum { MAXFILES = 99, PREGAP = 150 };
 typedef struct {
@@ -42,6 +43,11 @@ int sat_disc_open(const char *cue)
     while (fgets(line, sizeof line, c)) {
         char *q = strchr(line, '"');
         if (strstr(line, "FILE") && q) {
+            if (g_nparts == MAXFILES || !strchr(q + 1, '"')) {
+                fclose(c);
+                while (g_nparts) fclose(g_part[--g_nparts].f);
+                return 1;
+            }
             char *e = strrchr(line, '"');
             Part *p = &g_part[g_nparts];
             long long size;
@@ -68,7 +74,7 @@ int sat_disc_open(const char *cue)
                 g_ntracks = n;
                 g_track[n].ctrl = strcmp(mode, "AUDIO") == 0 ? 0x01 : 0x41;
             }
-        } else if (strstr(line, "INDEX") && g_ntracks) {
+        } else if (strstr(line, "INDEX") && g_ntracks && g_nparts) {
             unsigned n = 0;
             char t[32] = "";
             sscanf(strstr(line, "INDEX") + 5, "%u %31s", &n, t);
@@ -164,6 +170,8 @@ u32 sat_disc_find(const char *path, u32 *sectors, u32 *bytes)
     SatFile root;
     int n;
     if (sat_disc_root(&root)) return 0;
+    char vfs[260];
+    if (!(path = qa_force_vfs(path, vfs, sizeof vfs))) return 0; /* --qa-vfs: the kit's own lookups; the game reads directories itself */
     n = sat_disc_dir(root.dir_lba, root.size, dir, SAT_MAX_FILES);
     while (*path == '/') path++;
     for (;;) {

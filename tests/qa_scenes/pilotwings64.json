@@ -2,7 +2,7 @@
   "game": "pilotwings64",
   "title": "Pilotwings 64",
   "console": "n64",
-  "folder": "N64/Pilotwings64",
+  "folder": "N64/Wave2/pw",
   "pads": [
     "300-310:10000000",
     "530-540:10000000",
@@ -31,7 +31,8 @@
         "frame": 355,
         "mae_max": 14.94,
         "ssim_min": 0.733
-      }
+      },
+      "audio_window": 225
     },
     {
       "id": "approach",
@@ -43,7 +44,8 @@
         "frame": 1850,
         "mae_max": 10.72,
         "ssim_min": 0.803
-      }
+      },
+      "audio_window": 600
     },
     {
       "id": "glider",
@@ -55,7 +57,8 @@
         "frame": 1918,
         "mae_max": 21.22,
         "ssim_min": 0.545
-      }
+      },
+      "audio_window": 600
     }
   ]
 }

@@ -27,7 +27,7 @@ typedef struct Checkpoint {
 static Checkpoint history[REWIND_LONGEST + 2];
 static unsigned count;
 static const ConsoleRewindOps *provider;
-static volatile LONG requested, scrub;
+static volatile LONG requested, scrub, window_scrub;
 static volatile LONG duration = -1, discard;
 static u32 target, test_at, test_to, shot_at;
 static const char *shot_path;
@@ -178,6 +178,7 @@ void rewind_reset(void)
 
 void rewind_shutdown(void)
 {
+    InterlockedExchange(&window_scrub, 0);
     InterlockedExchange(&scrub, 0);
     InterlockedExchange(&requested, 0);
     LONG r = save_state_pending;
@@ -187,6 +188,8 @@ void rewind_shutdown(void)
     provider = NULL;
     frame_diag_shutdown();
 }
+
+void rewind_scrub_on_window(void) { InterlockedExchange(&window_scrub, 1); }
 
 int rewind_scrub_paused(void)
 {
@@ -344,7 +347,7 @@ void rewind_frame(void)
         port_log("scrub: ring=%zu bytes, base checkpoints=%u payload=%zu bytes, budget=%zu bytes\n",
                  frame_history_bytes(), count, retained, rewind_window_budget(rewind_seconds()));
     }
-    if ((InterlockedExchange(&scrub, 0) || test) && rewind_available(0)) rewind_modal(test ? shot_path : NULL);
+    if (((!window_scrub && InterlockedExchange(&scrub, 0)) || test) && rewind_available(0)) rewind_modal(test ? shot_path : NULL);
     if (console_rewind_ops) rewind_tick(port_vblank_count());
     else if (!rewind_available(1)) InterlockedExchange(&requested, 0);
 }

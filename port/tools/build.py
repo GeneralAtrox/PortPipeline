@@ -220,7 +220,7 @@ def main():
     ap.add_argument("--gen-stamp", action="store_true", help="skip gen_port.py when nothing it read last time changed "
                     "(port/tools/gen_inputs.py; the default; DP_GEN_STAMP=1 or 0 overrides)")
     ap.add_argument("--no-gen-stamp", action="store_true", help="run gen_port.py every time, as before")
-    ap.add_argument("--engine", action="store_true", help="compile the engine's readable files too (gen_port.py --engine)")
+    ap.add_argument("--engine", action="store_true", help="compile the engine's readable files too (gen_port.py --engine; on by itself with translator C)")
     ap.add_argument("--jobs", type=int, default=os.cpu_count() or 8)
     ap.add_argument("--run", action="store_true")
     ap.add_argument("--checked", action="store_true", help="unoptimised /RTC1 build in build/x86chk")
@@ -249,6 +249,7 @@ def main():
     if a.asan and a.checked:
         raise SystemExit("--asan and --checked: /fsanitize=address does not combine with /RTC1")
     cfg = game_config.load(game_config.find_game(a.game))
+    a.engine = a.engine or (not a.no_gen and gen_inputs.engine(cfg, a.tx))  # translator C needs the engine compiled
     game_config.oplog().begin("port build.py", [cfg["dir"]])
     game, build = cfg["dir"], cfg["dir"] / "build"
     own = a.build_dir

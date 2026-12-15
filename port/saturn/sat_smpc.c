@@ -117,9 +117,10 @@ static void peripheral_report(void)
     if (d != last && n_diff++ < 200) port_log("smpc: vb %u the game read pad data %04x\n", sat_vblank_count(), d);
     last = d;
     g_peri_len = g_peri_at = 0;
-    if (SAT_G(multitap) && sat_net_on() && sat_net_players() > 2 && (g_ireg1 & 0x30u) != 0x30u) {
+    int tap = sat_menu_rooms_pads(); /* a title that looks for its pads only as it starts has the adapter in from boot */
+    if (SAT_G(multitap) && (tap || (sat_net_on() && sat_net_players() > 2)) && (g_ireg1 & 0x30u) != 0x30u) {
         u32 seats[4];
-        int players = sat_net_players();
+        int players = tap ? tap : sat_net_players();
         sat_pad_seats(seats);
         g_peri[g_peri_len++] = 0x16;
         for (int i = 0; i < 6; ++i) {

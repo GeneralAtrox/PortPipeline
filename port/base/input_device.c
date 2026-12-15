@@ -17,7 +17,15 @@
 
 HostDevice g_dev[MAX_DEVICES];
 int g_dev_n;
-int g_pads_max = PORT_PADS; /* --pads (input.c) overrides it */
+int g_pads_max; /* --pads N (input.c); 0: the game's own count, port_game_max_pads */
+/* The players a game reads when --pads does not say: game.json pads, unless the game defines port_game_max_pads
+ * (port_addon.h), as an add-on that adds players does to read fewer while it is off. */
+int port_game_max_pads_default(void) { return PORT_PADS; }
+#if defined(_M_IX86)
+#pragma comment(linker, "/alternatename:_port_game_max_pads=_port_game_max_pads_default")
+#else
+#pragma comment(linker, "/alternatename:port_game_max_pads=port_game_max_pads_default")
+#endif
 static SDL_JoystickID g_failed[MAX_DEVICES]; /* devices that would not open, logged once */
 static int g_failed_n;
 static int g_sdl = -1; /* -1 not tried, 0 no host devices, 1 gamepads and keyboard */

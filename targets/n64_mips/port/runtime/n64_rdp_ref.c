@@ -10,25 +10,27 @@ static Color unpack(u32 word32) {
     for (int i=0;i<4;i++) out.c[i]=(float)((word32>>(24-i*8))&255)/255;
     return out;
 }
-static int coord(float s,int n,int wrap) {
+static int coord(float s,int n,int wrap,int extent) {
     int x=(int)floorf(s);
-    if (wrap&2) return x<0?0:x>=n?n-1:x;
+    if (wrap&2) x=x<0?0:x>=extent?extent-1:x;
     int period=wrap&1?2*n:n;
     x%=period;
     if (x<0) x+=period;
     return x<n?x:period-x-1;
 }
 static Color texel(const Vertex *v,float u,float t) {
-    int x=coord(u,(int)v->w,v->wrap&3),y=coord(t,(int)v->h,(int)v->wrap>>2);
+    int x=coord(u,(int)v->w,v->wrap&3,(int)(v->wrap>>4&4095));
+    int y=coord(t,(int)v->h,v->wrap>>2&3,(int)(v->wrap>>16&4095));
     return unpack(frame.tex[v->base+(u32)y*v->w+(u32)x]);
 }
+enum { MONITOR=1, TARGET=2 };
 /* Filtering is a presentation change. The monitor pass writes guest RAM,
  * so it must retain the same samples as existing replays and rollback. */
 static int monitor;
 /* RDP 3-point filter. Rectangles carry corner S/T; perspective triangles
  * shift to texel centers. G_TF_AVERAGE blends the quad at its midpoint. */
 static Color sample_tile(const Vertex *v,float u,float t) {
-    if (monitor || !(v->mode&(256|RECT_FILTER))) return texel(v,u,t);
+    if (monitor==MONITOR || !(v->mode&(256|RECT_FILTER))) return texel(v,u,t);
     if (v->mode&256) { u-=0.5f; t-=0.5f; }
     float x=floorf(u),y=floorf(t);
     float du=u-x,dt=t-y;
@@ -79,9 +81,12 @@ static void triangle(const Vertex *v,int w,int h,float *z,u8 *rgba,const Scissor
         p[j].q=1/v[j].p[3];
         p[j].x=(1+v[j].p[0]*p[j].q)*0.5f*(float)w;
         p[j].y=(1-v[j].p[1]*p[j].q)*0.5f*(float)h;
-        if (monitor) {
+        if (monitor==MONITOR) {
             p[j].x=64+160*wide*v[j].p[0]*p[j].q+8;
             p[j].y=48-120*tall*v[j].p[1]*p[j].q;
+        } else if (monitor==TARGET) {
+            p[j].x=160*(1+v[j].p[0]*p[j].q);
+            p[j].y=120*(1-v[j].p[1]*p[j].q);
         }
         p[j].z=v[j].p[2]*p[j].q;
         p[j].u=v[j].uv[0]; p[j].v=v[j].uv[1];
@@ -91,8 +96,8 @@ static void triangle(const Vertex *v,int w,int h,float *z,u8 *rgba,const Scissor
     }
     float area=edge(p,p+1,p[2].x,p[2].y);
     if (fabsf(area)<0.0001f) return;
-    if (!monitor) {
-        Scissor bounds=scissor_pixels(clip,(float)w,(float)h);
+    if (monitor!=MONITOR) {
+        Scissor bounds=monitor==TARGET?*clip:scissor_pixels(clip,(float)w,(float)h);
         l=fmaxf(l,bounds.left);
         r=fminf(r,bounds.right);
         t=fmaxf(t,bounds.top);
@@ -116,7 +121,7 @@ static void triangle(const Vertex *v,int w,int h,float *z,u8 *rgba,const Scissor
         for (int k=0;k<4;k++) shade.c[k]=LERP(shade.c[k]);
         Color color=combine(v,shade,LERP(u),LERP(v));
 #undef LERP
-        if ((v->mode&32) && color.c[3]<0.5f) continue;
+        if ((v->mode&32) && floorf(color.c[3]*255+0.5f)<(float)(v->mode>>16&255)) continue;
         if (v->mode&DEPTH_MASK) { z[idx]=0; continue; }
         if (v->mode&128) {
             Color tint=unpack(v->fog);
@@ -180,13 +185,49 @@ void monitor_write(u32 image) {
     if (!dst) return;
     for (int i=0;i<W*H;i++) z[i]=1;
     memset(rgba,0,sizeof(rgba));
-    monitor=1;
+    monitor=MONITOR;
     for (u32 i=0;i+2<frame.count;i+=3) clipped(frame.v+i,W,H,z,rgba);
     monitor=0;
     for (int y=0;y<H;y++) for (int x=0;x<W;x++) {
         u8 *p=rgba+4*(y*W+x);
         u32 c=((p[0]&248u)<<8)|((p[1]&248u)<<3)|((p[2]&248u)>>2)|1;
         put16(dst+2*((y+Y)*320+x+X),(u16)c);
+    }
+}
+
+/* RGBA16, RGBA32 and 8-bit color images. The buffer starts as the image's
+ * current contents, so blending sees them and untouched pixels keep their
+ * exact bits. */
+void target_write(u32 first,u32 addr,u32 width,u32 size,u32 rows) {
+    static float z[1024*1024];
+    static u8 rgba[1024*1024*4];
+    u32 bytes=size==3?4u:size==2?2u:1u;
+    if (rows>1024) rows=1024;
+    if (width>1024 || !rows) return;
+    while (rows && !span(addr,width*rows*bytes)) rows--;
+    u8 *image=span(addr,width*rows*bytes);
+    if (!image || !rows) return;
+    for (u32 i=0;i<width*rows;i++) {
+        u8 *p=rgba+4*i,*q=image+bytes*i;
+        z[i]=1;
+        if (size==3) memcpy(p,q,4);
+        else if (size==2) {
+            u32 c=be16(q);
+            for (int k=0;k<3;k++) {
+                u32 five=c>>(11-5*k)&31;
+                p[k]=(u8)(five<<3|five>>2);
+            }
+            p[3]=c&1?255:0;
+        } else { p[0]=p[1]=p[2]=*q; p[3]=255; }
+    }
+    monitor=TARGET;
+    for (u32 i=first;i+2<frame.count;i+=3) clipped(frame.v+i,(int)width,(int)rows,z,rgba);
+    monitor=0;
+    for (u32 i=0;i<width*rows;i++) {
+        u8 *p=rgba+4*i,*q=image+bytes*i;
+        if (size==3) memcpy(q,p,4);
+        else if (size==2) put16(q,(u16)((p[0]>>3)<<11|(p[1]>>3)<<6|(p[2]>>3)<<1|(p[3]!=0)));
+        else *q=p[0];
     }
 }
 

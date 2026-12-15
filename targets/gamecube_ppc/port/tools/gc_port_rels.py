@@ -109,6 +109,8 @@ def stage(project, game, iso, out, main_ws=None):
             raise ValueError("the disc's main DOL does not match the project")
         if disc.header()["game_id"] != game_config["id"]:
             raise ValueError("the disc ID does not match game.json")
+        # Preserve the physical main DOL even when the translation uses a different payload.
+        config["disc_identity"] = dict(version=disc.head[7], size=len(dol), sha256=gcdisc.sha(dol))
         if boot:
             matches = [f for f in disc.walk() if f[0] == boot]
             if len(matches) != 1:

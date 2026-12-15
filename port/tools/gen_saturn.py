@@ -36,6 +36,7 @@ import gen_saturn_level  # noqa: E402
 import gen_saturn_heads  # noqa: E402
 import gen_saturn_image  # noqa: E402  (image_files, image_sha256, fallback)
 import game_config  # noqa: E402  (SATURN_KEYS: the keys a saturn object may have)
+import sp_calls  # noqa: E402
 import nativiser_wait  # noqa: E402  (game.json native: wait_loops, the nativiser's transform for SH-2)
 
 CHUNK = 120
@@ -432,6 +433,8 @@ def main(argv=None):
         own = POPS_MARK.search(text)
         text = callee_pops(POPS_MARK.sub("", text), own and int(own.group(1)), tx=ovl)
         text = call_sites(text)
+        if not ovl:
+            text = sp_calls.mark(text, addr, a.game)  # port/sp_calls.txt: safe points for netplay
         text = BODY_SELF.sub(r"sat_body_out(body((sat_body_in(), r15),\1));", text)
         if ovl:
             text = ovl_calls(text)
@@ -713,7 +716,7 @@ def unit(out, name, texts):
         defs.append(m.group(0))
         return ""
     texts = [TX_CALL_DEF.sub(take, t) for t in texts]
-    head = '#include "tc_rt.h"\n#include "sat.h"\n' + "\n".join(HELPERS) + "\n" + (defs[0] + "\n" if defs else "")
+    head = '#include "tc_rt.h"\n#include "sat.h"\n' + "\n".join(HELPERS) + "\n" + "".join(d + "\n" for d in sp_calls.helpers(defs, texts))
     (out / name).write_text(head + "\n".join(texts), encoding="utf-8")
 
 

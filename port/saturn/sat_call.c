@@ -61,7 +61,14 @@ void sat_set_trace_vb(u32 vb, u32 n) { g_trace_vb = vb ? vb : 0; g_trace_count =
 void sat_set_trace_from(u32 addr, u32 n) { g_trace_from = addr, g_trace_count = n; }
 
 u32 sat_ret = SAT_PR_NONE;
-u32 sat_pr_in(void) { return cur->depth >= 0 && cur->depth <= MAXDEPTH + 1 ? cur->site[cur->depth] : SAT_PR_NONE; }
+static int g_pr_once, g_pr_once_d;
+static u32 g_pr_once_v;
+void sat_pr_once(int on, u32 pr) { g_pr_once = on, g_pr_once_d = cur->depth, g_pr_once_v = pr; }
+u32 sat_pr_in(void)
+{
+    if (g_pr_once && cur->depth == g_pr_once_d) return g_pr_once = 0, g_pr_once_v;
+    return cur->depth >= 0 && cur->depth <= MAXDEPTH + 1 ? cur->site[cur->depth] : SAT_PR_NONE;
+}
 /* a frame opened: the PR its caller handed it and the caller's r8..r14 (sat.h sat_at) */
 static void frame_site(SatCpu *c, u32 site)
 {

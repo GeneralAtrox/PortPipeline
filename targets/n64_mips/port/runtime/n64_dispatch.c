@@ -1,4 +1,10 @@
 #include "n64.h"
+#include "qa_trace.h"
+#ifdef PORT_LUA_MODS
+extern u64 n64_lua_mask;
+int n64_lua_enter(Cpu *, u32);
+void n64_lua_leave(Cpu *);
+#endif
 Block blocks[16384];
 static FILE *trace;
 static u32 misses;
@@ -65,6 +71,10 @@ int run_to(u32 vi) {
             if (c->fault || !slot) { c->fault=0; fn=NULL; }
             else { memcpy(pair,code,4); memcpy(pair+4,slot,4); code=pair; }
         }
+        if (qa_watching) qa_guest_pc=pc;
+#ifdef PORT_LUA_MODS
+        int hooked=(n64_lua_mask & (1ull << ((pc>>2)&63))) && n64_lua_enter(c,pc);
+#endif
         u32 n=fn?fn(c,code):0;
         if (!n) n=interpret(c);
         else {
@@ -74,6 +84,9 @@ int run_to(u32 vi) {
                 exception(c,c->fault,0);
             }
         }
+#ifdef PORT_LUA_MODS
+        if (hooked) n64_lua_leave(c);
+#endif
         if (!mapped && n==2 && c->pc<=pc && be32(code+4)==0 &&
             (c->pc==pc || polling(c,pc))) advance(0);
         else advance(n);

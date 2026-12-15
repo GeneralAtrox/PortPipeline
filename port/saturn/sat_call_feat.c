@@ -6,6 +6,11 @@
  *
  * Nearest existing: sat_call.c - the call these run around; it reached its 400-line limit, so its feature hooks are here. */
 #include "sat.h"
+#include "qa_trace.h"
+#ifdef PORT_LUA_MODS
+const TcArgs *sat_lua_enter(u32, const TcArgs *);
+u32 sat_lua_leave(u32);
+#endif
 
 const TcArgs *sat_feat_enter(u32 fn, const TcArgs *a, SatFeat *t)
 {
@@ -15,6 +20,10 @@ const TcArgs *sat_feat_enter(u32 fn, const TcArgs *a, SatFeat *t)
     if (sat_team_on && SAT_G(team_enter)) a = SAT_G(team_enter)(fn, a, &t->team); /* a team fight (the game's hook) */
     if (sat_level_on) a = sat_level_enter(fn, a, &t->lvl); /* an edited arena (sat_level.c) */
     if (sat_heads_on && sat_heads_mark[(fn >> 1) & 255u] && SAT_G(heads_enter)) a = SAT_G(heads_enter)(fn, a, &t->head); /* new head types (the game's hook) */
+    if (qa_watching) qa_guest_pc = fn;
+#ifdef PORT_LUA_MODS
+    a = sat_lua_enter(fn, a);
+#endif
     return a;
 }
 
@@ -25,5 +34,8 @@ u32 sat_feat_leave(u32 fn, const TcArgs *a, u32 r)
     if (sat_heads_on && sat_heads_mark[(fn >> 1) & 255u] && SAT_G(heads_leave)) r = SAT_G(heads_leave)(fn, a, r);
     if (sat_menus_on) r = sat_menus_leave(fn, a, r);
     if (fn == autoload_fn && autoload_leave) autoload_hit();
+#ifdef PORT_LUA_MODS
+    r = sat_lua_leave(r);
+#endif
     return r;
 }

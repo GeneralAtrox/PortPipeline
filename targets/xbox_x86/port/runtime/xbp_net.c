@@ -287,6 +287,7 @@ static void advance(void)
     local.pad = pads[controller];
     host_pad_right_stick((u32)controller, &local.right[0], &local.right[1]);
     if (xbp_local.input) xbp_local.input(NULL, &local.pad, local.motion);
+    if (xbp_local.screen_input) xbp_local.screen_input(NULL, &local.pad, local.motion);
     if (np_tick(room, next, &local, &current) == NP_GO) ++next;
     else {
         port_log("xbox online: %s at tick %u\n", np_diagnostic(room), next);
@@ -364,8 +365,13 @@ void xbp_net_boundary(void)
     if (room) advance();
 }
 
+void ma_poll(void);
+int ma_active(void);
+
 void xbp_net_poll(void)
 {
+    ma_poll();
+    if (ma_active()) return;
     if (scripted && next == 1) advance(); /* admission precedes the first dispatch */
     else if ((registered || scripted) && !xbp_state_loading) xbp_state_network();
 }

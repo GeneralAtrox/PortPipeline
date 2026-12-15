@@ -57,11 +57,12 @@ import xbp_tx  # noqa: E402
 BASE = REPO / "port" / "base"
 RUNTIME = KIT / "runtime"
 SHARED = XB / "runtime"
-KIT_RUNTIME = ["xbp_display.c", "xbp_mem.c", "xbp_call.c", "xbp_hook.c", "xbp_xbe.c", "xbp_disc.c", "xbp_disc_io.c", "xbp_kernel.c", "xbp_kernel_mem.c", "xbp_kernel_sync.c",
+KIT_RUNTIME = ["xbp_x87_wide.c", "xbp_display.c", "xbp_mem.c", "xbp_call.c", "xbp_hook.c", "xbp_xbe.c", "xbp_disc.c", "xbp_disc_io.c", "xbp_kernel.c", "xbp_kernel_mem.c", "xbp_kernel_sync.c",
                "xbp_kernel_io.c", "xbp_kernel_hdd.c", "xbp_kernel_apc.c", "xbp_kernel_xc.c", "xbp_thread.c", "xbp_rewind.c", "xbp_state.c", "xbp_state_tape.c", "xbp_hle.c", "xbp_libc.c", "xbp_libc_fmt.c", "xbp_main.c", "console_xbox.c",
                "xbp_cpu.c", "xbp_d3d.c", "xbp_d3d_push.c", "xbp_d3d_push_vtx.c", "xbp_d3d_res.c", "xbp_d3d_state.c", "xbp_d3d_draw.c", "xbp_d3d_gpu.c",
     "xbp_d3d_tex.c", "xbp_d3d_shot.c", "xbp_d3d_vsh.c", "xbp_d3d_query.c", "xbp_d3d_block.c", "xbp_d3d_overlay.c",
-    "xbp_d3d_fcap.c", "xbp_d3d_pack.c", "xbp_sj.c", "xbp_dsound.c", "xbp_dsound_mix.c", "xbp_net.c"]
+    "xbp_d3d_fcap.c", "xbp_d3d_pack.c", "xbp_sj.c", "xbp_dsound.c", "xbp_dsound_mix.c", "xbp_net.c",
+               "xbp_net_tunnel.c", "xbp_ma_room.c", "xbp_ma_listing.c", "xbp_ma_socket.c", "xbp_ma_live.c", "xbp_ma_menu.c"]
 SHARED_RUNTIME = [SHARED / n for n in ("xb_kernel_stubs.c", "xb_x87.c", "xb_x87_conv.c", "xb_x87_num.c", "xb_x87_trans.c")]
 BASE_LIBS = ["user32.lib", "gdi32.lib", "winmm.lib", "kernel32.lib", "shell32.lib", "advapi32.lib", "ole32.lib", "d3d11.lib",
              "dxgi.lib", "dxguid.lib", "comctl32.lib", "bcrypt.lib", "dbghelp.lib", "ws2_32.lib", "d3dcompiler.lib"]
@@ -115,6 +116,7 @@ class Kit:
             notes.append(f"{len(sdk_cut)} verified D3D, DirectSound and XInput entries from the XDK signatures report")
         wrap = xbp_bound.wrapper_roles(ws, self.game / "lib" / "xdk_functions.tsv", lambda a: func.purge(ws, a), cut)
         cut.update(wrap)
+        cut.update(xbp_bound.xinput_close(ws, self.game / "lib" / "xdk_functions.tsv", lambda a: func.purge(ws, a), cut))
         passthrough = xbp_bound.resource_passthroughs(ws, lambda a: func.purge(ws, a), cut)
         for a in passthrough:
             cut.pop(a, None)
@@ -137,7 +139,7 @@ class Kit:
             if a in stubs and not ok:
                 o = stubs[a]
                 ents.append((a, False, xbp_bound.ROLE_IDS["kernel_jmp"], o, "jmp " + names.get(o, ("?",))[0]))
-            elif a in libc and (not ok or libc[a][0] == xbp_bound.LONGJMP):
+            elif a in libc and (not ok or libc[a][0] in (xbp_bound.LONGJMP, xbp_bound.LSTRCPYNA)):
                 ents.append((a, False, xbp_bound.ROLE_IDS["libc"], *libc[a]))
             elif a in cut:
                 role, purge, name = cut[a]
@@ -216,6 +218,14 @@ class Kit:
             tx_c = xbp_nativise.direct_sources(tx_c, self.gen, self.variant / "c")
         tx_c = xbp_x87_block.sources(tx_c, inline_mem, self.variant / "x87")
         print(f"native expression and polling blocks: {sum(s.parent == self.variant / 'x87' for s in tx_c)} units")
+        # A build may reuse translated tables. Bind the digest even on that path.
+        digest = self.info.get("xbe_sha256", "")
+        if not re.fullmatch("[0-9a-fA-F]{64}", digest):
+            raise ValueError("image.json needs the source XBE SHA-256")
+        binding = self.gen / "xbe_identity.c"
+        text = f'const char xbp_expected_sha256[] = "{digest.lower()}";\n'
+        if not binding.exists() or binding.read_text() != text:
+            binding.write_text(text, encoding="ascii")
         gen_c, kit_c = sorted(self.gen.glob("*.c")), [RUNTIME / n for n in KIT_RUNTIME] + SHARED_RUNTIME
         strict = [s for s in base if s.name in ("port_addon.c", "host_menu_extra.cpp", "host_settings.cpp")]
         base = [s for s in base if s not in strict]
@@ -241,6 +251,10 @@ class Kit:
         addon_deps[unit] = modified
         incs = [RUNTIME, SHARED, BASE, sdl / "include"]
         flags = ["/nologo", "/c", "/fp:strict", "/MP", *COMMON_FLAGS, *(f"/I{i}" for i in incs), f"/Fo{self.obj}\\"]
+        import lua_kit
+        mod_stamp = lua_kit.configure("xbe", self.out, kit_c, flags, self.wsdir / "image.bin", self.game)
+        for unit in kit_c:
+            addon_deps[unit] = max(mod_stamp, addon_deps.get(unit, 0))
         # Bind only a unique SDK export in this build, including incremental
         # installs that bring existing translated C and direct-call tables.
         symbols = self.game / "lib/xdk_functions.tsv" if self.game else None
@@ -286,8 +300,10 @@ class Kit:
         # leave a single optimizer running while all other cores are idle.
         inline_stale.sort(key=lambda source: -source.stat().st_size)
         batches += [(plain_stale[at:at + 1500], ["/W4", "/WX", "/O1"]) for at in range(0, len(plain_stale), 1500)]
-        batches += [(inline_stale[at:at + 1500], ["/W4", "/WX", "/O2", "/FIxbp_inline_mem.h", "/FIxbp_inline_x87.h"])
-                    for at in range(0, len(inline_stale), 1500)]
+        # Smaller /O2 batches: a title's largest units take minutes each, and
+        # one batch of the 1500 largest can outlast the compile time limit.
+        batches += [(inline_stale[at:at + 400], ["/W4", "/WX", "/O2", "/FIxbp_inline_mem.h", "/FIxbp_inline_x87.h"])
+                    for at in range(0, len(inline_stale), 400)]
         compiled = 0
         for sources, options in batches:
             rsp = self.variant / "cl.rsp"

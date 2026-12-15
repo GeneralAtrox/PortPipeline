@@ -100,6 +100,8 @@ static u32 pad_state(XbCpu *cpu, u32 handle, u32 st)
         at[port] = g_xd.frames;
         (void)sample_pads();
         if (!port && xbp_local.input && !xbp_net_active()) xbp_local.input(cpu, &pads[port], NULL);
+        if (!port && xbp_local.screen_input && !xbp_net_active()) xbp_local.screen_input(cpu, &pads[port], NULL);
+        if (port && xbp_local.modal && !xbp_net_active()) pads[port] = (HostPad){0}; /* the screen is port 1's */
         if (!xbp_state_loading) {
             if (xbp_net_active()) xbp_net_right(port, &rx, &ry);
             else host_pad_right_stick(port, &rx, &ry);

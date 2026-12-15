@@ -1,7 +1,11 @@
 #pragma once
 #include "xb.h"
 
+void xb_save_dir(char *out, unsigned room);
 void xb_net_init(void);
+int xb_net_enabled(void);
+int xb_profile_id(u64 id);
+void xb_net_ui_open(void);
 #ifdef XB_NET_TEST
 void xb_net_test(u32 frame);
 #endif

@@ -64,7 +64,7 @@ void sat_online_hub(u32 x, u32 y, int on)
         sat_menu_line(V[1], V[2], "", V[3], ~0u), sat_menu_line(V[1], V[2] + 1u, "", V[3], ~0u);
         return;
     }
-    sat_menu_line(x, y, sat_net.live ? "ROOM STATUS" : sat_net.host ? "STOP HOSTING" : "HOSTED GAME", 12, ~0u);
+    sat_menu_line(x, y, sat_net.live && !SAT_G(online_screen) ? "ROOM STATUS" : sat_net.host ? "STOP HOSTING" : "HOSTED GAME", 12, ~0u);
     if (sat_net.host) {
         snprintf(a, sizeof a, "HOSTING  %d OPEN SPACE%s", open, open == 1 ? "" : "S");
         snprintf(b, sizeof b, "ADDRESS %s", g_addr);
@@ -72,6 +72,7 @@ void sat_online_hub(u32 x, u32 y, int on)
         snprintf(a, sizeof a, "ONLINE AS PLAYER %d", np_slot(sat_net.s)+1);
         snprintf(b, sizeof b, "HOST %s", g_addr);
     }
+    if (SAT_G(online_screen)) b[0] = 0; /* the title's own screen: no address is shown */
     sat_menu_line(V[1], V[2], n ? n : a, V[3], ~0u), sat_menu_line(V[1], V[2] + 1u, b, V[3], ~0u);
 }
 
@@ -115,7 +116,10 @@ void sat_online_watch(u32 f, u32 pad)
 /* the hub's line under its items was chosen (sat_menus.c): STOP HOSTING on the host's copy */
 void sat_online_choose(void)
 {
-    if (sat_net.live) { if (sat_net.host && !sat_net_silent()) np_ui_request(0); return; }
+    if (sat_net.live) {
+        if (sat_net.host && !sat_net_silent()) { if (SAT_G(online_screen)) np_live_leave(); else np_ui_request(0); }
+        return;
+    }
     if (!sat_net.host) {
         game_log_line("online: HOSTED GAME: the host's line; nothing on player 2's copy");
         return;

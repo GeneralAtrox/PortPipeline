@@ -1,0 +1,36 @@
+{
+  "schema": "phangrade.qa_route.v1",
+  "game": "sm64",
+  "watch": {
+    "x": ["0x8033b1ac", ">f"], "y": ["0x8033b1b0", ">f"], "z": ["0x8033b1b4", ">f"],
+    "floor": ["0x8033b1e0", ">f"], "action": ["0x8033b17c", ">I"], "level": ["0x8032ddf8", ">h"]
+  },
+  "stuck": {"fields": ["x", "y", "z"], "height": "y", "distance": 32, "moves": 3},
+  "steps": [
+    {
+      "id": "landing", "controller": "nav3d", "checkpoint": true,
+      "goal": "Follow the red carpet straight up the short stairs. Aim at the middle of the stair crest. Keep clear of the white railing. Walk up the stairs.",
+      "near_when": {"x": {"lt": -2300}},
+      "advance_when": {"x": [-3100, -2457], "z": [-1250, 310], "y": [203, 207], "floor": [203, 207]},
+      "fail_when": [{"y": {"lt": -40}}, {"z": {"lt": -50}, "y": {"lt": 160}}]
+    },
+    {
+      "id": "star_door", "controller": "nav3d", "checkpoint": true,
+      "goal": "Reach the wooden door with a yellow star. Follow the red landing around the corner. Compare the door to Mario, even when both are in the middle third. Walk through the door without jumping.",
+      "near_when": {"z": {"lt": -560}},
+      "advance_when": {"x": [-3560, -3150], "z": [-973, -613], "y": [200, 210], "action": {"in": [4896, 4897]}},
+      "fail_when": [{"y": {"lt": 170}}]
+    },
+    {
+      "id": "painting", "controller": "nav3d", "checkpoint": true,
+      "goal": "Enter the black bomb painting. Aim for the center of the picture. Jump now if approaching the raised checkered platform. Keep moving toward the picture in midair. Jump into the canvas.",
+      "wait_when": {"action": {"in": [4896, 4897]}},
+      "near_when": {"x": {"lt": -4100}},
+      "checkpoint_when": [{"x": [-4200, -4050], "y": [203, 207], "floor": [203, 207]},
+                          {"x": [-5200, -4400], "y": [305, 309], "floor": [305, 309]}],
+      "stuck": {"fields": ["x", "y", "z"], "height": "y", "distance": 55, "moves": 2},
+      "advance_when": [{"action": 4864, "x": {"lt": -5100}, "z": [-859, -60]}, {"level": 9}],
+      "fail_when": [{"y": {"lt": 170}}, {"x": {"lt": -4500}, "y": {"lt": 260}}]
+    }
+  ]
+}

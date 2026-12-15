@@ -2,12 +2,12 @@
  * The portable format is a checked input replay from the first blank.
  * No native continuation, SDK pointer or decoder buffer crosses the wire. */
 #include <windows.h>
-#include <bcrypt.h>
 #include <stdlib.h>
 #include <string.h>
 #include "port.h"
 #include "platform.h"
 #include "dc_net.h"
+#include "dc_net_config.h"
 #include "dc_rewind.h"
 #include "netplay_ui.h"
 #include "port_addon.h"
@@ -23,12 +23,9 @@ typedef struct NetPad {
     u16 reserved;
 } NetPad;
 
-/* Keep the four-port snapshot layout even for games with fewer playable seats. */
-#if defined(PORT_PADS) && PORT_PADS >= 2 && PORT_PADS < 4
-enum { ROOM_SEATS = PORT_PADS };
-#else
-enum { ROOM_SEATS = 4 };
-#endif
+/* Keep the four-port snapshot layout even for games with fewer playable seats. The room's seats are the game's
+ * players (port_game_max_pads: game.json pads, or fewer while an add-on that adds players is off) when 2 or 3, else 4. */
+static u32 room_seats = 4;
 typedef struct Pads {
     u32 mask;
     NetPad seat[4];
@@ -61,8 +58,8 @@ int dc_net_direct(void)
 static Pads decode(const NpTick *t)
 {
     Pads p = {0};
-    p.mask = t->present & ((1u << ROOM_SEATS) - 1u);
-    memcpy(p.seat, t->input, ROOM_SEATS * sizeof(NetPad));
+    p.mask = t->present & ((1u << room_seats) - 1u);
+    memcpy(p.seat, t->input, room_seats * sizeof(NetPad));
     return p;
 }
 
@@ -161,7 +158,9 @@ static int restart(void)
     }
     count = 0;
     due.QuadPart = 0;
-    return dc_net_restore(NULL, boot);
+    if (!dc_net_restore(NULL, boot)) return 0;
+    dc_net_clean_extra();
+    return 1;
 }
 
 static int replay(u32 until, u32 prefix)
@@ -199,7 +198,7 @@ static int unpack(void *ctx, const u8 *data, u32 bytes)
     if (prefix && memcmp(history, data + sizeof h, prefix * sizeof *history)) prefix = 0;
     if (h.count) memcpy(history, data + sizeof h, bytes - sizeof h);
     for (u32 i = 0; i < h.count; i++)
-        if ((history[i].mask & ~((1u << ROOM_SEATS) - 2u)) != 1u) return 0;
+        if ((history[i].mask & ~((1u << room_seats) - 2u)) != 1u) return 0;
     prefix = active ? dc_net_recover_prefix(prefix) : 0;
     if (!replay(h.count, prefix)) return 0;
     u64 got = dc_net_hash();
@@ -238,8 +237,8 @@ static void log_net(void *ctx, const char *line)
     port_log("%s\n", line);
 }
 
-static const NpGame game = {
-    .players = ROOM_SEATS, .input_size = sizeof(NetPad), .tick_word = "blank",
+static NpGame game = {
+    .players = 4, .input_size = sizeof(NetPad), .tick_word = "blank",
     .hash = hash, .idle = idle, .log = log_net, .confirmed = confirmed,
     .rollback = {dc_net_capture, restore_prediction, dc_net_release, step, NULL, pack, unpack}
 };
@@ -247,19 +246,14 @@ static const NpGame game = {
 void dc_net_init(void)
 {
     direct = dc_net_direct();
+    int seats = port_game_max_pads();
+    room_seats = seats >= 2 && seats < 4 ? (u32)seats : 4u;
+    game.players = (int)room_seats;
     if (!console_rewind_ops || session_replaying() || host_fast_until()) {
         if (direct) port_exit("netplay needs parked fibers and live input", PORT_EXIT_FAILED);
         return;
     }
-    BCRYPT_ALG_HANDLE sha;
-    u32 size, mask = port_addons_active_mask();
-    const u8 *data = port_boot_image(&size);
-    if (!BCRYPT_SUCCESS(BCryptOpenAlgorithmProvider(&sha, BCRYPT_SHA256_ALGORITHM, NULL, 0))) return;
-    int ok = BCRYPT_SUCCESS(BCryptHash(sha, NULL, 0, (PUCHAR)PORT_GAME_ID, sizeof PORT_GAME_ID, config.digest, NET_DIGEST)) &&
-             BCRYPT_SUCCESS(BCryptHash(sha, NULL, 0, (PUCHAR)data, size, config.code_digest, NET_DIGEST)) &&
-             BCRYPT_SUCCESS(BCryptHash(sha, NULL, 0, (PUCHAR)&mask, sizeof mask, config.mod_digest, NET_DIGEST));
-    BCryptCloseAlgorithmProvider(sha, 0);
-    if (!ok) return;
+    if (!dc_net_digests(&config)) return;
     const char *v = host_arg("--net-port");
     config.port = v ? atoi(v) : 27840;
     if (config.port < 1 || config.port > 65534) port_exit("invalid --net-port", PORT_EXIT_FAILED);
@@ -270,19 +264,20 @@ void dc_net_init(void)
         v = host_arg("--net");
         config.join = strcmp(v, "on") && strcmp(v, "host") ? v : NULL;
         config.wait_first = host_arg("--net-wait") != NULL;
-        if (host_headless() && (v = host_arg("--net-plant")) != NULL) plant = (u32)strtoul(v, NULL, 10);
-        if (host_headless() && (v = host_arg("--net-lag")) != NULL) config.test_lag = atoi(v);
-        if (host_headless() && (v = host_arg("--net-jitter")) != NULL) {
-            char *end;
-            unsigned long ms = strtoul(v, &end, 10);
-            if (*v < '0' || *v > '9' || *end || ms > 1000)
-                port_exit("invalid --net-jitter (expected 0..1000 ms)", PORT_EXIT_FAILED);
-            config.test_jitter = (int)ms;
-        }
+        dc_net_test_options(&config, &plant);
     }
     QueryPerformanceFrequency(&hz);
     np_live_register(&game, &config);
     registered = 1;
+}
+
+void dc_net_refresh_config(void)
+{
+    if (!registered || room) return;
+    int seats = port_game_max_pads();
+    room_seats = seats >= 2 && seats < 4 ? (u32)seats : 4u;
+    game.players = (int)room_seats;
+    if (dc_net_digests(&config)) np_live_refresh(&game, &config);
 }
 
 static void stats(void)
@@ -378,7 +373,7 @@ int dc_net_poll(void)
         if (np_is_host(room) && !restart()) port_exit("netplay initial checkpoint unavailable", PORT_EXIT_FAILED);
         next = np_first_tick(room);
     }
-    pace();
+    if (!np_catching_up(room)) pace(); /* a late joiner has to run faster than the host to reach it */
     HostPad local[HOST_PADS] = {0};
     host_pads_read(local);
     NetPad input = {0};

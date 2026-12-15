@@ -52,6 +52,7 @@
 #include "console.h"
 #include "game_log.h"
 #include "scene_dump.h"
+#include "mod_support.h"
 #include "session.h"
 #include "play_stats.h"
 #include "work_count.h"
@@ -255,40 +256,6 @@ static void fast_loads_start(int play_run)
     port_log("cd: fast loads %s\n", on ? "on" : "off");
 }
 
-/* The code image: --image FILE as given; else made from --disc (sat_image.c) when game.json has image_files; else the file
- * game.json "image" names. 0, or the run's exit code: 4 no disc or unreadable, 5 another revision, 1 no image file. */
-static int load_image(u8 **buf, u32 *n, char *what, size_t cap)
-{
-    char why[400];
-    FILE *f;
-    long len;
-    if (!g_image_given && g_cue[0]) {
-        int code;
-        sat_disc_open(g_cue); /* sat_cd_init opens it again for the CD block */
-        if ((code = sat_image_from_disc(buf, n, why, sizeof why)) == 0) snprintf(what, cap, "built from the disc %s", g_cue);
-        if (code > 0) fprintf(stderr, "error: %s\n", why), port_log("port: %s\n", why);
-        if (code >= 0) return code;
-    }
-    f = fopen(g_image, "rb");
-    if (!f) {
-        port_log("cannot open the code image %s\n", g_image);
-        return PORT_EXIT_FAILED;
-    }
-    fseek(f, 0, SEEK_END);
-    len = ftell(f);
-    fseek(f, 0, SEEK_SET);
-    *buf = (u8 *)malloc(len > 0 ? (size_t)len : 1u);
-    if (!*buf || fread(*buf, 1, (size_t)len, f) != (size_t)len) {
-        fclose(f);
-        port_log("short read of %s\n", g_image);
-        return PORT_EXIT_FAILED;
-    }
-    fclose(f);
-    *n = (u32)len;
-    snprintf(what, cap, "%s", g_image);
-    return 0;
-}
-
 int port_main(int argc, char **argv)
 {
     KitRun run = {0, 0, 0, 0, 0, NULL, "saturn_port.log"};
@@ -299,6 +266,7 @@ int port_main(int argc, char **argv)
     HANDLE th;
     int original;
     port_utf8_argv(&original);
+    if (!MOD_REGISTER()) return 2;
     if (!sat_stems_begin() || !sat_display_register()) return 2;
     host_set_args(argc, argv);
 #ifdef SAT_FALLBACK_DEFAULT
@@ -306,7 +274,8 @@ int port_main(int argc, char **argv)
 #endif
     for (int i = 1, used; i < argc; i += used) {
         const char *a = argv[i], *v = i + 1 < argc ? argv[i + 1] : NULL;
-        used = sat_stems_option(a, v);
+        used = mod_arg(a, v);
+        if (!used) used = sat_stems_option(a, v);
         if (!used) used = sat_display_option(a, v, i <= argc - original);
         if (used < 0) return 2;
         if (used) continue;
@@ -334,7 +303,7 @@ int port_main(int argc, char **argv)
     if (port_addons_list_requested() || sat_stems_finish()) return 0;
     port_log_open(run.log);
     game_log_start();
-    if ((code = load_image(&buf, &n, what, sizeof what)) != 0) return code;
+    if ((code = sat_load_verified_image(g_cue, g_image, g_image_given, &buf, &n, what, sizeof what)) != 0) return code;
     sat_net_start(buf, n); /* prepare room settings before the game starts */
     host_phangrade_start();
     sat_mem_init();
@@ -353,7 +322,7 @@ int port_main(int argc, char **argv)
     int stock_replay = SAT_G(addon_defaults) && sat_addons_retail() && session_replaying();
     sat_cdda_enable(realtime && !g_audio_off);
     sat_audio_enable(realtime && !g_audio_off);
-    sat_display_start(play_run, run.headless || host_fixed_clock() || sat_net_on());
+    sat_display_start(play_run, sat_net_on() || (!MOD_REQUESTED() && (run.headless || host_fixed_clock())));
     if (sat_v1_ground_shadows < 0) sat_v1_ground_shadows = enhancements;
     if (!stock_replay) fast_loads_start(enhancements);
     port_speed_allow(!run.fast && !host_fixed_clock() && !run.det && !sat_net_on());

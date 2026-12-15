@@ -2,7 +2,7 @@
   "game": "sm64",
   "title": "Super Mario 64",
   "console": "n64",
-  "folder": "N64/SuperMario64",
+  "folder": "N64/Wave2/sm",
   "pads": [
     "580-590:10000000",
     "750-765:80000000",
@@ -22,7 +22,8 @@
         "frame": 546,
         "mae_max": 4.11,
         "ssim_min": 0.886
-      }
+      },
+      "audio_window": 300
     },
     {
       "id": "menu",

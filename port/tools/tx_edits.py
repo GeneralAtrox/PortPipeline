@@ -2,7 +2,7 @@
 what a translated function computes (Power Stone 2's 8 fighters: a stack array of 4, a shuffle that only works for 4,
 a 4-bit mask) where no readable C is in the play path.
 
-"tx_edits": "file.json" (beside game.json): {"prelude": [C lines put at the top of each edited copy: macros, helper
+"tx_edits": "file.json" (beside game.json, or a list of them: their preludes and edits joined, in order): {"prelude": [C lines put at the top of each edited copy: macros, helper
 prototypes], "edits": [{"func": addr, "insn": addr, "find": text, "replace": text, "why": text}]}. An edit changes the
 code that follows the instruction comment naming `insn` (up to the next comment); `find` must occur there exactly once
 in the whole function, or the build stops: a stale edit would silently leave the old code. Comments keep their text.
@@ -49,28 +49,31 @@ def config(raw, game_dir, err):
     """The checked edits from game.json's tx_edits (None when absent): {"prelude": text, "edits": {func: [edit]}}."""
     if raw is None:
         return None
-    if not isinstance(raw, str) or not raw.endswith(".json"):
-        raise err("game.json tx_edits: the name of a .json file beside game.json")
-    path = game_dir / raw
-    if not path.is_file():
-        raise err(f"game.json tx_edits: {path} not found")
-    with open(path, encoding="utf-8") as f:
-        spec = json.load(f)
-    if not isinstance(spec, dict) or set(spec) - {"prelude", "edits"} or not isinstance(spec.get("edits"), list):
-        raise err(f'{path}: {{"prelude"?: [lines], "edits": [...]}}')
-    prelude = spec.get("prelude", [])
-    if not isinstance(prelude, list) or any(not isinstance(x, str) for x in prelude):
-        raise err(f"{path}: prelude is a list of C lines")
-    by = {}
-    for i, e in enumerate(spec["edits"]):
-        if not isinstance(e, dict) or set(e) - {"func", "insn", "find", "replace", "why"} or \
-                any(not isinstance(e.get(k), str) for k in ("func", "insn", "find", "replace")) or \
-                not ADDR.fullmatch(e["func"]) or not (ADDR.fullmatch(e["insn"]) or e["insn"] == "") or not e["find"]:
-            raise err(f'{path} edits[{i}]: {{"func": addr, "insn": addr, "find": text, "replace": text, "why"?}}')
-        if "/*" in e["find"] or "/*" in e["replace"] or "//" in e["replace"]:
-            raise err(f"{path} edits[{i}]: no comments in find or replace (edits apply between instruction comments)")
-        by.setdefault(e["func"], []).append(e)
-    return {"prelude": "".join(x + chr(10) for x in prelude), "edits": by}
+    names = [raw] if isinstance(raw, str) else raw
+    if not isinstance(names, list) or not names or any(not isinstance(n, str) or not n.endswith(".json") for n in names):
+        raise err("game.json tx_edits: the name of a .json file beside game.json, or a list of them")
+    lines, by = [], {}
+    for name in names:
+        path = game_dir / name
+        if not path.is_file():
+            raise err(f"game.json tx_edits: {path} not found")
+        with open(path, encoding="utf-8") as f:
+            spec = json.load(f)
+        if not isinstance(spec, dict) or set(spec) - {"prelude", "edits"} or not isinstance(spec.get("edits"), list):
+            raise err(f'{path}: {{"prelude"?: [lines], "edits": [...]}}')
+        prelude = spec.get("prelude", [])
+        if not isinstance(prelude, list) or any(not isinstance(x, str) for x in prelude):
+            raise err(f"{path}: prelude is a list of C lines")
+        lines += prelude
+        for i, e in enumerate(spec["edits"]):
+            if not isinstance(e, dict) or set(e) - {"func", "insn", "find", "replace", "why"} or \
+                    any(not isinstance(e.get(k), str) for k in ("func", "insn", "find", "replace")) or \
+                    not ADDR.fullmatch(e["func"]) or not (ADDR.fullmatch(e["insn"]) or e["insn"] == "") or not e["find"]:
+                raise err(f'{path} edits[{i}]: {{"func": addr, "insn": addr, "find": text, "replace": text, "why"?}}')
+            if "/*" in e["find"] or "/*" in e["replace"] or "//" in e["replace"]:
+                raise err(f"{path} edits[{i}]: no comments in find or replace (edits apply between instruction comments)")
+            by.setdefault(e["func"], []).append(e)
+    return {"prelude": "".join(x + chr(10) for x in lines), "edits": by}
 
 
 def rewrite_text(text, edits, func):

@@ -32,16 +32,16 @@ Varying vs_main(uint i : SV_VertexID) {
     o.visibility=v.visibility;
     return o;
 }
-int coord(int x,int size,uint mode) {
-    if (mode&2) return clamp(x,0,size-1);
+int coord(int x,int size,uint mode,int extent) {
+    if (mode&2) x=clamp(x,0,extent-1);
     int n=(mode&1)?2*size:size;
     int r=x%n;
     if (r<0) r+=n;
     return r<size?r:n-r-1;
 }
 float4 fetch(uint4 t,int2 uv) {
-    int x=coord(uv.x,t.y,t.w&3);
-    int y=coord(uv.y,t.z,t.w>>2);
+    int x=coord(uv.x,t.y,t.w&3,t.w>>4&4095);
+    int y=coord(uv.y,t.z,t.w>>2&3,t.w>>16&4095);
     return rgba(texels[t.x+y*t.y+x]);
 }
 // The RDP interpolates on one of the two triangles of a texel quad.
@@ -98,7 +98,7 @@ float4 ps_main(Varying i) : SV_TARGET {
     c=combine(c,t,p,s,e,uint4(x>>5&15,y>>24&15,x&31,y>>6&7),
         uint4(y>>21&7,y>>3&7,y>>18&7,y&7));
     if ((i.mode&12)==8) c=t;
-    if (i.mode&32) clip(c.a-0.5);
+    if (i.mode&32) clip(floor(c.a*255+0.5)-float(i.mode>>16&255));
     if (i.mode&128) c.rgb=lerp(c.rgb,rgba(i.fog).rgb,i.visibility);
     if (!(i.mode&16)) c.a=1;
     return c;

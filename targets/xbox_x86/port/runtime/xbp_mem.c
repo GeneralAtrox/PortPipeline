@@ -31,11 +31,15 @@ int xbp_mem_init(void)
 {
     DWORD flags = MEM_RESERVE | MEM_COMMIT;
 #ifndef XBP_GPU_REPLAY
+    /* The title's virtual range (0x04000000..) directly follows low RAM in one host block, so a committed virtual
+     * page sits at xbp_mem + its guest address and the inline accessors' one span check covers the heap too. */
     flags |= MEM_WRITE_WATCH;
-    xbp_vm = (u8 *)VirtualAlloc(NULL, XBP_RAM_SIZE, flags, PAGE_READWRITE);
-    if (!xbp_vm) return 0;
-#endif
+    xbp_mem = (u8 *)VirtualAlloc(NULL, 2u * (SIZE_T)XBP_RAM_SIZE, flags, PAGE_READWRITE);
+    if (!xbp_mem) return 0;
+    xbp_vm = xbp_mem + XBP_RAM_SIZE;
+#else
     xbp_mem = (u8 *)VirtualAlloc(NULL, XBP_RAM_SIZE, flags, PAGE_READWRITE);
+#endif
     xbp_mmio = (u8 *)VirtualAlloc(NULL, MMIO_SIZE, flags, PAGE_READWRITE);
     return xbp_mem && xbp_mmio;
 }

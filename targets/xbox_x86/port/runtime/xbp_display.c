@@ -11,6 +11,12 @@
 
 XbpLocal xbp_local;
 
+void xbp_local_overlay(void)
+{
+    if (xbp_local.overlay) xbp_local.overlay();
+    if (xbp_local.screen_overlay) xbp_local.screen_overlay();
+}
+
 XbpDisplay xbp_display;
 static const char *const resolutions[] = {
     "auto", "1x", "2x", "3x", "4x", "1280x720", "1920x1080", "2560x1440", "3840x2160"

@@ -79,6 +79,9 @@ typedef struct SatGameHooks {
     /* Resumed SH-2 frames must see the same literal aliases as translated code. */
     u32 (*literal)(u32 value);
     u32 wait_flag; /* optional GBR byte polled by translated VBlank loops */
+    /* sat_menus.c: the title draws its own ONLINE screen (sat_room.c): the hub has one ONLINE line for it, not JOIN
+     * GAME and HOST GAME, and no address or room code is shown */
+    void (*online_screen)(void);
 } SatGameHooks;
 
 void sat_menus_state(SatSt *io);

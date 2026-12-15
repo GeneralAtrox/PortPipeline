@@ -3,11 +3,10 @@
  * release. So a run without --image lays the disc's code files at their load addresses in a zero-filled buffer from
  * SAT_IMAGE_BASE, as onboarding made image.bin (targets/saturn_sh2/tools/overlay_image.py), and checks the SHA-256 of
  * the whole. The files are read through sat_disc.c's ISO 9660 reader, which must have the disc open. Setup and verify
- * run the same check (console_sat.c), so another revision of the disc is refused there (exit code 5), not at play.
+ * run the same check (console_sat.c), so another revision of the disc is refused both there and at play (exit code 5).
  *
  * Nearest existing: overlay_image.py build() - the same layout, in Python, from the same plan. */
-#include <windows.h>
-#include <bcrypt.h>
+#include "region_guard.h"
 #include <stdarg.h>
 #include <stdio.h>
 #include <stdlib.h>
@@ -17,23 +16,6 @@
 #include "sat_game.h"
 
 enum { IMAGE_MAX = 0x00100000 }; /* work RAM high, where the image goes */
-
-/* the SHA-256 of data as 64 lower-case hex digits; 0 when Windows' hash fails */
-int sat_image_sha256_hex(const u8 *data, u32 size, char hex[65])
-{
-    BCRYPT_ALG_HANDLE alg = NULL;
-    BCRYPT_HASH_HANDLE h = NULL;
-    u8 out[32];
-    int ok = 0;
-    if (!BCRYPT_SUCCESS(BCryptOpenAlgorithmProvider(&alg, BCRYPT_SHA256_ALGORITHM, NULL, 0))) return 0;
-    if (BCRYPT_SUCCESS(BCryptCreateHash(alg, &h, NULL, 0, NULL, 0, 0))) {
-        ok = BCRYPT_SUCCESS(BCryptHashData(h, (PUCHAR)data, size, 0)) && BCRYPT_SUCCESS(BCryptFinishHash(h, out, 32, 0));
-        BCryptDestroyHash(h);
-    }
-    BCryptCloseAlgorithmProvider(alg, 0);
-    for (int i = 0; ok && i < 32; i++) sprintf_s(hex + 2 * i, 3, "%02x", out[i]);
-    return ok;
-}
 
 static int fail(int code, char *why, size_t cap, const char *fmt, ...)
 {
@@ -83,7 +65,11 @@ int sat_image_from_disc(u8 **image, u32 *size, char *why, size_t cap)
             free(buf);
             return fail(4, why, cap, "the disc's %s cannot be read", k_files[i].path);
         }
-    if (!sat_image_sha256_hex(buf, end, hex) || strcmp(hex, SAT_IMAGE_SHA256)) {
+    if (!port_sha256_hex(buf, end, hex)) {
+        free(buf);
+        return fail(1, why, cap, "cannot hash the code image");
+    }
+    if (strcmp(hex, SAT_IMAGE_SHA256)) {
         free(buf);
         return fail(5, why, cap, "the code image made from the disc's %d file(s) has SHA-256 %.16s..., not this build's %.16s...: another "
                     "revision of " SAT_GAME_NAME "?", (int)NFILES, hex, SAT_IMAGE_SHA256);

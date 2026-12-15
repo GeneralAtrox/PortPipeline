@@ -9,6 +9,7 @@
 #include <string.h>
 #include "pvr_pipeline.h"
 #include "pvr_fcap.h"
+#include "scene_radar.h"
 #include "platform.h"
 #include "prof.h"
 #include "play_stats.h"
@@ -53,6 +54,23 @@ static void clear_background(const f32 bg[4])
     ID3D11DeviceContext1_Release(c1);
 }
 
+/* Undo perspective division before comparing geometry across captures. */
+static void radar_batch(const PvrScene *s, const PvrBatch *b)
+{
+    float p[RADAR_SAMPLES][3];
+    u32 n = b->count < RADAR_SAMPLES ? b->count : RADAR_SAMPLES;
+    RadarView view = {160,120,120/port_widescreen(),120/port_tallscreen(),0,0,320,240};
+    for (u32 i = 0; i < n; i++) {
+        const PvrVtx *v = &s->vtx[b->first + scene_radar_index(i,b->count)];
+        if (!(v->z > 0)) return;
+        p[i][0] = (v->x - 320) / 240 / v->z;
+        p[i][1] = (v->y - 240) / 240 / v->z;
+        p[i][2] = 1 / v->z;
+    }
+    u32 tag = (b->tcw * 16777619u ^ b->tsp) * 16777619u ^ b->list;
+    scene_radar_project(tag,p,n,view);
+}
+
 static void draw_list(u32 pass, u32 list, int autosort)
 {
     const PvrScene *s = g_sc;
@@ -91,6 +109,7 @@ static void draw_list(u32 pass, u32 list, int autosort)
         last = g_pvr_fcap_scene ? NULL : b;
         perf_timer_end(PVR_T_STATES, t);
         if (g_pvr_fcap_scene && !pvr_capture_draw(s, b, g_pvr_batch_srvs[i] != NULL, autosort)) continue;
+        if (scene_radar_active) radar_batch(s, b);
         t = perf_timer_begin();
         ID3D11DeviceContext_Draw(g_gfx.ctx, b->count, b->first);
         perf_timer_end(PVR_T_DRAW, t);
@@ -155,11 +174,83 @@ static int draw_scene(const PvrPass *passes, int reuse)
 }
 
 const PvrState *g_pvr_drawn = &g_pvr;
-int pvr_render(const PvrPass *passes, u32 count)
+/* A buffered SDK can submit a static picture again after uploading unrelated
+ * surfaces over both layers. Keep the completed picture only on an exact repeat
+ * with incompatible subviews in both lists. Normal same-layout updates draw.
+ * Keep parsing, so a changed overlay or the end of either alias releases it. */
+static PvrScene g_pending;
+static int g_scanout;
+static u32 g_opaque_key, g_overlay_key, g_next_frame;
+static u64 g_held_writes;
+static ID3D11Texture2D *g_last_frame;
+
+static int overwritten(const PvrBatch *b, const PvrLateUpload *u, u32 n)
+{
+    u32 at = (b->tcw & 0x1fffffu) << 3;
+    if (!(b->flags & PVR_BF_TEXTURE)) return 0;
+    for (u32 i = 0; i < n; i++) {
+        if (at - u[i].at >= u[i].bytes || !((b->tcw ^ u[i].format) & 0x38000000u)) continue;
+        u32 w = 8u << ((b->tsp >> 3) & 7u), h = 8u << (b->tsp & 7u);
+        u32 size = pvr_texture_bytes(b->tcw, w, h, g_pvr.stride);
+        if (size && size < u[i].bytes && size <= u[i].bytes - (at - u[i].at)) return 1;
+    }
+    return 0;
+}
+
+static int same_overlay(const PvrScene *a, const PvrScene *b)
+{
+    const u32 *x = a->range[0][PVRX_LIST_TRANSLUCENT], *y = b->range[0][PVRX_LIST_TRANSLUCENT];
+    if (x[1] - x[0] != y[1] - y[0]) return 0;
+    for (u32 i = 0; i < x[1] - x[0]; i++) {
+        PvrBatch p = a->batch[x[0] + i], q = b->batch[y[0] + i];
+        const PvrVtx *v = a->vtx + p.first, *w = b->vtx + q.first;
+        p.first = q.first;
+        if (memcmp(&p, &q, sizeof p)) return 0;
+        for (u32 k = 0; k < p.count; k++)
+            if (memcmp(v + k, w + k, offsetof(PvrVtx, batch))) return 0;
+    }
+    return 1;
+}
+
+static int keep_scanout(const PvrScene *s, const PvrLateUpload *uploads, u32 n)
+{
+    int op = 0, tr = 0;
+    if (g_sc->passes != 1u || s->passes != 1u || g_next_frame != g_gfx.frames) return 0;
+    if (n) {
+        if (!s->nvtx || !s->nbatch || s->nbatch != g_sc->nbatch || s->nvtx != g_sc->nvtx ||
+            memcmp(s->batch, g_sc->batch, s->nbatch * sizeof *s->batch) ||
+            memcmp(s->vtx, g_sc->vtx, s->nvtx * sizeof *s->vtx)) return 0;
+    } else {
+        if (!same_overlay(s, g_sc)) return 0;
+        /* The background can lose duplicate tiles as the old surface table is
+         * recycled. Release on new geometry, even if a HUD texture survived. */
+        u32 end = s->range[0][PVRX_LIST_OPAQUE][1];
+        if (!end || end > g_sc->range[0][PVRX_LIST_OPAQUE][1]) return 0;
+        for (u32 i = 0; i < end; i++) {
+            const PvrBatch *a = &s->batch[i], *b = &g_sc->batch[i];
+            if (a->count != b->count) return 0;
+            for (u32 k = 0; k < a->count; k++)
+                if (memcmp(s->vtx + a->first + k, g_sc->vtx + b->first + k, offsetof(PvrVtx, u))) return 0;
+        }
+    }
+    for (u32 i = 0; i < s->nbatch; i++) {
+        const PvrBatch *b = &s->batch[i];
+        if (!(b->flags & PVR_BF_TEXTURE) || (n && !overwritten(b, uploads, n))) continue;
+        if (!op && b->list == PVRX_LIST_OPAQUE && (n || b->tcw == g_opaque_key))
+            op = 1, g_opaque_key = b->tcw;
+        if (b->list == PVRX_LIST_TRANSLUCENT && (n || b->tcw == g_overlay_key))
+            tr = 1, g_overlay_key = b->tcw;
+        if (op && tr) return 1;
+    }
+    return 0;
+}
+
+static int render(const PvrPass *passes, u32 count, const PvrLateUpload *uploads, u32 n)
 {
     port_vram_sync(); /* what guest code stored into texture memory since the last render */
     u64 pt = prof_begin(PROF_D3D);
-    int early = !g_fcap_on && !g_pvr_capture_request && pvr_slot_alone() &&
+    int check = uploads && (n || (g_scanout && g_held_writes == pvr_tex_writes())) && pvr_slot_alone();
+    int early = !check && !g_fcap_on && !g_pvr_capture_request && pvr_slot_alone() &&
         pvr_blend_early_parse(g_scenes, passes, count); /* --interp-early: parsed, paired */
     u64 lt = perf_timer_begin();
     gfx_lock();
@@ -171,7 +262,25 @@ int pvr_render(const PvrPass *passes, u32 count)
     if (!early && extra_scene()) pvr_blend_keep(g_sc); /* the scene before this one (--interp-scene) */
     if (g_pvr_capture_request) fcap_poll_frame(g_gfx.frames);
     if (g_fcap_on || g_pvr_pack_pending) pvr_capture_scene(passes, count);
-    early ? pvr_blend_early_take(g_sc) : ta_parse(g_sc, passes, count);
+    check = check && g_last_frame == g_gfx.frame && !g_pvr_keep && !g_pvr_fcap_scene && !g_failed && g_gfx.frame_rtv && !gfx_movie_on();
+    early ? pvr_blend_early_take(g_sc) : ta_parse(check ? &g_pending : g_sc, passes, count);
+    g_scanout = check && keep_scanout(&g_pending, uploads, n);
+    g_next_frame = g_gfx.frames + 1u;
+    g_last_frame = uploads && !g_pvr_keep && !gfx_movie_on() ? g_gfx.frame : NULL;
+    if (g_scanout) {
+        g_held_writes = pvr_tex_writes();
+        pvr_restore_tick();
+        port_extra_thread_rendered();
+        prof_end(pt);
+        play_stats_draw(0);
+        gfx_unlock();
+        return 1;
+    }
+    if (check) {
+        PvrScene tmp = *g_sc;
+        *g_sc = g_pending;
+        g_pending = tmp;
+    }
     if (!g_gfx.frame_rtv) {
         g_pvr_fcap_scene = 0;
         prof_end(pt);
@@ -188,7 +297,8 @@ int pvr_render(const PvrPass *passes, u32 count)
     else gfx_resolve();
     if (extra_scene() && !g_failed) pvr_retain(g_pvr_batch_srvs, g_sc->nbatch, passes, count);
     if (g_pvr_fcap_scene) {
-        if (!(g_pvr_capture_ok = pvr_capture_present())) pvr_capture_skip("frame readback failed", 0);
+        g_pvr_capture_ok = pvr_capture_present();
+        if (!g_pvr_capture_ok) pvr_capture_skip("frame readback failed", 0);
         g_pvr_fcap_scene = 0;
     }
     pvr_keep_frame(), pvr_frame_bars();
@@ -198,6 +308,16 @@ int pvr_render(const PvrPass *passes, u32 count)
     if (!pvr_slot_partial()) port_extra_thread_rendered();
     gfx_unlock();
     return !g_failed;
+}
+
+int pvr_render(const PvrPass *passes, u32 count)
+{
+    return render(passes, count, NULL, 0);
+}
+
+int pvr_render_buffered(const PvrPass *pass, const PvrLateUpload *uploads, u32 n)
+{
+    return render(pass, 1u, uploads, n);
 }
 
 /* One slot of an in-between frame: its scene blended (pvr_blend.c), with the textures and registers it was drawn with
@@ -248,7 +368,7 @@ int pvr_blend_draw(f32 alpha)
 int pvr_blend_ready(void)
 {
     u32 n = pvr_slots();
-    int ok = !g_failed && !pvr_slot_partial() && n <= PVR_SLOTS && pvr_blend_have() && !gfx_movie_on();
+    int ok = !g_scanout && !g_failed && !pvr_slot_partial() && n <= PVR_SLOTS && pvr_blend_have() && !gfx_movie_on();
     for (u32 i = 0; ok && n > 1u && i < n; i++) ok = g_scenes[i].has_from;
     return ok && (n > 1u ? !pvr_slot_keeps(0u) : !g_pvr_keep);
 }

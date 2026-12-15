@@ -15,6 +15,7 @@ import sys
 from tempfile import TemporaryDirectory
 import time
 import unittest
+import wave
 
 from PIL import Image
 
@@ -22,6 +23,9 @@ ROOT = Path(__file__).resolve().parents[1]
 PLANTS = {
     "PLANT_AUDIO_CROWD_6DB": "1",
     "PLANT_AUDIO_GAP_15MS": "1",
+    "PLANT_AUDIO_MUTED_CHANNEL": "1",
+    "PLANT_AUDIO_CLIPPING": "1",
+    "PLANT_SAVE_CORRUPT_CRASH": "5C",
     "PLANT_STEM_DEAD_MUTE": "1 stems",
     "PLANT_WIDE_4X3_SCISSOR": "2B",
     "PLANT_FLICKER_ABA": "2C",
@@ -33,11 +37,31 @@ PLANTS = {
 }
 
 
-def pcm(gain=1, gap=False):
+def pcm(gain=1, gap=False, left=1):
     rng = random.Random(716)
-    return b"".join(struct.pack("<hh", *([0 if gap and 2800 <= i < 3520
-                                         else int(gain*rng.randint(-3500, 3500))]*2))
-                    for i in range(16000))
+
+    def sample(i):
+        v = 0 if gap and 2800 <= i < 3520 else int(gain*rng.randint(-3500, 3500))
+        v = max(-32767, min(32767, v))
+        return struct.pack("<hh", left*v, v)
+
+    return b"".join(map(sample, range(16000)))
+
+
+SAVE = b"GOOD"*128
+
+
+def save(fault):
+    """A cartridge with one 512-byte save: written on a fresh start, read on every other."""
+    folder = option("--save-dir")
+    if not folder:
+        return
+    path = Path(folder)/"fixture.sav"
+    if not path.is_file():
+        path.parent.mkdir(parents=True, exist_ok=True)
+        path.write_bytes(SAVE)
+    elif fault == "PLANT_SAVE_CORRUPT_CRASH" and path.read_bytes() != SAVE:
+        os._exit(3)
 
 
 def option(key, default=None):
@@ -73,16 +97,18 @@ def produce():
     with Path(option("--log")).open("w") as log:
         if "--xbox-net-frames" in sys.argv:
             return peer(log, fault)
+        save(fault)
         handles = []
         if fault == "PLANT_RESOURCE_LEAK_HANDLE_OR_MEM":
             count = {"reload2": 24, "reload3": 48}.get(Path.cwd().name, 0)
             handles.extend(open(os.devnull, "rb") for _ in range(count))
             time.sleep(.08)
         if option("--audio-pcm"):
-            gain = 2 if fault == "PLANT_AUDIO_CROWD_6DB" else 1
+            gain = {"PLANT_AUDIO_CROWD_6DB": 2, "PLANT_AUDIO_CLIPPING": 12}.get(fault, 1)
             if option("--audio-stem") and fault != "PLANT_STEM_DEAD_MUTE":
                 gain *= .7
-            Path(option("--audio-pcm")).write_bytes(pcm(gain, fault == "PLANT_AUDIO_GAP_15MS"))
+            Path(option("--audio-pcm")).write_bytes(pcm(gain, fault == "PLANT_AUDIO_GAP_15MS",
+                                                        int(fault != "PLANT_AUDIO_MUTED_CHANNEL")))
         for frame in option("--shot-frames", "").split(","):
             if not frame:
                 continue
@@ -122,8 +148,11 @@ class SweepPlants(unittest.TestCase):
         (cls.tmp/"fixture.json").write_text(json.dumps(manifest))
         (cls.tmp/"audio.pcm").write_bytes(pcm())
         Image.new("RGB", (160, 90), (80, 80, 80)).save(cls.tmp/"reference.png")
+        with wave.open(str(cls.tmp/"reference.wav"), "wb") as stream:
+            stream.setparams((2, 2, 48000, 0, "NONE", "not compressed"))
+            stream.writeframes(pcm())
         capture(cls.tmp/"base/xbox/fixture/arena", "synthetic clean control", 120,
-                cls.tmp/"audio.pcm", cls.tmp/"reference.png")
+                cls.tmp/"reference.wav", cls.tmp/"reference.png")
 
     def sweep(self, fault=""):
         out = self.tmp/(fault or "clean")

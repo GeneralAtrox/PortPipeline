@@ -53,9 +53,13 @@ static int hitz_select(XbCpu *cpu, u32 page, unsigned row)
 static int hitz_row(float x, float y)
 {
     static const int centers[] = {477, 444, 420, 409, 419, 443, 477};
-    if (y < 36 || y >= 436) return -1;
-    int row = (int)((y - 36) / 57.2f);
-    if (row < 0 || row > 6 || fabsf(x - (float)centers[row]) > 108) return -1;
+    static const int stacked[] = {454, 427, 412, 410, 420, 442, 476};
+    /* nhlhitz_online_ui puts "online" on top and closes the seven up under it (its stack.h). */
+    int low = port_addon_enabled("nhlhitz_online_ui") && !xbp_net_active() && (np_live_available() || np_ui_menu_shot());
+    float top = low ? 70.5f : 36, step = low ? 53 : 57.2f;
+    if (y < top || y >= top + 7 * step) return -1;
+    int row = (int)((y - top) / step);
+    if (row < 0 || row > 6 || fabsf(x - (float)(low ? stacked : centers)[row]) > 108) return -1;
     return row;
 }
 

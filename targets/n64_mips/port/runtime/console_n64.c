@@ -1,12 +1,13 @@
 #include "n64_gbi.h"
 #include "console.h"
+#include "region_guard.h"
 #include "scene_json.h"
 #include "present.h"
 #include "native_game.h"
 #include "cart.h"
 
 const PortConsole port_console={"n64","Nintendo 64",CART_TITLE,"N64 Wave 1",320,240,60,
-    PORT_CONSOLE_FPSCAP|PORT_CONSOLE_ONLINE|PORT_CONSOLE_FCAP|PORT_CONSOLE_SPEED,30,NULL};
+    PORT_CONSOLE_FPSCAP|PORT_CONSOLE_ONLINE|PORT_CONSOLE_FCAP|PORT_CONSOLE_SPEED|PORT_CONSOLE_STEP_SAFE,30,NULL};
 const PortOptions port_game_options={0},port_console_options={0};
 const SceneField scene_fields[1]={0};
 const SceneCount scene_counts[1]={0};
@@ -79,17 +80,25 @@ int console_present_option(const char *arg,const char *v) {
 }
 void console_present_over(void *back) { (void)back; }
 void console_present_release(void) { rdp_release(); }
+int n64_verify_cart(const u8 *data,u32 length) {
+    char hash[65],detected[128],supported[128];
+    if (!port_sha256_hex(data,length,hash)) return port_media_fail(1,"Cannot hash the cartridge.");
+    if (!strcmp(hash,CART_SHA256_HEX)) return 0;
+    port_desc_n64_hdr(data,length,detected,sizeof detected);
+    snprintf(supported,sizeof supported,"%s revision %u (SHA-256 %.16s...)",CART_ID,CART_REV,CART_SHA256_HEX);
+    port_log("media: cartridge SHA-256 %s\n",hash);
+    return port_media_mismatch(detected,supported);
+}
 int console_check_image(const char *path) {
-    FILE *f=fopen(path,"rb");
-    u8 header[32];
-    if (!f) return 4;
-    int ok=fread(header,1,32,f)==32 && be32(header)==0x80371240 && be32(header+16)==CART_CRC;
-    fclose(f);
-    return ok?0:5;
+    u8 *data=NULL;
+    u32 length;
+    int code=n64_load_cart(path,&data,&length);
+    free(data);
+    return code;
 }
 int n64_find_image(const char *dir,char *out,size_t cap) {
     int n=snprintf(out,cap,"%s/cart.z64",dir);
-    return n>0 && (size_t)n<cap && !console_check_image(out);
+    return n>0 && (size_t)n<cap; /* boot reports the exact error for this path */
 }
 int console_install(const char *image,const char *work,const char *assets) {
     if (!image) {

@@ -2,7 +2,7 @@
   "game": "mariokart64",
   "title": "Mario Kart 64",
   "console": "n64",
-  "folder": "N64/MarioKart64",
+  "folder": "N64/Wave2/mk",
   "args": [
     "--f3dex",
     "--nead"
@@ -33,7 +33,8 @@
         "frame": 530,
         "mae_max": 9.34,
         "ssim_min": 0.947
-      }
+      },
+      "audio_window": 315
     },
     {
       "id": "demo_start",
@@ -46,7 +47,8 @@
         "frame": 1739,
         "mae_max": 11.2,
         "ssim_min": 0.877
-      }
+      },
+      "audio_window": 600
     },
     {
       "id": "demo_turn",
@@ -59,7 +61,8 @@
         "frame": 2036,
         "mae_max": 24.14,
         "ssim_min": 0.549
-      }
+      },
+      "audio_window": 600
     }
   ]
 }

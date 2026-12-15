@@ -371,8 +371,7 @@ void xbp_gpu_present(void)
         s_bound_rtv = NULL, s_bound_dsv = NULL;
         memset(s_bound_srv, 0, sizeof s_bound_srv);
         s_draw_pipeline_bound = 0;
-        gfx_resolve();
-        if (xbp_local.overlay) xbp_local.overlay();
+        gfx_resolve(), xbp_local_overlay();
         gfx_unlock();
     }
     if (gfx_window_pending() && !gfx_open_window()) xbp_stop("d3d_host", "the base's window did not open", 0);

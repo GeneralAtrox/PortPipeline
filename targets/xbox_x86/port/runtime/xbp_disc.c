@@ -9,8 +9,10 @@
 #include <stdlib.h>
 #include <string.h>
 #include "xbp.h"
+#include "region_guard.h"
 #include "xbp_hook.h"
 #include "xbp_net.h"
+#include "qa_force.h"
 
 static FILE *s_f;
 static u64 s_part;
@@ -74,16 +76,22 @@ int xbp_disc_open(const char *iso)
 {
     char magic[20];
     u32 v[2];
-    if (fopen_s(&s_f, iso, "rb") || !s_f) return 0;
+    if (s_f) fclose(s_f);
+    s_f = port_fopen(iso, "rb");
+    if (!s_f) return port_media_fail(4, "Cannot open Xbox disc %s.", iso);
     for (u32 i = 0; i < sizeof k_parts / sizeof k_parts[0]; i++) {
         if (at(k_parts[i] + 0x10000u, magic, 20) && !memcmp(magic, "MICROSOFT*XBOX*MEDIA", 20) &&
             at(k_parts[i] + 0x10014u, v, 8)) {
             s_part = k_parts[i];
             s_root.sector = v[0], s_root.size = v[1], s_root.dir = 1;
-            return 1;
+            return 0;
         }
     }
-    return 0;
+    int io = ferror(s_f);
+    fclose(s_f);
+    s_f = NULL;
+    if (io) return port_media_fail(4, "Cannot read Xbox disc %s.", iso);
+    return port_media_fail(5, "%s is not an Xbox XDVDFS image.", iso);
 }
 
 u32 xbp_disc_sectors(void)
@@ -97,7 +105,7 @@ static int lookup(const XbpDiscEnt *d, const char *name, u32 len, XbpDiscEnt *ou
 {
     u8 *t;
     u32 todo[256], n = 0, found = 0, guard = 0;
-    if (!d->dir || !d->size || d->size > 0x01000000u || !(t = (u8 *)malloc(d->size))) return 0;
+    if (!d->dir || !d->size || d->size > 0x01000000u || (t = (u8 *)malloc(d->size)) == NULL) return 0;
     if (!at(s_part + (u64)d->sector * 2048u, t, d->size)) {
         free(t);
         return 0;
@@ -127,7 +135,7 @@ int xbp_disc_entry(const XbpDiscEnt *d, u32 index, char *name, u32 cap, XbpDiscE
     u8 *t;
     u32 todo[256], n = 0, seen = 0, guard = 0;
     int found = 0;
-    if (!d->dir || !d->size || d->size > 0x01000000u || !(t = (u8 *)malloc(d->size))) return 0;
+    if (!d->dir || !d->size || d->size > 0x01000000u || (t = (u8 *)malloc(d->size)) == NULL) return 0;
     if (!at(s_part + (u64)d->sector * 2048u, t, d->size)) {
         free(t);
         return 0;
@@ -156,6 +164,8 @@ int xbp_disc_entry(const XbpDiscEnt *d, u32 index, char *name, u32 cap, XbpDiscE
 int xbp_disc_find(const char *path, XbpDiscEnt *e)
 {
     XbpDiscEnt cur = s_root;
+    char vfs[260];
+    if (!(path = qa_force_vfs(path, vfs, sizeof vfs))) return 0; /* --qa-vfs */
     while (*path) {
         u32 len = 0;
         while (*path == '\\' || *path == '/') path++;
@@ -189,7 +199,7 @@ u8 *xbp_disc_slurp(const char *path, u32 *size)
 {
     XbpDiscEnt e;
     u8 *b;
-    if (!xbp_disc_find(path, &e) || e.dir || !(b = (u8 *)malloc(e.size ? e.size : 1u))) return NULL;
+    if (!xbp_disc_find(path, &e) || e.dir || (b = (u8 *)malloc(e.size ? e.size : 1u)) == NULL) return NULL;
     if (xbp_disc_read(&e, 0, b, e.size) != e.size) {
         free(b);
         return NULL;

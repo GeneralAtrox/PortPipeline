@@ -207,6 +207,7 @@ void service(NpSession *s)
     for (int i = 0; i < MAX_PEERS; i++) {
         Peer *p = &s->peer[i];
         if (!p->up || !p->slot || p->leaving) continue;
+        if (!s->setup_set) np_tell_seats(s, i);
         if (!p->setup_sent && s->setup_set && s->simulated == s->last_final) send_setup(s, i);
         if (!s->channels && p->setup_sent) send_records(s, i);
     }
@@ -331,6 +332,9 @@ int on_msg(void *ctx, int pi, const uint8_t *m, int len, int reliable)
     case M_FULL:
         if (!s->host) s->full = 1;
         break;
+    case M_SEATS:
+        if (!s->host && !s->welcomed && len == 3 && m[1] && m[1] < s->players) s->slot = m[1], s->seats = m[2];
+        break;
     default:
         if (!s->host) on_setup(s, m, len);
     }
@@ -359,7 +363,7 @@ void on_peer(void *ctx, int pi, NetState from, NetState to)
     if (pi < 0 || pi >= MAX_PEERS) return;
     p = &s->peer[pi];
     if (to == NET_ESTABLISHED) {
-        p->up = 1, p->setup_sent = 0, p->leaving = 0, p->lost = 0, p->r_sent = 0, p->ready_from = 0;
+        p->up = 1, p->setup_sent = 0, p->seats_told = 0, p->leaving = 0, p->lost = 0, p->r_sent = 0, p->ready_from = 0;
         net_inputs_init(&p->out), net_inputs_init(&p->in);
         if (p->thave) memset(p->thave, 0, p->hcap);
         p->loaded = p->dirty = p->repair = p->repairing = p->repaired = 0;
@@ -367,7 +371,7 @@ void on_peer(void *ctx, int pi, NetState from, NetState to)
         p->epoch++;
         np_channels_reset(s, pi);
         if (p->slot) s->seat[p->slot] = -1, s->j0[p->slot] = 0, p->slot = 0;
-        if (!s->host) send_msg(s, 0, 1, s->identity, sizeof s->identity);
+        if (!s->host) s->seats = 0, send_msg(s, 0, 1, s->identity, sizeof s->identity);
     } else if (from == NET_ESTABLISHED) {
         link_stats_add(&s->gone, s->t.stats(s->t.self, pi));
         p->up = 0;

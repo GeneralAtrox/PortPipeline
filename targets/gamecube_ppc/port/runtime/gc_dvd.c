@@ -15,7 +15,9 @@
 #include <stdlib.h>
 #include "gc.h"
 #include "base.h"
+#include "region_guard.h"
 #include "gc_gx_fcap.h"
+#include "qa_force.h"
 
 static HANDLE s_iso = INVALID_HANDLE_VALUE;
 static u8 s_header[0x440];
@@ -90,18 +92,18 @@ int gc_dvd_read(u64 offset, void *dst, u32 len)
 
 int gc_dvd_open(const char *iso)
 {
-    s_iso = CreateFileA(iso, GENERIC_READ, FILE_SHARE_READ, NULL, OPEN_EXISTING, FILE_ATTRIBUTE_NORMAL, NULL);
-    if (s_iso == INVALID_HANDLE_VALUE) return 0;
+    if (s_iso != INVALID_HANDLE_VALUE) CloseHandle(s_iso);
+    s_iso = port_create_file(iso, GENERIC_READ, FILE_SHARE_READ, NULL, OPEN_EXISTING, FILE_ATTRIBUTE_NORMAL, NULL);
+    if (s_iso == INVALID_HANDLE_VALUE) return port_media_fail(4, "Cannot open GameCube image %s.", iso);
     s_ciso_block = s_ciso_count = 0;
     memset(s_ciso_offsets, 0, sizeof s_ciso_offsets);
-    if (read_image(0, s_header, sizeof s_header) != sizeof s_header) goto invalid;
-    if (!memcmp(s_header, "CISO", 4) && (!read_ciso_header() || !gc_dvd_read(0, s_header, sizeof s_header))) goto invalid;
-    if (be32(s_header + 0x1C) != 0xC2339F3Du) goto invalid;
-    return 1;
-
-invalid:
-    CloseHandle(s_iso);
-    s_iso = INVALID_HANDLE_VALUE;
+    u32 got = read_image(0, s_header, sizeof s_header);
+    if (got >= 3 && (!memcmp(s_header, "RVZ", 3) || !memcmp(s_header, "WIA", 3)))
+        return port_media_fail(4, "This build cannot read %.3s. Use a GameCube ISO or CISO.", (const char *)s_header);
+    if (got != sizeof s_header || (!memcmp(s_header, "CISO", 4) &&
+        (!read_ciso_header() || !gc_dvd_read(0, s_header, sizeof s_header))))
+        return port_media_fail(4, "Cannot read the GameCube disc header from %s.", iso);
+    if (be32(s_header + 0x1c) != 0xc2339f3du) return port_media_fail(5, "%s is not a GameCube image.", iso);
     return 0;
 }
 
@@ -115,20 +117,100 @@ static int load(u32 addr, u64 off, u32 len)
     return 1;
 }
 
+/* --qa-vfs and --qa-vfs-trace (base/qa_force.h): the drive takes offsets, not names. A redirected file is given the
+ * other's offset and length in the game's copy of the FST; a read is named by the disc's own FST (the file served). */
+static u8 *s_fst;
+static u32 s_fst_bytes;
+
+/* Calls visit on each file of the FST with its path until it returns 1: that file's entry number, or 0. */
+static u32 fst_walk(const u8 *fst, u32 size, int (*visit)(const char *path, const u8 *entry, void *ctx), void *ctx)
+{
+    u32 n = size >= 12 ? be32(fst + 8) : 0, end[32];
+    size_t len = 0, lens[32];
+    char path[260];
+    int depth = 0;
+    if (n > size / 12) return 0;
+    for (u32 i = 1; i < n; i++) {
+        const u8 *e = fst + 12 * i;
+        size_t at = (size_t)12 * n + (be32(e) & 0xFFFFFFu), k = 0;
+        while (depth && i >= end[depth - 1]) len = lens[--depth];
+        while (at + k < size && fst[at + k]) k++;
+        if (len + k + 2 > sizeof path) continue;
+        memcpy(path + len, fst + at, k), path[len + k] = 0;
+        if (!e[0]) {
+            if (visit(path, e, ctx)) return i;
+        } else if (depth < 32) {
+            lens[depth] = len, end[depth++] = be32(e + 8);
+            len += k, path[len++] = '/';
+        }
+    }
+    return 0;
+}
+
+static int fst_is(const char *path, const u8 *e, void *ctx) { (void)e; return !_stricmp(path, (const char *)ctx); }
+
+static int fst_place(const char *path, const u8 *e, void *guest)
+{
+    char buf[260];
+    const char *to = qa_force_redirect(path, buf, sizeof buf);
+    u8 *out = (u8 *)guest + (e - s_fst);
+    if (!to) memset(out + 8, 0, 4);
+    else if (to != path) {
+        u32 other = fst_walk(s_fst, s_fst_bytes, fst_is, (void *)to);
+        if (other) memcpy(out + 4, s_fst + 12 * other + 4, 8);
+        else port_log("qa: --qa-vfs: the disc has no %s\n", to);
+    }
+    return 0;
+}
+
+static int fst_holds(const char *path, const u8 *e, void *ctx)
+{
+    u64 off = *(const u64 *)ctx;
+    if (off < be32(e + 4) || off - be32(e + 4) >= be32(e + 8)) return 0;
+    qa_force_opened(path);
+    return 1;
+}
+
+static void fst_redirect(u32 fst_addr, u32 size)
+{
+    u8 *guest = gc_ram(fst_addr, size);
+    free(s_fst);
+    s_fst = guest ? (u8 *)malloc(size) : NULL;
+    s_fst_bytes = s_fst ? size : 0;
+    if (!s_fst) return;
+    memcpy(s_fst, guest, size);
+    fst_walk(s_fst, size, fst_place, guest);
+}
+
 /* A loader and its payload may have identical entry points. Check the whole
  * selected executable before using the build's addresses or loading sections. */
 extern const u32 gc_dol_offset, gc_dol_size;
 extern const char gc_dol_hash[];
 
-static int verify_payload(void)
+extern const u32 gc_main_size;
+extern const char gc_main_sha256[];
+
+static int verify_dol(u32 offset, u32 size, const char *expected, const char *detected)
 {
-    char hash[65];
-    void *data = malloc(gc_dol_size);
-    int ok = data && gc_dvd_read(gc_dol_offset, data, gc_dol_size) &&
-             gx_sha256(data, gc_dol_size, hash) && !strcmp(hash, gc_dol_hash);
+    char hash[65], supported[128];
+    void *data = malloc(size);
+    if (!data) return port_media_fail(1, "Out of memory for the GameCube executable.");
+    int ok = gc_dvd_read(offset, data, size);
+    if (ok) ok = port_sha256_hex(data, size, hash) ? 1 : -1;
     free(data);
-    if (!ok) port_log("boot: selected DOL at %08x failed SHA-256 verification\n", gc_dol_offset);
-    return ok;
+    if (!ok) return port_media_fail(4, "Cannot read the DOL at %08X.", offset);
+    if (ok < 0) return port_media_fail(1, "Cannot hash the GameCube executable.");
+    if (!strcmp(hash, expected)) return 0;
+    port_log("media: DOL at %08X SHA-256 %s\n", offset, hash);
+    snprintf(supported, sizeof supported, "%s with DOL SHA-256 starting %.16s", gc_game_id, expected);
+    return port_media_mismatch(detected, supported);
+}
+
+int gc_verify_dols(const char *detected)
+{
+    int code = verify_dol(be32(s_header + 0x420), gc_main_size, gc_main_sha256, detected);
+    if (code || !gc_dol_size) return code;
+    return verify_dol(gc_dol_offset, gc_dol_size, gc_dol_hash, detected);
 }
 
 int gc_dvd_boot(void)
@@ -136,10 +218,7 @@ int gc_dvd_boot(void)
     u8 dol[0x100];
     u32 dol_off = be32(s_header + 0x420), fst_off = be32(s_header + 0x424), fst_size = be32(s_header + 0x428);
     u32 fst_max = be32(s_header + 0x42C), fst_addr, bi2;
-    if (gc_dol_size) {
-        if (!verify_payload()) return 0;
-        dol_off = gc_dol_offset;
-    }
+    if (gc_dol_size) dol_off = gc_dol_offset;
     if (!gc_dvd_read(dol_off, dol, sizeof dol)) return 0;
     for (u32 k = 0; k < 18; k++) {
         u32 off = be32(dol + 4 * k), addr = be32(dol + 0x48 + 4 * k), size = be32(dol + 0x90 + 4 * k);
@@ -154,6 +233,7 @@ int gc_dvd_boot(void)
     fst_addr = (0x81800000u - fst_max) & ~0x1Fu;
     bi2 = fst_addr - 0x2000u;
     if (!load(fst_addr, fst_off, fst_size) || !load(bi2, 0x440u, 0x2000u)) return 0;
+    fst_redirect(fst_addr, fst_size);
     gc_boot_block(fst_addr, fst_max, bi2, bi2);
     port_log("boot: %.6s, DOL at %08x enters %08x; FST %u bytes at %08x, bi2 at %08x\n", (const char *)s_header, dol_off, gc_entry,
              fst_size, fst_addr, bi2);
@@ -206,6 +286,10 @@ static void command(void)
     case 0xA8: { /* read: offset in words, the length in bytes, into DIMAR, when the drive's time has passed */
         u32 count = len < n || !n ? len : n;
         u64 t = read_time((u64)off << 2, count);
+        if (qa_force_tracing()) {
+            u64 at = (u64)off << 2;
+            fst_walk(s_fst, s_fst_bytes, fst_holds, &at);
+        }
         if (s_reads < 24) port_log("dvd read %09llx +%x -> %08x\n", (unsigned long long)off << 2, count, mar);
         s_reads++;
         s_bytes += count;

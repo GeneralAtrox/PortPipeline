@@ -48,6 +48,13 @@ void pvr_keep_frame(void)
     g_tick_valid = 1;
 }
 
+/* An interpolated picture may have replaced the completed tick in the target. */
+void pvr_restore_tick(void)
+{
+    if (g_tick_valid && g_gfx.frame && g_tick_w == g_gfx.frame_w && g_tick_h == g_gfx.frame_h)
+        ID3D11DeviceContext_CopyResource(g_gfx.ctx, (ID3D11Resource *)g_gfx.frame, (ID3D11Resource *)g_tick);
+}
+
 static u16 rgb565(u32 r, u32 g, u32 b)
 {
     return (u16)(((r * 31u + 127u) / 255u) << 11 | ((g * 63u + 127u) / 255u) << 5 | (b * 31u + 127u) / 255u);

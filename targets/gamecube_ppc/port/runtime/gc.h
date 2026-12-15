@@ -110,7 +110,8 @@ u32 gc_gx_efb_peek(u32 a);           /* gc_gx_fcap.c: an EFB pixel through the C
 void gc_dev_report(void); /* gc_os.c: all of the above */
 
 /* ---- gc_dvd.c: the disc image ---- */
-int gc_dvd_open(const char *iso);
+int gc_dvd_open(const char *iso); /* zero on success, otherwise a media exit code */
+int gc_verify_dols(const char *detected);
 int gc_dvd_read(u64 offset, void *dst, u32 len);
 const u8 *gc_disc_header(void); /* the first 0x440 bytes */
 int gc_dvd_boot(void);          /* the DOL, FST and bi2 into memory and the boot block (gc_os.c): what the IPL and apploader do */

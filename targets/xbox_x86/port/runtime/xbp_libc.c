@@ -63,6 +63,22 @@ static void divide(XbCpu *c, u32 op, u32 at)
     }
 }
 
+/* XAPI lstrcpynA catches an access violation and returns NULL. Its
+ * exception handler is outside the translated control flow. */
+static u32 lstrcpyn_a(u32 dst, u32 src, u32 count)
+{
+    if (!count) return dst;
+    for (u32 i = 0; i < count; ++i) {
+        const u8 *s = xbp_ram(src + i, 1);
+        if (!s || !xbp_ram(dst + i, 1)) return 0;
+        u8 ch = *s;
+        wr8(dst + i, ch);
+        if (!ch) return dst;
+    }
+    wr8(dst + count - 1u, 0);
+    return dst;
+}
+
 static u32 s_count[XBP_LIBC_COUNT];
 
 void xbp_libc(const XbpFn *f, XbCpu *c)
@@ -78,6 +94,7 @@ void xbp_libc(const XbpFn *f, XbCpu *c)
         wr8(d + i, 0), c->eax = d;
         break;
     }
+    case XBP_LIBC_LSTRCPYNA: c->eax = lstrcpyn_a(A(0), A(1), A(2)), pop = 12u; break;
     case XBP_LIBC_STRSTR: c->eax = find(A(0), A(1)); break;
     case XBP_LIBC_ALLDIV: case XBP_LIBC_ALLREM: case XBP_LIBC_AULLDIV: case XBP_LIBC_AULLREM: case XBP_LIBC_AULLDVRM:
         divide(c, op, f->addr), pop = 16u;

@@ -36,12 +36,19 @@ static u32 lib_call(u32 target)
 /* The recording device belongs to this guest thread until EndCommandBuffer.
  * Bound draws only append a snapshot to its private list. They need neither
  * the presenting context nor a wait for the previous list's GPU uploads.
- * Buffer Begin/End, state changes and replay stay serialized. */
+ * Buffer Begin/End, shared state changes and replay stay serialized. */
 static int record_draw_3529(u32 target, const TcArgs *a, u64 *r3)
 {
     if (!t_rec || t_rec->dev != (u32)a->r[0]) return 0;
     if (s_begin_pending && !record_immediate_3529()) return 0;
     if (target == 0x8245e268u) return entry_3529(target, a, r3);
+    /* Like draws, recorded clear and resolve copy their arguments and
+     * device state into this thread's list. Keep the guest entry for
+     * replay, but use the mapped opcode for cb_record's deep copies. */
+    if (target == 0x824611a0u || target == 0x82461b80u) {
+        old_constants_flush();
+        return cb_record(target, lib_call(target), a, t_rec->dev, r3);
+    }
     if (target != 0x8245f160u && target != 0x8245f5d8u && target != 0x8245ed58u &&
         target != 0x8245ecb8u) return 0;
     if (!cb_record(target, target, a, t_rec->dev, r3)) return 0;

@@ -7,8 +7,10 @@
 const PortAddons port_addons_none = {NULL, 0};
 #if defined(_M_IX86)
 #pragma comment(linker, "/alternatename:_port_game_addons=_port_addons_none")
+#pragma comment(linker, "/alternatename:_port_game_extra_addons=_port_addons_none")
 #else
 #pragma comment(linker, "/alternatename:port_game_addons=port_addons_none")
+#pragma comment(linker, "/alternatename:port_game_extra_addons=port_addons_none")
 #endif
 
 typedef struct Entry {
@@ -64,6 +66,8 @@ static void load(void)
     loaded = 1;
     for (unsigned i = 0; i < port_game_addons.n; ++i)
         if (!port_addon_register(port_game_addons.items[i])) port_log("addons: invalid or duplicate entry %u\n", i);
+    for (unsigned i = 0; i < port_game_extra_addons.n; ++i)
+        if (!port_addon_register(port_game_extra_addons.items[i])) port_log("addons: invalid or duplicate extra %u\n", i);
 }
 
 int port_addon_register(const PortAddon *a)
@@ -97,6 +101,13 @@ static int default_on(const PortAddon *a)
 
 const PortMenuItem *port_addons_menu(unsigned *n) { load(); *n = count; return menu; }
 u32 port_addons_active_mask(void) { return active; }
+u32 port_addons_net_mask(void)
+{
+    u32 mask = active;
+    for (unsigned i = 0; i < count; i++)
+        if (entries[i].a->flags & PORT_ADDON_UI) mask &= ~(1u << i);
+    return mask;
+}
 const PortAddonNetOps *port_addons_net_ops(void)
 {
     for (unsigned i = 0; i < count; i++)
@@ -199,6 +210,17 @@ int port_addon_preview(unsigned i, int on)
         !forced && !np_current() && !session_replaying())
         apply(i, on, "Settings");
     return (active & bit) != 0;
+}
+
+int port_addon_set(const char *name, int on)
+{
+    unsigned n = name ? slots[slot(name)] : 0;
+    if (!n) return 0;
+    if (started && !np_current() && !session_replaying()) {
+        apply(n - 1, on, "online screen");
+        entries[n - 1].checked = port_addon_enabled(name);
+    }
+    return port_addon_enabled(name);
 }
 
 int port_addons_pick(int tag, int index)

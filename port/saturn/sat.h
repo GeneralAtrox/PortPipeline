@@ -57,6 +57,7 @@ void sat_call_init(void);
 extern u32 sat_ret;
 static __inline u32 sat_at(u32 ret, u32 target) { sat_ret = ret; return target; }
 u32 sat_pr_in(void);
+void sat_pr_once(int on, u32 pr); /* on: the next sat_pr_in at this depth returns pr (a resumed frame's self call, sat_interp_resume.h) */
 extern int sat_task_on;                 /* sat_task.c: the game switches guest tasks by setjmp/longjmp, each context on a fiber */
 extern unsigned char *sat_task_flags;   /* per sat_fns entry: the function calls the setjmp, so it runs in sat_task_run */
 void sat_task_init(void);               /* finds the pair by their code (after the image is loaded) */
@@ -208,6 +209,7 @@ void sat_check_counts(u32 n[5]);                                    /* same, dif
 void sat_pr_popped(void);
 int sat_fallback_count(void);
 void sat_fallback_report(void);                                    /* "fallbacks:" and a "fallback:" line per address, at exit */
+int sat_call_open(u32 fn); /* sat_call.c: 1 while a call of fn is open on the master SH-2 */
 int sat_cpu_id(void);                                           /* 0 master, 1 slave */
 void sat_cpu_yield(void);                                       /* the other SH-2 takes a turn, if it has a program */
 void sat_poll_hint(u32 every);
@@ -222,7 +224,7 @@ void sat_bup_save_dir(const char *dir); /* --save-dir: the files in DIR unless -
 /* sat_image.c: the code image made from the open disc (game.json image_files): 0 and a malloc'd image, else 4 (no disc,
  * unreadable), 5 (a file missing or the SHA-256 differs: another revision), 1 (memory) or -1 (no table: image.bin) and why */
 int sat_image_from_disc(u8 **image, u32 *size, char *why, size_t cap);
-int sat_image_sha256_hex(const u8 *data, u32 size, char hex[65]);
+int sat_load_verified_image(const char *cue, const char *path, int explicit_image, u8 **buf, u32 *n, char *what, size_t cap);
 extern u32 sat_movie_fn; /* sat_movie.c: the game's movie routine the host plays instead (0: none, or emulated in this run) */
 int sat_movie_play(const TcArgs *a, u32 *ret); /* 1 and the routine's result when the host played it */
 void sat_movie_start(int play_run, int audio_on);
@@ -281,6 +283,14 @@ u32 sat_menu_frame(u32 hub_row, const u32 box[3], const char *const *lines, int 
 void sat_menu_keep(const u32 box[3], int n, int put);           /* the cells under it, kept and put back */
 u32 sat_menu_step(void (*draw)(void));                          /* a kit screen's frame (sat_tlobby.c): the newly pressed buttons */
 void sat_menu_sfx(u32 id);                                      /* one of the game's sounds */
+void sat_pad_attach(int port2); /* sat_input.c: offline, port 2 shows a pad though none may be connected: online play needs it */
+/* A title that opens rooms from its own menu (0: none): the six-way adapter is in port one with this many pads from boot,
+ * and its port/sp_calls.txt frames can be stopped in, so a room opened there gets its first tick. */
+void sat_menu_rooms(int players);
+int sat_menu_rooms_pads(void);
+u32 sat_menu_rooms_sp(u32 r15);
+u32 sat_menu_edge_at(void);                                     /* the hub's newly pressed buttons, active low */
+void sat_menus_pick_fight(int c);                               /* the line the FIGHT choice opens on */
 const char *sat_online_addr(void);                              /* the address a friend joins, when hosting; else "" */
 void sat_menu_sound(void);                                      /* the game's cursor sound */
 

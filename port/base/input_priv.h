@@ -20,7 +20,8 @@ typedef struct HostDevice {
 
 extern HostDevice g_dev[MAX_DEVICES];
 extern int g_dev_n;
-extern int g_pads_max; /* input_device.c: the players read, --pads N, else game.json pads, else 4 */
+extern int g_pads_max; /* input_device.c: --pads N, else 0 (port_pads_max: the game's port_game_max_pads) */
+int port_game_max_pads(void); /* port_addon.h */
 
 int input_sdl_ready(void);              /* SDL's gamepad side is up (0 headless: scripted input only) */
 void input_scan_devices(int pads_max);  /* drops unplugged devices; about once a second opens new ones */

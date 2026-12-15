@@ -15,8 +15,9 @@ Use `--addons off` for the original game. Check runs require explicit
 * Scroll through menus, left click to confirm and right click to go back.
   Click a team or a footer button on the controller assignment screen.
   The pause menu accepts clicks on Resume, Options and Quit. In nested
-  menus use the wheel and confirm. The normal host room dialog still
-  handles network setup.
+  menus use the wheel and confirm. With `deathrow_online_ui` enabled,
+  select Online on the wheel. Choose Host Room or select an open room
+  to join. Start begins play with the current seats. B leaves the room.
 * Type letters, digits and spaces on the offline Xbox name keyboard.
   Backspace deletes, Enter accepts and Escape cancels. The game enforces
   name length and validation. The on-screen keys also accept clicks.
@@ -46,7 +47,7 @@ setup with live resources is unsupported. The port-only eight-a-side Riot
 mode has no Xbox menu destination. Eight local controllers remain a
 separate feature of `deathrow_8p`.
 
-## Two-player Mode A
+## Online Mode A
 
 Both peers must agree on `deathrow_desktop`. Mouse buttons travel as pad
 input. Signed X and Y movement uses the last two bytes of the existing
@@ -54,22 +55,15 @@ input. Signed X and Y movement uses the last two bytes of the existing
 Each peer applies the same samples to the same human controllers. Direct
 text entry and profile edits are unavailable online.
 
-`deathrow_online_view` is a live local display option. In a two-controller
-Single Match the host presents the left player and the client the right.
-The final blit enlarges the middle of the seat's 4:3 play area and brings
-back the score, clock, health and compass from the original render.
-Lineup, pause and menus remain shared. Turn this option off to see the
-whole split screen. The supported layout is the standard side-by-side
-640 x 480 composition. Other split orientations and altered aspect ratios
-can misplace the sampled regions.
+`deathrow_online_view` is a live local display option. During
+Single Match with two to four human players, it looks up the local
+controller's camera and enlarges the center of its viewport. The final
+blit restores the shared score and clock. Lineup, pause and menus remain
+shared. Turn this option off to see the whole split screen.
 
-This is a crop of each existing camera. It loses peripheral detail and
-can show scene edges around the HUD rectangles. Full independent projection
-would need render-only copies of the viewport list at 0x26B6C0 and camera
-nodes at +0xD4, separate framing and culling for the 0x1491E0 follow path,
-and per-seat placement of the 0xCA1B0 HUD and projected markers. Both
-original draw streams and their visibility results must remain identical
-on the two machines for rollback and checkpoint repair.
+Each machine renders all cameras for rollback and checkpoint repair.
+The crop can lose peripheral detail and show scene edges around the HUD.
+The HUD samples assume the original 640 x 480 layout.
 
 ## Verification
 

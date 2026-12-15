@@ -208,3 +208,5 @@ failed:
 }
 
 int np_confirm(NpSession *s) { return np_advance(s, 1, s->timeout); }
+
+int np_portable(const NpSession *s) { return s && s->portable; }

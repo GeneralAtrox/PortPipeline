@@ -91,7 +91,20 @@ void emit(Vertex v,int rect,u32 tile,u32 source) {
     if ((v.mode&1) && (g.other[0]&0xc00)==0xc00)
         v.p[2]=fmaxf(0,v.p[2]-v.p[3]*0.00001526f);
     if ((g.other[0]&0x4000) && rect!=2) v.mode|=16;
-    if ((g.other[0]&3) || (g.other[0]&0x1000)) v.mode|=32;
+    /* The alpha a pixel must reach, in mode bits 16-23. G_AC_THRESHOLD tests
+     * against the blend color's alpha; OoT dims its prerendered rooms with
+     * alpha 100 quads under a threshold of 8. CVG_X_ALPHA scales coverage, so
+     * a cutout edge drops out near half alpha and a blended surface only when
+     * coverage rounds to nothing. G_AC_DITHER keeps the half-alpha cut. */
+    u32 compare=g.other[0]&3,cut=0;
+    /* COPY mode has no combiner: it tests the texel's one alpha bit. */
+    if (compare==1) cut=(g.other[1]>>20&3)==2?128:g.blend_color&255;
+    else if (compare) cut=128;
+    if (g.other[0]&0x1000) {
+        u32 edge=(g.other[0]&0x4000)?32u:128u;
+        if (edge>cut) cut=edge;
+    }
+    if (compare || (g.other[0]&0x1000)) v.mode|=32|(cut<<16);
     if (rect==2) v.mode=64;
     /* Shadow volumes draw black into the Z image with Z compare enabled.
      * Mark the passing samples as near depth without touching visible RGB. */
@@ -215,14 +228,14 @@ static int composing;
 void gbi(u32 data,u32 size) {
     u32 pc=data,stack[32],sp=0;
     if (!span(data,size)) return;
-#if !CART_MONITOR
-    if (quiet_step || !render) return;
-#endif
     gbi_wide();
     /* A single VI can submit separate clear, scene and sync lists. Keep
      * the RDP target and geometry until the last task has completed. */
     if (!composing) {
+        /* The RDP's blend color outlives a task. */
+        u32 blend_color=g.blend_color;
         memset(&g,0,sizeof(g));
+        g.blend_color=blend_color;
         g.clip=(Scissor){0,0,1,1};
         g.t.changed=1;
         g.pixel=g.py=1;
@@ -232,6 +245,7 @@ void gbi(u32 data,u32 size) {
         g.prim=g.env=0xffffffff;
         g.s2dex=task_s2dex;
         frame.count=0; frame.used=1; frame.tex[0]=0xffffffff;
+        frame.image=0;
     }
     for (u32 steps=0;steps<100000 && frame.count<=MAX_VERTS-6;steps++) {
         u8 *p=span(pc,8);
@@ -324,18 +338,24 @@ void gbi(u32 data,u32 size) {
             pc+=16;
             break;
         case 0xed:
-            g.clip=gbi_scissor((float)(a>>12&4095)*g.pixel/4,(float)(a&4095)*g.py/4,
-                               (float)(b>>12&4095)*g.pixel/4,(float)(b&4095)*g.py/4);
+            g.raw=(Scissor){(float)(a>>12&4095)/4,(float)(a&4095)/4,
+                            (float)(b>>12&4095)/4,(float)(b&4095)/4};
+            g.clip=g.offscreen?g.raw:gbi_scissor(g.raw.left*g.pixel,g.raw.top*g.py,
+                                                 g.raw.right*g.pixel,g.raw.bottom*g.py);
             break;
         case 0xf6: rectangle(a,b,0,0); break;
         case 0xf7: g.fill=b; break;
         case 0xf8: g.fog=b; break;
+        case 0xf9: g.blend_color=b; break;
         case 0xfa: g.prim=b; break;
         case 0xfb: g.env=b; break;
         case 0xfc: g.cc[0]=a; g.cc[1]=b; break;
         case 0xfe: g.depth=addr; break;
         case 0xff:
             g.image=addr;
+            if (target_set(addr,(a&4095)+1,a>>19&3)) break;
+            g.screen=1;
+            if (addr!=g.depth) frame.image=addr;
             /* Stadium switches to a 640x480 target for menus. Keep
              * texture coordinates in guest pixels at both resolutions. */
             g.pixel=g.py=f3dex==2 && (a&4095)==639?0.5f:1.0f;
@@ -347,10 +367,13 @@ void gbi(u32 data,u32 size) {
         }
     }
 end:
+    target_flush();
 #if CART_MONITOR
     if (g.image && g.image!=g.depth) monitor_write(g.image);
 #endif
     if (quiet_step || !render) return;
+    /* A task that only filled textures has nothing to present. */
+    if (!composing && !frame.count && !g.screen) return;
     composing=1;
     if (f3dex!=2) gbi_end_vi();
 }

@@ -4,6 +4,7 @@
 #include <bcrypt.h>
 #include <stdio.h>
 #include <stdlib.h>
+#include <string.h>
 #include "console.h"
 #include "np_discover.h"
 #include "netplay.h"
@@ -15,6 +16,7 @@ struct NpDiscovery {
     int port, hosting;
     uint64_t nonce;
     uint32_t next;
+    char self[16]; /* hosting: this computer's LAN address as np_nat.c puts it in the join code */
     NpRoom rooms[32];
 };
 
@@ -88,6 +90,7 @@ NpDiscovery *np_discover_open(int port, int hosting)
     if (!d) { WSACleanup(); return NULL; }
     d->port = port;
     d->hosting = hosting;
+    if (hosting && !np_udp_address(d->self, sizeof d->self)) np_preferred_address(d->self, sizeof d->self);
     d->s = socket(AF_INET, SOCK_DGRAM, IPPROTO_UDP);
     d->event = WSACreateEvent();
     a.sin_family = AF_INET;
@@ -128,7 +131,7 @@ int np_discover_poll(NpDiscovery *d, NpRoom *rooms, int count)
         if (memcmp(b, query, sizeof query)) continue;
         if (d->hosting && size == sizeof query) {
             memcpy(b+sizeof query, &d->nonce, 8);
-            snprintf(b+sizeof query+8, 64, "%s", port_console.game ? port_console.game : "");
+            snprintf(b+sizeof query+8, 64, "%.46s%c%s", port_console.game ? port_console.game : "", 0, d->self);
             sendto(d->s, b, sizeof b, 0, (struct sockaddr *)&from, len);
         } else if (!d->hosting && size == sizeof b && ntohs(from.sin_port) == d->port+1) {
             uint64_t nonce;
@@ -144,6 +147,10 @@ int np_discover_poll(NpDiscovery *d, NpRoom *rooms, int count)
             slot->nonce = nonce, slot->seen = now;
             snprintf(slot->game, sizeof slot->game, "%.63s", b+sizeof query+8);
             snprintf(slot->address, sizeof slot->address, "%s:%d", ip, d->port);
+            const char *self = b+sizeof query+8+strnlen(slot->game, 63)+1; /* after the name; older hosts send none */
+            slot->lan[0] = 0;
+            int left = (int)(b+sizeof b-self);
+            if (left > 0 && *self) snprintf(slot->lan, sizeof slot->lan, "%.*s:%d", left < 15 ? left : 15, self, d->port);
         }
     }
     for (int i = 0; rooms && i < 32 && n < count; i++)

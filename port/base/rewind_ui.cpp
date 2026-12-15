@@ -178,8 +178,10 @@ static void overlay(void *window, void (*event)(const void *), const char *shot,
     ID3D11RenderTargetView *old[D3D11_SIMULTANEOUS_RENDER_TARGET_COUNT]{};
     ID3D11DepthStencilView *depth = nullptr;
     if (shot) g_gfx.ctx->OMGetRenderTargets(D3D11_SIMULTANEOUS_RENDER_TARGET_COUNT, old, &depth);
-    bool relative = platform && SDL_GetWindowRelativeMouseMode(win);
-    if (relative) SDL_SetWindowRelativeMouseMode(win, false);
+    // The pointer is the player's, as on the Settings screen: no relative mode, keep-pointer clip or hidden game cursor,
+    // and a focus change under the overlay does not take it back.
+    input_kbm_menu_open(1);
+    host::mouse_capture_sync();
     for (int step = 0; renderer && s.open; step++) {
         if (online && !shot && np_ui_connecting()) {
             NpSession *session = nullptr;
@@ -229,9 +231,14 @@ static void overlay(void *window, void (*event)(const void *), const char *shot,
     g_gfx.ctx->OMSetRenderTargets(D3D11_SIMULTANEOUS_RENDER_TARGET_COUNT, old, depth);
     for (auto *p : old) if (p) p->Release();
     if (depth) depth->Release();
-    if (relative) SDL_SetWindowRelativeMouseMode(win, true);
+    input_kbm_menu_open(host::manual_pause() || host::controls_wanted()); // gfx_pump's next sync gives the mouse back
     if (renderer) ImGui_ImplDX11_Shutdown();
-    if (platform) ImGui_ImplSDL3_Shutdown();
+    if (platform) {
+        // The backend captures while a button is dragged (over 1 pixel) and lets go a frame after the release; the click
+        // that closes the overlay ends the loop first, and the window kept every click from the title bar until Alt+Tab.
+        SDL_CaptureMouse(false);
+        ImGui_ImplSDL3_Shutdown();
+    }
     ImGui::DestroyContext();
 }
 
@@ -286,6 +293,7 @@ extern "C" void np_ui_shutdown()
     auto *old = ImGui::GetCurrentContext();
     ImGui::SetCurrentContext(status);
     ImGui_ImplDX11_Shutdown();
+    SDL_CaptureMouse(false); // as overlay(): a click that closes it leaves the capture
     ImGui_ImplSDL3_Shutdown();
     ImGui::DestroyContext(status);
     status = nullptr;

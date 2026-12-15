@@ -11,6 +11,7 @@
 #include <string.h>
 #include "gc_gx_fcap.h"
 #include "console.h"
+#include "region_guard.h"
 #include "game_log.h"
 #include "scene_dump.h"
 #include "save_state.h"
@@ -194,11 +195,11 @@ int port_main(int argc, char **argv)
             continue;
         }
 #endif
-        if ((used = save_state_test_option(o, v))) { gc_state_test = 1; continue; }
+        if ((used = save_state_test_option(o, v)) != 0) { gc_state_test = 1; continue; }
         used = audio_stems_option(o, v);
         if (!used) used = gc_display_option(o, v, i <= argc - original);
         if (used < 0) return 2;
-        if (used || (used = port_menu_pick_option(o, v))) continue;
+        if (used || (used = port_menu_pick_option(o, v)) != 0) continue;
         if ((used = input_live_option(o, v)) != 0) continue;
         if ((used = kit_option(o, v, &run)) == 0 && (used = input_option(o, v)) == 0 && (used = session_option(o, v)) == 0 &&
             (used = scene_dump_option(o, v)) == 0 && (used = game_log_option(o, v)) == 0 && (used = play_stats_option(o, v)) == 0 &&
@@ -209,15 +210,13 @@ int port_main(int argc, char **argv)
     port_log_open(run.log);
     game_log_start();
     host_phangrade_start();
-    if (!run.iso) {
-        port_log("usage: gc_run --iso DISC.iso [--card IMAGE] [--log LOG] [--seconds N] [--shot-frames N,N,...]\n");
-        port_log_flush();
-        return 2;
-    }
+    if (!run.iso) return port_media_fail(4, "Supply a GameCube ISO or CISO with --iso.");
     if ((g_gfx.headless || host_fixed_clock()) && !g_gfx.aspect_set) { /* checks stay at the game's own shape */
         g_gfx.aspect_set = 1;
         g_gfx.aspect = 4.0f / 3.0f;
     }
+    int media_code = console_check_image(run.iso);
+    if (media_code) return media_code;
     port_speed_allow(1);
     gx_pack_init();
     if (!gfx_init_window_later()) { /* headless: the device now; a play run's window opens with the first frame (gc_gx_efb.c) */
@@ -230,21 +229,7 @@ int port_main(int argc, char **argv)
         port_log_flush();
         return 2;
     }
-    if (!gc_dvd_open(run.iso)) {
-        port_log("%s: not a GameCube disc image\n", run.iso);
-        port_log_flush();
-        return 2;
-    }
-    if (memcmp(gc_disc_header(), gc_game_id, 6) != 0) {
-        port_log("%s: the disc is %.6s, this build is for %s\n", run.iso, (const char *)gc_disc_header(), gc_game_id);
-        port_log_flush();
-        return 5;
-    }
-    if (!gc_dvd_boot()) {
-        port_log("boot: the disc's executable could not be loaded\n");
-        port_log_flush();
-        return 2;
-    }
+    if (!gc_dvd_boot()) return port_media_fail(4, "Cannot load the executable or filesystem of %s.", run.iso);
     gc_stems_boot();
     gc_thread_init();
     /* --no-window with a settings file is the base's windowless play mode.

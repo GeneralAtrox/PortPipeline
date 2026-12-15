@@ -69,6 +69,27 @@ def ltcg_roles(ws, purge, have):
     return out, regs
 
 
+def xinput_close(ws, tsv, purge, have):
+    """XInputClose is 12 bytes (`mov ecx,[esp+4]; call XID_fCloseDevice; ret 4`), too short for libmatch to name.
+    Name it by its named destination: the translated body waits on USB hardware the host does not have, so a
+    pad that goes away (a remote player leaving) would deadlock the game."""
+    tsv, closers = pathlib.Path(tsv), set()
+    if tsv.exists():
+        closers = {int(f[0], 16) for f in (ln.split("\t") for ln in tsv.read_text(encoding="utf-8").splitlines()[1:])
+                   if len(f) >= 6 and f[1].startswith("?XID_fCloseDevice@@")}
+    out = {}
+    # PAL v2 also links the fastcall helper itself (ECX device, plain ret).
+    if 0x244B20 in closers and 0x244B20 in ws.starts and 0x244B20 not in have and purge(0x244B20) == 0:
+        out[0x244B20] = ("xin_other", 0, "XID_fCloseDevice")
+    for addr in ws.starts if closers else ():
+        code = ws.buf[addr - ws.base:addr - ws.base + 12]
+        if (addr not in have and len(code) == 12 and code[:5] == b"\x8b\x4c\x24\x04\xe8"
+                and code[9:] == b"\xc2\x04\x00" and purge(addr) == 4
+                and (addr + 9 + int.from_bytes(code[5:9], "little", signed=True)) & 0xFFFFFFFF in closers):
+            out[addr] = ("xin_other", 4, "XInputClose")
+    return out
+
+
 def texture_state_slot(ws, cut):
     """Find the deferred texture-state table accessed by Xbox SDK inline setters."""
     for addr, (_, _, name) in cut.items():

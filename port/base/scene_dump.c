@@ -25,8 +25,11 @@
 #include "session.h"
 #include "frame_diag.h"
 #include "rewind.h"
+#include "qa_force.h"
+#include "qa_trace.h"
+#include "qa_step.h"
+#include "scene_dump_doc.h"
 
-#define PATH_CAP 520u
 #define SCENE_STATE_WAIT 60u /* vertical blanks a dump waits for its state's safe point */
 
 /* base/save_state.h: a build without save_state_slots.c takes these (no state with a dump) */
@@ -51,14 +54,12 @@ static u32 g_poke_addr, g_poke_value, g_poke_from, g_poke_to, g_poked; /* --poke
 static char g_dir[PATH_CAP];
 static clock_t g_wait_t0;
 static char g_base[PATH_CAP];        /* the waiting dump's path, without the extension */
-typedef struct {
-    int have;                        /* 1: <base>.state written */
-    u32 vblank, bytes; const char *why; /* none: why */
-} DumpState;
 
 int scene_dump_option(const char *arg, const char *value)
 {
+    if (qa_step_option(arg, value)) return 2;
     if (!value) return 0;
+    if (qa_trace_option(arg, value) || qa_force_option(arg, value)) return 2;
     if (!strcmp(arg, "--netplay-shot")) { np_ui_capture(value); return 2; }
     if (rewind_option(arg, value)) return 2;
     if (!strcmp(arg, "--scene-dump-at")) g_at = (u32)strtoul(value, NULL, 10);
@@ -72,199 +73,6 @@ int scene_dump_option(const char *arg, const char *value)
             exit(2);
     } else return 0;
     return 2;
-}
-
-/* An argument for the replay command: this run's option and value, if it had one (a file: absolute, for any folder). */
-void scene_carry(Json *c, const char *opt, int file)
-{
-    char full[PATH_CAP];
-    const char *v = host_arg(opt);
-    if (v) json_f(c, file ? " %s \"%s\"" : " %s %s", opt, file ? scene_full_path(v, full, sizeof full) : v);
-}
-
-/* The command that replays the recording rec to the frame presented at vertical blank stop, as plain text (the caller
- * frees it); the game log (game_log.c) prints it after a crash. */
-char *scene_replay_command(const char *rec, const char *rdir, u32 frame, u32 stop)
-{
-    Json c = {0};
-    char exe[PATH_CAP];
-    scene_exe_path(exe, sizeof exe);
-    json_f(&c, "\"%s\"", exe);
-    PortView v;
-    console_view(&v);
-    console_replay_args(&c, 0); /* the console's own options before the replay (the disc) */
-    json_f(&c, " --replay \"%s\"%s --present tick --headless --size %ux%u", rec, port_console.no_replay ? "" : " --fixed-clock 1",
-           v.out_w, v.out_h);
-    if (v.warp) json_put(&c, " --warp");
-    console_replay_args(&c, 1); /* and after it */
-    json_f(&c, " --record off --seconds %u --stop-at %u --log \"%s\\port.log\" --dump-dir \"%s\" --dump-frames %u",
-           stop / (port_console.replay_fps ? port_console.replay_fps : 150u) + 60u, stop, rdir, rdir, frame);
-    return c.p;
-}
-
-/* The command that loads the dump's state and dumps the frame at vertical blank vb again into rdir (the state route) */
-static char *scene_state_command(const char *state, const char *rdir, u32 vb)
-{
-    Json c = {0};
-    char exe[PATH_CAP];
-    PortView v;
-    scene_exe_path(exe, sizeof exe);
-    console_view(&v);
-    json_f(&c, "\"%s\"", exe);
-    console_replay_args(&c, 0);
-    json_f(&c, " --state-load \"1:%s\"%s --present tick --headless --size %ux%u", state, port_console.no_replay ? "" : " --fixed-clock 1",
-           v.out_w, v.out_h);
-    if (v.warp) json_put(&c, " --warp");
-    console_replay_args(&c, 1);
-    json_f(&c, " --record off --seconds %u --scene-state off --scene-dir \"%s\" --scene-dump-at %u --stop-at %u --log \"%s\\state.log\"",
-           port_console.flags & PORT_CONSOLE_STATE_REPLAY ? vb / (port_console.replay_fps ? port_console.replay_fps : 150u) + 60u : 120u,
-           rdir, vb, vb, rdir);
-    return c.p;
-}
-
-static void strings(Json *j, char *const *list, int n)
-{
-    json_put(j, "[");
-    for (int i = 0; i < n; i++) {
-        if (i) json_put(j, ", ");
-        json_str(j, list[i], 2048);
-    }
-    json_put(j, "]");
-}
-
-static void netplay_json(Json *j);
-
-static void document(Json *j, const char *base, u32 frame, int bmp, int rec, const DumpState *st, int age)
-{
-    char exe[PATH_CAP], env[PATH_CAP], path[PATH_CAP], rdir[PATH_CAP];
-    const FrameInfo *hist = frame_history(age, NULL);
-    u32 vb = hist ? hist->vb : port_vblank_count();
-    int argc = 0;
-    char *const *argv = host_args(&argc);
-    PortView v;
-    scene_exe_path(exe, sizeof exe);
-    sprintf_s(rdir, sizeof rdir, "%s_replay", base);
-    json_put(j, "{\n  \"format\": \"dcport_scene_dump_v1\", \"schema_rev\": 2,\n  \"task\": ");
-    Json task = {0};
-    json_f(&task, "%s", port_console.game);
-    for (u32 i = 0; i < scene_task_count; i++) {
-        const SceneField *f = scene_field(scene_task_keys[i]);
-        if (!f) continue;
-        json_f(&task, "%s%s ", i ? "; " : ": ", f->key);
-        scene_field_value(&task, f, 1);
-    }
-    json_str(j, task.p, 4096);
-    free(task.p);
-    json_put(j, ",\n  \"problem\": \"\"");
-    sprintf_s(path, sizeof path, "%s.bmp", base);
-    frame_diag_json(j, age, bmp ? path : NULL);
-    scene_last_crash(j, port_log_path(), NULL);
-    json_put(j, ",\n  \"how_to_reach\": [\n    ");
-    if (st->have) {
-        sprintf_s(path, sizeof path, "%s.state", base);
-        char *cmd = scene_state_command(path, rdir, vb);
-        json_str(j, cmd, 8192);
-        free(cmd);
-        json_f(j, ",\n    \"Load state at vblank %u%s. Replay from boot below verifies the result.\",\n    ",
-               st->vblank, port_console.flags & PORT_CONSOLE_STATE_REPLAY ? " via boot replay" : "");
-    } else if (st->why) {
-        json_f(j, "\"No save state with this dump (%s): the replay below reaches the frame.\",\n    ", st->why);
-    }
-    if (rec) {
-        sprintf_s(path, sizeof path, "%s.ptrec", base);
-        char *cmd = scene_replay_command(path, rdir, frame, vb);
-        json_str(j, cmd, 8192);
-        free(cmd);
-        if (port_console.no_replay) {
-            json_put(j, ",\n    \"Real-clock approximation. See replay limitation.\", ");
-            json_str(j, port_console.no_replay, 256);
-        }
-    } else {
-        json_put(j, "\"No session recording (--record off, or it was cut short): reach the scene by playing.\"");
-    }
-    json_put(j, ",\n    ");
-    json_str(j, "Play it live: build.command_line.", 64);
-    json_put(j, "\n  ],\n  \"scene\": {\n");
-    json_f(j, "    \"vblank\": %u,\n    \"frame\": %u,\n    \"pad_reads\": %u,\n    \"replaying\": %s", vb,
-           frame, hist ? hist->reads : session_reads(), session_replaying() ? "true" : "false");
-    for (u32 i = 0; i < scene_field_count; i++) {
-        json_f(j, ",\n    \"%s\": ", scene_fields[i].key);
-        scene_field_value(j, &scene_fields[i], 0);
-    }
-    if (hist) json_f(j, ",\"historical\":true,\"log_offset\":%llu,\"thumbnail\":\"320x180\"", hist->log_offset);
-    else console_scene_extra(j); /* the console's own state (a Saturn's VDP registers) */
-    json_put(j, "\n  },\n  \"files\": {\n    \"root\": ");
-    json_str(j, scene_root, PATH_CAP);
-    json_put(j, ",\n    \"read\": ");
-    scene_file_list(j, 0);
-    json_put(j, ",\n    \"edit\": ");
-    scene_file_list(j, 1);
-    json_put(j, ",\n    \"note\": \"edit is a suggestion: trim it. Never hand-edit decompiled (readable) C.\"\n  },\n");
-    json_put(j, "  \"capture\": {\n    \"json\": ");
-    sprintf_s(path, sizeof path, "%s.json", base);
-    json_str(j, path, PATH_CAP);
-    sprintf_s(path, sizeof path, "%s.bmp", base);
-    json_put(j, ",\n    \"screenshot\": ");
-    json_str(j, bmp ? path : "", PATH_CAP);
-    sprintf_s(path, sizeof path, "%s.ptrec", base);
-    json_put(j, ",\n    \"recording\": ");
-    json_str(j, rec ? path : "", PATH_CAP);
-    sprintf_s(path, sizeof path, "%s.state", base);
-    json_put(j, ",\n    \"state\": ");
-    json_str(j, st->have ? path : "", PATH_CAP);
-    if (st->have)
-        json_f(j, ",\n    \"state_vblank\": %u,\n    \"state_bytes\": %u,\n    \"state_note\": \"evidence for the fix: the card that "
-                  "closes this dump's U entry deletes it (tools/scene_dump_states.py --delete); the .json, .ptrec and .bmp stay\"",
-               st->vblank, st->bytes);
-    json_put(j, ",\n    \"replay_folder\": ");
-    json_str(j, rdir, PATH_CAP);
-    if (!hist && (port_console.flags & PORT_CONSOLE_FCAP)) {
-        sprintf_s(path, sizeof path, "%s_frame", base);
-        json_put(j, ",\n    \"frame_capture\": ");
-        json_str(j, path, PATH_CAP);
-        json_put(j, ",\"frame_capture_note\":\"Next frame. Inspect with port/tools/frame_capture_view.py.\"");
-    }
-    json_put(j, ",\n    \"log\": ");
-    json_str(j, port_log_path()[0] ? scene_full_path(port_log_path(), path, sizeof path) : "", PATH_CAP);
-    json_put(j, "\n  },\n  \"build\": {\n    \"version\": ");
-    json_str(j, port_console.version, 256);
-    json_put(j, ",\n    \"exe\": ");
-    json_str(j, exe, PATH_CAP);
-    json_put(j, ",\n    \"command_line\": ");
-    json_str(j, scene_command_line(), 8192);
-    json_put(j, ",\n    \"arguments\": ");
-    strings(j, argv + 1, argc - 1); /* the defaults, the saved settings, then the command line (host_main.cpp) */
-    json_put(j, ",\n    \"launcher\": ");
-    json_str(j, scene_env("PHANGRADE_SETTINGS", env, sizeof env) ? "Phangrade" : "", 16);
-    json_put(j, "\n  },\n  \"host\": {\n    \"input_devices\": [");
-    for (int i = 0; i < input_device_count(); i++) {
-        if (i) json_put(j, ", ");
-        json_str(j, input_device_desc(i), 256);
-    }
-    console_view(&v);
-    json_f(j, "],\n    \"output\": \"%ux%u\",\n    \"frame_size\": \"%ux%u\",\n    \"window\": ", v.out_w, v.out_h,
-           v.frame_w, v.frame_h);
-    json_str(j, v.headless ? "headless" : host_window_state(), 32);
-    json_f(j, ",\n    \"present\": \"%s\",\n    \"frames_a_second\": %.1f,\n", v.interp ? "interp" : "tick",
-           (double)v.presented_fps);
-    if (!hist && j->n < 4900) {
-        u32 before = j->n;
-        scene_log_lists(j, port_log_path(), "    ");
-        if (j->n > 5520) j->n = before;
-        else before = 0;
-        if (before) json_put(j, "\"log_warnings\":[],\"log_tail\":[],\"log_truncated\":true");
-    } else json_put(j, "\"log_warnings\":[],\"log_tail\":[]");
-    json_put(j, "\n  }");
-    netplay_json(j);
-}
-
-static void netplay_json(Json *j)
-{
-    NpTelemetry net;
-    np_telemetry(np_current(), &net);
-    json_f(j, ",\n  \"netplay\":{\"mode\":\"%s\",\"peers\":%u,\"rtt_ms\":%u,\"jitter_ms\":%u,"
-           "\"loss_pct\":%u,\"delay_ticks\":%u,\"pred_window\":%u,\"rollbacks\":%u,\"resyncs\":%u}\n}\n",
-           net.mode, net.peers, net.rtt_ms, net.jitter_ms, net.loss_pct, net.delay_ticks, net.pred_window, net.rollbacks, net.resyncs);
 }
 
 /* The dump's path without its extension: <dir>\\<stamp>, or <stamp>_N for a second dump in one second. 0: no folder. */
@@ -318,7 +126,7 @@ static int dump(u32 frame, const char *base, const DumpState *st, clock_t t0, in
         if (scene_make_dir(path)) fcap_arm(path);
     }
     frame_history_fields(age);
-    document(&j, base, frame, bmp, rec, st, age);
+    scene_dump_document(&j, base, frame, bmp, rec, st, age);
     frame_history_fields(-1);
     sprintf_s(path, sizeof path, "%s.json", base);
     int written = j.p && !fopen_s(&f, path, "wb") && f && fwrite(j.p, 1, j.n, f) == j.n;
@@ -370,7 +178,7 @@ void scene_dump_request(void)
         free(tail);
     }
     json_put(&j, "]}");
-    netplay_json(&j);
+    scene_netplay_json(&j);
     int written = *path && j.p && !fopen_s(&f, path, "wb") && f && fwrite(j.p, 1, j.n, f) == j.n;
     if (f && fclose(f)) written = 0;
     int clip = !host_headless() && scene_prompt(&j, path);
@@ -393,6 +201,8 @@ void scene_dump_poll(u32 frame)
         g_at = 0;
         g_requested = 1;
     }
+    qa_force_poll(port_vblank_count());
+    qa_trace_poll(port_vblank_count());
     if (g_poke_addr) {
         u32 v = port_vblank_count();
         if (v >= g_poke_from && v <= g_poke_to) {
@@ -421,6 +231,7 @@ void scene_dump_poll(u32 frame)
     frame_diag_poll(frame);
     np_ui_capture_frame();
     rewind_frame();
+    qa_step_poll();
     if (g_requested && !g_waiting) {
         g_requested = 0;
         g_wait_t0 = clock();

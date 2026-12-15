@@ -9,7 +9,7 @@
 
 enum { M_FAST = 1, M_SURE, M_WELCOME, M_SETUP, M_SETUP_END, M_HASH, M_READY, M_DESYNC, M_LEAVE, M_FULL,
        M_IDENT, M_REFUSE, M_RESYNC_STATE, M_CHECK, M_CHECK_OK, M_PREPARE, M_LOADED, M_COMMIT,
-       M_CHANNEL, M_BUCKET, M_BASELINE };
+       M_CHANNEL, M_BUCKET, M_BASELINE, M_SEATS };
 enum { BATCH_R = 200, BATCH_J = 250, BATCH_H = 150, PIECE = 1300, MAX_PEERS = NP_MAX_PLAYERS };
 enum { R_HAVE = 1 };
 
@@ -23,6 +23,7 @@ typedef struct Peer {
     uint64_t *theirs;
     uint8_t *thave;
     uint32_t hcap;
+    uint8_t seats_told;          /* the lobby seat mask last sent, 0 none */
 } Peer;
 
 typedef struct Prediction {
@@ -71,6 +72,7 @@ struct NpSession {
     uint32_t host_ticks, j_sent, setup_got, give_up_start, join_start;
     uint8_t *own;                /* this joiner's inputs by tick */
     uint32_t ocap;
+    uint8_t seats;               /* joiner: the taken seats as a holding host told them, 0 not told */
     /* the end */
     NpEnd end;
     uint32_t desync, desync_theirs;
@@ -98,6 +100,7 @@ uint8_t *own_at(NpSession *, uint32_t);
 void send_inputs(NpSession *, uint32_t);
 void send_msg(NpSession *, int, int, const void *, int);
 void service(NpSession *);
+void np_tell_seats(NpSession *, int peer);
 void hash_put(NpSession *, uint32_t, uint64_t);
 int on_msg(void *, int, const uint8_t *, int, int);
 void on_peer(void *, int, NetState, NetState);

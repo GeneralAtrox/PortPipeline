@@ -12,6 +12,7 @@
  * adds the module to a game whose registry names one of them and whose game.json has "console". */
 #include "platform.h"
 #include "port_config.h"
+#include "region_guard.h"
 #include "dc_rewind_region.h"
 
 #if !defined(PORT_CONSOLE_COUNTRY) || !defined(PORT_CONSOLE_LANGUAGE) || !defined(PORT_CONSOLE_BROADCAST)
@@ -78,21 +79,28 @@ s32 Sy_CfgGetSoundMode(s32 *mode)
     return CFG_OK;
 }
 
+#ifdef PORT_REGION_TABLE
+static const struct { s32 country, language, broadcast; } k_regions[] = PORT_REGION_TABLE;
+#define REGION_VALUE(key, fallback) k_regions[port_region_index()].key
+#else
+#define REGION_VALUE(key, fallback) (fallback)
+#endif
+
 s32 Sy_CfgGetCountry(s32 *country)
 {
-    *country = PORT_CONSOLE_COUNTRY;
+    *country = REGION_VALUE(country, PORT_CONSOLE_COUNTRY);
     return CFG_OK;
 }
 
 s32 Sy_CfgGetLanguage(s32 *language)
 {
-    *language = PORT_CONSOLE_LANGUAGE;
+    *language = REGION_VALUE(language, PORT_CONSOLE_LANGUAGE);
     return CFG_OK;
 }
 
 s32 Sy_CfgGetBroadcast(s32 *broadcast)
 {
-    *broadcast = PORT_CONSOLE_BROADCAST;
+    *broadcast = REGION_VALUE(broadcast, PORT_CONSOLE_BROADCAST);
     return CFG_OK;
 }
 

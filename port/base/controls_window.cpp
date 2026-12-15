@@ -121,6 +121,7 @@ void controls_run(SDL_Window *win, void (*event)(const void *))
     audio_stem_solo(-1);
     controls::save_changes(before);
     ImGui_ImplDX11_Shutdown();
+    SDL_CaptureMouse(false); // the click that closed the screen may have left ImGui's capture on (rewind_ui.cpp)
     ImGui_ImplSDL3_Shutdown();
     ImGui::DestroyContext();
     running = requested = false;

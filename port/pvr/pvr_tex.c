@@ -114,6 +114,8 @@ int pvr_tex_option(const char *arg, const char *value)
     return 2;
 }
 
+u64 pvr_tex_writes(void) { return g_st.writes; }
+
 void pvr_tex_invalidate(u32 offset, u32 size)
 {
     u32 end = offset + size;

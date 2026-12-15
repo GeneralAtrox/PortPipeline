@@ -190,7 +190,10 @@ editing it by hand.
 - `dashboard.py`: one page showing every game's decompilation progress, unit by unit (a treemap, as ByteMatch shows).
 - `data_funcs.py`: Code addresses that function code uses as values but that are no function (core/data_funcs.py), checked by Ghidra.
 - `decode_check.py`: The decode check of a new workspace (tools/game_setup.py): Ghidra's reading of every instruction of every function against the image's own bytes and the ...
+- `design_formats.py`: Map initialized bytes in local images to guest virtual addresses.
 - `disc_sheet.py`: Reads a disc sheet (.cue, .gdi, .m3u) as text whatever code page it was saved in, and keeps console output from stopping on a path.
+- `discover_design_map.py`: Discover player fields in native console ports from matched headless interventions.
+- `disk_hygiene.py`: report, and on --apply delete, the rebuildable and expired files that fill the disc.
 - `disk_sampler.py`: Disk activity of the drive that holds a workspace, one cheap sample at a time (used by tools/run_timing.py).
 - `doctor.py`: Workspace consistency check (core/doctor.py): orphan artefacts of non-functions, matched functions without their harness meta or matched C, project.json ...
 - `extract_design.py`: Decode a reviewed design map and a local binary, DOL or ISO into mods/reference/design_vanilla.lua.
@@ -224,6 +227,7 @@ editing it by hand.
 - `land_smoke.py`: Live-prepare smoke for a landing: a real preparation per game with the code being landed, on the live state as it is.
 - `landing_gate.py`: The two-tier landing gate (CLAUDE.md "Playability & Coordinator Workflow"): fast on every landing, full before public/master.
 - `libclass.py`: Library code as a class of a workspace's functions.
+- `lua_mod_prep.py`: Build the Lua adapter only for games with a reviewed design map.
 - `m68k_translate.py`: Translates the executed code of a 68000 program (a Saturn game's sound driver in sound RAM) to C blocks for the Saturn kit's 68000 (port/saturn/sat_m68k.c): ...
 - `machine_size.py`: How wide a pipeline job's pools are on this machine: Ghidra slots (each a warm slot server under prepare_list --serve) and translate/judge jobs.
 - `merge_check.py`: the checks a merge to master must pass, run on the tree being merged.

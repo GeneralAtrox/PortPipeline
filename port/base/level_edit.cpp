@@ -208,6 +208,7 @@ void end()
     gpu_close();
     if (ImGui::GetCurrentContext()) {
         ImGui_ImplDX11_Shutdown();
+        SDL_CaptureMouse(false); // the click that closed the editor may have left ImGui's capture on (rewind_ui.cpp)
         ImGui_ImplSDL3_Shutdown();
         ImGui::DestroyContext();
     }

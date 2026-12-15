@@ -15,7 +15,9 @@ sys.path.insert(0, str(ROOT))
 from tools.qa_baselines import SCENES, digest
 
 
-def promote(dump, game, name, fast=False, world=False, manifests=SCENES, console=None):
+def promote(dump, game, name, fast=False, world=False, manifests=SCENES, console=None,
+            seed_state=None, seed_saves=None):
+    """seed_state: the state a recording starts from, when it does not start at boot."""
     if not all(re.fullmatch(r"[A-Za-z0-9_-]+", key) for key in (name, game)):
         raise ValueError("invalid game or scene id")
     path = manifests / f"{game}.json"
@@ -44,7 +46,16 @@ def promote(dump, game, name, fast=False, world=False, manifests=SCENES, console
         shutil.copyfile(src, dest)
         row[key] = dest.relative_to(ROOT).as_posix()
         row[key+"_sha256"] = digest(dest)
+    if seed_state:
+        dest = folder / "start.state"
+        shutil.copyfile(seed_state, dest)
+        row["seed_state"] = dest.relative_to(ROOT).as_posix()
+        row["seed_state_sha256"] = digest(dest)
+    if seed_saves:
+        shutil.copytree(seed_saves, folder / "saves")
+        row["seed_saves"] = (folder / "saves").relative_to(ROOT).as_posix()
     manifest["scenes"].append(row)
+    path.parent.mkdir(parents=True, exist_ok=True)
     tmp = path.with_suffix(".json.tmp")
     tmp.write_text(json.dumps(manifest, indent=2, ensure_ascii=False)+"\n", encoding="utf-8")
     tmp.replace(path)

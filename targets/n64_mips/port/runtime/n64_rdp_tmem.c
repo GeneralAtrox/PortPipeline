@@ -76,16 +76,23 @@ static u32 decode(Tmem *t,Tile *d,u32 i,u32 x,u32 y) {
 }
 void texture_bind(Tmem *t,u32 id,Vertex *v) {
     Tile *d=&t->tile[id];
-    static u32 base,w,h,last;
+    static u32 base,w,h,last,extent[2];
     if (t->changed || last!=id) {
         last=id;
-        w=1+((d->hi[0]-d->lo[0])&4095)/4;
-        h=1+((d->hi[1]-d->lo[1])&4095)/4;
-        if (d->mask[0] && (1u<<d->mask[0])<w) w=1u<<d->mask[0];
-        if (d->mask[1] && (1u<<d->mask[1])<h) h=1u<<d->mask[1];
+        /* The RDP clamps to the tile extent first and then wraps or mirrors
+         * on 2^mask texels, so a clamped tile can still repeat inside its
+         * extent. With no mask the coordinate only clamps. */
+        for (int i=0;i<2;i++) extent[i]=1+((d->hi[i]-d->lo[i])&4095)/4;
+        w=d->mask[0]?1u<<(d->mask[0]>10?10:d->mask[0]):extent[0];
+        h=d->mask[1]?1u<<(d->mask[1]>10?10:d->mask[1]):extent[1];
+        /* A clamped tile never reaches past its extent, so a mask wider than the
+         * extent adds no texels. Decoding them would trip the size limits below. */
+        if ((d->wrap[0]&2) && extent[0]<w) w=extent[0];
+        if ((d->wrap[1]&2) && extent[1]<h) h=extent[1];
         /* Large atlases may specify the logical height of the whole font.
          * Only complete rows resident in the current bank can be sampled. */
         if (d->line && h>4096/d->line) h=4096/d->line;
+        if (w && w<=8192 && w*h>8192) h=8192/w;
         if (!h || w*h>8192 || frame.used+w*h>MAX_TEXELS) { w=h=1; base=0; }
         else {
             base=frame.used;
@@ -96,7 +103,12 @@ void texture_bind(Tmem *t,u32 id,Vertex *v) {
         t->changed=0;
     }
     v->base=base; v->w=w; v->h=h;
-    v->wrap=d->wrap[0]|(d->wrap[1]<<2);
+    /* Bits 0-3 mirror/clamp per axis; 4-15 and 16-27 the clamp extents. */
+    u32 flags=d->wrap[0]|(d->wrap[1]<<2);
+    if (!d->mask[0]) flags|=2;
+    if (!d->mask[1]) flags|=8;
+    u32 cw=extent[0]>4095?4095:extent[0],ch=extent[1]>4095?4095:extent[1];
+    v->wrap=base?flags|(cw<<4)|(ch<<16):0;
     for (int i=0;i<2;i++) {
         int shift=(int)d->shift[i];
         v->uv[i]=ldexpf(v->uv[i],shift>10?16-shift:-shift)-(float)d->lo[i]*0.25f;

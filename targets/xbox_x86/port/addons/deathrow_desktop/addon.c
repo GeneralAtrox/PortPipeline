@@ -133,6 +133,6 @@ static const PortAddon deathrow_prompts = {
     1, PORT_ADDON_LIVE, NULL, dr_prompts_start, dr_prompts_stop, NULL
 };
 static const PortAddon deathrow_online_view = {
-    "deathrow_online_view", "Fullscreen online view", "Focus the local camera and HUD in two-player Single Match", "Display",
+    "deathrow_online_view", "Fullscreen online view", "Focus the local camera in 2-4 player Single Match", "Display",
     1, PORT_ADDON_LIVE, NULL, dr_view_start, dr_view_stop, NULL
 };

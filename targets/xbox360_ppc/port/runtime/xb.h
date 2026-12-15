@@ -121,6 +121,7 @@ int xb_apc_run(const TcArgs *a);                              /* runtime/xb_file
  * line gen_xbox.py reads next ("missing_function 82001234", "import 00020130", "fault 7fc86110"). */
 void xb_stop(const char *kind, const char *detail, u32 value);
 
+int xb_verify_media(const char *image, u32 entry, void **guard); /* keep the handle open through xb_mem_init */
 int xb_mem_init(const char *image_path, u32 load_addr);
 u32 xb_alloc(u32 size);              /* committed, zeroed guest memory (64 KB aligned); a stop when the reserve is used up */
 u32 xb_alloc_block(u32 size, u32 align);   /* the same for a block the game may give back (4 KB pages, at least align) */

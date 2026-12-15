@@ -137,10 +137,97 @@ static void poll_wait(void)
     }
 }
 
+/* A fixed-clock status loop can burn millions of calls waiting for a
+ * device. Measure a whole repetition between two IRQ-enabled polls. Do
+ * not cross the next periodic poll (every 512 calls) or device deadline.
+ * The original dispatch path takes the interrupt and runs the next poll. */
+static struct {
+    u64 start, at;
+    u32 period, key, phase;
+    u64 calls;
+    int block, enabled;
+} probe;
+
+static void fixed_wait(void)
+{
+    u32 phase = gc_poll_phase(), key;
+    if (phase && !probe.period) return;
+    if (s_frame || s_later || s_dec_due || pending()) {
+        probe.period = 0;
+        return;
+    }
+    u64 limit = ~0ull;
+    int block;
+    if (!phase) {
+        u32 p = gc_status_period(&key, &limit, &block);
+        if (!p || (p == 1 && !s_ee)) {
+            probe.period = 0;
+            return;
+        }
+        if (block) {
+            /* A getter has no inner poll. Nested restores can also leave
+             * EE off. Measure to the same position in both cycles. */
+            u64 now = gc_fixed_now(), at = deadline(), calls = gc_call_count();
+            u32 span = 512u * (p / (p & (0u - p)));
+            if (probe.period == p && probe.block && probe.at == at && calls - probe.calls <= span) {
+                if (calls - probe.calls < span) return;
+                u64 step = now - probe.start;
+                if (probe.key == key && probe.enabled == s_ee && step && at > now && at - now > step) {
+                    gc_timebase_advance((at - now - 1u) / step * step);
+                    s_jumps++;
+                }
+                probe.period = 0;
+                return;
+            }
+            probe.start = now;
+            probe.at = at;
+            probe.key = key;
+            probe.calls = calls;
+            probe.enabled = s_ee;
+        }
+        probe.block = block;
+        probe.period = p;
+        probe.phase = 0;
+        return;
+    }
+    if (probe.block) return;
+    if (!s_ee) {
+        probe.period = 0;
+        return;
+    }
+    if (probe.phase && phase < probe.phase + probe.period) return;
+    u32 p = probe.period;
+    probe.period = 0;
+    if (gc_status_period(&key, &limit, &block) != p || block) return;
+    u64 now = gc_fixed_now(), at = deadline();
+    if (limit < at) at = limit;
+    if (!probe.phase) {
+        probe.period = p;
+        probe.phase = phase;
+        probe.start = now;
+        probe.at = at;
+        probe.key = key;
+        return;
+    }
+    if (phase != probe.phase + p || key != probe.key || at != probe.at || at <= now) return;
+    u64 step = now - probe.start;
+    if (!step) return;
+    u64 count = (at - now - 1u) / step;
+    u32 left = (511u - phase) / p;
+    if (count > left) count = left;
+    if (count > 1u) {
+        --count; /* leave the final repetition to the guest */
+        gc_poll_skip((u32)count * p);
+        gc_timebase_advance(count * step);
+        s_jumps++;
+    }
+}
+
 /* 1 if an interrupt was taken */
 int gc_irq_poll(void)
 {
     u32 p;
+    if (host_fixed_clock() && !gc_rewind_test_clock) fixed_wait();
     if (!gc_irq_ready && port_speed_rate() > 4u && !gc_state_busy() && !host_fixed_clock() && !gc_rewind_test_clock)
         poll_wait();
     gc_irq_ready = 0;
@@ -260,11 +347,12 @@ void gc_irq_report(void)
     sprintf_s(line + n, sizeof line - n, "; decrementer x%u; spins %u (%u slept); EE %d; handler active %d; masked %04x",
               s_dec_taken, s_spins, s_sleeps, s_ee, s_frame != NULL, s_storm_mask);
     port_log("%s\n", line);
-    if (s_jumps) port_log("irq: %u status waits advanced to the next deadline\n", s_jumps);
+    if (s_jumps) port_log("irq: %u status waits advanced toward the next deadline\n", s_jumps);
 }
 
 void gc_state_irq(GcState *s)
 {
+    GC_FIELD(probe);
     GC_FIELD(gc_irq_ready); GC_FIELD(s_frame); GC_FIELD(s_ee); GC_FIELD(s_later); GC_FIELD(s_later_due);
     GC_FIELD(s_dec_at); GC_FIELD(s_dec_armed); GC_FIELD(s_dec_due); GC_FIELD(s_storm_mask); GC_FIELD(s_storm_n);
     GC_FIELD(s_storm_last);

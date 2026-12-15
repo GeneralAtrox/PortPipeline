@@ -6,9 +6,13 @@
 #include <stdlib.h>
 #include <string.h>
 #include "xb.h"
+#include "qa_trace.h"
+#ifdef PORT_LUA_MODS
+void xb_lua_enter(u32, const u64 *);
+void xb_lua_leave(u64 *);
+#endif
 #include "xb_game.h"
 #include "perf.h"   /* the Core's sampler: every guest thread is sampled with its own call stack (perf_thread_stack, PERF_ANY) */
-
 __declspec(thread) u32 tc_sp;
 __declspec(thread) u32 tc_fpscr;
 __declspec(thread) u32 tc_r13 = 0x7FFF0000u;   /* the guest thread's processor block; the main thread's is set up by xb_mem_init */
@@ -34,14 +38,11 @@ static volatile LONG64 s_calls_gone[CALL_KINDS];   /* threads that ended */
 static unsigned char *s_touched;
 static unsigned s_touched_n;
 static u32 s_first[48];   /* the first functions called, in order: where a run began to go wrong */
-
 #include "xb_jmp.h"   /* the game's setjmp and longjmp: xb_setjmp_slot, xb_setjmp_landed, xb_longjmp */
 #include "xb_call_trace.h"
 #include "xb_funclet.h"
 #include "xb_guest_switch.h"
-
 static u64 tc_call_inner(u32 target, const TcArgs *args, unsigned thunks, const XbFn *known);
-
 /* Recover leaf thunks omitted from the translated table. Only recognize the
  * exact instruction sequences in the loaded image. */
 static u32 thunk_target(u32 at, const TcArgs *args, u64 *r3, u32 *r12)
@@ -89,7 +90,6 @@ static u32 thunk_target(u32 at, const TcArgs *args, u64 *r3, u32 *r12)
     u32 disp = (u32)((s32)(second << 6) >> 6) & ~3u;
     return second & 2u ? disp : at + 4u + disp;
 }
-
 static __declspec(noinline) u64 call_thunk(u32 target, const TcArgs *args, unsigned thunks, u64 r3, u32 r12)
 {
     TcArgs next = *args;
@@ -97,7 +97,6 @@ static __declspec(noinline) u64 call_thunk(u32 target, const TcArgs *args, unsig
     next.r12[0] = r12;
     return tc_call_inner(target, &next, thunks + 1u, NULL);
 }
-
 /* The word at a guest address for a trace line, or 0 where nothing is committed there (an argument that is a number, not a pointer) */
 static u32 trace_word(u32 a)
 {
@@ -105,7 +104,6 @@ static u32 trace_word(u32 a)
     if (a < 0x10000u || (a & 3u) || !VirtualQuery(tc_base + a, &m, sizeof m) || m.State != MEM_COMMIT) return 0;
     return rd32(a);
 }
-
 #ifdef XB_TRACE_PARAMS
 /* XB_TRACE_PARAMS (xb_game.h) {target, argument register, effect field, permutation key, handle address, entry size, name field}: at a traced
  * call of target (XB_TRACE, XB_TRACE_AT), the handle word and the name word of each pixel-shader parameter of the effect's permutation (the
@@ -140,7 +138,6 @@ static void trace_params(u32 target, const TcArgs *a)
     }
 }
 #endif
-
 /* XB_FAULT: a test's planted fault on the game's own path, for the paths a normal run never takes (the C++ throw and longjmp, both
  * error-only in Too Human). Up to four ';'-separated specs, each fired once per run:
  *   zero:TARGET@CALLER#N     the Nth call (default the first) of TARGET made by CALLER returns 0 without running (an allocator that
@@ -152,7 +149,6 @@ static void trace_params(u32 target, const TcArgs *a)
 typedef struct { int kind; u32 target, caller, reg, bytes; volatile LONG skip, fired; } XbFault;
 static XbFault s_fault[4];
 static int s_fault_n = -1;
-
 static void fault_setup(void)
 {
     const char *e = getenv("XB_FAULT");
@@ -177,7 +173,6 @@ static void fault_setup(void)
     }
     s_fault_n = n;
 }
-
 /* 1: the call is taken by a fault (r3 0) */
 static int fault_at(u32 target, const TcArgs *args)
 {
@@ -198,19 +193,16 @@ static int fault_at(u32 target, const TcArgs *args)
     }
     return 0;
 }
-
 /* XB_PADLOG (bring-up, off by default): each change of the buttons import 401 gives the game, each keystroke of import 408 (xb_imports_xam.h),
  * and each call of Too Human's camera-style handlers 82632bb0 and 82632c58 (D-pad Up and Down in TH1Input.ini), with the vertical blank, so a
  * run shows what reached the game's D-pad. XB_PADLOG_HOLD=<host button bits, hex> holds those host buttons on player 1 and applies the
  * player's assignments (--bind-...) to them, as a real pad's press would be (console_x360.c). Set by xb_pads_poll's first call */
 int xb_padlog = -1;
-
 int xb_padlog_on(void)
 {
     if (xb_padlog < 0) xb_padlog = getenv("XB_PADLOG") != NULL;
     return xb_padlog;
 }
-
 static u64 call_traced(u32 target, const TcArgs *args, const XbFn *known)
 {
     u64 r;
@@ -269,7 +261,6 @@ static u64 call_traced(u32 target, const TcArgs *args, const XbFn *known)
     if (w) port_log("trace ret  %08x -> %llx\n", target, r);
     return r;
 }
-
 static u64 tc_call_inner(u32 target, const TcArgs *args, unsigned thunks, const XbFn *known)
 {
     const XbFn *fn;
@@ -313,7 +304,14 @@ static u64 tc_call_inner(u32 target, const TcArgs *args, unsigned thunks, const 
          * morph targets pushed the lids through the eyes */
         s_last_f = args->f[0];
         f1 = s_f1_unset.f;
+        if (qa_watching) qa_guest_pc = target;
+#ifdef PORT_LUA_MODS
+        xb_lua_enter(target, args->r);
+#endif
         if (!xb_guest_override(target, args, &r3, &f1)) fn->fn(args->r, args->f, &r3, &f1);
+#ifdef PORT_LUA_MODS
+        xb_lua_leave(&r3);
+#endif
 #ifdef XB_XMA_SUBMIT
         if (target == XB_XMA_SUBMIT) xb_xma_submitted((u32)args->r[0]);
 #ifdef XB_XMA_SUBMIT_FMOD
@@ -352,7 +350,6 @@ static u64 tc_call_inner(u32 target, const TcArgs *args, unsigned thunks, const 
     tc_sp = saved;
     return r3;
 }
-
 #include "xb_eh.h"    /* the game's C++ throw and catch: xb_eh_slot, xb_eh_landed, xb_eh_sp, xb_eh_raise */
 
 u64 tc_call(u32 target, const TcArgs *args)

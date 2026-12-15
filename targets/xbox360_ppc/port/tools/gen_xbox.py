@@ -8,17 +8,12 @@ usage: python gen_xbox.py bringup --ws WORKSPACE --out DIR [--game NAME | --game
        python gen_xbox.py build --ws WORKSPACE --out DIR [--xma-dll DLL] (compile what changed, link DIR/xbox_run.exe)
        python gen_xbox.py run --ws WORKSPACE --out DIR [--seconds S]     (one bounded run, prints the stop)
 
-translate --all takes every catalogue function ahead of a run and records those that do not translate in state.json. Library
-ranges in port/games/<game>/boundary.json are never translated, they are replaced. A stop on a missing function (one the catalogue
-lacks, or any function without --all) translates it and what it calls directly (--depth, default 1); a stop on an import, a fault or
-a function that does not translate ends the loop with the evidence, because the next piece of kit is written by hand from it.
-Output (DIR): gen/fn_ADDR.c (the translator's port form + the thunk x360_check.gen_thunk makes, renamed xg_ADDR), gen/tables.c,
-obj/, xbox_run.exe, run.log (+ run.log.stop), state.json (one row per round: the stop, what was translated), touched.txt.
-Nearest existing: port/tools/gen_port.py (the Dreamcast kit's generator, which translates the whole game up front and links
-one binary) - this one also translates what a run reaches, and stops on the kit it lacks; the build environment is core.check.msvc_env.
+Library ranges in boundary.json are replaced. A missing body triggers translation of that function and its callees.
+Outputs include gen/tables.c, xbox_run.exe, run.log, state.json and touched.txt. Nearest existing: port/tools/gen_port.py.
 """
 import argparse
 import ctypes
+import hashlib
 import json
 import os
 import pathlib
@@ -104,14 +99,20 @@ class Kit(Translation):
         out += ["};", f"const unsigned xb_boundary_count = {len(self.boundary)};", ""]
         import eh_tables
         out += eh_tables.c_table(self.eh)
-        flags = json.loads((self.wsdir / "image.json").read_text()).get("system_flags") or 0
-        out += [f"const u32 xb_xex_system_flags = 0x{flags:x}u;", ""]
+        meta = json.loads((self.wsdir / "image.json").read_text())
+        ids = meta["execution"]
+        with (self.wsdir / "image.bin").open("rb") as image:
+            digest = hashlib.file_digest(image, "sha256").hexdigest()
+        out += [f"const u32 xb_xex_system_flags = 0x{meta.get('system_flags') or 0:x}u;",
+                f'const char xb_expected_sha256[] = "{digest}";',
+                f"const u32 xb_expected_entry = {meta['entry_point']}u, xb_expected_title = {ids['title_id']}u,",
+                f"          xb_expected_media = {ids['media_id']}u;", ""]
         text = "\n".join(out)
         p = self.gen / "tables.c"
         if not p.exists() or p.read_text(encoding="utf-8") != text:
             p.write_text(text, encoding="utf-8")
         # the image's shaders, converted offline (tools/shader_convert.py): the HLSL the host compiles when a draw uses them
-        base = json.loads((self.wsdir / "image.json").read_text()).get("load_address", 0x82000000)
+        base = meta.get("load_address", 0x82000000)
         # and each compiled at build time (shader_convert.Bytecode, cached in the output folder): the port makes its shaders from that bytecode before
         # play and never compiles during it. XB_SHADER_BYTECODE=0 leaves the bytecode out (the host compiles the HLSL at the first draw, as before)
         code = None if os.environ.get("XB_SHADER_BYTECODE") == "0" or os.name != "nt" else self.out / "shader_cache"
@@ -130,7 +131,6 @@ class Kit(Translation):
             p.write_bytes(data)
         return fns
 
-    # ---------------------------------------------------------------------------------------------- build
     def cfg_env(self):
         cfg = paths.config()
         env = core_check.msvc_env(cfg)
@@ -180,7 +180,8 @@ class Kit(Translation):
                  *(f"/I{i}" for i in incs), *CXX_FLAGS, f"/Fo{self.obj}\\"]
         hdrs = [X360 / "runtime" / "tc_rt.h", *(KIT / "runtime").glob("*.h"), *self.game.glob("*.h")]
         hdrs.extend(KIT / "games" / v["kit_header"] for v in options if "kit_header" in v)
-        newest_h = max(p.stat().st_mtime for p in hdrs)
+        import lua_kit
+        newest_h = max(lua_kit.configure("xex_pe", self.out, srcs, flags, self.wsdir / "image.bin", self.game), max(p.stat().st_mtime for p in hdrs))
         nativise_h = (KIT / "runtime" / "xb_nativise.h").stat().st_mtime
         newest_base_h, kit_side = max(p.stat().st_mtime for p in BASE.glob("*.h*")), set(KIT_RUNTIME) | set(base) | set(game_c)
         # Both generated tables include xb.h. Reusing an older XbShader stride
@@ -240,7 +241,6 @@ class Kit(Translation):
         mode_path.write_text(mode, encoding="utf-8")
         return True, [], len(stale)
 
-    # ---------------------------------------------------------------------------------------------- run
     def run(self, entry, seconds, stop_at=0, fixed_clock=False):
         mode_path = self.out / "build-nativise.txt"
         built_mode = mode_path.read_text(encoding="utf-8") if mode_path.exists() else "off"

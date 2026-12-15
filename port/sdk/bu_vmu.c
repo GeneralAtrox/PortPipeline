@@ -51,7 +51,7 @@ typedef s32 (*CompleteFn)(s32 drive, s32 op, s32 status, u32 param);
 typedef s32 (*ProgressFn)(s32 drive, s32 op, s32 count, s32 max);
 
 typedef struct Card {
-    int connected, mounted, pending; /* pending: a request whose callbacks have not reached the game yet */
+    int connected, mounted, pending, online; /* online: dc_vmu_follow's; pending: a request whose callbacks have not reached the game yet */
     s32 op, status;
     u32 moved;            /* blocks the request moved, for the progress callback */
     u32 find;             /* buFindNextFile's next directory entry */
@@ -101,6 +101,7 @@ static int busy(s32 drive) { return drive < 0 || drive >= DRIVES || g_bu_cards[d
 static Card *take(s32 drive, s32 *status)
 {
     if (busy(drive)) return NULL;
+    if (g_bu_cards[drive].connected) dc_vmu_follow((u32)drive, g_bu_cards[drive].image, &g_bu_cards[drive].online, "vmu");
     *status = g_bu_cards[drive].mounted ? ERR_OK : ERR_NO_DISK;
     return &g_bu_cards[drive];
 }
@@ -109,6 +110,8 @@ static Card *take(s32 drive, s32 *status)
 static Card *ready(s32 drive, s32 *err)
 {
     *err = busy(drive) ? ERR_BUSY : ERR_NO_DISK;
+    if (!busy(drive) && g_bu_cards[drive].connected)
+        dc_vmu_follow((u32)drive, g_bu_cards[drive].image, &g_bu_cards[drive].online, "vmu");
     return !busy(drive) && g_bu_cards[drive].mounted ? &g_bu_cards[drive] : NULL;
 }
 
@@ -135,21 +138,12 @@ s32 buInit(s32 capacity, s32 drive, void *work, SdkProc func)
     (void)capacity;
     for (s32 d = 0; d < DRIVES; d++) {
         Card *c = &g_bu_cards[d];
-        char name[16];
-        int got;
         c->connected = c->mounted = c->pending = 0;
         c->status = ERR_OK;
         if (!((use >> d) & 1u)) continue;
-        file_name(name, d);
-        got = dc_vmu_read(name, c->image, VMFS_SIZE);
-        if (got != 1 || !vmfs_formatted(c->image)) {
-            port_log("vmu: %c%d: a blank card%s\n", 'A' + d / 2, 1 + d % 2,
-                     got < 0 ? " (not kept: a --fixed-clock run without --save-dir)" : "");
-            vmfs_format(c->image);
-        } else if (vmfs_fix_root(c->image)) {
+        c->online = -1;
+        if (dc_vmu_follow((u32)d, c->image, &c->online, "vmu") == 2)
             port_log("vmu: %c%d: its root block fixed (kept at the next save)\n", 'A' + d / 2, 1 + d % 2);
-        }
-        port_log("vmu: %c%d: %u of %u blocks free\n", 'A' + d / 2, 1 + d % 2, vmfs_free(c->image), VMFS_USER_BLOCKS);
         c->connected = 1;
         request(d, work ? OP_MOUNT : OP_CONNECT, NULL, work ? ERR_OK : CACHE_BLOCKS, 0, 0);
     }

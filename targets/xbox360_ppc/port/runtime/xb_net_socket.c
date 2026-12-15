@@ -180,6 +180,7 @@ static int scatter(SOCKET s, unsigned ord, const TcArgs *a)
     int rc = sending ? WSASendTo(s,vec,n,&r->bytes,r->flags,sa,addr ? r->size : 0,ov,NULL)
                      : WSARecvFrom(s,vec,n,&r->bytes,&r->flags,sa,addr ? &r->size : NULL,ov,NULL);
     int err = rc ? WSAGetLastError() : 0;
+    if (sending && addr && (!err || err == WSA_IO_PENDING)) xb_flush_send(&local.addr);
     if (!rc) {
         if (bytes) wr32(bytes,r->bytes);
         if (!sending && f) wr32(f,r->flags);
@@ -305,7 +306,9 @@ static int socket_call(unsigned ord, const TcArgs *a)
         if (ord == 24) {
             if (!load_addr(&addr,p,len)) return fail(WSAEFAULT);
             if (!xb_route(s,&addr)) return fail(WSAENOBUFS);
-            return sendto(s,data,(int)y,(int)z,sa,size);
+            rc = sendto(s,data,(int)y,(int)z,sa,size);
+            if (rc >= 0) xb_flush_send(&addr);
+            return rc;
         }
         rc = recvfrom(s,data,(int)y,(int)z,sa,&size);
         if (rc >= 0) save_addr(&addr,p,len);

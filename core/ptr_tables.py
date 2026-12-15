@@ -1,37 +1,21 @@
 """SH-4 functions held only in tables of code pointers (handler, state and dispatch tables), found by decoding: the
 entries no call reaches, so the census never makes them; and the data filter for other rules' candidates (is_code).
 
-tables(image, base, code_end, starts, bodies) scans every aligned word of the image outside the function bodies for
-runs of code-range pointers (any RAM mirror, even, inside [base, code_end)), up to RECORD_GAP zero words between two
-(tables of records). A word is good when it points at a known function start or at bytes outside every body that decode
-as a whole subroutine of MIN_NEW or more instructions (flow()). A run is a table of functions when TABLE_MIN or more of
-its words are good, at least half of them, and either one is a known start or all are good: a table mixing handlers
-with pointers to the game's constant data (strings, models) keeps its handlers; a run of pointers into data, inside
-bodies (a jump table into one function) or at code that does not hold together gives nothing. Literal pools (the words code loads with mov.l @(disp,PC)) are no
-tables. Returns {target: [table word address, ...]} of the targets that are no function yet.
+tables() searches columns in records of 1..64 aligned words. A column can skip three null fields in a row.
+It needs at least three good entries and a majority or tie. With no known function, every pointer must decode
+and stay in the observed code span plus 8 KiB. Only a strided column at least half known admits short stubs.
+Entries inside another candidate's flow are dropped individually, or the entire column for an unrolled sled.
 
 flow(image, base, a, starts, bodies) decodes from a the way the CPU would run it: both ways of each conditional
 branch, on through calls, to an rts, rte, jmp or braf on every path, with each delay slot checked (a branch or an
 illegal word there is no code). It refuses an illegal or privileged word, a path that runs into a literal pool its own
 code loads, into another function's body or out of the image, a path longer than MAX_INSNS, and fewer than MIN_INSNS
 instructions in all: tables of floats, vertices and offsets decode as instructions often enough, but almost never as
-a closed flow of them. A run whose targets lie inside each other's flow is one routine entered at several places (an
-unrolled copy's jump table, Dynamite Cop 8c0ad746..), not a table of functions. is_code() is the same test for one
-address: tools/data_funcs.py --auto sends only addresses that pass it to Ghidra (2026-12-10: of core/data_funcs.tables'
-candidates, 12 of 12 on Sonic Adventure 2, 4 of 4 on Hydro Thunder, 17 of 19 on PenPen and 53 of 63 on Tech Romancer
-were strings, zero words or model data).
-
-Measured 2026-12-10 against finished catalogs (new functions found): Sonic Adventure 2 1 (8c189480), PenPen 2,
-Tech Romancer 8, Dynamite Cop 0, Hydro Thunder 0; every known start but 21 of Sonic Adventure 2's 5,879 passes flow()
-(the 21 share a tail with another function or run privileged code), and 3% of random even addresses outside every
-body do (most of them real code no function owns).
+a closed flow of them. entry_sane checks the first block for missing saves and uninitialized jump registers.
 
   python -m core.ptr_tables IMAGE BASE CODE_END STATE_DIR   counts, then each new target and its table words
 
-Nearest existing: core/data_funcs.tables - takes a run only when half its words are function starts already and a word
-near a body as code without decoding it (a table of new handlers, all unknown, gives nothing); TcSeed's pointer seeds
-take a target only when it starts with a prologue (leaf handlers have none); TcOrphans needs 6 words in a row pointing
-at never-decoded bytes. This pass decodes each target, so it takes leaf handlers and all-new tables and refuses data.
+Nearest existing: core/data_funcs.tables requires known starts. This pass can also find all-new tables.
 """
 import bisect
 import json
@@ -43,9 +27,11 @@ _TR = pathlib.Path(__file__).resolve().parents[1] / "targets" / "dreamcast_sh4" 
 if str(_TR) not in sys.path:
     sys.path.insert(0, str(_TR))
 from sh4translate.decode import SLOT_ILLEGAL, SYSTEM, decode  # noqa: E402
+from sh4translate.reg_effects import writes  # noqa: E402
 
+MAX_STRIDE = 64  # words per record
 TABLE_MIN = 3     # code pointers in a run that make a table
-RECORD_GAP = 3    # zero words a table of records may hold between two of its code pointers (core/data_funcs's)
+NULL_GAP = 3      # consecutive empty fields in the same column
 MAX_INSNS = 4096  # instructions one subroutine's flow may decode
 MIN_INSNS = 2     # ... and at least (an "rts; nop" stub is code)
 MIN_NEW = 4       # instructions a table target that is no function yet must decode to (two words of data rarely do)
@@ -64,6 +50,9 @@ class Bodies:
     def __init__(self, rows):
         self.rows = sorted(rows)  # (lo, hi, entry)
         self.lows = [r[0] for r in self.rows]
+        self.ends = []
+        for _, hi, _ in self.rows:
+            self.ends.append(max(hi, self.ends[-1] if self.ends else 0))
 
     @classmethod
     def read(cls, path):
@@ -76,7 +65,7 @@ class Bodies:
 
     def owner(self, a):
         k = bisect.bisect_right(self.lows, a) - 1
-        while k >= 0 and self.rows[k][0] > a - 0x10000:  # chunks may nest in a sorted list: look back a little
+        while k >= 0 and self.ends[k] > a:  # an earlier body may contain a shorter one
             if self.rows[k][0] <= a < self.rows[k][1]:
                 return self.rows[k][2]
             k -= 1
@@ -158,58 +147,111 @@ def code_pools(image, base, starts, bodies=None):
     return out
 
 
+def entry_sane(image, base, a):
+    """Check only the entry block, through the first transfer and its delay slot."""
+    written = {4, 5, 6, 7, 15}
+    pushed = set()
+    slot = False
+    for i in range(65):  # include a slot after instruction 64
+        if i == 64 and not slot:
+            break
+        pc = a + i * 2
+        if not base <= pc <= base + len(image) - 2:
+            return False
+        x = decode(struct.unpack_from("<H", image, pc - base)[0], pc)
+        if x.op == "illegal" or x.op in SYSTEM or (slot and x.op in SLOT_ILLEGAL):
+            return False
+        if x.op in ("jmp", "jsr", "braf", "bsrf") and x.m not in written:
+            return False
+        if x.op == "mov.l@-_st" and x.n == 15:
+            pushed.add(x.m)
+        if x.word == 0x4f22:
+            pushed.add("pr")
+        if x.word == 0x4f26 or (x.op == "mov.l@+_ld" and x.m == 15 and 8 <= x.n <= 14):
+            reg = "pr" if x.word == 0x4f26 else x.n
+            if reg not in pushed:
+                return False
+            pushed.remove(reg)
+        if slot or x.op in ("bt", "bf"):
+            break
+        slot = x.delayed
+        written.update(int(r[1:]) for r in writes(x) if r.startswith("r"))
+    return True
+
+
+def columns(words, code_word):
+    """Maximal runs in each residue class, visiting only pointer words and their possible null successors."""
+    for s in range(1, MAX_STRIDE + 1):
+        visited = set()
+        for first in code_word:
+            if first in visited:
+                continue
+            run = [first]
+            i = first + s
+            gap = 0
+            while i < len(words):
+                if i in code_word:
+                    visited.add(i)
+                    run.append(i)
+                    gap = 0
+                elif words[i] == 0 and gap < NULL_GAP:
+                    gap += 1
+                else:
+                    break
+                i += s
+            if len(run) >= TABLE_MIN:
+                yield s, run
+
+
 def tables(image, base, code_end, starts, bodies, pools=frozenset()):
-    """{target: [table word, ...]} of the new functions the image's tables of code pointers hold (module notes)."""
+    """Map each new target to its distinct table word addresses across all strides."""
     starts = set(starts)
-    hold, spans = {}, {}  # target -> instructions its flow decodes to (0: no closed flow); [lo, hi) it decodes
+    min_body = min(bodies.lows, default=base)
+    max_body = max(bodies.ends, default=base)
+    words = struct.unpack_from(f"<{len(image) // 4}I", image)
+    code_word = {}
+    for i, w in enumerate(words):
+        t = p1(w)
+        if t is None or t % 2 or not base <= t < code_end:
+            continue
+        at = base + 4 * i
+        if at not in pools and bodies.owner(at) is None and bodies.owner(at + 2) is None:
+            code_word[i] = t
+
+    sizes, spans = {}, {}
 
     def size(t):
-        """instructions the target decodes to as a whole subroutine; 0: none (inside a body, or no closed flow)"""
         if t in starts:
             return MAX_INSNS
-        if t not in hold:
-            ok, _, n, _ = flow(image, base, t, starts, bodies) if bodies.owner(t) is None else (False, "", 0, ())
-            hold[t] = n if ok else 0
-            spans[t] = flow.span if ok else (t, t)
-        return hold[t]
+        if t not in sizes:
+            sizes[t] = 0
+            if (t & ~3) not in pools and bodies.owner(t) is None and entry_sane(image, base, t):
+                ok, _, n, _ = flow(image, base, t, starts, bodies)
+                if ok:
+                    sizes[t] = n
+                    spans[t] = flow.span
+        return sizes[t]
 
-    def one_routine(ts):
-        """a target inside another's flow: entries into one routine (an unrolled copy's jump table), no functions"""
-        return any(lo < u < hi for t in ts if t not in starts for lo, hi in [spans[t]] for u in ts if u != t)
-
-    out, run, gap = {}, [], 0
-
-    def close():
-        n = [size(t) for _, t in run]
-        known = sum(t in starts for _, t in run)
-        if len(run) >= TABLE_MIN and all(n):  # every word a function: short stubs too ("rts; mov #0,r0")
-            good = run
-        elif known:  # handlers among pointers to data: each new one must be more than a few words
-            good = [r for r, k in zip(run, n) if k >= MIN_NEW]
-            good = good if len(good) >= TABLE_MIN and 2 * len(good) >= len(run) else []
-        else:
-            good = []
-        if one_routine([t for _, t in good]):
-            good = []
-        for at, t in good:
-            if t not in starts:
-                out.setdefault(t, []).append(at)
-        run.clear()
-
-    for i, w in enumerate(struct.unpack_from(f"<{len(image) // 4}I", image, 0)):
-        at = base + 4 * i
-        t = p1(w)
-        if (t is not None and t % 2 == 0 and base <= t < code_end and at not in pools
-                and bodies.owner(at) is None):
-            run.append((at, t))
-            gap = 0
-        elif w == 0 and run and gap < RECORD_GAP:
-            gap += 1
-        else:
-            close()
-            gap = 0
-    close()
-    return out
+    out = {}
+    for s, run in columns(words, code_word):
+        known = sum(code_word[i] in starts for i in run)
+        if known == len(run):
+            continue
+        if not known and any(not min_body <= code_word[i] <= max_body + 0x2000 for i in run):
+            continue
+        minimum = MIN_INSNS if s > 1 and 2 * known >= len(run) else MIN_NEW
+        good = [i for i in run if size(code_word[i]) >= minimum]
+        if len(good) < TABLE_MIN or 2 * len(good) < len(run) or (not known and len(good) != len(run)):
+            continue
+        new_ts = {code_word[i] for i in good} - starts
+        nested = {u for t in new_ts for lo, hi in [spans[t]] for u in new_ts if u != t and lo < u < hi}
+        if 2 * len(nested) >= len(new_ts):
+            continue
+        for i in good:
+            t = code_word[i]
+            if t in new_ts and t not in nested:
+                out.setdefault(t, set()).add(base + 4 * i)
+    return {t: sorted(ats) for t, ats in out.items()}
 
 
 def scan(image, base, code_end, starts, bodies):

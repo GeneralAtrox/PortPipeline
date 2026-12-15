@@ -10,6 +10,7 @@ import re
 import subprocess
 import sys
 import time
+import region_config
 import tx_edits  # noqa: E402 (game.json extra_ram, move_tables, tx_edits)
 import part_draw  # noqa: E402 (beside this file, as every importer of game_config has it on the path)
 import play_keys  # noqa: E402 (game.json coop, pads, game_menu)
@@ -23,8 +24,7 @@ SDK_DIR = KIT / "sdk"
 ADDR = re.compile(r"[0-9a-f]{8}")
 NAME = re.compile(r"[A-Za-z_]\w*")
 REQUIRED = ("name", "decomp", "entry", "image_base")
-KNOWN = set(GAME_KEYS)  # the keys load() accepts, REQUIRED among them
-CONSOLE = ("country", "language", "broadcast")
+KNOWN = set(GAME_KEYS) | {"regions"}
 CONTRACT_DOC = KIT / "CONTRACT.md"  # its "Contract version: X.Y.Z" line is the kit's version, the only copy
 _warned_no_contract = []
 
@@ -176,11 +176,6 @@ def load(game_dir):
         both = sorted(set(wide_cull["functions"]) & (set(wrap) | set(hardware)))
         if both:
             raise ConfigError(f"game.json wide_cull: {', '.join(both)} also in wrap or hardware")
-    console = raw.get("console")
-    if console is not None:
-        if set(console) != set(CONSOLE):
-            raise ConfigError(f'game.json "console" needs exactly {list(CONSOLE)}')
-        console = {k: _int(console[k], f"console.{k}") for k in CONSOLE}
     boot = raw.get("boot_file") or ""
     if not re.fullmatch(r"[A-Za-z0-9_.]{0,31}", boot):
         raise ConfigError(f"game.json boot_file: {boot!r} (an ISO 9660 name at the disc's root, up to 31 chars)")
@@ -281,16 +276,13 @@ def load(game_dir):
     if not isinstance(not_code, dict) or not all(isinstance(v, str) and v for v in not_code.values()):
         raise ConfigError("game.json not_code: {guest address: the evidence that it is data, not a function}")
     not_code = {_addr(a, "not_code"): v for a, v in not_code.items()}
-    sha =[str(h).lower() for h in raw.get("boot_sha256", [])]
-    if not all(re.fullmatch(r"[0-9a-f]{64}", h) for h in sha):
-        raise ConfigError("game.json boot_sha256: a list of the accepted boot files' SHA-256 (64 hex digits each)")
-    return {"dir": game_dir, "name": str(raw["name"]), "id": gid, "boot_sha256": sha, "decomp": path("decomp"),
+    return {"dir": game_dir, "name": str(raw["name"]), "id": gid, **region_config.parse(raw, _int, ConfigError), "decomp": path("decomp"),
             "entry": {"name": entry["name"], "addr": _addr(entry.get("addr"), "entry.addr")},
             "image_base": _addr(raw["image_base"], "image_base"), "boot_file": boot, "disc": path("disc"),
             "fsca_table": path("fsca_table"), "must_work": path("must_work"),
             "sdk": [mods[m] for m in sdk], "sources": sources, "hardware": hardware, "wrap": wrap, "wide_cull": wide_cull,
             "part_draw": part_draw.config(raw.get("part_draw"), wrap, hardware, wide_cull, ConfigError),
-            "sq_fast": sq_fast, "game_o2": game_o2, **players, "console": console, "arrows": arrows, "left_stick": left_stick, "widescreen": widescreen, "interp_scene": interp_scene, "present_thread": present_thread, "audio_catchup": audio_catchup, "border_edges": border_edges, "loose_dir": raw.get("loose_dir"), "texture_pack": path("texture_pack"), "pack_builds": pack_builds, "texture_pack_choice": texture_pack_choice, "aica_arm": aica_arm, "aica_arm_fast": aica_arm_fast, "aica_arm_native": native_c, **tx_edits.configs(raw, game_dir, ConfigError), "kamui1": kamui1, "vram_init": vram_init, "sprite_fields": sprite_fields, "sq_queue_only": sq_queue_only,
+            "sq_fast": sq_fast, "game_o2": game_o2, **players, "arrows": arrows, "left_stick": left_stick, "widescreen": widescreen, "interp_scene": interp_scene, "present_thread": present_thread, "audio_catchup": audio_catchup, "border_edges": border_edges, "loose_dir": raw.get("loose_dir"), "texture_pack": path("texture_pack"), "pack_builds": pack_builds, "texture_pack_choice": texture_pack_choice, "aica_arm": aica_arm, "aica_arm_fast": aica_arm_fast, "aica_arm_native": native_c, **tx_edits.configs(raw, game_dir, ConfigError), "kamui1": kamui1, "vram_init": vram_init, "sprite_fields": sprite_fields, "sq_queue_only": sq_queue_only,
             "lockstep_sample_pcs": pcs, "lockstep_rtc_pcs": rtc, "lockstep_scene_pcs": scene,
             "translator_c": tc, "tx_first": first, "spin_words": spin, "not_code": not_code, "contract": contract, "media": media_table.parse(raw.get("media"), ConfigError)}
 
@@ -307,8 +299,7 @@ def port_config_h(cfg, own_crt=(), bu_image=False, guest_init=(), gdfs_server=No
              f"#define PORT_IMAGE_BASE 0x{cfg['image_base']}u /* where the boot file loads */",
              f"#define PORT_BOOT_FILE {c_string(cfg['boot_file'])} /* empty: IP.BIN's boot file name */",
              f"#define PORT_GAME_ID {c_string(cfg['id'])}",
-             "/* the accepted boot files' SHA-256 (game.json boot_sha256), \"\"-terminated; none: any boot file */",
-             "#define PORT_BOOT_SHA256 {" + ", ".join(c_string(h) for h in cfg["boot_sha256"] + [""]) + "}"]
+             *region_config.header(cfg, c_string)]
     stick = int(cfg.get("arrows") == "stick")
     lines.append(f"#define PORT_ARROWS_STICK {stick} /* 1: the arrow keys move only the stick (game.json arrows) */")
     left_stick = ("off", "choice", "on").index(cfg.get("left_stick", "off"))
@@ -334,8 +325,7 @@ def port_config_h(cfg, own_crt=(), bu_image=False, guest_init=(), gdfs_server=No
         if cfg.get("aica_arm_fast"):  # runtime/arm7_scan.c on by default (the environment can still switch it)
             lines.append("#define PORT_AICA_ARM_FAST 1")
     lines.append(f"#define PORT_EXTRA_RAM {int(bool(cfg.get('extra_ram')))} /* 1: a second 16 MB at 0x88000000 (game.json extra_ram) */")
-    if cfg["console"]:
-        lines += [f"#define PORT_CONSOLE_{k.upper()} 0x{v:x}" for k, v in cfg["console"].items()]
+    lines.append(f"#define PORT_EXTRA_RAM_GAME {int(bool(cfg.get('move_tables')))} /* 1: game.json move_tables put the game's own data there */")
     if cfg.get("kamui1", {}).get("list_word"):  # sdk/kamui1_scene.c: where the game reads Kamui 1's list table word
         lines.append(f"#define PORT_KAMUI1_LIST_WORD 0x{cfg['kamui1']['list_word']}u")
     if cfg.get("kamui1", {}).get("direct_list"):  # sdk/kamui1_scene.c: the direct list's own room (the game's vertex buffer is not it)

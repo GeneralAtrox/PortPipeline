@@ -341,6 +341,7 @@ void xbp_vsh_draw(u32 prim, u32 first, u32 n, const u8 *up, u32 up_stride, const
         }
         xbp_vsh_fill(&job, s_out, batch);
     }
+    if (!s->n && batch < vertices) xbp_fixed_prepare();
     for (u32 i = batch; i < vertices; i++) {
         u32 vertex = idx ? s_input_vertex[i] : i;
         memset(out, 0, sizeof out);

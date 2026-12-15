@@ -170,7 +170,11 @@ static void dr_pointer(HostPad *pad, PgNativeMouse m)
 static void dr_input(XbCpu *cpu, HostPad *pad, s8 online_motion[2])
 {
     u32 state = dr_match_state();
-    int typing = cpu && dr_typing();
+    if (xbp_local.modal && cpu && !xbp_state_loading) {
+        desktop.dx = desktop.dy = 0;
+        pg_native_mouse_mode(PG_MOUSE_POINTER);
+    }
+    int typing = cpu && !xbp_local.modal && dr_typing();
     int look = state == 8;
     PgNativeMouse m = {0};
     int controls = port_addon_enabled("deathrow_desktop");
@@ -209,12 +213,12 @@ static void dr_input(XbCpu *cpu, HostPad *pad, s8 online_motion[2])
             return;
         }
     }
-    if (!controls || xbp_state_loading) return;
+    if (!controls || xbp_state_loading || (cpu && xbp_local.modal)) return;
     if (look) {
         if (online_motion) {
             online_motion[0] = dr_motion(m.dx);
             online_motion[1] = dr_motion(m.dy);
-        } else {
+        } else if (cpu && !xbp_net_active()) {
             desktop.dx += m.dx;
             desktop.dy += m.dy;
         }

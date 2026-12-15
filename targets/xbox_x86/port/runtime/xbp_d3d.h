@@ -81,6 +81,7 @@ static inline u32 xbp_texture_size(u32 res)
 }
 static inline XbpLight *xbp_light(u32 i) { return i < 8u ? &g_xd.lights[i] : &g_xd.more_lights[i - 8u]; }
 void xbp_fixed_uv(f32x *uv, u32 stage, const f32x *pos, const u8 *normal);
+void xbp_fixed_prepare(void); /* once per draw, before xbp_fixed_uv, xbp_fvf_color or the fixed declaration path */
 u32 xbp_fvf_color(const f32x *pos, const u8 *normal, const u8 *diffuse, const u8 *specular);
 void xbp_restore_light_states(const u8 *mask);
 

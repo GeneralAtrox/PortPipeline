@@ -21,7 +21,7 @@
 
 const PortConsole port_console = {
     "genesis", "Mega Drive", GEN_GAME, "Genesis port 1",
-    320, 224, REGION & 64 ? 50 : 60, PORT_CONSOLE_SPEED, 0, NULL
+    320, 224, REGION & 64 ? 50 : 60, PORT_CONSOLE_SPEED | PORT_CONSOLE_STEP_SAFE, 0, NULL
 };
 const PortOptions port_console_options = {NULL, 0};
 const PortOptions port_game_options = {NULL, 0};

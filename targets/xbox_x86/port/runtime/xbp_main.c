@@ -15,8 +15,10 @@
 #include "xbp_rewind_internal.h"
 #include "xbp_d3d.h"
 #include "console.h"
+#include "region_guard.h"
 #include "game_log.h"
 #include "scene_dump.h"
+#include "mod_support.h"
 #include "session.h"
 #include "save_state.h"
 
@@ -250,7 +252,7 @@ typedef struct KitRun {
 static int kit_option(const char *a, const char *v, KitRun *r)
 {
     if (!v) return 0;
-    if (!strcmp(a, "--iso") || !strcmp(a, "--image")) r->iso = v;
+    if (!strcmp(a, "--iso") || !strcmp(a, "--image") || !strcmp(a, "--disc")) r->iso = v;
     else if (!strcmp(a, "--log")) r->log = v;
     else if (!strcmp(a, "--seconds")) r->seconds = (unsigned)atoi(v);
     else if (!strcmp(a, "--fixed-clock")) host_set_fixed_clock(atoi(v) != 0);
@@ -267,20 +269,14 @@ static int kit_option(const char *a, const char *v, KitRun *r)
     return 2;
 }
 
-static int boot(const KitRun *run)
+static int boot(u8 *xbe, u32 size)
 {
-    u32 size = 0;
-    u8 *xbe;
     int ok;
-    if (!xbp_disc_open(run->iso)) return port_log("%s: not an Xbox disc image\n", run->iso), 2;
-    if (!(xbe = xbp_disc_slurp("default.xbe", &size))) return port_log("%s: no default.xbe on the disc\n", run->iso), 2;
     xbp_kmem_reserve(0, xbp_image_base + xbp_image_size);
     xbp_kmem_reserve(XBP_KRES - XBP_STACK_SIZE, XBP_RAM_SIZE);
     xbp_kernel_init();
-    xbp_sha256(xbe, size, xbp_disc_digest);
     ok = xbp_xbe_load(xbe, size);
-    if (ok < 0) return port_log("%s: default.xbe is not the build this port was made from (%s)\n", run->iso, xbp_game_id), 5;
-    if (!ok) return port_log("%s: default.xbe could not be loaded\n", run->iso), 2;
+    if (ok <= 0) return port_media_fail(5, "Cannot load default.xbe for %s.", xbp_game_name);
     xbp_kernel_tls(xbp_xbe.tls);
     return 0;
 }
@@ -290,20 +286,22 @@ int port_main(int argc, char **argv)
     KitRun run = {.log = "xbox_port.log"};
     int rc, check = 0, audit = 0;
     xds_stems_begin();
+    if (!MOD_REGISTER()) return 2;
     xbp_display_register();
     host_set_args(argc, argv);
     for (int i = 1, used; i < argc; i += used) {
         const char *o = argv[i], *v = i + 1 < argc ? argv[i + 1] : NULL;
         if (!strcmp(o, "--headless") || !strncmp(o, "--lockstep", 10)) check = 1;
         if (!strcmp(o, "--xbox-display-audit")) { audit = 1; used = 1; continue; }
-        if ((used = save_state_test_option(o, v))) { xbp_state_test = 1; continue; }
-        used = xbp_net_option(o, v);
+        if ((used = save_state_test_option(o, v)) != 0) { xbp_state_test = 1; continue; }
+        used = mod_arg(o, v);
+        if (!used) used = xbp_net_option(o, v);
         if (!used) used = audio_stems_option(o, v);
         if (!used) used = xbp_display_option(o, v);
         if (!used) used = port_addons_option(o, v);
         if (used < 0) return 2;
-        if (used || (used = port_menu_pick_option(o, v))) continue;
-        if ((used = pad_style_option(o, v))) continue;
+        if (used || (used = port_menu_pick_option(o, v)) != 0) continue;
+        if ((used = pad_style_option(o, v)) != 0) continue;
         if ((used = input_live_option(o, v)) != 0) continue;
         if ((used = kit_option(o, v, &run)) == 0 && (used = input_option(o, v)) == 0 && (used = session_option(o, v)) == 0 &&
             (used = scene_dump_option(o, v)) == 0 && (used = game_log_option(o, v)) == 0 && (used = play_stats_option(o, v)) == 0 &&
@@ -320,20 +318,27 @@ int port_main(int argc, char **argv)
     host_phangrade_start();
     s_t0 = GetTickCount();
     port_speed_allow(!host_fixed_clock()); /* fast forward and Game speed: a play run on the real clock */
-    if (!run.iso) return port_log("usage: xbp_run --iso DISC.iso [--log LOG] [--seconds N]\n"), 2;
+    if (!run.iso) return port_media_fail(4, "Supply an Xbox disc image with --iso.");
     if ((g_gfx.headless || host_fixed_clock()) && !g_gfx.aspect_set) { /* checks stay at the game's own shape */
         g_gfx.aspect_set = 1;
         g_gfx.aspect = 4.0f / 3.0f;
     }
+    u8 *xbe;
+    u32 size;
+    rc = xbp_verified_xbe(run.iso, &xbe, &size);
+    if (rc) {
+        free(xbe);
+        return rc;
+    }
     if (!gfx_init_window_later()) return port_log("the base's Direct3D 11 device did not open\n"), 2;
     if (!xbp_mem_init() || !xbp_call_init()) return port_log("cannot set up guest memory or the call table\n"), 2;
-    if ((rc = boot(&run)) != 0) return rc;
+    if ((rc = boot(xbe, size)) != 0) return rc;
     if (run.audio_pcm && !xds_pcm_open(run.audio_pcm)) return port_log("cannot open %s for PCM capture\n", run.audio_pcm), 2;
     pack_game();
     /* --no-window is a silent play run. Check runs must also suppress explicit
      * CLI enables and recorded menu picks, which take priority over defaults. */
     if (audit && (check || !g_gfx.headless || !xbp_deterministic_clock || session_replaying())) return 2;
-    if (check || (host_fixed_clock() && !audit)) port_addons_option("--addons", "off");
+    if (!MOD_REQUESTED() && (check || (host_fixed_clock() && !audit))) port_addons_option("--addons", "off");
     port_addons_init(!check && !host_fixed_clock());
     if (xbp_addons_ready) xbp_addons_ready();
     port_log("addons: active %08x, guest hooks %u\n", port_addons_active_mask(), xbp_hook_count);

@@ -2,11 +2,7 @@
  * format, including popped registers (observable through FNSAVE and MMX). */
 #ifndef XBP_INLINE_X87_H
 #define XBP_INLINE_X87_H
-#include "xb_rt.h"
-#include <math.h>
-#include <string.h>
-unsigned __int64 _umul128(unsigned __int64, unsigned __int64, unsigned __int64 *);
-#pragma intrinsic(_umul128)
+#include "xbp_x87_arith.h"
 
 static __forceinline XbF80 *xbp_st(XbCpu *c, u32 i)
 {
@@ -58,11 +54,48 @@ static __forceinline int xbp_decode32(u32 bits, XbF80 *v)
     return !(bits << 1);
 }
 
+/* A binary32 denormal loads normalized, with DE (runtime/xb_x87.c, quiet_load). */
 static __forceinline void xbp_ld32(XbCpu *c, u32 bits)
 {
     XbF80 v;
+    unsigned long top;
     if (xbp_decode32(bits, &v)) xbp_push(c, v);
-    else xb_fld32(c, bits);
+    else if (!(bits & 0x7f800000u) && _BitScanReverse(&top, bits & 0x7fffffu)) {
+        v.sig = (u64)(bits & 0x7fffffu) << (63 - top);
+        v.se |= 16234u + top;
+        xbp_push(c, v);
+        c->fsw |= XF_DE;
+    } else xb_fld32(c, bits);
+}
+
+static __forceinline int xbp_decode64(u64 bits, XbF80 *v)
+{
+    u32 e = (u32)(bits >> 52) & 2047u;
+    v->se = (u32)(bits >> 48) & 0x8000u;
+    if (e - 1u < 2046u) {
+        v->sig = (1ull << 63) | (bits << 11);
+        v->se |= e + 15360u;
+        return 1;
+    }
+    v->sig = 0;
+    return !(bits << 1);
+}
+
+static __forceinline void xbp_ld64(XbCpu *c, u64 bits)
+{
+    XbF80 v;
+    if (xbp_decode64(bits, &v)) xbp_push(c, v);
+    else xb_fld64(c, bits);
+}
+
+/* An integer operand: exact in binary64 up to 2^53. */
+static __forceinline XbF80 xbp_from_int(s64 value)
+{
+    XbF80 v;
+    if (value) return xbp_normal((double)value);
+    v.sig = 0;
+    v.se = 0;
+    return v;
 }
 
 static __forceinline u32 xbp_st32(XbCpu *c)
@@ -84,48 +117,19 @@ static __forceinline u32 xbp_st32(XbCpu *c)
     return xb_fst32(c);
 }
 
-static __forceinline double xbp_double(XbF80 v)
-{
-    u64 bits = ((u64)(v.se & 0x8000u) << 48) | ((u64)((v.se & 0x7fffu) - 15361u) << 52);
-    double d;
-    bits += v.sig >> 11;
-    memcpy(&d, &bits, sizeof d);
-    return d;
-}
-
-static __forceinline XbF80 xbp_normal(double x)
-{
-    u64 bits;
-    XbF80 v;
-    memcpy(&bits, &x, sizeof bits);
-    v.sig = (bits << 11) | (1ull << 63);
-    v.se = ((u32)(bits >> 48) & 0x8000u) | (15360u + ((u32)(bits >> 52) & 2047u));
-    return v;
-}
-
-/* Recover PE and C1 by comparing |rounded result * divisor| to the
- * numerator, or the square to the radicand. All three significands have
- * 11 trailing zeros, so normalizing the 128-bit product loses no bits. */
-static __forceinline void xbp_residual(XbCpu *c, XbF80 q, XbF80 b, XbF80 a)
-{
-    u64 hi, lo = _umul128(q.sig, b.sig, &hi);
-    u32 e = (q.se & 0x7fffu) + (b.se & 0x7fffu) - 16382u;
-    if (!(hi >> 63)) {
-        hi = (hi << 1) | (lo >> 63);
-        lo <<= 1;
-        e--;
-    }
-    u32 ea = a.se & 0x7fffu;
-    int up = e != ea ? e > ea : hi > a.sig || (hi == a.sig && lo);
-    c->fsw = (c->fsw & ~XF_C1) | (e != ea || hi != a.sig || lo ? XF_PE : 0u) | (up ? XF_C1 : 0u);
-}
-
 static __forceinline void xbp_sqrt(XbCpu *c)
 {
     XbF80 *p = xbp_st(c, 0), a = *p;
+    if (!(c->fcw & 0xf00u) && xbp_float24(a) && !(a.se & 0x8000u)) {
+        XbF80 q = xbp_normal((double)(float)sqrt(xbp_double(a)));
+        xbp_residual(c, q, q, a);
+        *p = q;
+        return;
+    }
     if ((c->fcw & 0xf00u) != 0x200u || a.se - 15361u > 2045u ||
         !(a.sig >> 63) || (a.sig & 2047u)) {
-        xb_fsqrt(c);
+        if (c->fcw & 0xf00u) xb_fsqrt(c);
+        else xbp_sqrt_wide(c);
         return;
     }
     XbF80 q = xbp_normal(sqrt(xbp_double(a)));
@@ -170,87 +174,9 @@ static __forceinline void xbp_chs(XbCpu *c)
 
 static __forceinline void xbp_ild(XbCpu *c, s64 value)
 {
-    if (value && value == (s32)value) xbp_push(c, xbp_normal((double)(s32)value));
+    if (value && (u64)value + (1ull << 53) <= (2ull << 53)) xbp_push(c, xbp_normal((double)value));
     else if (!value) xbp_ldc(c, 6u);
     else xb_fild(c, value);
-}
-
-/* With |x| >= |y|, FastTwoSum recovers the signed rounding error exactly.
- * Keep headroom at both ends so even the residual is normal or zero. */
-static __forceinline void xbp_sum(XbCpu *c, XbF80 *p, XbF80 a, XbF80 b, u32 op)
-{
-    double x = xbp_double(a), y = xbp_double(b);
-    if (op == XB_FSUB) y = -y;
-    if (op == XB_FSUBR) x = -x;
-    if ((a.se & 0x7fffu) < (b.se & 0x7fffu) ||
-        (!((a.se ^ b.se) & 0x7fffu) && a.sig < b.sig)) {
-        double t = x; x = y; y = t;
-    }
-    double z = x + y, error = y - (z - x);
-    u64 bits;
-    memcpy(&bits, &z, sizeof bits);
-    p->sig = z == 0 ? 0 : (bits << 11) | (1ull << 63);
-    p->se = z == 0 ? 0 : ((u32)(bits >> 48) & 0x8000u) | (15360u + ((u32)(bits >> 52) & 2047u));
-    c->fsw = (c->fsw & ~XF_C1) | (error != 0 ? XF_PE | (((error < 0) != (z < 0)) ? XF_C1 : 0u) : 0u);
-}
-
-/* Only round-to-nearest, 53-bit operands. A nonzero extended exponent with
- * the integer bit clear is not a normal and must go to the full decoder. */
-static __forceinline int xbp_arithmetic(XbCpu *c, u32 op, XbF80 *p, XbF80 b)
-{
-    XbF80 a = *p;
-    u32 ea = a.se & 0x7fffu, eb = b.se & 0x7fffu;
-    if ((c->fcw & 0xf00u) != 0x200u || ((a.sig | b.sig) & 2047u)) return 0;
-    if (op == XB_FDIV || op == XB_FDIVR) {
-        /* Restrict both operands so the quotient is a normal binary64. */
-        if (ea - 15883u > 1000u || eb - 15883u > 1000u || !((a.sig & b.sig) >> 63)) return 0;
-        if (op == XB_FDIVR) {
-            XbF80 t = a;
-            a = b;
-            b = t;
-        }
-        XbF80 q = xbp_normal(xbp_double(a) / xbp_double(b));
-        xbp_residual(c, q, b, a);
-        *p = q;
-        return 1;
-    }
-    if (!a.sig || !b.sig) {
-        if ((a.sig ? ea - 1u >= 0x7ffeu || !(a.sig >> 63) : ea != 0) ||
-            (b.sig ? eb - 1u >= 0x7ffeu || !(b.sig >> 63) : eb != 0)) return 0;
-        if (op == XB_FMUL) {
-            p->sig = 0;
-            p->se = (a.se ^ b.se) & 0x8000u;
-        } else if (op == XB_FADD || op == XB_FSUB || op == XB_FSUBR) {
-            if (op == XB_FSUB) b.se ^= 0x8000u;
-            if (op == XB_FSUBR) a.se ^= 0x8000u;
-            *p = a.sig ? a : b;
-            if (!a.sig && !b.sig) p->se = a.se & b.se;
-        } else return 0;
-        c->fsw &= ~XF_C1;
-        return 1;
-    }
-    if (!((a.sig & b.sig) >> 63)) return 0;
-    if (op != XB_FMUL) {
-        if ((op != XB_FADD && op != XB_FSUB && op != XB_FSUBR) ||
-            ea - 15483u > 1800u || eb - 15483u > 1800u) return 0;
-        xbp_sum(c, p, a, b, op);
-        return 1;
-    }
-    if (ea - 1u >= 0x7ffeu || eb - 1u >= 0x7ffeu) return 0;
-    /* One native wide multiply supplies the exact rounding direction for C1.
-     * Even a product of two binary32 inputs can exceed binary32's range. */
-    u64 hi, lo = _umul128(a.sig, b.sig, &hi);
-    u32 exp = ea + eb - 16382u;
-    if (!(hi >> 63)) { hi <<= 1; exp--; }
-    if (exp - 1u >= 0x7ffdu) return 0;
-    u64 tail = (hi & 2047u) | (lo != 0);
-    u32 up = (u32)((tail + 1023u + ((hi >> 11) & 1u)) >> 11);
-    hi = (hi & ~2047ull) + ((u64)up << 11);
-    if (!hi) { hi = 1ull << 63; exp++; }
-    p->sig = hi;
-    p->se = ((a.se ^ b.se) & 0x8000u) | exp;
-    c->fsw = (c->fsw & ~XF_C1) | (tail ? XF_PE : 0u) | (up << 9);
-    return 1;
 }
 
 static __forceinline void xbp_op_st(XbCpu *c, u32 op, u32 dst, u32 src)
@@ -316,4 +242,9 @@ static __forceinline u32 xbp_status(const XbCpu *c)
 #define xb_fst64 xbp_st64
 #define xb_fchs xbp_chs
 #define xb_fild xbp_ild
+#define xb_fld64 xbp_ld64
+#define xb_fop_m64 xbp_op_m64
+#define xb_fop_int xbp_op_int
+#define xb_fcom_m64 xbp_com_m64
+#define xb_fcom_int xbp_com_int
 #endif

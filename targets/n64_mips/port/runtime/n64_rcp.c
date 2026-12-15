@@ -1,5 +1,12 @@
 #include "n64.h"
 
+/* The half line the beam is on, counted from the last field boundary. */
+static u32 vi_current(void) {
+    u32 period=vi_period(), last=m.vi_reg[6]&0x3ff;
+    u64 left=m.next_vi>m.clock?m.next_vi-m.clock:0;
+    u64 into=left<period?period-left:0;
+    return (u32)(into*(period==VI_PERIOD?525:last+1)/period);
+}
 u32 rcp_read(u32 a) {
     u32 i=(a>>2)&15;
     switch (a>>16) {
@@ -8,7 +15,7 @@ u32 rcp_read(u32 a) {
         return m.sp[i&7];
     case 0x410: return m.dp[i&7];
     case 0x430: return m.mi[i&3];
-    case 0x440: return i==4?(u32)((m.clock%VI_PERIOD)*525/VI_PERIOD):m.vi_reg[i];
+    case 0x440: return i==4?vi_current():m.vi_reg[i];
     case 0x450:
         if (i==3) return m.ai_next?0xc0000000:m.ai_due?0x40000000:0;
         if (i==1) return m.ai_due?(u32)((m.ai_due-m.clock)*4*48681812/((m.ai[4]+1ull)*46875000))&~7u:0;

@@ -63,7 +63,7 @@ enum { RE_STATUS = 5, RE_STATUS_ALL = 6, RE_ACK = 7, RE_DATA = 8, RE_NO_FUNCTION
 static const char k_brand[] = "Produced By or Under License From SEGA ENTERPRISES,LTD.";
 
 typedef struct Card {
-    int loaded, dirty;
+    int loaded, dirty, online; /* online: dc_vmu_follow's */
     u8 lcd[LCD_BYTES];
     u8 image[VMFS_SIZE];
 } Card;
@@ -117,21 +117,8 @@ static void card_name(char *out, u32 socket)
 static Card *card(u32 socket)
 {
     Card *c = &g_cards[socket];
-    char name[16];
-    int got;
-    if (c->loaded) return c;
-    c->loaded = 1;
-    card_name(name, socket);
-    got = dc_vmu_read(name, c->image, VMFS_SIZE);
-    if (got != 1 || !vmfs_formatted(c->image)) {
-        vmfs_format(c->image);
-        port_log("maple: %c%u: a blank card%s\n", 'A' + socket / 2u, 1u + socket % 2u,
-                 got < 0 ? " (not kept: a --fixed-clock run without --save-dir)" : "");
-    } else if (vmfs_fix_root(c->image)) {
-        c->dirty = 1;
-    }
-    port_log("maple: %c%u: memory card, %u of %u blocks free\n", 'A' + socket / 2u, 1u + socket % 2u,
-             vmfs_free(c->image), VMFS_USER_BLOCKS);
+    if (!c->loaded) c->loaded = 1, c->online = -1;
+    if (dc_vmu_follow(socket, c->image, &c->online, "maple") == 2) c->dirty = 1;
     return c;
 }
 

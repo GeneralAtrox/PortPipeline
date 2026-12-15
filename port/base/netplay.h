@@ -155,6 +155,9 @@ typedef struct NpConfig {
     int advertise;               /* host answers LAN queries on port + 1 */
     int internet;                /* opt in to router mapping and public discovery */
     const char *stun_servers;    /* comma-separated host:port, NULL defaults, "" disables */
+    /* Optional in-place reply to a nonce-matched PG2 metadata query.
+     * Runs on the UDP worker. Must not call back into netplay. */
+    int (*probe_reply)(void *payload, int bytes);
 } NpConfig;
 
 /* A session: hosting on cfg->port, or joining cfg->join. NULL when the network did not start (logged) */
@@ -162,10 +165,11 @@ NpSession *np_start(const NpGame *game, const NpConfig *cfg);
 NpSession *np_current(void); /* session on this game thread */
 int np_silent(void);
 int np_is_host(const NpSession *s);
-int np_slot(const NpSession *s); /* this copy's seat: 0 the host; a joiner's once np_join said NP_GO */
+int np_slot(const NpSession *s); /* this copy's seat: 0 the host; a joiner's once a holding host told it, or np_join said NP_GO */
 
 /* Host: the settings a joiner takes before its first tick (opaque; copied). Until it is set no joiner gets anything */
 void np_set_setup(NpSession *s, const void *blob, uint32_t len);
+int np_portable(const NpSession *s); /* 1: late joiners get the state itself, so there must be one to give */
 /* Joiner, before its first tick: NP_WAIT (call again; it says hello again while the host is not up), NP_GO (the
  * setup has come: np_setup gives it), NP_STOP (np_end says why). Gives up after give_up_ms */
 int np_join(NpSession *s, uint32_t give_up_ms);
@@ -176,6 +180,7 @@ int np_join_code(NpSession *, char *code, int capacity);
 int np_punch(NpSession *, const char *guest_code);
 void np_service(NpSession *s); /* game-thread room pump without guest advancement */
 void np_wait(NpSession *s, uint32_t ms); /* lock not held: until something arrives from another copy, or ms (an idle's wait) */
+int np_catching_up(const NpSession *s); /* joiner: behind the host, so its caller must not pace it to real time */
 uint32_t np_host_ticks(const NpSession *s); /* joiner: the ticks the host had decided when it joined (what it replays) */
 int np_delay(const NpSession *s);
 int np_hash_every(const NpSession *s);
@@ -217,6 +222,13 @@ uint64_t np_waited_us(const NpSession *s); /* the time np_tick has spent waiting
 uint32_t np_turned_away(NpSession *s);     /* host: callers turned away so far */
 uint32_t np_room_players(NpSession *s);    /* room occupancy, including the local player */
 uint32_t np_players_in(NpSession *s);      /* host: the present mask the next tick starts from */
+/* A host that holds np_set_setup back (a title's own lobby): the seats taken so far, a bit each, bit 0 the host.
+ * A joiner's copy has them as the host last told it (0 before that). */
+uint32_t np_lobby_seats(NpSession *s);
+/* Direct links while waiting for setup. A guest only measures the host. */
+void np_lobby_rtts(NpSession *s, uint32_t ms[NP_MAX_PLAYERS]);
+/* Whether np_current() names s: a room held open while the game plays on offline must not */
+void np_mark_live(NpSession *s);
 
 /* The digest a session puts on its links: the game's, with the framework's version folded in */
 void np_digest(const uint8_t game[NET_DIGEST], uint8_t out[NET_DIGEST]);

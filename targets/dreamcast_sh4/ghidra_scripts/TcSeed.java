@@ -1,11 +1,7 @@
 // Post-analysis: find functions that auto-analysis missed because nothing calls them directly
 // (callbacks, function tables, code reached only through pointers). Run after auto-analysis, before TcCatalog.
-//  1. pointer seeds: every aligned word (outside instructions) that points into the image, directly or through the
-//     0x0c... P0 mirror, at what looks like a function start with a prologue
-//  2. gap seeds: the first word after a known function's end, its literal pool and nop padding, if it looks like a
-//     function start: a prologue within the first few setup instructions, or a leaf that reaches rts cleanly
-//  0. mirror references: calls and pointers that auto-analysis recorded against 0x0c... (unmapped) are moved to the
-//     0x8c... address, and constant calls through a register holding a mirror address get a call reference
+// Passes: mirror references (P0/P2 to P1), prologue pointers, gaps, then strided handler tables.
+// Optional argument 2: blocked entries from catalog_overrides.txt or JSON.
 // Each round creates the new functions, re-runs analysis, and repeats until nothing is added.
 //@category PortPipeline
 import ghidra.app.script.GhidraScript;
@@ -17,6 +13,7 @@ import ghidra.program.model.symbol.*;
 import ghidra.program.util.ContextEvaluatorAdapter;
 import ghidra.program.util.SymbolicPropogator;
 import java.util.*;
+import com.google.gson.*;
 
 public class TcSeed extends GhidraScript {
     private static final int GAP_REACH = 0x400;
@@ -86,6 +83,7 @@ public class TcSeed extends GhidraScript {
     }
 
     private boolean create(long a) throws Exception {
+        if (blocked.contains(a)) return false;
         Address at = toAddr(a);
         disassemble(at);
         Instruction in = listing.getInstructionAt(at);
@@ -105,22 +103,21 @@ public class TcSeed extends GhidraScript {
         return listing.getInstructionAt(at) != null && createFunction(at, null) != null;
     }
 
-    /** An image address seen through the 0x0c... (P0) mirror as its 0x8c... form; else unchanged. */
+    /** An image address seen through the P0 or P2 mirror as its 0x8c... form; else unchanged. */
     private long fold(long v) {
-        if (v >= (lo & 0x1fffffffL) && v < (hi & 0x1fffffffL)) return v | 0x80000000L;
+        long p = (v & 0x1fffffffL) | 0x80000000L;
+        if ((v >>> 29 == 0 || v >>> 29 == 5) && lo <= p && p < hi) return p;
         return v;
     }
 
-    /**
-     * Auto-analysis already found most calls and pointers, but recorded them against unmapped mirror addresses
-     * (0x0c...), where no function or global exists. Moves every such reference to the 0x8c... address, keeping its
-     * type, operand and source; a call target with no function gets one. Returns the number of references moved.
-     */
+    /** Move references off unmapped RAM mirrors, preserving type, operand and source. */
     private int retargetMirrorRefs() throws Exception {
         ReferenceManager rm = currentProgram.getReferenceManager();
         List<Reference> refs = new ArrayList<>();
         Address from = toAddr(lo & 0x1fffffffL), to = toAddr((hi - 1) & 0x1fffffffL);
-        AddressIterator it = rm.getReferenceDestinationIterator(new AddressSet(from, to), true);
+        AddressSet mirrors = new AddressSet(from, to);
+        mirrors.add(from.add(0xa0000000L), to.add(0xa0000000L));
+        AddressIterator it = rm.getReferenceDestinationIterator(mirrors, true);
         while (it.hasNext()) for (Reference r : rm.getReferencesTo(it.next())) refs.add(r);
         int moved = 0;
         for (Reference r : refs) {
@@ -143,11 +140,7 @@ public class TcSeed extends GhidraScript {
         return ((w & 0xf0ff) == 0x400b || (w & 0xf0ff) == 0x402b) ? (w >> 8) & 0xf : -1;
     }
 
-    /**
-     * Calls and tail jumps through a register holding a 0x0c... (P0 mirror) address: Ghidra's constant propagation
-     * knows the value but makes no reference, because nothing is mapped there. Adds the call reference to the 0x8c...
-     * function (the same RAM), creating that function if needed. Returns the number of references added.
-     */
+    /** Constant propagation sees mirror addresses but makes no call reference to unmapped memory. */
     private int mirrorCalls() throws Exception {
         int added = 0;
         ReferenceManager rm = currentProgram.getReferenceManager();
@@ -183,6 +176,173 @@ public class TcSeed extends GhidraScript {
         return added;
     }
 
+    private static final int MAX_STRIDE = 64;
+    private static final int NULL_GAP = 3;
+    private static final int TABLE_MIN = 3;
+    private static final int MIN_NEW = 4;
+    private final Set<Long> blocked = new HashSet<>();
+    private final TcOrphans orphans = new TcOrphans();
+    private ghidra.app.util.PseudoDisassembler decoder;
+
+    // Pipeline callers supply TcOverride's normalized text. Also accept the project or its overrides as JSON.
+    private void readOverrides(String file) throws Exception {
+        String text = java.nio.file.Files.readString(java.nio.file.Path.of(file)).trim();
+        if (text.startsWith("{")) {
+            JsonObject rules = JsonParser.parseString(text).getAsJsonObject();
+            if (rules.has("catalog_overrides")) rules = rules.getAsJsonObject("catalog_overrides");
+            for (String kind : List.of("not_entry", "data"))
+                if (rules.has(kind)) for (JsonElement e : rules.getAsJsonArray(kind))
+                    blocked.add(fold(Long.parseLong(e.getAsString().replaceFirst("^0[xX]", ""), 16)));
+        } else for (String line : text.split("\\R")) {
+            String[] p = line.trim().split("\\s+");
+            if (p.length == 2 && (p[0].equals("not_entry") || p[0].equals("data")))
+                blocked.add(fold(Long.parseLong(p[1], 16)));
+        }
+    }
+
+    // The branch consumes its register before the slot executes. A pop in the slot still needs its save.
+    private boolean entrySane(long a) throws Exception {
+        Set<String> written = new HashSet<>(List.of("r4", "r5", "r6", "r7", "r15"));
+        Set<Integer> pushed = new HashSet<>();
+        boolean slot = false;
+        for (int i = 0; i < 64 || slot; i++, a += 2) {
+            int w = u16(a), n = (w >> 8) & 15, op = w & 0xf0ff;
+            if ((indirectReg(w) >= 0 || op == 0x0023 || op == 0x0003) && !written.contains("r" + n)) return false;
+            if ((w & 0xff0f) == 0x2f06) pushed.add((w >> 4) & 15);
+            if (w == 0x4f22) pushed.add(16); // PR
+            if (w == 0x4f26 && !pushed.remove(16)) return false;
+            if (op == 0x60f6 && n >= 8 && n <= 14 && !pushed.remove(n)) return false;
+            if (slot || (w & 0xfd00) == 0x8900) break;
+            slot = endsFlow(w) || op == 0x0023 || op == 0x0003;
+            if (!slot) {
+                Instruction in = decoder.disassemble(toAddr(a));
+                if (in == null) return false;
+                for (Object r : in.getResultObjects()) if (r instanceof Register reg) written.add(reg.getName());
+            }
+        }
+        return true;
+    }
+
+    // Score without changing the listing. Follow both conditional paths, stopping at known entries and tail jumps.
+    private NavigableSet<Long> flow(long t, Set<Long> starts, Set<Long> pools) throws Exception {
+        NavigableSet<Long> seen = new TreeSet<>();
+        Address entry = toAddr(t);
+        if (blocked.contains(t) || pools.contains(t & ~3L) || known(t) || orphans.loadedAsData(entry)) return seen;
+        Deque<Long> todo = new ArrayDeque<>();
+        todo.add(t);
+        try {
+            if (!entrySane(t)) return seen;
+            while (!todo.isEmpty()) {
+                long pc = todo.pop();
+                while (!starts.contains(pc) && seen.add(pc)) {
+                    if (seen.size() > 4096 || !inImg(pc, 2) || getFunctionContaining(toAddr(pc)) != null)
+                        return Collections.emptyNavigableSet();
+                    Instruction in = decoder.disassemble(toAddr(pc));
+                    if (in == null || in.getLength() != 2) return Collections.emptyNavigableSet();
+                    FlowType ft = in.getFlowType();
+                    if (ft.isJump() && !ft.isComputed())
+                        for (Address dest : in.getFlows()) todo.push(dest.getOffset());
+                    pc += 2;
+                    if (in.getDelaySlotDepth() > 0) {
+                        Instruction slot = decoder.disassemble(toAddr(pc));
+                        if (slot == null || slot.getFlowType() != RefType.FALL_THROUGH) return Collections.emptyNavigableSet();
+                        seen.add(pc);
+                        pc += 2;
+                    }
+                    if (ft.isTerminal() || ft.isJump() && !ft.isConditional()) break;
+                }
+            }
+        } catch (ghidra.program.model.lang.InsufficientBytesException | ghidra.program.model.lang.UnknownInstructionException
+                 | ghidra.program.model.lang.UnknownContextException e) {
+            return Collections.emptyNavigableSet();
+        }
+        return seen;
+    }
+
+    private int seedStridedTables() throws Exception {
+        TcPrune prune = new TcPrune();
+        prune.set(state, monitor, writer);
+        Set<Long> pools = new HashSet<>(), starts = new HashSet<>();
+        for (long a : prune.movaPools().keySet())
+            for (long p = a; p < a + 0x40; p += 4) pools.add(p);
+        long low = hi, high = lo;
+        for (Function f : currentProgram.getFunctionManager().getFunctions(true)) {
+            if (!img.contains(f.getEntryPoint())) continue;
+            starts.add(f.getEntryPoint().getOffset());
+            low = Math.min(low, f.getBody().getMinAddress().getOffset());
+            high = Math.max(high, f.getBody().getMaxAddress().getOffset() + 1);
+        }
+        // Positive = pointer, zero = null field, negative = break (including uninitialized gaps).
+        long[] words = new long[(int) ((hi - lo) / 4)];
+        List<Integer> pointers = new ArrayList<>();
+        for (int i = 0; i < words.length; i++) {
+            long a = lo + 4L * i;
+            words[i] = -1;
+            if (!inImg(a, 4)) continue;
+            Address p = toAddr(a);
+            long t = fold(mem.getInt(p) & 0xffffffffL);
+            if (t == 0) words[i] = 0;
+            if ((t & 1) != 0 || !inImg(t, 2) || pools.contains(a) || listing.getInstructionContaining(p) != null
+                    || listing.getInstructionContaining(p.add(2)) != null || getFunctionContaining(p) != null
+                    || orphans.loadedAsData(p) || orphans.localTarget(p, toAddr(t))) continue;
+            words[i] = t;
+            pointers.add(i);
+        }
+        Map<Long, NavigableSet<Long>> flows = new HashMap<>();
+        Set<Long> seeds = new TreeSet<>();
+        BitSet visited = new BitSet(words.length);
+        List<Long> run = new ArrayList<>();
+        for (int s = 1; s <= MAX_STRIDE; s++) {
+            monitor.checkCancelled();
+            visited.clear();
+            for (int first : pointers) {
+                if (visited.get(first)) continue;
+                run.clear();
+                int known = 0, gap = 0;
+                boolean inside = true;
+                for (int i = first; i < words.length; i += s) {
+                    long t = words[i];
+                    if (t < 0) break;
+                    if (t == 0) {
+                        if (++gap > NULL_GAP) break;
+                        continue;
+                    }
+                    gap = 0;
+                    visited.set(i);
+                    run.add(t);
+                    if (starts.contains(t)) known++;
+                    inside &= low <= t && t <= high + 0x2000;
+                }
+                if (run.size() < TABLE_MIN || known == run.size() || known == 0 && !inside) continue;
+                int minimum = s > 1 && 2 * known >= run.size() ? 2 : MIN_NEW;
+                Set<Long> fresh = new HashSet<>(), nested = new HashSet<>();
+                int good = known;
+                for (long t : run) if (!starts.contains(t)) {
+                    if (!flows.containsKey(t)) flows.put(t, flow(t, starts, pools));
+                    if (flows.get(t).size() >= minimum) {
+                        good++;
+                        fresh.add(t);
+                    }
+                }
+                if (good < TABLE_MIN || 2 * good < run.size() || known == 0 && good != run.size()) continue;
+                for (long t : fresh) {
+                    NavigableSet<Long> span = flows.get(t);
+                    for (long u : fresh) if (t != u && span.first() < u && u <= span.last()) nested.add(u);
+                }
+                if (2 * nested.size() >= fresh.size()) continue;
+                fresh.removeAll(nested);
+                seeds.addAll(fresh);
+            }
+        }
+        int added = 0;
+        for (long t : seeds) {
+            Address p = toAddr(t);
+            if (!known(t) && !orphans.loadedAsData(p) && TcPrune.decodes(currentProgram, p, monitor)
+                    && createFunction(p, null) != null) added++;
+        }
+        return added;
+    }
+
     @Override
     public void run() throws Exception {
         mem = currentProgram.getMemory();
@@ -193,12 +353,16 @@ public class TcSeed extends GhidraScript {
                 img.add(b.getStart(), b.getEnd());
         lo = img.getMinAddress().getOffset();
         hi = img.getMaxAddress().getOffset() + 1;
+        orphans.set(state, monitor, writer);
+        decoder = new ghidra.app.util.PseudoDisassembler(currentProgram);
+        String[] args = getScriptArgs();
+        if (args.length > 2) readOverrides(args[2]);
         int total = 0;
         for (int round = 0; round < 20; round++) {
             int moved = retargetMirrorRefs();
             if (moved > 0) println("TcSeed round " + round + ": " + moved + " reference(s) moved off the mirror");
             int added = mirrorCalls();
-            if (added > 0) println("TcSeed round " + round + ": " + added + " call(s) through the P0 mirror resolved");
+            if (added > 0) println("TcSeed round " + round + ": " + added + " call(s) through a mirror resolved");
             for (long off = lo; off + 4 <= hi; off += 4) {
                 if (!inImg(off, 4) || listing.getInstructionContaining(toAddr(off)) != null) continue;
                 long v = fold(mem.getInt(toAddr(off)) & 0xffffffffL);
@@ -221,6 +385,7 @@ public class TcSeed extends GhidraScript {
                     if (nf != null) ends.add(nf.getBody().getMaxAddress().getOffset() + 1);
                 }
             }
+            if (added == 0) added = seedStridedTables();  // score once the earlier passes have settled
             if (added > 0) analyzeChanges(currentProgram);
             total += added;
             println("TcSeed round " + round + ": " + added + " function(s) added");

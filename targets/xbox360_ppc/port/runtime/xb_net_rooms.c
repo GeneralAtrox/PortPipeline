@@ -15,7 +15,8 @@ static SOCKET reservation = INVALID_SOCKET;
 static NpGame game;
 static NpConfig config;
 static u32 tick;
-static ULONGLONG retry;
+static ULONGLONG retry, probe_until;
+static u8 probe_kid[8];
 static int host;
 
 static int pack(void *ctx, u8 bucket, int full, void *out, u32 capacity)
@@ -124,7 +125,7 @@ static void close_room(void)
     active = NULL;
     ready = host = signalled = 0;
     selected = tick = 0;
-    retry = 0;
+    retry = probe_until = 0;
     AcquireSRWLockExclusive(&xb_room_lock);
     memset(&xb_remote,0,sizeof xb_remote);
     ReleaseSRWLockExclusive(&xb_room_lock);
@@ -137,25 +138,67 @@ void xb_disconnect(int hosting)
     ReleaseSRWLockExclusive(&control);
 }
 
-int xb_connect_async(u32 ip, const u8 *kid)
+static int fallback_key(const u8 *kid)
 {
-    AcquireSRWLockExclusive(&control);
+    u64 hash = xb_hash(target.id);
+    u8 key[8];
+    memcpy(key,&hash,8);
+    key[0] = 0x90;
+    return target.listed && !memcmp(key,kid,8);
+}
+
+static int select_room(u32 ip, const u8 *kid)
+{
     XbAdvert ad;
     if (!active && !selected && xb_directory_get(ip,&target,&ad,NULL)) {
         /* A retained browser row can outlive a slot. Accept its fallback
          * key after a real reply, but never dial a replacement room. */
-        u64 hash = xb_hash(target.id);
-        u8 fallback[8];
-        memcpy(fallback,&hash,8);
-        fallback[0] = 0x90;
-        if (!kid || !memcmp(ad.room.info,kid,8) || (target.listed && !memcmp(fallback,kid,8))) {
+        if (!kid || !memcmp(ad.room.info,kid,8) || fallback_key(kid)) {
             selected = ip;
             xb_tunnel_prepare(ip);
         }
     }
-    int ok = selected == ip;
+    return selected == ip;
+}
+
+int xb_connect_async(u32 ip, const u8 *kid)
+{
+    AcquireSRWLockExclusive(&control);
+    int ok = select_room(ip,kid);
+    if (ok && probe_until) {
+        ok = kid && !memcmp(kid,probe_kid,8);
+        if (ok) probe_until = 0;
+    }
     ReleaseSRWLockExclusive(&control);
     return ok;
+}
+
+/* Too Human checks the host payload before translating its address.
+ * If the direct probe was blocked, let the frame thread punch through
+ * and obtain the advert over the normal reconciled channel. Expire the
+ * provisional connection if the title rejects the result. */
+int xb_qos_remote(u32 ip, const u8 *kid, XbAdvert *ad)
+{
+    AcquireSRWLockExclusive(&control);
+    int start = !selected;
+    int state = 0;
+    if (select_room(ip,kid)) {
+        if (start) {
+            memcpy(probe_kid,kid,8);
+            probe_until = GetTickCount64()+15000;
+        }
+        state = -1;
+        AcquireSRWLockShared(&xb_room_lock);
+        if (ready && xb_remote.listening && xb_remote.size &&
+            !memcmp(xb_remote.kid,xb_remote.room.info,8) &&
+            (!memcmp(kid,xb_remote.kid,8) || fallback_key(kid))) {
+            *ad = xb_remote;
+            state = 1;
+        }
+        ReleaseSRWLockShared(&xb_room_lock);
+    }
+    ReleaseSRWLockExclusive(&control);
+    return state;
 }
 
 static void advertise(const XbRoom *room)
@@ -191,6 +234,7 @@ static void advance(void)
     room = xb_host.room;
     ReleaseSRWLockShared(&xb_room_lock);
     int publish = memcmp(room.info,zero,8) != 0;
+    if (probe_until && GetTickCount64() >= probe_until) close_room();
     if ((host && !publish) || (selected && publish)) close_room();
     collect();
     if (!publish && !selected) {

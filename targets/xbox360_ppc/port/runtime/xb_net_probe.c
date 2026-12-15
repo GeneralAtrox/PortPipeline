@@ -91,6 +91,7 @@ void xb_probe_stop(void)
  * the result block, and #72 synchronizes with completion before freeing. */
 typedef struct {
     u32 qos, event, count;
+    ULONGLONG deadline;
     struct { u32 ip; u8 kid[8]; } peer[32];
 } Lookup;
 static Lookup jobs[32];
@@ -111,11 +112,15 @@ static void resolve(Lookup *job)
             ReleaseSRWLockShared(&xb_room_lock);
             found = ad.listening && !memcmp(job->peer[i].kid,ad.kid,8);
         }
-        wr8(info,1);
-        wr16(info+2,1);
-        if (!found) continue;
         u16 n = ad.listening && !memcmp(job->peer[i].kid,ad.kid,8) ? ad.size : 0;
-        wr8(info,n ? 11 : 3);
+        if (!n && found && xb_title == 0x4d5307de && job->count == 1 &&
+            job->peer[i].ip-XB_DIR_IP < 32 && GetTickCount64() < job->deadline) {
+            int status = xb_qos_remote(job->peer[i].ip,job->peer[i].kid,&ad);
+            if (status < 0) return;
+            if (status > 0) n = ad.size;
+        }
+        wr16(info+2,1);
+        if (!found) { wr8(info,1); continue; }
         wr16(info+4,1);
         wr16(info+6,n);
         wr32(info+8,n ? payload : 0);
@@ -125,6 +130,9 @@ static void resolve(Lookup *job)
         wr16(info+14,ping);
         wr32(info+16,10000000);
         wr32(info+20,10000000);
+        /* Too Human polls the entry flag directly, before the event. */
+        MemoryBarrier();
+        wr8(info,n ? 11 : 3);
     }
     MemoryBarrier();
     wr32(job->qos+4,0);
@@ -135,10 +143,15 @@ static void resolve(Lookup *job)
 static DWORD WINAPI resolve_jobs(void *unused)
 {
     (void)unused;
-    while (WaitForSingleObject(wake,INFINITE) == WAIT_OBJECT_0) {
+    DWORD timeout = INFINITE;
+    while (WaitForSingleObject(wake,timeout) != WAIT_FAILED) {
+        timeout = INFINITE;
         AcquireSRWLockExclusive(&queue);
         for (unsigned i = 0; i < XB_COUNT(jobs); ++i)
-            if (jobs[i].count) resolve(&jobs[i]);
+            if (jobs[i].count) {
+                resolve(&jobs[i]);
+                if (jobs[i].count) timeout = 15;
+            }
         int done = quitting;
         ReleaseSRWLockExclusive(&queue);
         if (done) break;
@@ -223,6 +236,7 @@ u32 xb_probe(unsigned ord, const TcArgs *a)
     } else {
         wr32(qos+4,count);
         job->count = count;
+        job->deadline = GetTickCount64()+8000;
         for (u32 i = 0; i < count; ++i) {
             u32 addr = rd32(y+i*4), kid = rd32(z+i*4);
             if (!valid(addr,36) || !valid(kid,8)) continue;

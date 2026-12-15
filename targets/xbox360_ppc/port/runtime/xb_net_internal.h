@@ -46,6 +46,7 @@ void xb_directory_tick(const char *game, const u8 *digest);
 void xb_directory_stop(void);
 int xb_advert_reply(void *packet, int len);
 int xb_connect_async(u32 ip, const u8 *kid);
+int xb_qos_remote(u32 ip, const u8 *kid, XbAdvert *ad);
 void xb_disconnect(int host);
 void xb_enum_closed(u32 token);
 void xb_tunnel_prepare(u32 ip);

@@ -93,9 +93,9 @@ Both merge gates check each section’s source fingerprint. See [TOOLS.md](TOOLS
 
 ## port/saturn (132 files)
 
-<!-- d94dea93275074c7 -->
+<!-- 49acd3e859e8ada6 -->
 - `port/saturn/sat_audio.c` (219) The sound out: the SCSP's mixed samples `sat_audio_silent, sat_audio_ahead`
-- `port/saturn/sat_input.c` (161) The control pad: the Saturn digital pad's 16 buttons `sat_pad_attach, console_actions`
+- `port/saturn/sat_input.c` (164) The control pad: the Saturn digital pad's 16 buttons `sat_pad_attach, console_actions`
 - `port/saturn/sat_main.c` (368) Saturn port kit: the machine's start-up `port_main, KitRun`
 - `port/saturn/sat_mem.c` (377) The Saturn's SH-2 bus for translated code `sat_mem_init, sat_mem_cpu`
 - `port/saturn/sat_vdp1.c` (397) VDP1 rasterizes the list into its drawing framebuffer. `Pt, Draw`
@@ -118,8 +118,8 @@ Both merge gates check each section’s source fingerprint. See [TOOLS.md](TOOLS
 
 ## port/tools (129 files)
 
-<!-- ea8a69fbd4327cc2 -->
-- `port/tools/build.py` (399) Generate, configure and build a game's port `run, main`
+<!-- 66d5d9d0dd14c5a8 -->
+- `port/tools/build.py` (391) Generate, configure and build a game's port `run, main`
 - `port/tools/gen_port.py` (403) Generate a game's port files from its decomp workspace and… `main, defined_names`
 - `port/tools/gen_saturn.py` (733) Saturn port generator `main, exit_regs`
 - `port/tools/nativiser.py` (400) The nativiser (docs/NATIVISER.md) `main, make_copy`
@@ -130,7 +130,7 @@ Both merge gates check each section’s source fingerprint. See [TOOLS.md](TOOLS
 
 ## targets/dreamcast_sh4 (197 files)
 
-<!-- cacac5faf003ca17 -->
+<!-- 24a545a05b50686b -->
 - `targets/dreamcast_sh4/hooks.py` (50) Dreamcast hooks (core/target_hooks) `stamp_scope`
 - `targets/dreamcast_sh4/translate.py` (70) DP's translator contract `main, bodies_of`
 - `targets/dreamcast_sh4/ghidra_lang/install_lang.py` (155) Install the patched SH-4 language "SuperH4:LE:32:tcfix" into the… `main, frchg_new`
@@ -281,7 +281,7 @@ Both merge gates check each section’s source fingerprint. See [TOOLS.md](TOOLS
 
 ## tools (168 files)
 
-<!-- 0cbab0f85592e08d -->
+<!-- f5e58bde959d99ea -->
 - `tools/doctor.py` (39) Workspace consistency check `main`
 - `tools/game_setup.py` (399) One command from a Dreamcast `main, sha256`
 - `tools/gen_codebase_map.py` (228) Locate source definitions and generate the tracked codebase… `main, sources`
@@ -317,10 +317,10 @@ Both merge gates check each section’s source fingerprint. See [TOOLS.md](TOOLS
 - `tools/blackbox/blackbox_vlm.py` (105) Black-box VLM playtester `main, write`
 - `tools/blackbox/server.py` (104) Start llama-server hidden for the black-box runner and stop it… `serve, main`
 
-## tools/design_discover (5 files)
+## tools/design_discover (6 files)
 
-<!-- b9a687138bacc769 -->
-- `tools/design_discover/harness.py` (141) Branch deterministic headless runs from a player-one recording… `Harness, recording`
+<!-- 3ca8490db84abc4e -->
+- `tools/design_discover/axes.py` (72) Pair a movement field with the neighbouring field the same… `read, response`
 
 ## tools/fid_scripts (5 files)
 

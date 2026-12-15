@@ -17,7 +17,34 @@ PADS = {"idle": NEUTRAL, "idle_repeat": NEUTRAL, "move_L": (64, 0, 0, -128, 0),
         "act_A": (4, 0, 0, 0, 0), "act_B": (2, 0, 0, 0, 0),
         "act_X": (1024, 0, 0, 0, 0), "act_Y": (512, 0, 0, 0, 0),
         "act_L": (0, 255, 0, 0, 0), "act_R": (0, 0, 255, 0, 0),
-        "combat_passive": NEUTRAL, "combat_active": (4, 0, 0, 0, 0)}
+        "combat_passive": NEUTRAL}
+BASE = ("idle", "idle_repeat", "move_L", "move_R", "move_U", "move_D", "move_half")
+ACTS = ("act_A", "act_B", "act_X", "act_Y", "act_L", "act_R")
+COMBAT = ("combat_passive", "combat_approach", "combat_attack_A", "combat_attack_B", "combat_attack_XY")
+# standard: the fast movement run; combat: movement and the five combat branches; full: everything.
+PROFILES = {"standard": BASE + ACTS + COMBAT[:1] + COMBAT[2:3], "combat": BASE + COMBAT, "full": BASE + ACTS + COMBAT}
+
+
+def schedule(branch, start, end, lead):
+    """The scripted pad rows (vblank, buttons, L, R, x, y) of a combat branch: walk into the enemy for `lead` frames, then
+    fight. Only changes are written. Buttons: B 2, A 4, UP 16, L 64, R 128, Y 512, X 1024."""
+    up, rows, last = PADS["move_U"], [], None
+    for v in range(start, end):
+        t = v - start
+        walk = t < lead
+        if branch == "combat_approach":
+            state = up if walk else NEUTRAL
+        elif branch == "combat_attack_A":  # shot or stomp, with a gentle sweep that changes sides every 30 frames
+            side = (64, -64) if t // 30 % 2 else (128, 64)
+            state = ((4 if t % 6 < 3 else 0) | side[0], 0, 0, side[1], 0)
+        elif branch == "combat_attack_B":
+            state = up if walk else ((2 if t % 6 < 3 else 0), 0, 0, 0, 0)
+        else:  # combat_attack_XY: punch and kick in turn
+            state = up if walk else ((1024 if t // 6 % 2 else 512), 0, 0, 0, 0)
+        if state != last:
+            rows.append((v, *state))
+            last = state
+    return rows
 
 
 def recording(path):
@@ -62,9 +89,9 @@ def reach(exe, args, work, timeout):
 
 
 class Harness:
-    def __init__(self, exe, args, work, seed=None, start=None, length=60, timeout=120, console=""):
+    def __init__(self, exe, args, work, seed=None, start=None, length=60, timeout=120, console="", profile="standard"):
         self.exe, self.args, self.work = exe.resolve(), args, work.resolve()
-        self.timeout, self.console = timeout, console
+        self.timeout, self.console, self.branches = timeout, console, PROFILES[profile]
         self.work.mkdir(parents=True, exist_ok=True)
         self.changes, self.options = [], []
         if seed and seed.suffix == ".ptrec":
@@ -86,10 +113,10 @@ class Harness:
         d = Path(tempfile.mkdtemp(prefix=(label or branch)+"_", dir=self.work))
         log, trace, pad = d/"game.log", d/"memory.ramf", d/"pad.bin"
         samples = [r for r in self.changes if r[0] < self.start]
-        samples.append((self.start, *PADS[branch]))
-        if branch == "combat_active":
-            samples.extend((v, *(NEUTRAL if (v-self.start) % 10 else PADS[branch]))
-                           for v in range(self.start+5, self.end, 5))
+        if branch in COMBAT[1:]:
+            samples.extend(schedule(branch, self.start, self.end, min(45, (self.end-self.start)//3)))
+        else:
+            samples.append((self.start, *PADS[branch]))
         pad.write_bytes(struct.pack("<I", len(samples))+b"".join(struct.pack("<IIBBbb", *r) for r in samples))
         (d/"saves").mkdir()
         cmd = [self.exe, *self.args, "--headless", "--no-dialog", "--live-input", "off",
@@ -133,7 +160,7 @@ class Harness:
 
     def collect(self):
         runs = {}
-        for key in PADS:
+        for key in self.branches:
             run = runs[key] = self.run(key)
             print(key, run["exit"], run["radar_frames"], run["rgb"], flush=True)
             if run["exit"] or not run["ram"] or not run["radar_frames"]:

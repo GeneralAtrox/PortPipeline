@@ -17,7 +17,7 @@ import sys
 sys.path.insert(0, str(Path(__file__).resolve().parent))
 import design_formats
 import extract_design
-from design_discover import harness, static_miner, ram_scanner, synth_lua, validator
+from design_discover import axes, harness, static_miner, ram_scanner, synth_lua, validator
 
 CONSOLES = dict(dreamcast="dc_bin", saturn="saturn_sh2", gamecube="dol", xbox="xbe",
                 xbox360="xex_pe", n64="n64_rom")
@@ -66,10 +66,11 @@ def discover(a, args):
     if a.static_only:
         return
     try:
-        h = harness.Harness(a.exe, args, out/"runs", a.seed, a.start, a.length, a.timeout, a.console)
+        length = a.length or (60 if a.probe_profile == "standard" else 180)
+        h = harness.Harness(a.exe, args, out/"runs", a.seed, a.start, length, a.timeout, a.console, a.probe_profile)
         runs = h.collect()
         write(out/"runs.json", runs)
-        if len(runs) != len(harness.PADS) or not all(map(validator.good, runs.values())):
+        if len(runs) != len(h.branches) or not all(map(validator.good, runs.values())):
             raise ValueError("missing or unsuccessful branch")
         ram = ram_scanner.scan(runs, a.console, spec["endian"], static, a.limit)
         report["stage_b"] = len(ram["candidates"])
@@ -83,14 +84,22 @@ def discover(a, args):
         # A shared writer (a vector copy) also stores followers: test in rank order until one field passes.
         # A missing symbol prevents a hook, but still permits a causal RAM probe.
         for c in chosen or ram["candidates"][:1]:
-            if c.get("writer", {}).get("guest_pc") in held:
+            if (c.get("writer", {}).get("guest_pc"), c["label"].split("_")[0]) in held:
                 continue
             row = validator.evaluate(h, runs, c, spec, None)
             report["gates"].append(row)
             if (row["tier1"] or {}).get("passed") and c.get("writer"):
                 survivors.append((c, row))
-                held.add(c["writer"]["guest_pc"])
+                held.add((c["writer"]["guest_pc"], c["label"].split("_")[0]))
             write(out/"verification.json", report)
+        # One writer often stores X and Z side by side: bundle them under a single Movement Speed slider.
+        for i, (c, row) in enumerate(survivors):
+            if c["label"].startswith(("position_", "velocity_")):
+                group = axes.pair_movement_axes(h, runs, c, spec)
+                if "axes" in group:
+                    row["tier1_siblings"] = [dict(address=x["address"], label=x["label"], tier1=x["tier1"]) for x in group["axes"][1:]]
+                    row["key"] = synth_lua.key(group)
+                    survivors[i] = (group, row)
         verified = []
         if survivors:
             validated = out/"interventions"
@@ -103,7 +112,7 @@ def discover(a, args):
                 subprocess.run(argv, check=True, timeout=a.build_timeout,
                                env=dict(os.environ, PORT_LUA_MAP=str(validated/"design_map.json"),
                                         PORT_LUA_IMAGE=str(image)))
-                for branch in {c["branch"] for c, _ in survivors}:
+                for branch in {m["branch"] for c, _ in survivors for m in c.get("axes") or [c]}:
                     control = h.run(branch, label="retail")
                     if not validator.good(control) or validator.signature(control) != validator.signature(runs[branch]):
                         raise ValueError("rebuilt retail control diverged")
@@ -111,7 +120,8 @@ def discover(a, args):
         for c, row in survivors:
             # Load a single callback so a bad hypothesis cannot disable a different trial.
             _, single = synth_lua.generate(spec, [c])
-            row["tier2"] = validator.tier2(h, runs[c["branch"]], c, spec["endian"], single)
+            row["tier2"] = (validator.tier2_group(h, runs, c, spec["endian"], single) if "axes" in c else
+                            validator.tier2(h, runs[c["branch"]], c, spec["endian"], single))
             row["verified"] = row["tier2"]["passed"]
             if row["verified"]:
                 verified.append(c)
@@ -134,7 +144,9 @@ def main(argv):
     p.add_argument("--sources", type=Path, action="append", default=[])
     p.add_argument("--base", type=lambda n: int(n, 0))
     p.add_argument("--start", type=int)
-    p.add_argument("--length", type=int, default=60)
+    p.add_argument("--length", type=int, help="vblanks per branch (default 60, or 180 with a combat profile)")
+    p.add_argument("--probe-profile", choices=harness.PROFILES, default="standard",
+                   help="standard: movement and one attack; combat: movement and five combat branches; full: both")
     p.add_argument("--limit", type=int, default=24, choices=range(1, 257))
     p.add_argument("--timeout", type=int, default=120)
     p.add_argument("--build-timeout", type=int, default=1800)

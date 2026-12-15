@@ -30,6 +30,16 @@ def metric(c, values):
     return sum(values[1:])/max(1, len(values)-1)
 
 
+def combat(c):
+    return c["label"].startswith(synth_lua.COMBAT_DELTA)
+
+
+def unit(c, x):
+    """A whole-number combat field whose first change is one step (a life, a single heart): 0% and 200% are its doses."""
+    i = next((j for j in range(1, len(x)) if x[j] != x[j-1]), 1)
+    return c["type"] != "f4" and combat(c) and abs(x[i]-x[i-1]) == 1
+
+
 def signature(run):
     return run["ram"], run["rgb"]
 
@@ -82,11 +92,11 @@ def tier1(h, run, c, order):
     i = next((j for j in range(1, len(x)-3) if x[j] != x[j-1]), 1)
     tick = c["ticks"][i]
     checks = {}
-    for p in (100, 50, 200):
+    for p in (100, 0, 200) if unit(c, x) else (100, 50, 200):
         before = x[i-1] if c["label"].startswith(synth_lua.DELTA) else 0
         y = before+(x[i]-before)*p/100
-        if c["type"] != "f4":
-            y = math.floor(y)
+        if c["type"] != "f4":  # a loss or gain is cut toward zero, as the callback's scale_i does
+            y = before+int((x[i]-before)*p/100) if combat(c) else math.floor(y)
         try:
             raw = struct.pack(fmt(c, order), y)
         except (OverflowError, struct.error):
@@ -134,35 +144,91 @@ def directed(reference, low, high):
     return .35 <= low/reference <= .65 and 1.7 <= high/reference <= 2.3
 
 
+def first_event_delta(reference, dosed):
+    """The dosed run's change over the reference's first burst of change (one tick for a hit, many for a drain), as a
+    ratio of the reference's: a later hit, or a floor at zero, cannot bend it."""
+    i0 = next((j for j in range(1, len(reference)) if reference[j] != reference[j-1]), None)
+    if i0 is None:
+        return math.nan
+    i1 = i0
+    while i1+1 < len(reference) and reference[i1+1] != reference[i1]:
+        i1 += 1
+    i1 = min(i1+2, len(reference)-1)  # two ticks to settle
+    ref = reference[i1]-reference[i0-1]
+    return (dosed[i1]-dosed[i0-1])/ref if ref else math.nan
+
+
+def directed_discrete(low, high):
+    return math.isfinite(low) and math.isfinite(high) and abs(low) <= .15 and 1.7 <= high <= 2.3
+
+
+def trial(h, run, branch, keys, path, p, script, probe):
+    """Two replicates of one branch with the setting(s) `keys` at p%; probe(trial) gives each field's series, if healthy."""
+    path.write_text("local Balance = {"+", ".join(f"{k}={p}" for k in keys)+"}\n"+script, encoding="utf-8")
+    trials = [h.run(branch, ["--mod", str(path)], "mod") for _ in range(2)]
+    row = dict(exits=[r["exit"] for r in trials], vm_started=all(r["vm_started"] for r in trials),
+               disabled=any(r["disabled"] for r in trials), healthy=all(good(r, True) for r in trials))
+    row["deterministic"] = row["healthy"] and signature(trials[0]) == signature(trials[1])
+    row["retail_match"] = bool(run["rgb"] and signature(trials[0]) == signature(run))
+    if row["healthy"]:
+        row["visible"] = bool(trials[0]["rgb"] and run["rgb"] != trials[0]["rgb"])
+    return row, trials
+
+
+def written(trials, c):
+    return all(("."+synth_lua.fkey(c)+" ") in Path(r["log"]).read_text(errors="replace") for r in trials)
+
+
 def tier2(h, run, c, order, script):
-    checks = {}
-    effects, traces = {}, {}
-    for p in (100, 50, 200):
-        path = h.work/f"{synth_lua.key(c)}_{p}.lua"
-        path.write_text("local Balance = {"+synth_lua.key(c)+f"={p}"+"}\n"+script, encoding="utf-8")
-        trials = [h.run(c["branch"], ["--mod", str(path)], "mod") for _ in range(2)]
-        row = checks[str(p)] = dict(exits=[r["exit"] for r in trials],
-                                    vm_started=all(r["vm_started"] for r in trials),
-                                    disabled=any(r["disabled"] for r in trials),
-                                    healthy=all(good(r, True) for r in trials))
-        row["deterministic"] = row["healthy"] and signature(trials[0]) == signature(trials[1])
-        row["retail_match"] = bool(run["rgb"] and signature(trials[0]) == signature(run))
+    checks, effects, traces = {}, {}, {}
+    x = c["series"]
+    doses = (100, 0, 200) if unit(c, x) else (100, 50, 200)
+    for p in doses:
+        row, trials = trial(h, run, c["branch"], [synth_lua.key(c)], h.work/f"{synth_lua.key(c)}_{p}.lua", p, script, None)
+        checks[str(p)] = row
         if not row["healthy"]:
             continue
         values = traces[p] = series(trials[0], c, order)
         row["effect"] = effects[p] = metric(c, values)
-        row["visible"] = bool(trials[0]["rgb"] and run["rgb"] != trials[0]["rgb"])
-        row["callback_write"] = all(("."+synth_lua.key(c)+" ") in Path(r["log"]).read_text(errors="replace")
-                                    for r in trials)
-    if len(traces) == 3 and c["label"].startswith(synth_lua.DELTA):
+        row["callback_write"] = written(trials, c)
+    if len(traces) == 3 and combat(c):
+        ratios = {str(p): first_event_delta(traces[100], traces[p]) for p in doses}
+    elif len(traces) == 3 and c["label"].startswith(synth_lua.DELTA):
         # Net displacement is not proportional on a curved path; the step it scales is.
-        ratios = {str(p): steps(traces[100], traces[p]) for p in (100, 50, 200)}
+        ratios = {str(p): steps(traces[100], traces[p]) for p in doses}
     else:
         ratios = {str(p): effects[p]/effects[100] for p in effects if effects.get(100)}
-    ok = len(ratios) == 3 and directed(1.0, ratios["50"], ratios["200"])
+    low = str(doses[1])
+    ok = len(ratios) == 3 and (directed_discrete(ratios[low], ratios["200"]) if doses[1] == 0 else directed(1.0, ratios["50"], ratios["200"]))
     verified = ok and checks["100"]["retail_match"] and all(row["deterministic"] for row in checks.values())
-    verified = verified and all(checks[p].get("visible", False) and checks[p].get("callback_write", False) for p in ("50", "200"))
+    verified = verified and all(checks[p].get("visible", False) and checks[p].get("callback_write", False) for p in (low, "200"))
     return dict(checks, directed=ok, ratios=ratios, passed=verified)
+
+
+def tier2_group(h, runs, group, order, script):
+    """One slider over several axes: every axis is checked on the branch that moves it. A sibling that fails is dropped
+    and the rest re-checked; the group fails only when its first axis does."""
+    key, checks, traces = group["slider_key"], {}, {}
+    for branch in dict.fromkeys(a["branch"] for a in group["axes"]):
+        for p in (100, 50, 200):
+            row, trials = trial(h, runs[branch], branch, [key], h.work/f"{key}_{branch}_{p}.lua", p, script, None)
+            checks[f"{branch}:{p}"] = row
+            if row["healthy"]:
+                traces[branch, p] = trials
+    keep, ratios = [], {}
+    for ax in group["axes"]:
+        b = ax["branch"]
+        if not all((b, p) in traces for p in (100, 50, 200)):
+            continue
+        s = {p: series(traces[b, p][0], ax, order) for p in (100, 50, 200)}
+        r = ratios[synth_lua.fkey(ax)] = {str(p): steps(s[100], s[p]) for p in (50, 200)}
+        rows = [checks[f"{b}:{p}"] for p in (100, 50, 200)]
+        if (directed(1.0, r["50"], r["200"]) and rows[0]["retail_match"] and all(w["deterministic"] for w in rows)
+                and all(rows[i].get("visible") and written(traces[b, p], ax) for i, p in ((1, 50), (2, 200)))):
+            keep.append(ax)
+    if keep and keep[0] is group["axes"][0]:
+        group["axes"] = keep
+    return dict(checks, ratios=ratios, passed=bool(keep) and keep[0] is group["axes"][0])
 
 
 def evaluate(h, runs, c, spec, script):

@@ -72,11 +72,43 @@ def binding(ram, base, addr, order):
     return dict(kind="base", address=hex(addr), offset=0)
 
 
-def classify(v):
+def drain(s, clean):
+    """A field that loses value in a few steps (one hit, or a smooth drain over many frames) and does not count down every
+    frame: (loss, mask)."""
+    d = np.diff(s, axis=0)
+    falls, rises = (d < 0).sum(0), (d > 0).sum(0)
+    loss = s[0]-s[-1]
+    return loss, clean & (loss > 0) & (s[-1] >= 0) & (s[0] <= 65535) & (falls >= 1) & (falls <= max(4, len(s)//4)) & (rises <= 1), falls
+
+
+def combat(v, idle, clean):
+    """Damage, lives, score and damage dealt from the scripted combat branches present in v."""
+    hits = [b for b in ("combat_passive", "combat_approach") if b in v]
+    if hits:  # each field is reported on the branch where it lost most
+        got = [drain(v[b], clean) for b in hits]
+        score = np.where(np.stack([m for _, m, _ in got]), np.stack([l for l, _, _ in got]), -np.inf).argmax(0)
+        for i, (b, (loss, ok, falls)) in enumerate(zip(hits, got)):
+            ok = ok & (score == i)
+            yield "damage_taken", ok & ((v[b][0] > 5) | (loss > 1)), b, 5
+            yield "lives", ok & (loss == 1) & (v[b][0] >= 1) & (v[b][0] <= 9) & (falls == 1), b, 4
+    gain = idle[-1]-idle[0]
+    for b in (b for b in ("combat_attack_A", "combat_attack_B", "combat_attack_XY") if b in v):
+        s = v[b]
+        d = np.diff(s, axis=0)
+        rises = (d > 0).sum(0)
+        # a score gains a few times; a held-button timer every frame, an ambient frame counter even when idle
+        yield "score_xp_currency", (clean & (idle[0] >= 0) & (gain == 0) & (s[-1]-s[0] > 0) & (d >= 0).all(0) & (rises >= 1)
+                                    & (rises <= max(12, len(s)//2))), b, 3
+        passive = v["combat_passive"]
+        loss, ok, _ = drain(s, clean)
+        yield "damage_dealt", ok & (passive[-1] == passive[0]) & (passive[0] > 9), b, 3
+
+
+def classify(v, integer=False):
     """v contains one column per aligned field, one row per sampled vblank."""
     idle = v["idle"]
     clean = np.isfinite(idle).all(0) & (idle == v["idle_repeat"]).all(0)
-    clean &= (np.abs(idle) < 1e8).all(0)
+    clean &= (np.abs(idle) < (1e12 if integer else 1e8)).all(0)
     stable = clean & (idle == idle[0]).all(0)
     for axis, a, b in (("X", "move_L", "move_R"), ("Y", "move_U", "move_D")):
         l, r = v[a]-idle, v[b]-idle
@@ -86,7 +118,9 @@ def classify(v):
         cols = np.arange(l.shape[1])
         lk, rk = l[k, cols], r[k, cols]
         magnitude = np.maximum(abs(lk), abs(rk))
-        opposite = (lk*rk < 0) & (abs(lk+rk) < .5*magnitude)
+        # Forward and back are not mirror images in 3D: the turn-around spends frames before the move back.
+        symmetric = abs(lk+rk) < .5*magnitude
+        opposite = (lk*rk < 0) & (symmetric if axis == "X" else np.minimum(abs(lk), abs(rk)) > .15*magnitude)
         sustained = (l*r < 0).sum(0) >= len(l)//3
         valid = clean & opposite & sustained & (magnitude > 1e-5) & (magnitude < 1e5)
         slope = np.diff(r, axis=0)*(np.arange(len(r)-1)[:, None] < k)
@@ -95,17 +129,10 @@ def classify(v):
         analog = (half > .15*magnitude) & (half < .85*magnitude) if axis == "X" else np.zeros_like(valid)
         # Ties go to the field whose directions stay apart longest: a player field, not a passing copy.
         split = (l*r < 0).mean(0)
-        yield "position_"+axis, valid & position, b, 7+analog.astype(int)+split
-        yield "velocity_"+axis, valid & ~position & (np.abs(r).max(0) < 4096), b, 4+analog.astype(int)+split
-    passive, active = v["combat_passive"], v["combat_active"]
-    loss, hit = passive[0]-passive[-1], passive[-1]-active[-1]
-    falls = (np.diff(passive, axis=0) < 0).sum(0)
-    hp = clean & (loss > 0) & (passive[-1] >= 0) & (passive[0] <= 10000) & (falls <= 3)
-    yield "hp", hp & (passive[0] > 9), "combat_passive", 5
-    yield "lives", hp & (loss == 1) & (passive[0] <= 9), "combat_passive", 3
-    yield "damage_taken", hp & (hit < 0), "combat_passive", 4
-    yield "damage_dealt", stable & (hit > 0) & (active[-1] >= 0) & (idle[0] > 9), "combat_active", 3
-    yield "score_xp_currency", stable & (hit < 0) & (idle[0] >= 0) & (np.diff(active, axis=0) >= 0).all(0), "combat_active", 3
+        bonus = symmetric.astype(int)  # a symmetric field ranks ahead of a noisy follower
+        yield "position_"+axis, valid & position, b, 7+analog.astype(int)+split+bonus
+        yield "velocity_"+axis, valid & ~position & (np.abs(r).max(0) < 4096), b, 4+analog.astype(int)+split+bonus
+    yield from combat(v, idle, clean)
     for name, series in v.items():
         if not name.startswith("act_"):
             continue
@@ -141,7 +168,7 @@ def scan(runs, console, order, static, limit=24):
             dtype = (">" if order == "big" else "<")+kind.replace("s", "i")
             with np.errstate(all="ignore"):
                 views = {k: x.view(dtype).astype(float) for k, x in raw.items()}
-                for label, good, branch, rank in classify(views):
+                for label, good, branch, rank in classify(views, kind != "f4"):
                     good &= np.isfinite(views[branch]).all(0)
                     if kind == "f4":
                         good &= (abs(views[branch]).max(0) > 1e-5) & (abs(views[branch]).max(0) < 1e6)
@@ -155,13 +182,11 @@ def scan(runs, console, order, static, limit=24):
                         score += 2*(address in refs) + int(kind == "f4")
                         out.append(dict(address=hex(address), type=kind, label=label, rank=score,
                                         branch=branch, series=series, ticks=ticks))
-                        if label == "hp":
+                        if label == "damage_taken":  # a maximum stored beside the health makes it likelier
                             for k in (j+1, j-1):
                                 if 0 <= k < views[branch].shape[1] and abs(int(indices[k*width])+base-address) == width:
-                                    other = views[branch][:, k]
-                                    if (other == series[0]).all():
-                                        out.append(dict(out[-1], address=hex(int(indices[k*width])+base),
-                                                        label="max_hp", series=other.tolist(), rank=score-1))
+                                    if (views[branch][:, k] == series[0]).all():
+                                        out[-1]["rank"] += 1
     out.sort(key=lambda c: (-c["rank"], c["address"]))
     keep, regions = [], set()
     # Long windows move many followers (camera, effects) with the player; a larger limit widens every label,

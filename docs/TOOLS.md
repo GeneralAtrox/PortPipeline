@@ -89,9 +89,33 @@ whether resources accumulate within one process. The report identifies the sampl
 
 Compile a QA kit with `/DDP_QA_BOUNDARY` for scripted in-process state reloads
 (`DP_QA_RELOAD=1`) and the clock probe. The runner sets `DP_BOUNDARY_PERTURB=clock` on
-the second guest only, adding 17 modulo 60 to the host seconds field before session replay.
-The probe requires an exercised clock hook and matching guest hashes. The scripted hash
-adapters cover Xbox and Dreamcast. Dreamcast restores are verified by replay from boot.
+the second guest, or on a second run of a scene with no peers. A port that never reads the host
+input in the scene reports partial: Saturn reads the clock only in play runs.
+
+QA builds live in `.work/qa-builds/<console>/<game>`, where the sweep picks them up before the
+installed executable. Never build one over an installed port.
+
+- N64: `py -3.12 tools/qa/n64_build.py` builds every manifest, `--asan` the AddressSanitizer copies
+  Gate 5C uses. The guest library is reused; only the host and runtime are compiled.
+- Other kits: run the port's own build recipe with `CL=-DDP_QA_BOUNDARY` in the environment
+  (the `-D` spelling survives Git Bash). For Dreamcast, copy `game.json` and the generated folder
+  into the sandbox, point the generated file lists at the copy and delete any cached
+  `msvc_env_x86*.json` there.
+
+N64 reference sound and frames come from `py -3.12 tools/qa_ares.py`. A scene's `audio_window`
+is the number of video interrupts before the captured frame that both sides record.
+
+### Native-port QA suite (tools/qa)
+
+For our own ports: the all-levels sweep and the model-steered explorer, headless on a fixed clock. Setup,
+models, hardware and the ten-session proof are in [tools/qa/README.md](../tools/qa/README.md).
+
+### Black-box VLM playtester (tools/blackbox)
+
+A local vision model plays a game window from screenshots alone, for builds with no hook to steer them. It opens
+windows and takes focus, so it runs on a test machine only. Setup, the guide format, models, hardware and the
+measured results are in [tools/blackbox/README.md](../tools/blackbox/README.md). `tools/qa/magnus_vlm.py` holds a
+model server over ssh for the `tools/qa` explorers; its `erase_slots()` empties the server's slots between trials.
 
 ### Port captures and controls
 
@@ -220,6 +244,7 @@ editing it by hand.
 - `promote_scene.py`: Alias for the F9 regression scene importer.
 - `proof_backlog.py`: Proof backlog (core/proof.py, docs/PROOF_GATES.md "Rollout"): the matched functions the proof gates flag, queued for more test inputs, and the switch from ...
 - `ptr_views.py`: List the matched functions whose C writes a RAM pointer in the other view than the original's pool (the mirror rule, docs/PROOF_GATES.md).
+- `qa_ares.py`: ares-64 as the external Gate 2A ground truth for N64 scenes.
 - `qa_baselines.py`: Import independent emulator/golden captures and verify their identity before scoring.
 - `qa_gates.py`: QA gate decisions from raw captures, process samples and peer logs.
 - `qa_promote.py`: Promote a local F9 dump without executing commands embedded in the dump.
@@ -260,6 +285,7 @@ editing it by hand.
 - `scorecard_records.py`: The readers of the records tools/scorecard.py needs that DP keeps for it alone (docs/DEFINITION_OF_DONE.md): the per-worker busy/idle log (core/busylog, gate ...
 - `scorecard_runtime.py`: Gate 6 of tools/scorecard.py (docs/DEFINITION_OF_DONE.md, docs/RUNTIME_TARGET.md): does a console's reference game run at 60 fps at 2560x1600 (the bar since ...
 - `scorecard_scale.py`: Gate 5 of tools/scorecard.py, scale (split from it at its 400-line cap; docs/DEFINITION_OF_DONE.md): a console's whole binary projected at its measured rates, ...
+- `scratch.py`: where this machine puts scratch, QA output, builds, caches, temp files and cold media.
 - `sdk_classify.py`: Classify a game's library functions as SDK, engine or unknown from FID results (tools/sdk_fid.py apply).
 - `sdk_fid.py`: Function ID databases built from a Katana SDK release, and FID applied to a game (batch 25a).
 - `sdk_fid_lib.py`: Pure parts of tools/sdk_fid.py (no Ghidra, no SDK tools): library formats, the libraries an SDK holds, skip-if-done stamps, command-line chunks, and the FID ...

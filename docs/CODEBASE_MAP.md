@@ -275,9 +275,9 @@ Both merge gates check each section’s source fingerprint. See [TOOLS.md](TOOLS
 - `targets/xbox_x86/translator/xbx86/dispatch.py` (118) Additional port switch proofs for jumps whose predecessors are… `edge_table, closed_table`
 - `targets/xbox_x86/xbref/fpu.py` (351) xbref: the x87 state and instructions (arithmetic: x87.py). `reset, st`
 
-## tools (163 files)
+## tools (164 files)
 
-<!-- 4ee1c88121787dcf -->
+<!-- 0115713f6f99a800 -->
 - `tools/doctor.py` (39) Workspace consistency check `main`
 - `tools/game_setup.py` (399) One command from a Dreamcast `main, sha256`
 - `tools/gen_codebase_map.py` (227) Locate source definitions and generate the tracked codebase… `main, sources`
@@ -307,6 +307,11 @@ Both merge gates check each section’s source fingerprint. See [TOOLS.md](TOOLS
 - `tools/GameMonitor/app/web/nativiser.js` (41) Game Monitor, slice 4: step 4 (Nativiser). `nativTop, nativSlow`
 - `tools/GameMonitor/live/gitssh.py` (10) ssh for git (GIT_SSH_COMMAND) when the remote is laptop2
 
+## tools/blackbox (10 files)
+
+<!-- 21d37f31736a93ef -->
+- `tools/blackbox/server.py` (104) Start llama-server hidden for the black-box runner and stop it… `serve, main`
+
 ## tools/fid_scripts (5 files)
 
 <!-- 65cebbd821387e38 -->
@@ -316,6 +321,11 @@ Both merge gates check each section’s source fingerprint. See [TOOLS.md](TOOLS
 
 <!-- 60578039ec550834 -->
 - `tools/ghidra_tools/TcOverlay.java` (64) Load a Dreamcast overlay binary into an already-analyzed main-… `TcOverlay`
+
+## tools/qa (20 files)
+
+<!-- 1786bb62463379ae -->
+- `tools/qa/vlm_pool.py` (249) Many headless explorers sharing one local VLM server. `main, Beam`
 
 ## tools/tests (3 files)
 

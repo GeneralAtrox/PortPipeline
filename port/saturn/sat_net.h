@@ -9,6 +9,7 @@ int sat_net_silent(void);
 int sat_net_remote(void);
 int sat_net_players(void);
 void sat_net_default_players(int n);
+void sat_net_set_players(int n); /* a room of n seats (2..SAT_MAX_SEATS); the boot manifest stays frozen */
 const u8 *sat_net_level(u32 *bytes);
 void sat_net_checkpoint(void);
 void sat_net_request(void);
@@ -23,6 +24,7 @@ void sat_net_start(const u8 *image, u32 size); /* digest the immutable image bef
 void sat_net_started(void);            /* freeze the room manifest after registry startup */
 int sat_net_on(void);
 void sat_net_vblank(void);             /* sat_sys.c, --det: before each vertical blank, the frame's pads */
+u32 sat_net_pads_n(u32 *data, unsigned max_seats); /* up to SAT_MAX_SEATS pads */
 u32 sat_net_pads(u32 data[4]);         /* sat_input.c: this frame's pads, as sat_pad_data gives them */
 void sat_net_end(void);                /* port_exit: the summary, then the link closes */
 u32 sat_pad_word(const HostPad *pad);  /* sat_input.c: the Saturn buttons held (1 = pressed) */

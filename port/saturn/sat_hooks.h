@@ -86,6 +86,7 @@ typedef struct SatGameHooks {
 
 void sat_menus_state(SatSt *io);
 void sat_pad_state(SatSt *io);
+void sat_pad_state_hi(SatSt *io); /* seats 5..8, kept apart so a four-seat save is unchanged */
 
 extern const SatGameHooks sat_game_table; /* the game's (or the empty one) */
 #define SAT_G(f) (sat_game_table.f)

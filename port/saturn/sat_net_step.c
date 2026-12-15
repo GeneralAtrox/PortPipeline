@@ -18,7 +18,7 @@ u32 *sat_mem_reads_at(void);
 #include "netplay_ui.h"
 
 #define S sat_net
-typedef struct Pads { u8 mask, keys[8]; } Pads;
+typedef struct Pads { u8 mask, keys[SAT_MAX_SEATS * 2]; } Pads;
 typedef struct Anchor {
     unsigned refs;
     u8 *encoded;

@@ -100,14 +100,15 @@ u32 sat_pad_word(const HostPad *pad)
 /* the pads as the SMPC reports them: byte 0 (R L D U Start A C B) then byte 1 (R X Y Z L 1 1 1), a pressed button reading 0.
  * Returns bit p: port p + 1 has a pad (port 1 always). Robo Pit opens VS MODE only with a pad in port 2. In online play
  * both come from sat_net.c: this frame's pads as the host decided them, port 2 the other player's. */
-static u32 g_seat[4] = {0xffffu, 0xffffu, 0xffffu, 0xffffu}, g_seats = 1u;
+static u32 g_seat[SAT_MAX_SEATS] = {0xffffu, 0xffffu, 0xffffu, 0xffffu, 0xffffu, 0xffffu, 0xffffu, 0xffffu}, g_seats = 1u;
 /* The extra two seats have no SMPC packet in guest memory. A restore may
  * enter a robot control step before the game polls the controllers again. */
 void sat_pad_state(SatSt *io)
 {
-    sat_st(io, g_seat, sizeof g_seat);
+    sat_st(io, g_seat, 4 * sizeof g_seat[0]); /* the four-seat layout, byte for byte */
     sat_st(io, &g_seats, sizeof g_seats);
 }
+void sat_pad_state_hi(SatSt *io) { sat_st(io, g_seat + 4, 4 * sizeof g_seat[0]); }
 
 static u32 g_attach;
 void sat_pad_attach(int port2) { g_attach = port2 ? 2u : 0u; }
@@ -121,7 +122,7 @@ u32 sat_pad_data(u32 data[2])
     HostPad pad[HOST_PADS];
     u32 there;
     if (sat_net_on()) {
-        g_seats = sat_net_pads(g_seat);
+        g_seats = sat_net_pads_n(g_seat, SAT_MAX_SEATS);
         data[0] = g_seat[0], data[1] = g_seat[1];
         /* Keep the two physical ports connected through joins and leaves.
          * An unplugged second pad can pause a fight. The team hook still
@@ -131,7 +132,7 @@ u32 sat_pad_data(u32 data[2])
     there = host_pads_read(pad) | 1u;
     int tag, index;
     while (pg_native_menu_take(&tag, &index)) port_addons_pick(tag, index);
-    for (u32 p = 0; p < 4; p++) g_seat[p] = (~sat_pad_word(&pad[p]) & 0xffffu) | 0x0700u;
+    for (u32 p = 0; p < SAT_MAX_SEATS; p++) g_seat[p] = (~sat_pad_word(&pad[p]) & 0xffffu) | 0x0700u;
     data[0] = g_seat[0], data[1] = g_seat[1], g_seats = there;
     sat_game_pad(data); /* the game's own change to what it reads (sat_hooks.h), after the seats kept the host's */
     return (there | g_attach) & 3u;
@@ -154,8 +155,10 @@ void sat_pad_tick(void)
 u32 sat_pad_ticks(void) { return g_ticks; }
 
 /* all four pads as the last SMPC read took them, in sat_pad_data's form, for a team fight's seats (sat_team.c); bit p: pad p + 1 */
-u32 sat_pad_seats(u32 data[4])
+u32 sat_pad_seats_n(u32 *data, unsigned max_seats)
 {
-    for (u32 p = 0; p < 4; p++) data[p] = g_seat[p];
+    unsigned n = max_seats < SAT_MAX_SEATS ? max_seats : SAT_MAX_SEATS;
+    for (u32 p = 0; p < n; p++) data[p] = g_seat[p];
     return g_seats;
 }
+u32 sat_pad_seats(u32 data[4]) { return sat_pad_seats_n(data, 4); }

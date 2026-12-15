@@ -17,7 +17,7 @@ SatNet sat_net;
 #define S sat_net
 enum { BINS = 2000 };
 static u8 g_present;
-static u16 g_words[4]; /* authoritative, active high, two bytes per player */
+static u16 g_words[SAT_MAX_SEATS]; /* authoritative, active high, two bytes per player */
 static LARGE_INTEGER g_freq;
 static LONGLONG g_last; /* when the last vertical blank went */
 static u32 g_bins[BINS + 1], g_frames, g_hashes;
@@ -140,18 +140,22 @@ void sat_net_accept_tick(void *ctx, uint32_t tick, const NpTick *t)
 {
     (void)ctx;
     (void)tick;
-    g_present = (u8)(t->present & 15u);
-    for (unsigned p = 0; p < 4; p++) {
+    g_present = (u8)(t->present & 0xffu);
+    for (unsigned p = 0; p < SAT_MAX_SEATS; p++) {
         const u8 *record = t->input + 2 * p;
         g_words[p] = (g_present >> p) & 1u ? (u16)(record[0] | record[1] << 8) : 0;
     }
 }
 
-u32 sat_net_pads(u32 data[4])
+u32 sat_net_pads_n(u32 *data, unsigned max_seats)
 {
-    for (unsigned p = 0; p < 4; p++) data[p] = (~(u32)g_words[p] & 0xffffu) | 0x0700u;
+    unsigned n = max_seats < SAT_MAX_SEATS ? max_seats : SAT_MAX_SEATS;
+    for (unsigned p = 0; p < n; p++) data[p] = (~(u32)g_words[p] & 0xffffu) | 0x0700u;
     return 1u | g_present;
 }
+
+/* the four-element form: callers on the stack hold u32[4] (Bomberman, Blast Chamber, the SMPC) */
+u32 sat_net_pads(u32 data[4]) { return sat_net_pads_n(data, 4); }
 
 static double pct(double p)
 {

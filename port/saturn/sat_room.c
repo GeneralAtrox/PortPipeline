@@ -77,6 +77,7 @@ void sat_room_join(int index)
     if (index < 0 || index >= g_view.rooms) return;
     np_match_unlist();
     snprintf(g_joined, sizeof g_joined, "%s", g_rooms[index].id);
+    if (g_rooms[index].max >= 2 && g_rooms[index].max <= SAT_MAX_SEATS) sat_net_set_players(g_rooms[index].max); /* the welcome checks the seat count */
     if (np_native_join(g_rooms[index].join, g_port, 0)) game_log_line("room: joining %s", g_rooms[index].name);
 }
 

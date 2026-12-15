@@ -319,6 +319,8 @@ int sat_panel_frame(void);                                     /* sat_vdp2.c: th
 u32 sat_panel_dot(u32 (*word)(u32 x, u32 y), u32 x, u32 y, u32 rgb, int spr_pr, int pn, u32 under, u32 left);
 u32 sat_panel_mix(u32 rgb, u32 x, u32 y);                      /* a kit screen's panel dot (sat_screen.c) */
 u32 sat_panel_shade(u32 c);                                    /* a marked dot as shown */                          /* a match they started that cannot go on: alone again */
+#define SAT_MAX_SEATS 8 /* matches base HOST_PADS and NP_MAX_PLAYERS */
+u32 sat_pad_seats_n(u32 *data, unsigned max_seats); /* sat_input.c: up to SAT_MAX_SEATS pads */
 u32 sat_pad_seats(u32 data[4]);                                 /* sat_input.c: all four pads; bit p: pad p + 1 is there */
 
 /* sat_level*.c: an edited arena (game.json level_edit; Game > Edited arena) and the level editor's Saturn side */

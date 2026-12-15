@@ -151,8 +151,22 @@ static int digest(const u8 *image, u32 size, u8 out[NET_DIGEST])
 void sat_net_default_players(int n) { S.players = n; }
 int sat_net_players(void)
 {
-    if (g_opt.seats >= 2 && g_opt.seats <= 4) return g_opt.seats;
+    if (g_opt.seats >= 2 && g_opt.seats <= SAT_MAX_SEATS) return g_opt.seats;
     return S.players ? S.players : 2;
+}
+
+/* A room's size when the player picks it (a game's own online screen, or joining a listed room). The boot manifest and its
+ * mod_digest stay as they were, so every copy of one build still lists the same rooms; only the seat count the next session
+ * opens with, and the live registry's view of it, change. */
+void sat_net_set_players(int n)
+{
+    if (n < 2) n = 2;
+    if (n > SAT_MAX_SEATS) n = SAT_MAX_SEATS;
+    S.players = n;
+    if (!game.players) return;
+    game.players = n;
+    config.pred_max = SAT_G(multitap) && S.players > 2 ? -1 : 0;
+    if (S.live && !S.on) np_live_refresh(&game, &config);
 }
 
 void sat_net_start(const u8 *image, u32 size)

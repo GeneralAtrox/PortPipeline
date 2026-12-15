@@ -54,7 +54,17 @@ static __forceinline u32 tc_port_address(u32 a)
 /* Guest threads publish completion with byte stores and poll those bytes in
  * otherwise empty loops. Keep each access observable: the host optimizer
  * can otherwise remove the wait and let a worker release shared storage early. */
-static __forceinline u8 rd8(u32 a) { return *(const volatile u8 *)(tc_base + tc_port_address(a)); }
+static __forceinline u8 rd8(u32 a)
+{
+#if defined(_MSC_VER) && !defined(__clang__)
+    /* MSVC 19.44 /O1 reuses the last address from a preceding comparison
+     * loop even though both guest cursors advance (82301690, 824fc190).
+     * Materialize the input before alias translation on every iteration. */
+    volatile u32 cursor = a;
+    a = cursor;
+#endif
+    return *(const volatile u8 *)(tc_base + tc_port_address(a));
+}
 static __forceinline u16 rd16(u32 a) { return _byteswap_ushort(*(const u16 *)(tc_base + tc_port_address(a))); }
 static __forceinline u32 rd32(u32 a) { return _byteswap_ulong(*(const u32 *)(tc_base + tc_port_address(a))); }
 static __forceinline u64 rd64(u32 a) { return _byteswap_uint64(*(const u64 *)(tc_base + tc_port_address(a))); }

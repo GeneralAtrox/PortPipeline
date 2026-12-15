@@ -163,10 +163,13 @@ static void advertise(const XbRoom *room)
     char code[NP_LOBBY_CODE], signal[NP_LOBBY_CODE];
     u32 slots[4];
     memcpy(slots,room->slots,sizeof slots);
-    u32 used = _byteswap_ulong(slots[2]);
-    u32 max = used+_byteswap_ulong(slots[0]);
+    /* Too Human seats the host in a reserved slot. Count occupied seats
+     * of either kind, but only offer open public seats to the directory. */
+    u32 open = _byteswap_ulong(slots[0]), public_used = _byteswap_ulong(slots[2]);
+    u32 used = public_used + _byteswap_ulong(slots[3]);
+    u32 max = used + open;
     if (max > (u32)game.players) max = (u32)game.players;
-    if (max < 2) { np_lobby_leave(); return; }
+    if ((!open && !public_used) || max < 2 || used > max) { np_lobby_leave(); return; }
     if (!used) used = 1;
     if (np_join_code(active,code,sizeof code) == 2)
         np_lobby_announce(game_id,digest,"Player",(int)used,(int)max,code,NULL);

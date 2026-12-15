@@ -113,6 +113,14 @@ int dc_vmu_follow(u32 socket, u8 *image, int *online, const char *tag)
     got = dc_vmu_read(name, image, VMFS_SIZE);
     if (got != 1 || !vmfs_formatted(image)) {
         vmfs_format(image);
+        if (now) {
+            /* A room's blank card must match on every peer. vmfs_format stamps the root block from the clock
+             * when the room opens: a host uses the room's virtual clock after restart, while a guest joining
+             * from the room list still uses its wall clock. Stamp every peer's room card with the host's
+             * fixed date: 2000-01-01 12:00:00 (Saturday) in BCD at +0x30 of the root block. */
+            static const u8 room_date[8] = {0x20, 0x00, 0x01, 0x01, 0x12, 0x00, 0x00, 0x06};
+            memcpy(image + (VMFS_BLOCKS - 1u) * VMFS_BLOCK + 0x30u, room_date, sizeof room_date);
+        }
         port_log("%s: %c%u: a blank card%s\n", tag, where, 1u + socket % 2u,
                  got < 0 ? " (not kept: a --fixed-clock run without --save-dir)" : "");
     } else {

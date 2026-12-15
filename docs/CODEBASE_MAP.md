@@ -82,7 +82,7 @@ Both merge gates check each section’s source fingerprint. See [TOOLS.md](TOOLS
 
 ## port/runtime (107 files)
 
-<!-- d479e919fe40d8a4 -->
+<!-- 186fc454dd042894 -->
 - `port/runtime/aica.c` (395) The AICA's voices and CD input (aica.h), mixed in software. `aica_next_frames, aica_limit_mix`
 - `port/runtime/console_dc.c` (237) The Dreamcast kit's side of the port base `MenuCheck, console_guest_ptr`
 - `port/runtime/dispatch.c` (297) Calls into guest code. `dispatch_count, dispatch_report`

@@ -1,11 +1,6 @@
-/* The title's threads as host fibers, scheduled by priority as the console's kernel does: a thread runs until it
- * waits on something not yet signalled, delays, yields, is suspended or ends, or until its time slice ends
- * (xbp_thread_slice, counted in backward jumps) while another ready thread of its priority or higher waits or a worker has aged; then the
- * ready threads of the highest priority run in turn. Waiting threads are given turns to check their waits. Each has its own registers (XbCpu),
- * guest stack, KTHREAD (with its TLS block) and call stack for the report; switching sets the processor block's
- * current thread. Thread 0 is the boot thread that runs the XBE's entry point. A round in which no thread made progress
- * sleeps until the nearest timeout, or, with none, stops the run as a deadlock naming what each thread waits on.
- *
+/* Guest threads run as host fibers, highest priority first. Waiters get turns to recheck their waits.
+ * Each has its own XbCpu, guest stack, KTHREAD with TLS and call stack. Switching updates the processor
+ * block's current thread. Thread 0 runs the XBE entry point. Time slices count backward jumps.
  * Nearest existing: targets/gamecube_ppc/port/runtime/gc_thread.c (the Dolphin OS's threads as fibers, switched by
  * its own context calls); here the kernel's waits are the switch points. */
 #include <windows.h>
@@ -367,8 +362,11 @@ void xbp_threads_run(u32 entry)
         }
         if (!live) return;
         if (!s_progress) {
-            if (next == ~0ull) deadlock();
+            u32 i;
             now = xbp_now_ms();
+            for (i = 0; i < s_n; i++) if (ready(&s_t[i], now)) break;
+            if (i < s_n) continue; /* The top priority may have blocked. Recompute it before idling. */
+            if (next == ~0ull) deadlock();
             if (next > now) { /* not the tick: every thread waits */
                 DWORD ms = (DWORD)(next - now < 10u ? next - now : 10u);
                 if (xbp_deterministic_clock) *host_virt_ptr() += (u64)ms * (VIRT_HZ / 1000u);

@@ -13,7 +13,6 @@
 #include "host.h"
 #include "frame_diag.h"
 
-void host_notice(const char *utf8);
 const ConsoleRewindOps *console_rewind_ops;
 
 static size_t retained;
@@ -27,7 +26,7 @@ static Checkpoint history[REWIND_LONGEST + 2];
 static unsigned count;
 static const ConsoleRewindOps *provider;
 static volatile LONG requested, scrub, window_scrub;
-static volatile LONG duration = -1, discard;
+static volatile LONG duration = -1, discard, room_live;
 static u32 target, test_at, test_to, shot_at;
 static const char *shot_path;
 
@@ -88,11 +87,14 @@ int rewind_supported(void)
     return !(port_console.flags & PORT_CONSOLE_STATE_REPLAY) && save_state_offered();
 }
 
+void rewind_online_room(int on) { InterlockedExchange(&room_live, on != 0); }
+int rewind_online(void) { return room_live || host_online_locked() != NULL; }
+
 int rewind_available(int gameplay)
 {
     if (session_replaying()) return 0;
     /* Live rollback rooms run the guest on a fixed clock too. */
-    if (host_online_locked()) return !gameplay;
+    if (rewind_online()) return !gameplay;
     if (host_fixed_clock()) return 0;
     return !gameplay || (rewind_enabled() && rewind_supported());
 }
@@ -193,10 +195,17 @@ void rewind_shutdown(void)
 
 void rewind_scrub_on_window(void) { InterlockedExchange(&window_scrub, 1); }
 
+/* A request for the history is answered or explained, never dropped in silence. */
+static void show_history(const char *shot)
+{
+    if (rewind_available(0)) rewind_modal(shot);
+    else port_log("scrub: not available in a replay or a fixed-clock check\n");
+}
+
 int rewind_scrub_paused(void)
 {
-    if (!InterlockedExchange(&scrub, 0) || !rewind_available(0)) return 0;
-    rewind_modal(NULL);
+    if (!InterlockedExchange(&scrub, 0)) return 0;
+    show_history(NULL);
     return target != 0;
 }
 
@@ -349,7 +358,7 @@ void rewind_frame(void)
         port_log("scrub: ring=%zu bytes, base checkpoints=%u payload=%zu bytes, budget=%zu bytes\n",
                  frame_history_bytes(), count, retained, rewind_window_budget(rewind_seconds()));
     }
-    if (((!window_scrub && InterlockedExchange(&scrub, 0)) || test) && rewind_available(0)) rewind_modal(test ? shot_path : NULL);
+    if ((!window_scrub && InterlockedExchange(&scrub, 0)) || test) show_history(test ? shot_path : NULL);
     if (console_rewind_ops) rewind_tick(port_vblank_count());
     else if (!rewind_available(1)) InterlockedExchange(&requested, 0);
 }

@@ -3,6 +3,7 @@
 #include "xbp_ma.h"
 #include "np_nat.h"
 #include "np_probe.h"
+#include "rewind.h"
 #include <bcrypt.h>
 
 MaAdvert ma_host;
@@ -236,6 +237,7 @@ void ma_leave(void)
     xb_tunnel_set(NULL);
     if (session) np_leave(session,150), np_close(session,0);
     session = NULL;
+    rewind_online_room(0);
     if (hosting) np_match_unlist(), np_lobby_flush(500);
     if (lan != INVALID_SOCKET) closesocket(lan);
     lan = INVALID_SOCKET;
@@ -264,6 +266,7 @@ static int open_room(int host)
     cfg.join = host ? NULL : target.join;
     session = np_start(&game,&cfg);
     if (!session) return 0;
+    rewind_online_room(1); /* Scrub: history is read only while the room is up */
     hosting = host;
     if (host) {
         lan = socket_at(MA_PORT+2);

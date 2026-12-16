@@ -10,7 +10,8 @@
 
 enum { MAX_OUTS = 8, GAP_MS = 100 };
 #define STEER 0.005 /* audio_out_steer plays this much faster or slower for the queue's distance from its margin */
-#define TRIM 0.01    /* and at most this much in all (a percent, a sixth of a semitone): the rest is a steady trim learnt from it */
+#define TRIM 0.01    /* ordinary clock trim, also the maximum speedup */
+#define NET_FLOOR (-0.11) /* 54/60 plus a little headroom to refill */
 
 struct AudioOut {
     SDL_AudioStream *stream;
@@ -24,14 +25,17 @@ struct AudioOut {
     SDL_AtomicInt put_ms;  /* SDL_GetTicks() of the last put (0: resting, the silence after it is meant) */
     SDL_AtomicInt ppm;     /* the stream's frequency ratio in millionths, as the device thread reads it */
     SDL_AtomicInt peak, clipped, queued_ms, trim_ppm, active;
+    SDL_AtomicInt net_lead, padded; /* pushed network audio only, in input frames */
     SDL_AtomicInt gaps;    /* times the device took more than was put, mid-sound: it played silence */
     SDL_AtomicInt gap_us;  /* the silence */
     u32 took;              /* the device thread's own: frames taken by its count, the remainder, and a gap counting once */
     u64 acc;
     int starving, suppressed;
     float fade; /* device thread only, ramp both edges of pause and fast forward */
-    double level;          /* audio_out_steer's: the queue smoothed over about a second of puts (0: a new sound) */
-    double trim;           /* and its steady part: a device clock running apart from the host's (kept across sounds) */
+    double level;          /* smoothed queue in frames (0: a new sound) */
+    double trim;           /* steady correction, kept across sounds only offline */
+    u64 steer_ns;
+    double net_rate;       /* slew-limited correction during lockstep */
 };
 
 static AudioOut g_outs[MAX_OUTS];
@@ -48,6 +52,27 @@ void audio_hold(int reason, int on)
         old = SDL_GetAtomicInt(&holds);
         next = on ? old | reason : old & ~reason;
     } while (old != next && !SDL_CompareAndSwapAtomicInt(&holds, old, next));
+}
+
+/* A stalled game thread cannot feed SDL, even to fade out. Keep a small
+ * silence reserve on the device thread once the ordinary lead is spent.
+ * Never run the console mixer or advance a voice from this callback. */
+static int bridge_wait(AudioOut *a, u32 pm)
+{
+    static const u8 silence[4096] = {0};
+    int lead = SDL_GetAtomicInt(&a->net_lead);
+    if (!lead || !pm || (int)((u32)SDL_GetTicks() - pm) < 30) return 0;
+    int bytes = SDL_GetAudioStreamQueued(a->stream);
+    if (bytes < 0 || (u32)bytes / a->frame_bytes > (u32)lead / 3u) return SDL_GetAtomicInt(&a->padded) != 0;
+    u32 left = (u32)lead - (u32)bytes / a->frame_bytes;
+    while (left) {
+        u32 n = SDL_min(left, (u32)sizeof silence / a->frame_bytes);
+        if (!SDL_PutAudioStreamData(a->stream, silence, (int)(n * a->frame_bytes))) break;
+        SDL_AddAtomicInt(&a->put, (int)n);
+        SDL_AddAtomicInt(&a->padded, (int)n);
+        left -= n;
+    }
+    return 1;
 }
 
 /* Each buffer the output's own logical device mixed, on the device's thread: its frames, through the device's rate and the
@@ -67,7 +92,10 @@ static void SDLCALL on_mix(void *user, const SDL_AudioSpec *spec, float *buf, in
     int scaled = peak < 2000 ? (int)(peak * 1e6f) : 2000000000;
     if (scaled > SDL_GetAtomicInt(&a->peak)) SDL_SetAtomicInt(&a->peak, scaled);
     if (clipped) SDL_AddAtomicInt(&a->clipped, clipped);
-    float target = SDL_GetAtomicInt(&holds) || port_speed_rate() > 1u ? 0.0f : 1.0f;
+    int waiting = bridge_wait(a, pm);
+    if (waiting) put = (u32)SDL_GetAtomicInt(&a->put);
+    float target = waiting || SDL_GetAtomicInt(&holds) || port_speed_rate() > 1u ? 0.0f : 1.0f;
+    if (SDL_GetAtomicInt(&a->net_lead) && !peak && !a->fade) target = 0;
     if ((target == 0 || a->fade != target) && spec->channels && spec->freq > 0) {
         float step = 500.0f / (float)spec->freq; /* two milliseconds */
         int count = bytes / (int)sizeof(float);
@@ -149,8 +177,10 @@ AudioOut *audio_out_open_format(u32 rate, u32 channels, int is_float)
     host_audio_name(port_console.game); /* the volume mixer's name for it (host_app_name.cpp) */
     a->frame_bytes = channels * (is_float ? 4u : 2u), a->gain = 1.0f, a->need = NULL, a->need_user = NULL;
     a->fade = 1, a->suppressed = 0;
+    a->steer_ns = 0;
     a->rate = rate, a->ratio = 1.0f, a->level = 0, a->trim = 0, a->took = 0, a->acc = 0, a->starving = 0;
     SDL_SetAtomicInt(&a->put, 0), SDL_SetAtomicInt(&a->put_ms, 0), SDL_SetAtomicInt(&a->ppm, 1000000);
+    SDL_SetAtomicInt(&a->net_lead, 0), SDL_SetAtomicInt(&a->padded, 0);
     SDL_SetAtomicInt(&a->gaps, 0), SDL_SetAtomicInt(&a->gap_us, 0);
     SDL_SetAtomicInt(&a->peak, 0), SDL_SetAtomicInt(&a->clipped, 0);
     SDL_SetAtomicInt(&a->queued_ms, 0), SDL_SetAtomicInt(&a->trim_ppm, 0), SDL_SetAtomicInt(&a->active, 1);
@@ -215,28 +245,63 @@ static void set_ratio(AudioOut *a, float r)
 void audio_out_rest(AudioOut *a) /* what follows is a new sound: at the plain speed */
 {
     SDL_SetAtomicInt(&a->put_ms, 0);
+    SDL_SetAtomicInt(&a->net_lead, 0);
+    SDL_SetAtomicInt(&a->padded, 0);
     if (a->level > 0) set_ratio(a, a->ratio);
+    if (a->steer_ns) {
+        a->steer_ns = 0, a->trim = 0;
+        SDL_SetAtomicInt(&a->trim_ppm, 0);
+    }
     a->level = 0;
 }
 
 void audio_out_ratio(AudioOut *a, float ratio) { a->ratio = ratio, set_ratio(a, ratio); }
 
-/* Before each put of a steady sound: `queued` frames are waiting, `target` is the margin wanted. Off it, the sound plays up
- * to STEER faster or slower (in proportion, full at twice or none of the target), and a trim learns what stays off (at most
- * 0.1 % a second), so neither a device clock running apart from the host's (up to TRIM) nor a late frame's catch-up drains the
- * margin or grows the latency: the queue settles at the target. Returns the speed now. */
+/* Network ticks can produce less PCM per second than the device consumes.
+ * Filter callback-sized ripples, learn sustained queue error and limit the
+ * rate change by elapsed time, independent of how many puts a tick makes. */
+static double net_steer(AudioOut *a, u32 queued, u32 target)
+{
+    u64 now = SDL_GetTicksNS();
+    if (!a->steer_ns) {
+        a->level = target;
+        a->net_rate = a->trim;
+        a->steer_ns = now;
+    }
+    double dt = SDL_min((double)(now - a->steer_ns) * 1e-9, 0.05);
+    a->steer_ns = now;
+    a->level += (queued - a->level) * dt / (0.07 + dt);
+    double error = SDL_clamp((a->level - target) / target, -1.0, 1.0);
+    error -= SDL_clamp(error, -0.035, 0.035); /* ignore small changes in callback phase */
+    a->trim = SDL_clamp(a->trim + error * dt * 0.5, NET_FLOOR, TRIM);
+    double want = SDL_clamp(a->trim + error * 0.45, NET_FLOOR, TRIM);
+    /* Short queues have less time to absorb a sustained deficit. */
+    double limit = dt * SDL_clamp(0.014 * a->rate / target, 0.12, 0.20);
+    a->net_rate += SDL_clamp((want - a->net_rate) * dt / (0.05 + dt), -limit, limit);
+    return 1.0 + a->net_rate;
+}
+
 float audio_out_steer(AudioOut *a, u32 queued, u32 target)
 {
     double e, r;
     if (suppress(a)) return a->ratio;
-    a->level = a->level > 0 ? a->level + ((double)queued - a->level) / 50.0 : (double)queued + 0.5;
-    e = target ? (a->level - target) / (double)target : 0;
-    e = e > 1 ? 1 : e < -1 ? -1 : e;
-    a->trim += e * 2e-5; /* 50 puts a second */
-    a->trim = a->trim > TRIM ? TRIM : a->trim < -TRIM ? -TRIM : a->trim;
+    int online = target && np_current();
+    SDL_SetAtomicInt(&a->net_lead, !a->need && online ? (int)SDL_min(target, a->rate / 10u) : 0);
+    int padded = SDL_SetAtomicInt(&a->padded, 0);
+    if (padded) {
+        a->level = target;
+        port_log("audio: network wait padded %d frames, queued %u\n", padded, queued);
+    }
+    if (online) r = net_steer(a, queued, target);
+    else {
+        if (a->steer_ns) a->steer_ns = 0, a->level = a->trim = 0;
+        a->level = a->level > 0 ? a->level + ((double)queued - a->level) / 50.0 : (double)queued + 0.5;
+        e = target ? (a->level - target) / (double)target : 0;
+        e = SDL_clamp(e, -1.0, 1.0);
+        a->trim = SDL_clamp(a->trim + e * 2e-5, -TRIM, TRIM);
+        r = SDL_clamp(1.0 + a->trim + e * STEER, 1 - TRIM, 1 + TRIM);
+    }
     SDL_SetAtomicInt(&a->trim_ppm, (int)(a->trim * 1e6));
-    r = 1.0 + a->trim + e * STEER;
-    r = r > 1 + TRIM ? 1 + TRIM : r < 1 - TRIM ? 1 - TRIM : r;
     r = SDL_floor(r * 10000.0 + 0.5) / 10000.0; /* steps of 0.01 %: no call for a change too small to hear */
     if ((int)(r * a->ratio * 1e6 + 0.5) != SDL_GetAtomicInt(&a->ppm)) set_ratio(a, (float)(r * a->ratio));
     return (float)r;

@@ -16,6 +16,7 @@
 #include "rewind.h"
 #include "play_stats.h"
 #include "prof.h"
+#include "present.h"
 
 /* HostPad carries the left stick. The host keeps the analog right stick
  * separately, so include it in predictions and confirmed input history. */
@@ -128,24 +129,14 @@ static void step(void *ctx, const NpTick *t)
     silent = 0;
 }
 
-static int pack(void *ctx, u8 **out, u32 *bytes)
-{
-    (void)ctx;
-    if (!boot || count + 1 != port_vblank_count()) return 0;
-    Header h = {2, count, dc_net_hash()};
-    *bytes = sizeof h + count * sizeof *history;
-    *out = malloc(*bytes);
-    if (!*out) return 0;
-    memcpy(*out, &h, sizeof h);
-    if (count) memcpy(*out + sizeof h, history, count * sizeof *history);
-    return 1;
-}
+#include "dc_net_history.h"
 
 static int restart(void)
 {
     if (!boot) return 0;
     if (!active) {
         fixed = host_fixed_clock();
+        if (!fixed && gfx_present_nowait_wanted()) gfx_present_nowait(2);
         host_set_fixed_clock(1);
         session_netplay_inputs(1);
         dc_rewind_barrier();
@@ -188,13 +179,8 @@ static int unpack(void *ctx, const u8 *data, u32 bytes)
     (void)ctx;
     if (bytes < sizeof h) return 0;
     memcpy(&h, data, sizeof h);
-    if (h.version != 2 || h.count > MAX_TICKS || bytes != sizeof h + h.count * sizeof(Pads) ||
-        !reserve(h.count)) return 0;
-    u32 prefix = min(count, h.count);
-    if (prefix && memcmp(history, data + sizeof h, prefix * sizeof *history)) prefix = 0;
-    if (h.count) memcpy(history, data + sizeof h, bytes - sizeof h);
-    for (u32 i = 0; i < h.count; i++)
-        if ((history[i].mask & ~((1u << room_seats) - 2u)) != 1u) return 0;
+    u32 prefix;
+    if (!read_history(&h, data + sizeof h, bytes - sizeof h, &prefix)) return 0;
     prefix = active ? dc_net_recover_prefix(prefix) : 0;
     if (!replay(h.count, prefix)) return 0;
     u64 got = dc_net_hash();
@@ -218,14 +204,43 @@ static u64 hash(void *ctx, u32 tick)
     return value;
 }
 
-static void idle(void *ctx, NpWaitFor what, u32 waited)
+/* Only a title which explicitly opts in at a non-interactive lobby can
+ * animate locally. No guest snapshot ever contains a stack or GPU pointer. */
+static void *preview;
+static u32 wake_buttons;
+static int preview_done;
+
+void dc_net_lobby(u32 buttons)
 {
-    (void)ctx;
-    (void)what;
-    (void)waited;
-    gfx_pump();
-    np_wait(np_current(), 2);
+    if (!silent && room && np_is_host(room) && !preview_done) wake_buttons = buttons;
 }
+
+static int preview_frame(u32 buttons)
+{
+    if (!(buttons & wake_buttons) && np_lobby_seats(room) == 1u) {
+        if (!preview) {
+            size_t bytes;
+            preview = dc_net_capture(NULL, next, &bytes);
+            if (!preview) return 0;
+            port_log("dc net: lobby preview at blank %u\n", next);
+        }
+        apply_pads((Pads){.mask = 1});
+        return 1;
+    }
+    wake_buttons = 0;
+    preview_done = 1;
+    if (preview) {
+        u32 elapsed = port_vblank_count() - next;
+        int restored = dc_net_restore(NULL, preview);
+        dc_net_release(NULL, preview);
+        preview = NULL;
+        if (!restored && !replay(count, 0)) port_exit("netplay lobby restore failed", PORT_EXIT_FAILED);
+        port_log("dc net: lobby preview ended after %u local blanks, resuming %u\n", elapsed, next);
+    }
+    return 0;
+}
+
+#include "dc_net_pace.h"
 
 static void log_net(void *ctx, const char *line)
 {
@@ -257,11 +272,8 @@ void dc_net_init(void)
     config.hash_every = 60;
     config.advertise = 1;
     config.wait_first = host_arg("--net-wait") != NULL;
-    if (direct) {
-        v = host_arg("--net");
-        config.join = strcmp(v, "on") && strcmp(v, "host") ? v : NULL;
-        dc_net_test_options(&config, &plant);
-    }
+    if (direct && (v = host_arg("--net")) && strcmp(v, "on") && strcmp(v, "host")) config.join = v;
+    dc_net_test_options(&config, &plant);
     QueryPerformanceFrequency(&hz);
     np_live_register(&game, &config);
     registered = 1;
@@ -294,6 +306,10 @@ static void disconnect(void)
         host_online_match(0, NULL);
         command_done = 1;
     }
+    dc_net_release(NULL, preview);
+    preview = NULL;
+    wake_buttons = 0;
+    preview_done = 0;
     room = NULL;
     dc_net_forget();
     if (active) {
@@ -315,28 +331,6 @@ void dc_net_shutdown(void)
     free(history);
     history = NULL;
     registered = 0;
-}
-
-static void pace(void)
-{
-    if (fixed) return;
-    LARGE_INTEGER now;
-    QueryPerformanceCounter(&now);
-    if (now.QuadPart - due.QuadPart > hz.QuadPart / 10) due = now;
-    /* host_ticks is virtual in a room. Pace against QPC, charging only
-     * the real sleep to the same wait counters as an offline blank. */
-    while (due.QuadPart > now.QuadPart) {
-        u64 us = (u64)((due.QuadPart - now.QuadPart) * 1000000 / hz.QuadPart);
-        if (!us) break;
-        u64 pt = prof_begin(PROF_WAIT);
-        play_stats_idle(1);
-        pace_sleep_us(min(us, 4000u));
-        play_stats_idle(0);
-        prof_end(pt);
-        gfx_pump();
-        QueryPerformanceCounter(&now);
-    }
-    due.QuadPart += hz.QuadPart / PORT_VBLANK_HZ;
 }
 
 int dc_net_poll(void)
@@ -380,6 +374,7 @@ int dc_net_poll(void)
     if (!np_catching_up(room)) pace(); /* a late joiner has to run faster than the host to reach it */
     HostPad local[HOST_PADS] = {0};
     host_pads_read(local);
+    if (wake_buttons && preview_frame(local[controller].buttons)) return 1;
     NetPad input = {0};
     input.pad = local[controller];
     host_pad_right_stick((u32)controller, &input.right[0], &input.right[1]);
@@ -391,6 +386,7 @@ int dc_net_poll(void)
         disconnect();
         return 0;
     }
+    resume_pace();
     apply_pads(decode(&t));
     next++;
     if (!(t.tick % 60)) stats();

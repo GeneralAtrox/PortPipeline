@@ -368,7 +368,7 @@ static void run_modal(Overlay mode, const char *shot = nullptr)
 }
 extern "C" void np_ui_modal(const char *shot) { run_modal(Overlay::Online, shot); }
 extern "C" void rewind_modal(const char *shot) {
-    if (!shot && host::online_locked()) rewind_live_open();
+    if (!shot && rewind_online()) rewind_live_open();
     else run_modal(Overlay::Scrub, shot);
 }
 

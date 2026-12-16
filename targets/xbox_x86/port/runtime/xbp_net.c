@@ -7,6 +7,7 @@
 #include <string.h>
 #include "xbp.h"
 #include "xbp_net.h"
+#include "rewind.h"
 #include "xbp_local.h"
 #include "xbp_display.h"
 #include "xbp_rewind_internal.h"
@@ -245,6 +246,7 @@ int xbp_net_init(void)
     settings.test_lag = settings.test_jitter;
     room = np_start(&game, &settings);
     if (!room) return 0;
+    rewind_online_room(1); /* Scrub: history is read only in a scripted room too */
     if (np_is_host(room)) np_set_setup(room, NULL, 0);
     else {
         int rc;
@@ -260,7 +262,7 @@ int xbp_net_init(void)
 void xbp_net_shutdown(void)
 {
     if (registered) np_live_register(NULL, NULL);
-    if (scripted && room) np_close(room, 250);
+    if (scripted && room) np_close(room, 250), rewind_online_room(0);
     session_netplay_inputs(0);
     registered = 0;
     catching_up = 0;

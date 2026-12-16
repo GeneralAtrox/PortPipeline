@@ -28,6 +28,13 @@ void dc_net_test_options(NpConfig *config, u32 *plant)
     const char *v;
     if (!host_headless()) return;
     if ((v = host_arg("--net-plant")) != NULL) *plant = (u32)strtoul(v, NULL, 10);
+    if ((v = host_arg("--net-loss")) != NULL) {
+        char *end;
+        unsigned long loss = strtoul(v, &end, 10);
+        if (*v < '0' || *v > '9' || *end || loss > 100)
+            port_exit("invalid --net-loss (expected 0..100 percent)", PORT_EXIT_FAILED);
+        config->test_loss = (int)loss;
+    }
     if ((v = host_arg("--net-lag")) != NULL) config->test_lag = atoi(v);
     if ((v = host_arg("--net-jitter")) != NULL) {
         char *end;

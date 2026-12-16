@@ -155,7 +155,7 @@ static void stamp(Meta *m)
 {
     m->info = live;
     /* A staged readback can finish after the room has closed. */
-    m->info.visual_only = host_online_locked() != NULL;
+    m->info.visual_only = rewind_online() != 0;
     m->clock_ms = live.time_ms;
     m->clock_source = console_rewind_ops ? console_rewind_ops->clock_ms : NULL;
     if (rewind_available(0)) {

@@ -1,10 +1,28 @@
 /* The frame thread owns guest execution. The transport worker only queues data. */
 #include "np_internal.h"
-/* ---- the frame thread ---- */
-static const char *what_name(NpWaitFor w)
+
+/* Even if both peers block before the next bundle, keep repeating their
+ * outstanding inputs. Reuse the fast datagram format and the original
+ * sequence numbers so the receiver still delivers each record only once. */
+static void repeat_inputs(NpSession *s, int pi)
 {
-    static const char *const n[] = {"a player to join", "a player's input", "the host's inputs"};
-    return n[w];
+    Peer *p = &s->peer[pi];
+    const NetInputs *out = &p->out;
+    if (!p->up || p->leaving || p->repairing || out->acked >= out->next_send || out->next_send - out->acked > NET_INPUT_HELD) return;
+    uint8_t fast[NET_MAX_MSG] = {M_FAST};
+    int at = 10;
+    w32(fast+1, p->in.next_recv);
+    /* net_inputs uses big-endian sequences and lengths inside the envelope. */
+    for (uint32_t id = out->acked; id < out->next_send && fast[9] < NET_INPUT_REPEAT + 1; id++) {
+        const NetInputMsg *msg = &out->sent[id % NET_INPUT_HELD];
+        if (at + 6 + msg->len > NET_MAX_MSG) break;
+        for (int i = 0; i < 4; i++) fast[5+i] = fast[at+i] = (uint8_t)(id >> (24-8*i));
+        fast[at+4] = (uint8_t)(msg->len >> 8), fast[at+5] = (uint8_t)msg->len;
+        memcpy(fast+at+6, msg->data, msg->len);
+        at += 6 + msg->len;
+        fast[9]++;
+    }
+    send_msg(s, pi, 0, fast, at);
 }
 
 /* host, lock held, at each tick's start: players who left or were lost, a caller turned away */
@@ -30,10 +48,7 @@ void np_service(NpSession *s)
 {
     if (!s || s->end) return;
     L(s);
-    if (s->host) {
-        host_watch(s, s->last_final+1);
-        service(s);
-    }
+    if (s->host) { host_watch(s, s->last_final+1); service(s); }
     np_publish(s);
     U(s);
 }
@@ -47,33 +62,34 @@ static int enough(NpSession *s, uint32_t f, NpWaitFor what, int k)
             if (s->peer[i].up && s->peer[i].slot && s->peer[i].ready_from) return 1;
         return 0;
     }
-    {
-        int pi = s->seat[k];
-        return pi < 0 || !s->peer[pi].up || s->peer[pi].leaving || (s->got[f] >> k & 1);
-    }
+    int pi = s->seat[k];
+    return pi < 0 || !s->peer[pi].up || s->peer[pi].leaving || (s->got[f] >> k & 1);
 }
 
 /* lock held on entry and exit: until the tick can go on */
 static void wait_for(NpSession *s, uint32_t f, NpWaitFor what, int k)
 {
-    uint32_t t0 = now_ms(), w;
+    static const char *const names[] = {"a player to join", "a player's input", "the host's inputs"};
+    uint32_t t0 = now_ms(), w, retry = 8;
     int told = 0;
     while (!enough(s, f, what, k)) {
+        w = now_ms() - t0;
+        if (what != NP_WAIT_FIRST && w >= retry && w < s->timeout) {
+            repeat_inputs(s, s->host ? s->seat[k] : 0);
+            retry = w + (w < 16 ? 10u : w < 50 ? 32u : 125u);
+        }
         if (s->host) { host_watch(s, f); service(s); }
-        if (what != NP_WAIT_FIRST && now_ms()-t0 >= s->timeout) {
-            if (s->host) {
-                if (s->seat[k] >= 0) np_disconnect(s, s->seat[k]);
-            } else {
-                s->host_lost = 1;
-                np_disconnect(s, 0);
-            }
+        if (what != NP_WAIT_FIRST && w >= s->timeout) {
+            int pi = s->host ? s->seat[k] : 0;
+            if (!s->host) s->host_lost = 1;
+            if (pi >= 0) np_disconnect(s, pi);
             break;
         }
         U(s);
         if (s->g.idle) s->g.idle(s->g.ctx, what, now_ms() - t0);
         else s->t.wait(s->t.self, 2);
         L(s);
-        if (!told && now_ms() - t0 > 1000) told = 1, say(s, "netplay: %s %u: waiting for %s", s->word, f, what_name(what));
+        if (!told && now_ms() - t0 > 1000) told = 1, say(s, "netplay: %s %u: waiting for %s", s->word, f, names[what]);
     }
     w = now_ms() - t0;
     s->waits++, s->wait_ms += w, s->waited_us += (uint64_t)w * 1000u;
@@ -129,7 +145,6 @@ static void join_tick(NpSession *s, uint32_t f, const void *input)
         memcpy(own_at(s, f + (uint32_t)s->delay), input, (size_t)s->isz);
         send_inputs(s, f + (uint32_t)s->delay);
     }
-
 }
 
 static int stop_desync(NpSession *s)
@@ -141,9 +156,7 @@ static int stop_desync(NpSession *s)
             if (s->peer[pi].up) send_msg(s, pi, 1, m, 5);
         say(s, "netplay: DESYNC at %s %u: this copy's hash %016llx, the other's %016llx: the copies went out of step", s->word, s->desync,
             (unsigned long long)s->desync_a, (unsigned long long)s->desync_b);
-    } else {
-        say(s, "netplay: DESYNC at %s %u, found by another copy: the copies went out of step", s->word, s->desync);
-    }
+    } else say(s, "netplay: DESYNC at %s %u, found by another copy: the copies went out of step", s->word, s->desync);
     s->end = NP_END_DESYNC;
     return NP_STOP;
 }
@@ -154,8 +167,7 @@ int np_tick(NpSession *s, uint32_t f, const void *input, NpTick *out)
     int check = s->every > 0 && f % (uint32_t)s->every == 0 && s->g.hash;
     if (s->end || !f || f != s->simulated + 1) return NP_STOP;
     L(s);
-    if (s->host) host_watch(s, f); /* a joiner the host said goodbye to still runs every record it has: they came first */
-    if (s->host) host_tick(s, f, input);
+    if (s->host) { host_watch(s, f); host_tick(s, f, input); }
     else {
         join_tick(s, f, input);
         U(s);
@@ -198,10 +210,7 @@ int np_tick(NpSession *s, uint32_t f, const void *input, NpTick *out)
         if (s->desync) r = stop_desync(s);
         U(s);
     }
-    if (r == NP_GO) {
-        s->simulated = f;
-        np_record(s, out);
-    }
+    if (r == NP_GO) { s->simulated = f; np_record(s, out); }
     return r;
 }
 
@@ -219,24 +228,21 @@ void np_digest(const uint8_t game[NET_DIGEST], uint8_t out[NET_DIGEST])
 
 static void log_thunk(void *ctx, const char *line)
 {
-    NpSession *s = (NpSession *)ctx;
-    if (s->g.log) s->g.log(s->g.ctx, line);
+    NpGame *g = &((NpSession *)ctx)->g;
+    if (g->log) g->log(g->ctx, line);
 }
-
 NpSession *np_start(const NpGame *game, const NpConfig *cfg)
 {
-    NpSession *s;
     uint8_t dg[NET_DIGEST];
     if (game->players < 2 || game->players > NP_MAX_PLAYERS || game->input_size < 1 || game->input_size > NP_MAX_INPUT) return NULL;
-    s = (NpSession *)calloc(1, sizeof *s);
+    NpSession *s = (NpSession *)calloc(1, sizeof *s);
     if (!s) return NULL;
     s->g = *game, s->host = cfg->join == NULL, s->players = game->players, s->isz = game->input_size;
     s->delay = cfg->delay >= 0 && cfg->delay <= 30 ? cfg->delay : 3, s->every = cfg->hash_every > 0 ? cfg->hash_every : 0;
     s->wait_first = cfg->wait_first, s->own_next = 1, s->word = game->tick_word && *game->tick_word ? game->tick_word : "tick";
     for (int k = 0; k < NP_MAX_PLAYERS; k++) s->seat[k] = -1;
     for (int i = 0; i < MAX_PEERS; i++) net_inputs_init(&s->peer[i].out), net_inputs_init(&s->peer[i].in);
-    s->first = 1;
-    s->timeout = cfg->drop_ms ? cfg->drop_ms : NET_TIMEOUT_MS;
+    s->first = 1, s->timeout = cfg->drop_ms ? cfg->drop_ms : NET_TIMEOUT_MS;
     np_setup_ops(s, cfg->pred_max);
     np_identity(s, cfg);
     if (!np_channels_init(s)) { free(s); return NULL; }
@@ -281,28 +287,27 @@ const uint8_t *np_setup(const NpSession *s, uint32_t *len)
 
 int np_join(NpSession *s, uint32_t give_up_ms)
 {
-    NetState st;
     int r = NP_WAIT;
     uint32_t t = now_ms() - s->join_start;
     if (s->host) return NP_GO;
     L(s);
-    st = s->t.state(s->t.self, 0);
+    NetState st = s->t.state(s->t.self, 0);
     if (s->refused || st == NET_REFUSED) s->end = NP_END_REFUSED, r = NP_STOP;
     else if (s->setup_end) {
         if (s->portable && !s->joined) {
             s->first = s->host_ticks + 1;
+            say(s, "netplay: join snapshot tick %u, %u raw, %u wire bytes (%s), setup in %u ms",
+                s->first, s->state_raw, s->state_len, s->state_len == s->state_raw ? "raw" : "XPRESS Huffman", t);
             if (!np_state_load(s, s->first)) { U(s); return NP_STOP; }
             s->confirmed = s->simulated = s->host_ticks;
         }
         if (s->channels) s->first = s->host_ticks+1;
-        s->joined = 1;
-        r = NP_GO;
+        s->joined = 1, r = NP_GO;
     } else if (s->full) s->end = NP_END_FULL, r = NP_STOP;
     else if (s->host_left) s->end = NP_END_HOST_LEFT, r = NP_STOP; /* it said goodbye: don't reconnect */
     else if (t >= give_up_ms) s->end = NP_END_NO_HOST, r = NP_STOP;
     else if (st == NET_TIMED_OUT || st == NET_CLOSED) {
-        free(s->state);
-        s->state = NULL;
+        free(s->state), s->state = NULL;
         s->state_got = s->state_tick = s->checked = s->newest = 0;
         s->host_lost = s->host_left = s->welcomed = s->setup_end = 0;
         memset(s->flags, 0, s->cap);
@@ -318,9 +323,7 @@ int np_join(NpSession *s, uint32_t give_up_ms)
 
 void np_test_blackout(NpSession *s, uint32_t ms)
 {
-    L(s);
-    if (s->t.blackout) s->t.blackout(s->t.self, ms);
-    U(s);
+    if (s->t.blackout) { L(s); s->t.blackout(s->t.self, ms); U(s); }
 }
 
 void np_wait(NpSession *s, uint32_t ms) { s->t.wait(s->t.self, ms); }

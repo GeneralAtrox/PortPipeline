@@ -3,6 +3,7 @@
 #include "xb_net_internal.h"
 #include "port_addon.h"
 #include "save_state.h"
+#include "rewind.h"
 
 static SRWLOCK control = SRWLOCK_INIT;
 static NpSession *active, *retired;
@@ -123,6 +124,7 @@ static void close_room(void)
      * run elsewhere, so leave the actual free to the owning frame. */
     if (active) retired = active;
     active = NULL;
+    rewind_online_room(0); /* Scrub: gameplay rewind is back */
     ready = host = signalled = 0;
     selected = tick = 0;
     retry = probe_until = 0;
@@ -254,6 +256,7 @@ static void advance(void)
             else retry = GetTickCount64()+2000;
             return;
         }
+        rewind_online_room(1); /* Scrub: history is read only while the room is up */
         host = publish;
         if (host) {
             np_set_setup(active,NULL,0);

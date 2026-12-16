@@ -17,6 +17,9 @@ int rewind_enabled(void); /* gameplay preference, also for provider-owned rings 
 void rewind_set_enabled(int on); /* player choice, saved for the next launch */
 int rewind_supported(void); /* gameplay capability independent of preference */
 const char *host_online_locked(void); /* online rooms allow only visual history */
+int rewind_online(void); /* a room is up: history is read only and play never pauses */
+void rewind_online_room(int on); /* a title's own lobby (no Online screen) has a room up */
+void host_notice(const char *utf8);
 int rewind_available(int gameplay);
 void rewind_request(int scrub);
 void rewind_key(void);

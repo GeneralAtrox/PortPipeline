@@ -2,7 +2,7 @@
 Nearest existing: tools/blackbox/blackbox_win.py - per-window capture and posted keys; it takes no focus.
 
 Importing this asserts the machine: it opens windows and takes focus, so it must never run where someone is
-working. BLACKBOX_HOST names the test machine (default: magnus).
+working. BLACKBOX_HOST names the test machine (no default: set it to that machine's name).
 
 Run directly, it is a command loop for a scheduled task in the logged-in session, so that an ssh session can
 drive the desktop: write commands to the file `go` in the run folder, read `result` and desktop.log.
@@ -27,21 +27,9 @@ from PIL import Image, ImageGrab
 
 from blackbox_freeze import INPUT_LOCK, thaw_foreground
 
-
-def arguments(argv=None):
-    parser = argparse.ArgumentParser(description=__doc__.splitlines()[0])
-    parser.add_argument('--run-dir', default='.', help='folder holding the games, guides/ and the outputs')
-    parser.add_argument('--seconds', type=int, default=1800, help='the loop ends itself after this long')
-    return parser.parse_args(argv)
-
-
-# Let argparse print help before enforcing the interactive test host.
-if __name__ == '__main__':
-    cli_args = arguments()
-
 HERE = Path(__file__).resolve().parent
-HOST = os.environ.get('BLACKBOX_HOST', 'magnus').lower()
-assert os.environ['COMPUTERNAME'].lower() == HOST, f'game windows open on {HOST} only (BLACKBOX_HOST)'
+HOST = os.environ.get('BLACKBOX_HOST', '').lower()
+assert HOST and os.environ['COMPUTERNAME'].lower() == HOST, f'game windows open on {HOST or "the BLACKBOX_HOST machine"} only (BLACKBOX_HOST)'
 
 u = c.windll.user32
 u.SetProcessDpiAwarenessContext.argtypes = [wt.HANDLE]
@@ -264,7 +252,11 @@ def command_loop(seconds):
         close(proc)
 
 
-def main(args):
+def main(argv=None):
+    parser = argparse.ArgumentParser(description=__doc__.splitlines()[0])
+    parser.add_argument('--run-dir', default='.', help='folder holding the games, guides/ and the outputs')
+    parser.add_argument('--seconds', type=int, default=1800, help='the loop ends itself after this long')
+    args = parser.parse_args(argv)
     os.chdir(args.run_dir)
     with open('desktop.log', 'w', buffering=1) as log:
         sys.stdout = sys.stderr = log
@@ -272,4 +264,4 @@ def main(args):
 
 
 if __name__ == '__main__':
-    main(cli_args)
+    main()

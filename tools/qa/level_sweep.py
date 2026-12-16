@@ -12,7 +12,7 @@ usage: py -3.12 tools/qa/level_sweep.py <slug> [--manifest FILE] [--out DIR] [--
        [--save-checkpoints] [--ref-compare off|sample|all] [--triage-on-flag passes,rdc]
 
 Set reference options in the manifest or per level, e.g. "reference": {"xemu":
-{"vm": "path/to/vm", "snapshot": "pre", "start_frame": 700}}. Without a
+{"vm": "C:/qa/vm", "snapshot": "pre", "start_frame": 700}}. Without a
 start_frame the snapshot must already be at the requested frame.
 
 Nearest existing: tools/qa_sweep.py - runs a game's named scenes; this runs one scene once for each forced level
@@ -32,7 +32,7 @@ sys.path.insert(0, str(Path(__file__).resolve().parent))
 import level_finder
 from port.tools import audio_oracle, motion_check
 from tools import qa_gates, qa_sweep
-from tools.qa import level_collage, rdc_inspect, ref_backends, ref_compare
+from tools.qa import level_collage, rdc_inspect, ref_backends, ref_compare, sweep_options
 
 ROOT = level_finder.ROOT
 FLAT = 6.0        # luma standard deviation (0-255) under which a picture is black or one colour
@@ -192,12 +192,16 @@ def diagnose(args, drivers, level, runner, row, picture, route, selected):
 
 def sweep(args, manifest, game, paths):
     with ref_backends.Backends(args.timeout) as drivers:
+        if args.vlm_play:
+            from tools.qa import sweep_play
+            with sweep_play.server(args) as pool:
+                return run_levels(args, manifest, game, paths, drivers, pool)
         return run_levels(args, manifest, game, paths, drivers)
 
 
-def run_levels(args, manifest, game, paths, drivers):
+def run_levels(args, manifest, game, paths, drivers, pool=None):
     scene = level_finder.scene_of(game, manifest["base_scene"], manifest["capture_frame"])
-    chosen = [x for x in manifest["levels"] if not args.only or x["id"] in args.only]
+    chosen = sweep_options.select(manifest["levels"], args.coverage, args.only)
     rows, first = [], None
     for n, level in enumerate(chosen):
         folder = args.out / f'{level["id"]}-{uuid.uuid4().hex[:6]}'
@@ -209,7 +213,12 @@ def run_levels(args, manifest, game, paths, drivers):
             if args.save_checkpoints:
                 checkpoint = folder / "checkpoint"
                 (checkpoint / "gpupack").mkdir(parents=True)
+            rules = runner.extra_args
+            if (args.vlm_play or args.qasnap_compare) and not checkpoint:
+                runner.extra_args = [*rules, "--record", "on", "--scene-dump-at", str(runner.frame),
+                                     "--scene-state", "off", "--scene-dir", folder / "capture/scene"]
             runner.run("capture", checkpoint=checkpoint)
+            runner.extra_args = rules
             route = bundle(runner, manifest, level, checkpoint, row) if checkpoint else None
             picture = qa_gates.frames(runner, "capture")[runner.frame - runner.first]
             row["picture"] = picture.relative_to(args.out).as_posix()
@@ -230,6 +239,9 @@ def run_levels(args, manifest, game, paths, drivers):
                     row["issues"].append("EMULATOR_" + emulator["status"])
             selected = args.ref_compare == "all" or (args.ref_compare == "sample" and n in (0, len(chosen)//2, len(chosen)-1))
             diagnose(args, drivers, level, runner, row, picture, route, selected)
+            if args.vlm_play or args.qasnap_compare:
+                from tools.qa import sweep_play
+                sweep_play.checkpoints(args, runner, row, pool)
         except TimeoutError as e:
             row["issues"].append("TIMEOUT")
             row["error"] = str(e)
@@ -240,7 +252,11 @@ def run_levels(args, manifest, game, paths, drivers):
         rows.append(row)
         print(row["id"], row["status"], " ".join(row["issues"] + row.get("warnings", [])), flush=True)
         write(args.out, manifest, rows)
-    level_collage.sweep_collage(args.out, rows, game.get("title", game["game"]))
+    if sweep_options.custom(args) and rows:
+        from tools.qa import sweep_report
+        sweep_report.write(args, manifest, rows)
+    else:
+        level_collage.sweep_collage(args.out, rows, game.get("title", game["game"]))
     return rows
 
 
@@ -277,7 +293,9 @@ def main(argv=None):
     parser.add_argument("--save-checkpoints", action="store_true")
     parser.add_argument("--ref-compare", choices=("off", "sample", "all"), default="off")
     parser.add_argument("--triage-on-flag", choices=("none", "passes", "rdc", "passes,rdc"))
+    sweep_options.add(parser)
     args = parser.parse_args(argv)
+    sweep_options.validate(parser, args)
     if args.triage_on_flag is None:
         args.triage_on_flag = "none" if args.ref_compare == "off" else "passes,rdc"
     args.save_checkpoints |= args.ref_compare != "off" or args.triage_on_flag != "none"
@@ -288,10 +306,18 @@ def main(argv=None):
     args.out = (args.out or level_finder.WORK / args.slug / "sweep").resolve()
     args.out.mkdir(parents=True, exist_ok=True)
     game = json.loads((ROOT / "tests/qa_scenes" / f"{args.slug}.json").read_text(encoding="utf-8"))
-    rows = sweep(args, manifest, game, qa_sweep.resolve(game))
+    try:
+        rows = sweep(args, manifest, game, qa_sweep.resolve(game))
+    except sweep_options.Stop as error:
+        parser.error(error.args[1])
     if not rows:
         parser.error("no matching levels")
     print(args.out / "LEVEL_SWEEP.md")
+    if sweep_options.custom(args):
+        print(args.out / "COMPLETE_COVERAGE_REPORT.md")
+    if sweep_options.incomplete(args, manifest, rows):
+        print("Incomplete coverage: census contains more levels than the forcing manifest", file=sys.stderr)
+        return 1
     return int(any(r["status"] == "FAIL" for r in rows))
 
 

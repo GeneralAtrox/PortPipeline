@@ -1,0 +1,44 @@
+{
+  "game": "powerstone2",
+  "title": "Power Stone 2",
+  "console": "dreamcast",
+  "scenes": [
+    {
+      "id": "title",
+      "frame": 450,
+      "fast": true,
+      "world": false,
+      "input": "START@157+9,START@241+9,START@326+12,START@413+9",
+      "vblank": 475
+    },
+    {
+      "id": "menu",
+      "frame": 750,
+      "fast": false,
+      "world": false,
+      "input": "START@157+9,START@241+9,START@326+12,START@413+9,START@497+9,START@583+9,START@667+9,START@751+9",
+      "vblank": 777
+    },
+    {
+      "id": "level_1",
+      "frame": 4650,
+      "fast": false,
+      "world": true,
+      "input": "START@157+9,START@241+9,START@326+12,START@413+9,START@497+9,START@583+9,START@667+9,START@751+9,START@835+9,START@919+9,START@1087+9,START@1171+9,START@1339+9,A@3606+7,A@3979+7,UP@4483+27,RIGHT@4516+27,X@4549+7,X@4560+7,Y@4571+7,UP@4582+27,RIGHT@4615+27,X@4648+7,X@4659+7,Y@4670+7,UP@4681+27",
+      "stems": [
+        "music",
+        "sfx",
+        "voices"
+      ],
+      "vblank": 4685
+    },
+    {
+      "id": "arena",
+      "frame": 5700,
+      "fast": false,
+      "world": true,
+      "input": "START@157+9,START@241+9,START@326+12,START@413+9,START@497+9,START@583+9,START@667+9,START@751+9,START@835+9,START@919+9,START@1087+9,START@1171+9,START@1339+9,A@3606+7,A@3979+7,UP@4483+27,RIGHT@4516+27,X@4549+7,X@4560+7,Y@4571+7,UP@4582+27,RIGHT@4615+27,X@4648+7,X@4659+7,Y@4670+7,UP@4681+27,RIGHT@4714+27,A@4747+27,X@4780+7,X@4791+7,Y@4802+7,RIGHT@4813+27,A@4846+27,X@4879+7,X@4890+7,Y@4901+7,RIGHT@4912+27,A@4945+27,UP@4978+27,RIGHT@5011+27,A@5044+27,X@5077+7,X@5088+7,Y@5099+7,X@5110+7,Y@5121+7,B@5132+7,RIGHT@5143+27,RIGHT@5176+27,X@5209+7,X@5220+7,Y@5231+7,X@5242+7,Y@5253+7,B@5264+7,X@5275+7,X@5286+7,Y@5297+7,X@5308+7,Y@5319+7,B@5330+7,UP@5341+27,X@5374+7,X@5385+7,Y@5396+7,X@5407+7,Y@5418+7,B@5429+7,UP@5440+27,X@5473+7,X@5484+7,Y@5495+7,UP@5506+27,RIGHT@5539+27,X@5572+7,X@5583+7,Y@5594+7,UP@5605+27,RIGHT@5638+27,X@5671+7,X@5682+7,Y@5693+7,UP@5704+27",
+      "vblank": 5735
+    }
+  ]
+}

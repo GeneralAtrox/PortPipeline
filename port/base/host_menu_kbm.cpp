@@ -7,6 +7,7 @@
 #include "controls.hpp"
 #include "host.h"
 #include "host_internal.hpp"
+#include "host_agent_menu.hpp"
 #include "rewind.h"
 #include "save_state.h"
 #include "game_log.h"
@@ -121,6 +122,7 @@ bool event(const SDL_Event &e)
         if (down && (e.key.repeat || ((e.key.mod & SDL_KMOD_ALT) && e.key.scancode == SDL_SCANCODE_TAB))) return false;
         int code = key_code(e);
         if (down && host_text_active() && code != altEnter && (code < SDL_SCANCODE_F1 || code > SDL_SCANCODE_F12)) return false;
+        if (down && host::agent_hotkey(e.key.scancode, e.key.mod)) return true; // Ctrl+Shift+A / S: local agents
         if (!down && speedKey && (hot[Speed].key == e.key.scancode ||
             (hot[Speed].key == altEnter && (e.key.scancode == SDL_SCANCODE_RETURN || e.key.scancode == SDL_SCANCODE_KP_ENTER))))
             speedKey = false, speed_sync();
@@ -134,7 +136,11 @@ bool event(const SDL_Event &e)
 }
 
 bool wheel(int notches) { return dispatch(notches > 0 ? -4 : -5, true); }
-void tick() { if (speedUntil && SDL_GetTicks() >= speedUntil) speedUntil = 0, speed_sync(); }
+void tick()
+{
+    if (speedUntil && SDL_GetTicks() >= speedUntil) speedUntil = 0, speed_sync();
+    host::agent_tick(); // the agents' worker and pill (host_agent_menu.cpp)
+}
 void release() { speedKey = speedMouse = false; speedUntil = 0; speed_sync(); }
 
 std::vector<Action> actions()

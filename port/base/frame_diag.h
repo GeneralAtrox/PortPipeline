@@ -43,6 +43,7 @@ void frame_diag_shutdown(void);
 void frame_diag_truncate(u32 vb);
 void frame_diag_json(struct Json *j, int age, const char *bmp);
 const FrameInfo *frame_history(int age, const u32 **rgba);
+const FrameInfo *frame_recent(const u32 **rgba); /* the newest completed thumbnail, every frame (live_agent_tap.c) */
 int frame_history_count(void);
 void frame_history_hold(int on); /* keep the selected F6 timeline stable during live play */
 size_t frame_history_bytes(void);

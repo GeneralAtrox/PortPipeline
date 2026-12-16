@@ -58,6 +58,8 @@
 #include "dc_addons.h"
 #include "dc_net.h"
 #include "audio_stems.h"
+#include "qa_export.h"
+#include "dc_qa_snapshot.h"
 #include "port_addon.h"
 
 #ifdef PORT_CHECKED
@@ -148,6 +150,8 @@ static const char *end_words(const char *why, int code)
 void port_exit(const char *why, int code)
 {
     if (InterlockedExchange(&g_exiting, 1)) return;
+    if (code != PORT_EXIT_WATCHDOG && !dc_snapshot_done()) code = code ? code : 2;
+    if (qa_export_on && !code) code = qa_export_end(code);
     survey_stop(); /* --survey 1 only */
     port_log("EXIT: %s after %u vertical blanks\n", why, port_vblank_count());
     play_stats_report();
@@ -217,6 +221,13 @@ static int load_boot(const char *image, const char *dump)
         free(data);
         disc_close(d);
         return code ? code : port_media_fail(5, "Cannot load %s into guest RAM.", boot);
+    }
+    u8 ip[2048];
+    if (((qa_export_on || dc_snapshot_requested) && !disc_read_ip(d, ip)) || !dc_snapshot_init(ip) ||
+        !qa_export_begin(QA_DC, NULL, (const u8 *)(uintptr_t)GUEST_RAM_BASE, GUEST_RAM_SIZE, ip)) {
+        free(data);
+        disc_close(d);
+        return 2;
     }
     disc_set_run(d); /* kept open for the game's gdFs reads */
     disc_loose_start(image); /* after the boot file is read: a loose file never replaces it */
@@ -295,6 +306,10 @@ static int start_main(int argc, char **argv)
     if (!dc_addons_register()) return PORT_EXIT_FAILED;
     for (int i = 1, used; i < argc; i += used) {
         const char *a = argv[i], *v = i + 1 < argc ? argv[i + 1] : NULL;
+        used = dc_snapshot_option(a, v);
+        if (!used) used = qa_export_option(a, v);
+        if (used < 0) return 2;
+        if (used) continue;
         if (v && !strcmp(a, "--addons") && !strcmp(v, "off")) retail = 1;
         used = mod_arg(a, v);
         if (!used) used = audio_stems_option(a, v); /* --addons off also goes to the registry */
@@ -374,6 +389,7 @@ static int start_main(int argc, char **argv)
     port_log("start: %s (%08x)\n", PORT_ENTRY_NAME, PORT_ENTRY_ADDR);
     port_log_flush();
     sh4_rt_set_fpu_mode();
+    if (dc_snapshot_requested) dc_snapshot_vblank(0);
     port_game_entry();
     port_exit("the entry function returned", PORT_EXIT_OK);
     return 0;

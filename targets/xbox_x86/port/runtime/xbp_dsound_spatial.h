@@ -103,6 +103,11 @@ static int source_call(XdsVoice *v, const char *name, XbCpu *c, u32 *ret)
         APPLY(room, powf(10, room / 2000), A(2));
         APPLY(room_rolloff, clampf32(as_float(rd32(p + 16)), 0, 10), A(2));
     }
+    else if (!strcmp(name, "SetMode")) {
+        /* (this, mode, apply): DS3DMODE_NORMAL, HEADRELATIVE or DISABLE. */
+        if (A(1) > 2u) *ret = 0x80070057u;
+        else APPLY(mode, A(1), A(2));
+    }
     else if (!strcmp(name, "SetConeOrientation")) APPLY(axis, vector_at(c->esp + 8), A(4));
     else if (!strcmp(name, "SetConeOutsideVolume")) APPLY(outside, volume(A(1)), A(2));
     else if (!strcmp(name, "SetConeAngles")) {
@@ -178,12 +183,16 @@ u32 xds_rate(const XdsVoice *v, f32 *left, f32 *right, f32 *send)
     *left = fmaxf(centre, fmaxf(speakers[0] * bin_gain[0], speakers[4] * bin_gain[4])) * s->direct;
     *right = fmaxf(centre, fmaxf(speakers[1] * bin_gain[1], speakers[5] * bin_gain[5])) * s->direct;
     *send = v->send * bin_gain[12] * s->room;
-    if (!v->spatial) return rate;
-    XdsVector d = {s->pos.x - listener.pos.x, s->pos.y - listener.pos.y, s->pos.z - listener.pos.z};
+    if (!v->spatial || s->mode == 2u) return rate; /* DS3DMODE_DISABLE: the dry mix, unprocessed */
+    /* DS3DMODE_HEADRELATIVE: the position is relative to a listener at the origin, facing +z, not moving. */
+    XdsListener at_head = listener; /* rolloff, doppler and distance factors stay the device's */
+    at_head.pos = at_head.vel = (XdsVector){0, 0, 0}, at_head.front = (XdsVector){0, 0, 1}, at_head.top = (XdsVector){0, 1, 0};
+    const XdsListener *l = s->mode == 1u ? &at_head : &listener;
+    XdsVector d = {s->pos.x - l->pos.x, s->pos.y - l->pos.y, s->pos.z - l->pos.z};
     f32 dist = sqrtf(dot(d, d));
     if (!(dist > 0) || !isfinite(dist)) return rate;
     d = scale_vec(d, 1.0f / dist);
-    XdsVector a = listener.top, b = listener.front;
+    XdsVector a = l->top, b = l->front;
     XdsVector axis = {a.y*b.z - a.z*b.y, a.z*b.x - a.x*b.z, a.x*b.y - a.y*b.x};
     f32 pan = clampf32(dot(d, axis) / fmaxf(1.e-8f, sqrtf(dot(axis, axis))), -1, 1);
     f32 range = s->maximum > 0 ? fminf(dist, s->maximum) : dist;
@@ -199,7 +208,7 @@ u32 xds_rate(const XdsVoice *v, f32 *left, f32 *right, f32 *send)
     *left *= atten * sqrtf(1 - fmaxf(0, pan));
     *right *= atten * sqrtf(1 + fminf(0, pan));
     f32 factor = listener.distance * listener.doppler;
-    f32 ratio = (343 + factor * dot(listener.vel, d)) / fmaxf(1, 343 + factor * dot(s->vel, d));
+    f32 ratio = (343 + factor * dot(l->vel, d)) / fmaxf(1, 343 + factor * dot(s->vel, d));
     return (u32)clampf32((f32)rate * clampf32(ratio, 0.25f, 4) + 0.5f, 1, 192000);
 }
 

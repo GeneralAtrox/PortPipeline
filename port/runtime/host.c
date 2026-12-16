@@ -14,6 +14,9 @@
 #include "play_stats.h"
 #include "work_count.h"
 #include "path_utf8.h"
+#include "qa_step.h"
+#include "qa_export.h"
+#include "dc_qa_snapshot.h"
 
 const char *host_online_locked(void); /* host_online.cpp */
 #define VBLANK_TASKS 8
@@ -78,6 +81,7 @@ static void wait_vblank(int extra)
         port_log("host: real time from vertical blank %u (--fast-until)\n", g_vblanks);
         play_stats_restart();
     }
+    qa_step_vblank(); /* --step-ipc: a step may end at this blank even if no frame is drawn (qa_step.c) */
     lockstep_vblank(); /* the state as the emulator samples it, before the game's handler */
     holly_g2_irq();
     maple_bus_vblank(); /* a game driving the Maple bus's DMA itself (maple_bus.c) */
@@ -89,6 +93,8 @@ static void wait_vblank(int extra)
 #endif
     for (u32 i = 0; i < VBLANK_TASKS && g_vblank_tasks[i].fn; i++) g_vblank_tasks[i].fn(g_vblank_tasks[i].arg);
     g_in_tasks--;
+    if (dc_snapshot_requested) dc_snapshot_vblank(g_vblanks);
+    if (qa_export_on) qa_export_vblank();
     prof_frame();
     /* A scheduler can park this fiber until a later interrupt. Finish the
      * blank first so the next thread can take a checkpoint and mix audio. */

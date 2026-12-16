@@ -32,6 +32,9 @@ typedef struct PvrPackHeader {
 #define DCTA_V1_SIZE 4460u
 _Static_assert(offsetof(PvrState, fog_vertex) == 344 && sizeof(PvrPackHeader) == 4472, "DCTA v2 layout");
 
+void pvr_pack_header(PvrPackHeader *h, u32 frame, u32 count);
+int pvr_pack_stream(FILE *f, const PvrPackHeader *h, const PvrPass *passes);
+extern void (*pvr_snapshot_render)(const PvrPass *, u32);
 int pvr_gpu_pack_write(const char *dir, const PvrPass *passes, u32 count);
 int pvr_gpu_pack_sha256(const u8 *data, u32 size, char hex[65]);
 int pvr_gpu_replay(int argc, char **argv);

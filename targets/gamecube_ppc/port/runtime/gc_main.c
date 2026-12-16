@@ -23,6 +23,7 @@
 #include "host.h"
 #include "port_addon.h"
 #include "audio_stems.h"
+#include "qa_export.h"
 #include "gc_hook.h"
 #include "gc_mod_config.h"
 #include "gc_extra_addons.h"
@@ -56,6 +57,8 @@ void port_exit(const char *why, int code)
 {
     static LONG exiting;
     if (InterlockedExchange(&exiting, 1)) return;
+    if (!gc_snapshot_close() && !code) code = 2;
+    if (qa_export_on && !code) code = qa_export_end(code);
     port_log("EXIT: %s after %u vertical blanks (code %d)\n", why, s_frames, code);
     report();
     if (code == 0) gc_rewind_shutdown();
@@ -187,6 +190,10 @@ int port_main(int argc, char **argv)
     host_set_args(argc, argv);
     for (int i = 1, used; i < argc; i += used) {
         const char *o = argv[i], *v = i + 1 < argc ? argv[i + 1] : NULL;
+        used = gc_snapshot_option(o, v);
+        if (!used) used = qa_export_option(o, v);
+        if (used < 0) return 2;
+        if (used) continue;
         if (!strncmp(o, "--lockstep", 10)) check = 1;
 #ifdef GC_LUA_MODS
         if (!strcmp(o, "--mod")) {
@@ -230,6 +237,8 @@ int port_main(int argc, char **argv)
         return 2;
     }
     if (!gc_dvd_boot()) return port_media_fail(4, "Cannot load the executable or filesystem of %s.", run.iso);
+    if (!qa_export_begin(QA_GC, gc_game_id, gc_mem1, GC_MEM1_SIZE, NULL)) return 2;
+    if (!gc_snapshot_init()) return 2;
     gc_stems_boot();
     gc_thread_init();
     /* --no-window with a settings file is the base's windowless play mode.

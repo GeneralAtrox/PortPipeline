@@ -4,6 +4,9 @@
 #include "gc_rewind_internal.h"
 #include "gc.h"
 #include "base.h"
+#include "qa_step.h"
+#include "qa_export.h"
+#include "gc_qa_snapshot.h"
 
 #define LINES 525u
 void (*gc_vi_present_pending)(void);
@@ -37,11 +40,14 @@ static u64 beam(u32 *line)
         }
         level();
         gc_si_retrace();
+        qa_step_vblank(); /* --step-ipc: a step ends after its retraces even while nothing is copied to the XFB (a load) */
         if (gc_vi_present_pending) {
             void (*show)(void) = gc_vi_present_pending;
             gc_vi_present_pending = NULL;
             show();
         }
+        if (gc_snapshot_pending) gc_snapshot_vblank();
+        if (qa_export_on) qa_export_vblank();
     }
     return frame;
 }

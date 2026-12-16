@@ -18,6 +18,12 @@
 #define VIRT_PER_TICK (VIRT_HZ / port_console.tick_hz) /* 60 Hz and 50 Hz both divide VIRT_HZ */
 #define VIRT_PER_LOOK (VIRT_HZ / 1000000u)
 static int g_fixed_clock;
+static int qa_midnight;
+void qa_clock_epoch(void)
+{
+    host_set_fixed_clock(1);
+    qa_midnight = 1;
+}
 static u64 g_virt, g_vblank_virt; /* the virtual time, and the last vertical blank's in its units */
 static u32 g_fast_until;
 static LARGE_INTEGER g_base, g_freq;
@@ -72,7 +78,7 @@ static void virtual_time(HostTime *t, u32 secs)
     t->year = 2000;
     t->month = 1;
     t->day = 1;
-    t->hour = (u16)(12u + secs / 3600u % 12u);
+    t->hour = (u16)(qa_midnight ? secs / 3600u % 24u : 12u + secs / 3600u % 12u);
     t->minute = (u16)(secs / 60u % 60u);
     t->second = (u16)(secs % 60u);
     t->day_of_week = 6;

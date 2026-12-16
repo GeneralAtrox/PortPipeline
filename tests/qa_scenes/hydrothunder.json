@@ -1,0 +1,44 @@
+{
+  "game": "hydrothunder",
+  "title": "Hydro Thunder",
+  "console": "dreamcast",
+  "scenes": [
+    {
+      "id": "title",
+      "frame": 300,
+      "fast": true,
+      "world": false,
+      "input": "START@369+45,A@567+14",
+      "vblank": 655
+    },
+    {
+      "id": "menu",
+      "frame": 450,
+      "fast": false,
+      "world": false,
+      "input": "START@369+45,A@567+14,START@835+14",
+      "vblank": 955
+    },
+    {
+      "id": "level_1",
+      "frame": 1350,
+      "fast": false,
+      "world": true,
+      "input": "START@369+45,A@567+14,START@835+14,START@1035+14,START@1135+14,DOWN@1235+14,START@1403+14,DOWN@1503+14,DOWN@1603+14,A@1703+14,START@1771+14,START@2007+14,START@2107+14,A@2207+14,R@2411+36,R@2447+36,R@2483+36,R@2519+36,R@2555+36,R@2591+36,A@2627+8,R@2627+8,R@2635+28,R@2663+36,R@2699+36,R@2735+36,R@2771+36,R@2807+36",
+      "stems": [
+        "music",
+        "sfx",
+        "voices"
+      ],
+      "vblank": 2827
+    },
+    {
+      "id": "arena",
+      "frame": 1800,
+      "fast": false,
+      "world": true,
+      "input": "START@369+45,A@567+14,START@835+14,START@1035+14,START@1135+14,DOWN@1235+14,START@1403+14,DOWN@1503+14,DOWN@1603+14,A@1703+14,START@1771+14,START@2007+14,START@2107+14,A@2207+14,R@2411+36,R@2447+36,R@2483+36,R@2519+36,R@2555+36,R@2591+36,A@2627+8,R@2627+8,R@2635+28,R@2663+36,R@2699+36,R@2735+36,R@2771+36,R@2807+36,R@2843+36,R@2879+36,R@2915+36,A@2951+8,R@2951+8,R@2959+28,R@2987+36,R@3023+36,R@3059+36,R@3095+36,R@3131+36,START@3167+14,START@3267+14,START@3335+14,START@3403+14,R@3503+36,LEFT@3539+8,R@3539+8,R@3547+28,R@3575+36,R@3611+36,LEFT@3647+8,R@3647+8,R@3655+28,R@3683+36,R@3719+36",
+      "vblank": 3727
+    }
+  ]
+}

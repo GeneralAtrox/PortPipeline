@@ -27,8 +27,8 @@ import build_native  # noqa: E402
 
 KIT = ("xbp_display.c", "xbp_d3d.c", "xbp_d3d_push.c", "xbp_d3d_push_vtx.c", "xbp_d3d_res.c", "xbp_d3d_state.c", "xbp_d3d_draw.c", "xbp_d3d_vsh.c", "xbp_d3d_query.c",
        "xbp_d3d_block.c", "xbp_d3d_gpu.c", "xbp_d3d_tex.c", "xbp_d3d_overlay.c",
-       "xbp_d3d_shot.c", "xbp_d3d_fcap.c", "xbp_d3d_pack.c", "xbp_mem.c", "xbp_gpu_replay.c")
-BASE = ("frame_capture.c", "present_device.c", "present.c", "present_aspect.c", "path_utf8.c", "port_log.c", "scene_host.c")
+       "xbp_d3d_shot.c", "xbp_d3d_fcap.c", "xbp_d3d_pack.c", "xbp_d3d_scissor.c", "xbp_d3d_passes.c", "xbp_mem.c", "xbp_gpu_replay.c")
+BASE = ("frame_capture.c", "renderdoc_cap.c", "present_device.c", "present.c", "present_aspect.c", "path_utf8.c", "port_log.c", "scene_host.c")
 LIBS = ("d3d11.lib", "dxgi.lib", "dxguid.lib", "d3dcompiler.lib", "bcrypt.lib", "ole32.lib", "windowscodecs.lib", "shell32.lib",
         "user32.lib")
 

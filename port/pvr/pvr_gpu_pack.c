@@ -30,7 +30,21 @@ static int ensure_dir(const char *dir)
         (attrs & FILE_ATTRIBUTE_DIRECTORY) != 0;
 }
 
-static int write_stream(FILE *f, const PvrPackHeader *h, const PvrPass *passes)
+void (*pvr_snapshot_render)(const PvrPass *, u32);
+
+void pvr_pack_header(PvrPackHeader *h, u32 frame, u32 count)
+{
+    memcpy(h->magic, "DCTA", 4);
+    h->version = 2;
+    h->frame = frame;
+    h->pass_count = count;
+    h->regs = g_pvr;
+    h->regs.fog_dirty = 0;
+    h->palette_format = pvr_palette_format();
+    for (u32 i = 0; i < 1024u; i++) h->palette[i] = pvr_palette_entry(i);
+}
+
+int pvr_pack_stream(FILE *f, const PvrPackHeader *h, const PvrPass *passes)
 {
     if (h->version == 1) {
         size_t palette = offsetof(PvrPackHeader, palette_format);
@@ -57,7 +71,7 @@ static int write_stream(FILE *f, const PvrPackHeader *h, const PvrPass *passes)
 
 int pvr_gpu_pack_write(const char *dir, const PvrPass *passes, u32 count)
 {
-    PvrPackHeader h = {{'D', 'C', 'T', 'A'}, 2u};
+    PvrPackHeader h;
     char mem[520], path[560], manifest[560], pending[560], hash[65], game[80];
     const char *id = PORT_GAME_ID;
     const u8 *vram = pvr_vram();
@@ -68,18 +82,13 @@ int pvr_gpu_pack_write(const char *dir, const PvrPass *passes, u32 count)
     snprintf(pending, sizeof pending, "%s/manifest.tmp", dir);
     /* Each request creates one pack. Keep an existing completed pack intact. */
     if (port_file_attributes(manifest) != INVALID_FILE_ATTRIBUTES) return 0;
-    h.frame = g_gfx.frames;
-    h.pass_count = count < PVRX_MAX_PASSES ? count : PVRX_MAX_PASSES;
-    h.regs = g_pvr;
-    h.regs.fog_dirty = 0;
+    pvr_pack_header(&h, g_gfx.frames, count < PVRX_MAX_PASSES ? count : PVRX_MAX_PASSES);
     if (g_pvr.fog_vertex == g_pvr.fog_color && !g_pvr.clamp_min && g_pvr.clamp_max == 0xffffffffu)
         h.version = 1; /* Preserve v1 streams when the extra registers can be inferred. */
-    h.palette_format = pvr_palette_format();
-    for (u32 i = 0; i < 1024u; i++) h.palette[i] = pvr_palette_entry(i);
     snprintf(path, sizeof path, "%s/stream.bin", dir);
     f = port_fopen(path, "wb");
     if (!f) return 0;
-    ok = write_stream(f, &h, passes);
+    ok = pvr_pack_stream(f, &h, passes);
     if (fclose(f) || !ok || !pvr_gpu_pack_sha256(vram, PVRX_VRAM_SIZE, hash)) return 0;
     snprintf(path, sizeof path, "%s/vram.bin", mem);
     f = port_fopen(path, "wb");

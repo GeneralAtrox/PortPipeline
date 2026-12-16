@@ -2,7 +2,8 @@
   "base": [
     ":(glob)port/base/*.c", ":(glob)port/base/*.cpp",
     ":(glob)port/base/*.h", ":(glob)port/base/*.hpp",
-    "port/base/third_party/*.cpp", "port/base/third_party/*.h"
+    "port/base/third_party/*.cpp", "port/base/third_party/*.h",
+    ":(exclude)port/base/qa_step.*", ":(exclude)port/base/renderdoc_cap.*"
   ],
   "targets": {
     "dreamcast_sh4": [
@@ -52,5 +53,15 @@
       "targets/xbox360_ppc/port/games/renegade_ops/",
       "targets/xbox360_ppc/port/games/puzzle_quest_2/rebuild.py"
     ]
-  }
+  },
+ "canary": {
+  "dreamcast_sh4": ["{exe}", "--headless", "--no-dialog", "--live-input", "off", "--settings", "none", "--audio", "off", "--record", "off", "--log", "{out}/port.log", "--data-directory", "{out}/data", "--save-dir", "{out}/saves", "--fixed-clock", "1", "--stop-at", "600", "--disc", "{disc}"],
+  "saturn_sh2": ["{exe}", "--headless", "--no-dialog", "--live-input", "off", "--settings", "none", "--audio", "off", "--record", "off", "--log", "{out}/port.log", "--data-directory", "{out}/data", "--save-dir", "{out}/saves", "--fixed-clock", "1", "--stop-at", "600", "--disc", "{disc}", "--image", "{image}", "--save", "{out}/save.bin"],
+  "gamecube_ppc": ["{exe}", "--headless", "--no-dialog", "--live-input", "off", "--settings", "none", "--audio", "off", "--record", "off", "--log", "{out}/port.log", "--data-directory", "{out}/data", "--save-dir", "{out}/saves", "--fixed-clock", "1", "--stop-at", "600", "--iso", "{disc}"],
+  "xbox_x86": ["{exe}", "--headless", "--no-dialog", "--live-input", "off", "--settings", "none", "--audio", "off", "--record", "off", "--log", "{out}/port.log", "--data-directory", "{out}/data", "--save-dir", "{out}/saves", "--fixed-clock", "1", "--xbox-deterministic", "1", "--stop-at", "600", "--iso", "{disc}"],
+  "xbox360_ppc": ["{exe}", "--headless", "--no-dialog", "--live-input", "off", "--settings", "none", "--audio", "off", "--record", "off", "--log", "{out}/port.log", "--data-directory", "{out}/data", "--save-dir", "{out}/saves", "--stop-at", "120", "--image", "{image}", "--entry", "{entry}", "--game-dir", "{gamedir}"],
+  "gba_arm7": ["{exe}", "--headless", "--no-dialog", "--live-input", "off", "--settings", "none", "--audio", "off", "--record", "off", "--log", "{out}/port.log", "--data-directory", "{out}/data", "--save-dir", "{out}/saves", "--fixed-clock", "1", "--stop-at", "600", "--rom", "{disc}"],
+  "n64_mips": ["{exe}", "--headless", "--frames", "600", "--rom", "{disc}", "--save-dir", "{out}/saves"],
+  "genesis_m68k": ["{exe}", "--headless", "--frames", "600"]
+ }
 }

@@ -1,0 +1,40 @@
+{
+  "game": "vivapinata",
+  "title": "Viva Pi\u00f1ata",
+  "console": "xbox360",
+  "scenes": [
+    {
+      "id": "title",
+      "frame": 300,
+      "fast": true,
+      "world": false,
+      "input": "START@105+5,START@175+5,START@270+6"
+    },
+    {
+      "id": "menu",
+      "frame": 600,
+      "fast": false,
+      "world": false,
+      "input": "START@105+5,START@175+5,START@270+6,START@357+5,A@385+6,A@432+6,A@490+6,UP@590+12"
+    },
+    {
+      "id": "level_1",
+      "frame": 2250,
+      "fast": false,
+      "world": true,
+      "input": "START@105+5,START@175+5,START@270+6,START@357+5,A@385+6,A@432+6,A@490+6,UP@590+12,A@670+6,LSDOWN@810+33,A@960+6,A@1160+6,A@1330+6,A@1520+6,A@1710+6,A@1850+6,LSLEFT@2010+48,LSUP@2010+48,LSLEFT@2068+30,LSUP@2068+30,LSLEFT@2114+48,LSUP@2114+48,LSLEFT@2172+30,LSUP@2172+30,LSLEFT@2218+48,LSUP@2218+48",
+      "stems": [
+        "music",
+        "sfx",
+        "voices"
+      ]
+    },
+    {
+      "id": "arena",
+      "frame": 3000,
+      "fast": false,
+      "world": true,
+      "input": "START@105+5,START@175+5,START@270+6,START@357+5,A@385+6,A@432+6,A@490+6,UP@590+12,A@670+6,LSDOWN@810+33,A@960+6,A@1160+6,A@1330+6,A@1520+6,A@1710+6,A@1850+6,LSLEFT@2010+48,LSUP@2010+48,LSLEFT@2068+30,LSUP@2068+30,LSLEFT@2114+48,LSUP@2114+48,LSLEFT@2172+30,LSUP@2172+30,LSLEFT@2218+48,LSUP@2218+48,LSLEFT@2276+30,LSUP@2276+30,LSUP@2322+48,LSUP@2380+30,LSLEFT@2426+48,LSUP@2426+48,LSLEFT@2484+30,LSUP@2484+30,LSUP@2530+48,LSUP@2588+30,LSLEFT@2634+48,LSUP@2634+48,LSLEFT@2692+30,LSUP@2692+30,LSUP@2738+48,LSUP@2796+30,LSUP@2842+48,LSUP@2900+30,LSUP@2946+48"
+    }
+  ]
+}

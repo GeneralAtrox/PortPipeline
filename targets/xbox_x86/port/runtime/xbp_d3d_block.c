@@ -185,6 +185,7 @@ static void transfer(StateBlock *block, int apply)
     xbp_d3d_tss_sync();
     if (apply) {
         copy_masked(&g_xd, &block->values.device, block->mask, sizeof g_xd);
+        xbp_restore_transforms();
         xbp_restore_light_states(block->mask + offsetof(BlockState, device));
         if (g_xd.tss_guest) {
             u8 *table = xbp_ram(g_xd.tss_guest, sizeof g_xd.tss);

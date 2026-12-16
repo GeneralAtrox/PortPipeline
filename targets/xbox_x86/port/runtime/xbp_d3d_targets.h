@@ -181,6 +181,7 @@ int xbp_gpu_copy_rects(u32 source, u32 rects, u32 count, u32 dest, u32 points)
     ID3D11ShaderResourceView *none[4] = {NULL};
     XbpTexInfo from, to;
     if (!s_ok || !source || !dest || source == dest || !xbp_tex_info(source, &from) || !xbp_tex_info(dest, &to)) return 0;
+    if (g_xbp_passes_on) xbp_passes_copy(source, dest);
     /* Avoid a downsample/upscale round trip for whole display copies. */
     if (!rects && !points && xbp_display_surface(source) && to.w == s_w && to.h == s_h) {
         gfx_lock();

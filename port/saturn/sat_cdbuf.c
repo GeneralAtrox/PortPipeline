@@ -182,3 +182,25 @@ void cdb_state(SatSt *io)
     for (u32 s = 0; sat_st_loading(io) && s < CD_SELECTORS; s++)
         for (u32 b = 0; b < CD_BLOCKS; b++) g_part[s][b] = ix[s][b] < CD_BLOCKS ? &g_blk[ix[s][b]] : NULL;
 }
+
+#include "sat_qa_snapshot.h"
+void sat_snapshot_buffers(QaCd *c)
+{
+    u32 n = 0;
+    for (u32 i = 0; i < CD_SELECTORS; ++i) {
+        const CdFilter *f = &g_flt[i];
+        c->filters[i] = (QaFilter){f->fad, f->count, f->mode, f->fid, f->chan, f->smmask,
+                                  f->smval, f->cimask, f->cival, f->ctrue, f->cfalse};
+        for (u32 j = 0; j < g_n[i]; ++j) {
+            const Block *b = g_part[i][j];
+            QaSector *s = c->sectors + n++;
+            memcpy(s->data, b->data + b->skip, b->size);
+            s->size = b->size, s->fad = b->fad, s->part = (u8)i;
+            s->file = b->fn, s->channel = b->cn, s->submode = b->sm, s->coding = b->ci;
+        }
+    }
+    for (; n <= CD_BLOCKS; ++n) c->sectors[n].part = CD_NONE;
+    c->connection = (u8)g_cd_sel, c->last = (u8)g_last_part;
+    c->xfer_size = c->get = k_size[g_get], c->put = k_size[g_put];
+    memset(c->queue, 0xff, sizeof c->queue);
+}

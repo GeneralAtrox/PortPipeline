@@ -5,6 +5,7 @@
 #include <string.h>
 #include "pvr_fcap.h"
 #include "platform.h"
+#include "pass_dump.h"
 
 int g_pvr_pack_pending = 1;
 int g_pvr_capture_request, g_pvr_capture_ok, g_pvr_fcap_scene;
@@ -12,9 +13,78 @@ u32 g_pvr_max_draw = UINT32_MAX;
 static u32 g_scene_pass, g_list, g_scene, g_attempts;
 static u32 *g_modes, g_mode_cap, g_mode_n;
 
+/* The TA parser calls the list hook too. Only close a list after real draws.
+ * An autosorted list does not reach the colour target until the modifier resolve. */
+static u32 list_draws, list_pass, list_type, scene_number, target_count;
+static ID3D11Texture2D *list_target, *targets[32];
+
+static void list_end(const char *kind)
+{
+    ID3D11Texture2D *tex = list_target, *stage = NULL, *resolved = NULL;
+    D3D11_TEXTURE2D_DESC d;
+    D3D11_MAPPED_SUBRESOURCE m;
+    char state[128];
+    u32 rt = 0;
+    if (!tex) return;
+    if (tex != g_gfx.draw && tex != g_gfx.frame) {
+        for (; rt < target_count && targets[rt] != tex; rt++) {}
+        if (rt == target_count && rt < _countof(targets)) targets[target_count++] = tex;
+        rt++;
+    }
+    ID3D11Texture2D_GetDesc(tex, &d);
+    if (d.Format != DXGI_FORMAT_R8G8B8A8_UNORM) goto done;
+    d.BindFlags = d.MiscFlags = 0;
+    d.MipLevels = d.ArraySize = 1;
+    if (d.SampleDesc.Count > 1) {
+        d.SampleDesc.Count = 1, d.SampleDesc.Quality = 0;
+        if (FAILED(ID3D11Device_CreateTexture2D(g_gfx.dev, &d, NULL, &resolved))) goto done;
+        ID3D11DeviceContext_ResolveSubresource(g_gfx.ctx, (ID3D11Resource *)resolved, 0, (ID3D11Resource *)tex, 0, d.Format);
+    }
+    d.Usage = D3D11_USAGE_STAGING, d.CPUAccessFlags = D3D11_CPU_ACCESS_READ;
+    if (FAILED(ID3D11Device_CreateTexture2D(g_gfx.dev, &d, NULL, &stage))) goto done;
+    ID3D11DeviceContext_CopySubresourceRegion(g_gfx.ctx, (ID3D11Resource *)stage, 0, 0, 0, 0,
+                                             (ID3D11Resource *)(resolved ? resolved : tex), 0, NULL);
+    if (SUCCEEDED(ID3D11DeviceContext_Map(g_gfx.ctx, (ID3D11Resource *)stage, 0, D3D11_MAP_READ, 0, &m))) {
+        u8 *px = malloc((size_t)d.Width * d.Height * 4u);
+        for (u32 y = 0; px && y < d.Height; y++)
+            memcpy(px + (size_t)y * d.Width * 4, (u8 *)m.pData + (size_t)y * m.RowPitch, d.Width * 4u);
+        ID3D11DeviceContext_Unmap(g_gfx.ctx, (ID3D11Resource *)stage, 0);
+        snprintf(state, sizeof state, "\"scene\":%u,\"scene_pass\":%u,\"list\":%u,\"rtt\":%s",
+                 scene_number, list_pass, list_type, rt ? "true" : "false");
+        pd_picture(rt ? "rtt" : kind, list_draws, rt, d.Width, d.Height, px, state);
+        free(px);
+    }
+done:
+    if (resolved) ID3D11Texture2D_Release(resolved);
+    if (stage) ID3D11Texture2D_Release(stage);
+    ID3D11Texture2D_Release(tex);
+    list_target = NULL, list_draws = 0;
+}
+
+static void list_draw(const PvrBatch *b, int autosort)
+{
+    ID3D11RenderTargetView *view = NULL;
+    ID3D11Resource *res = NULL;
+    if (!autosort) ID3D11DeviceContext_OMGetRenderTargets(g_gfx.ctx, 1, &view, NULL);
+    if (view) {
+        ID3D11RenderTargetView_GetResource(view, &res);
+        ID3D11RenderTargetView_Release(view);
+    } else if (g_gfx.draw) {
+        res = (ID3D11Resource *)g_gfx.draw;
+        ID3D11Resource_AddRef(res);
+    }
+    if (!res) return;
+    if (res != (ID3D11Resource *)list_target) {
+        list_end("list");
+        list_target = (ID3D11Texture2D *)res, list_pass = g_scene_pass, list_type = b->list;
+    } else ID3D11Resource_Release(res);
+    list_draws++;
+}
+
 void pvr_capture_scene(const PvrPass *passes, u32 count)
 {
-    if (g_pvr_pack_pending) {
+    static int pack_done;
+    if (g_pvr_pack_pending && !pack_done) {
         static char dir[520];
         size_t n = 0;
         if (!*dir && (getenv_s(&n, dir, sizeof dir, "PVR_WRITE_GPUPACK") != 0 || n <= 1)) *dir = '\0';
@@ -24,6 +94,17 @@ void pvr_capture_scene(const PvrPass *passes, u32 count)
             port_log("pvr: GPU pack %s at %s\n", pvr_gpu_pack_write(dir, passes, count) ? "written" : "failed", dir);
         }
     }
+    pack_done |= !g_pvr_pack_pending;
+    g_pvr_pack_pending = !pack_done;
+    /* gfx_capture_frame and the scene poll both use the pre-increment frame. */
+    if (pd_begin(g_gfx.frames)) {
+        if (!g_fcap_on) {
+            char raw[280];
+            snprintf(raw, sizeof raw, "%s\\fcap", pd.dir);
+            if (scene_make_dir(raw)) fcap_arm(raw);
+        }
+    }
+    if (pd_next(g_gfx.frames) || pd.pass) g_pvr_pack_pending = 1;
     if (!g_fcap_on) return;
     g_pvr_fcap_scene = 1;
     g_pvr_capture_ok = 0;
@@ -38,6 +119,8 @@ void pvr_capture_scene(const PvrPass *passes, u32 count)
 
 void pvr_capture_list(u32 pass, u32 list)
 {
+    if (list_target && !(pass == list_pass && list_type == PVRX_LIST_TRANSLUCENT && list == PVRX_LIST_TRANS_MOD))
+        list_end("list");
     g_scene_pass = pass;
     g_list = list;
 }
@@ -69,6 +152,11 @@ void pvr_capture_header(const PvrScene *s, const u32 *words)
 
 void pvr_capture_clear(const char *kind, u32 pass, const f32 *rgba, f32 depth)
 {
+    if (pd.pass && rgba && g_gfx.draw) {
+        list_target = g_gfx.draw, list_type = 0, list_pass = pass;
+        ID3D11Texture2D_AddRef(list_target);
+        list_end("clear");
+    }
     if (rgba)
         fcap_rec("\"k\":\"clear\",\"pass_id\":0,\"scene_pass\":%u,\"kind\":\"%s\",\"rgba\":[%.8g,%.8g,%.8g,%.8g]",
                  pass, kind, rgba[0], rgba[1], rgba[2], rgba[3]);
@@ -135,6 +223,7 @@ int pvr_capture_draw(const PvrScene *s, const PvrBatch *b, int textured, int aut
     u32 sf = trans ? b->tsp >> 29 : 1u, df = trans ? (b->tsp >> 26) & 7u : 0u;
     g_list = b->list;
     if (!capture_attempt()) return 0;
+    if (pd.pass) list_draw(b, autosort);
     if (textured) pvr_capture_texture(tex, sizeof tex, b);
     bad = bounds(s, b, box);
     ID3D11DeviceContext_RSGetScissorRects(g_gfx.ctx, &nclip, &clip);
@@ -185,6 +274,14 @@ int pvr_capture_present(void)
     ID3D11Texture2D *staging;
     D3D11_MAPPED_SUBRESOURCE m;
     int ok = 0;
+    if (pd.pass) {
+        list_end("list");
+        scene_number++;
+        if (!pvr_slot_partial()) {
+            pd_finish("dreamcast_sh4", 0, g_gfx.frame_w, g_gfx.frame_h);
+            scene_number = target_count = 0;
+        }
+    }
     ID3D11Texture2D_GetDesc(g_gfx.frame, &d);
     d.BindFlags = d.MiscFlags = 0;
     d.Usage = D3D11_USAGE_STAGING;

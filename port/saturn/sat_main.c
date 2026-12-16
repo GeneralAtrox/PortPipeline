@@ -52,6 +52,7 @@
 #include "console.h"
 #include "game_log.h"
 #include "scene_dump.h"
+#include "sat_qa_snapshot.h"
 #include "mod_support.h"
 #include "session.h"
 #include "play_stats.h"
@@ -87,6 +88,7 @@ static const char *end_words(const char *why, int code)
 void port_exit(const char *why, int code)
 {
     if (InterlockedExchange(&g_exiting, 1)) return;
+    if (sat_snapshot_path && !code) code = PORT_EXIT_FAILED;
     port_log("exit: %s (%d) after %u vertical blanks\n", why, code, sat_vblank_count());
     sat_net_end();
     if (code != PORT_EXIT_WATCHDOG) port_addons_shutdown();
@@ -138,6 +140,7 @@ static DWORD WINAPI game_thread(LPVOID unused)
     sh4_ldc_sr(g_entry_sr);
     if (!setjmp(sat_state_jb)) {
         sat_state_ready();
+        if (sat_snapshot_path) sat_snapshot_poll(0);
         sat_call(SAT_ENTRY_SP, SAT_ENTRY_FN, 0, 0, 0, 0);
     } else {
         port_addons_reset();
@@ -274,7 +277,8 @@ int port_main(int argc, char **argv)
 #endif
     for (int i = 1, used; i < argc; i += used) {
         const char *a = argv[i], *v = i + 1 < argc ? argv[i + 1] : NULL;
-        used = mod_arg(a, v);
+        used = sat_snapshot_option(a, v);
+        if (!used) used = mod_arg(a, v);
         if (!used) used = sat_stems_option(a, v);
         if (!used) used = sat_display_option(a, v, i <= argc - original);
         if (used < 0) return 2;

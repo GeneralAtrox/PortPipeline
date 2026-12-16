@@ -60,7 +60,7 @@ class Ref:
         self.size(head["width"], head["height"])
         if size:
             # A suffix was added as the runtime gained pixel shaders, fog and deferred texture state.
-            if size not in (1820, 1824, 1828, 1872, 1876, 1912, 2816, 2824, 8656, 8704, 8720, 8748, 8780):
+            if size not in (1820, 1824, 1828, 1872, 1876, 1912, 2816, 2824, 8656, 8704, 8720, 8748):
                 raise ValueError(f"unknown XbpD3d snapshot size {size}")
             if size >= 8704:
                 self.switched = list(struct.iter_unpack("<3I", data[8656:8704]))

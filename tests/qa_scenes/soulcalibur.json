@@ -1,0 +1,44 @@
+{
+  "game": "soulcalibur",
+  "title": "SoulCalibur",
+  "console": "dreamcast",
+  "scenes": [
+    {
+      "id": "title",
+      "frame": 450,
+      "fast": true,
+      "world": false,
+      "input": "START@173+9,START@257+9,START@341+9,START@428+12",
+      "vblank": 492
+    },
+    {
+      "id": "menu",
+      "frame": 900,
+      "fast": false,
+      "world": false,
+      "input": "START@173+9,START@257+9,START@341+9,START@428+12,START@515+9,START@599+9,START@683+9,START@767+9,START@851+9,START@935+9",
+      "vblank": 942
+    },
+    {
+      "id": "level_1",
+      "frame": 3150,
+      "fast": false,
+      "world": true,
+      "input": "START@173+9,START@257+9,START@341+9,START@428+12,START@515+9,START@599+9,START@683+9,START@767+9,START@851+9,START@935+9,START@1019+9,START@1103+9,START@1187+9,START@1271+9,START@1355+9,A@1439+7,A@1509+7,A@2462+7,A@2562+7,A@2830+7,RIGHT@2998+27,X@3031+7,X@3042+7,Y@3053+7,RIGHT@3064+27,RIGHT@3097+27,RIGHT@3130+27,X@3163+7,X@3174+7,Y@3185+7,RIGHT@3196+27",
+      "stems": [
+        "music",
+        "sfx",
+        "voices"
+      ],
+      "vblank": 3207
+    },
+    {
+      "id": "arena",
+      "frame": 3600,
+      "fast": false,
+      "world": true,
+      "input": "START@173+9,START@257+9,START@341+9,START@428+12,START@515+9,START@599+9,START@683+9,START@767+9,START@851+9,START@935+9,START@1019+9,START@1103+9,START@1187+9,START@1271+9,START@1355+9,A@1439+7,A@1509+7,A@2462+7,A@2562+7,A@2830+7,RIGHT@2998+27,X@3031+7,X@3042+7,Y@3053+7,RIGHT@3064+27,RIGHT@3097+27,RIGHT@3130+27,X@3163+7,X@3174+7,Y@3185+7,RIGHT@3196+27,RIGHT@3229+27,UP@3262+27,Y@3262+27,RIGHT@3295+27,RIGHT@3328+27,X@3361+7,X@3372+7,Y@3383+7,RIGHT@3394+27,RIGHT@3427+27,X@3460+7,X@3471+7,Y@3482+7,RIGHT@3593+27,RIGHT@3626+27",
+      "vblank": 3657
+    }
+  ]
+}

@@ -11,7 +11,13 @@ static const char XBP_DRAW_SHADER[] =
     "Texture2D t3 : register(t3); SamplerState s3 : register(s3);\n"
     "TextureCube c0 : register(t4); TextureCube c1 : register(t5);\n"
     "TextureCube c2 : register(t6); TextureCube c3 : register(t7);\n"
+#ifdef XBP_DRAW_CHANNEL /* --qa-channel-dump (xbp_d3d_chan.c): stage samples and lookup vectors kept for chan.x */
+    "cbuffer Q : register(b1) { uint4 chan; };\n"
+    "static float4 chanT[4] = {0,0,0,0, 0,0,0,0, 0,0,0,0, 0,0,0,0}; static float3 chanR = 0; static bool chanHasR = false;\n"
+    "float4 sampleRaw(uint s, float3 uv) {\n"
+#else
     "float4 sampleStage(uint s, float3 uv) {\n"
+#endif
     "  if (!(misc.w & (1 << s))) return 1;\n"
     "  if (misc.w & (16 << s)) {\n"
     "    if (s == 0) return c0.Sample(s0, uv); if (s == 1) return c1.Sample(s1, uv);\n"
@@ -20,6 +26,12 @@ static const char XBP_DRAW_SHADER[] =
     "  if (s == 0) return t0.Sample(s0, uv.xy); if (s == 1) return t1.Sample(s1, uv.xy);\n"
     "  if (s == 2) return t2.Sample(s2, uv.xy); return t3.Sample(s3, uv.xy);\n"
     "}\n"
+#ifdef XBP_DRAW_CHANNEL
+    "float4 sampleStage(uint s, float3 uv) {\n"
+    "  float4 v = sampleRaw(s, uv); if (misc.w & (1 << s)) chanT[s] = v;\n"
+    "  if (misc.w & (16 << s)) { chanR = uv; chanHasR = true; } return v;\n"
+    "}\n"
+#endif
     "struct P { float4 p : SV_Position; float2 uv : TEXCOORD0; float4 texZ : TEXCOORD1;\n"
     "  float2 uv1 : TEXCOORD2; float2 uv2 : TEXCOORD3; float2 uv3 : TEXCOORD4; float fog : TEXCOORD5;\n"
     "  float4 texQ : TEXCOORD6; float pointSize : TEXCOORD7;\n"
@@ -32,6 +44,17 @@ static const char XBP_DRAW_SHADER[] =
     "    o.p.xy += delta * (2*corner - 1);\n"
     "    if (misc.w & 256) { o.uv = o.uv1 = o.uv2 = o.uv3 = float2(corner.x, 1-corner.y); o.texZ = 0; o.texQ = 1; }\n"
     "    strip.Append(o); }\n"
+    "}\n"
+    /* Form the perpendicular in viewport pixels without dividing by either
+     * W. Offset homogeneous endpoints before clipping, keeping depth and UVs. */
+    "[maxvertexcount(4)] void gs_lines(line P ends[2], inout TriangleStream<P> strip) {\n"
+    "  float4 a = ends[0].p, b = ends[1].p; float2 size = blendAlpha.yz;\n"
+    "  float2 d = (b.xy*a.w - a.xy*b.w)*size;\n"
+    "  if (dot(d,d) == 0 || any(size <= 0)) return;\n"
+    "  float2 delta = normalize(float2(-d.y,d.x))*blendAlpha.w/size;\n"
+    "  [unroll] for (uint k = 0; k < 2; k++) { P o = ends[k];\n"
+    "    o.p.xy += delta*o.p.w; strip.Append(o);\n"
+    "    o.p.xy -= 2*delta*o.p.w; strip.Append(o); }\n"
     "}\n"
     "float4 unpack(uint c) { return float4((c >> 16) & 255, (c >> 8) & 255, c & 255, c >> 24) / 255.0; }\n"
     "P vs_main(uint id : SV_VertexID) {\n"
@@ -67,6 +90,14 @@ static const char XBP_DRAW_SHADER[] =
 #ifdef XBP_DRAW_PROGRAM
 #include "xbp_d3d_program.h"
 #endif
+#ifdef XBP_DRAW_CHANNEL /* 1 combiner RGB, 2 t0, 3 t1, 4 t3, 5 lookup vector R (or N) * .5 + .5, 6 v0, 7 v1 */
+    "float4 channel(float4 r, P i) {\n"
+    "  float3 v = chan.x == 1 ? r.rgb : chan.x == 2 ? chanT[0].rgb : chan.x == 3 ? chanT[1].rgb :\n"
+    "             chan.x == 4 ? chanT[3].rgb : chan.x == 6 ? i.c.rgb : i.spec.rgb;\n"
+    "  if (chan.x == 5) v = dot(chanR, chanR) > 0 ? normalize(chanR) * .5 + .5 : 0;\n"
+    "  return float4(saturate(v), 1);\n"
+    "}\n"
+#endif
     "struct PSOut { float4 color : SV_Target0; float4 factor : SV_Target1; };\n"
     "PSOut ps_main(P i) {\n"
     "  float4 r = i.c, tmp = 0;\n"
@@ -85,6 +116,9 @@ static const char XBP_DRAW_SHADER[] =
     "    r = program(i);\n"
 #else
     "    r *= (misc.w & 1) ? t0.Sample(s0, i.uv * psScale[0].xy) : 1;\n"
+#ifdef XBP_DRAW_CHANNEL
+    "    if (misc.w & 1) chanT[0] = t0.Sample(s0, i.uv * psScale[0].xy);\n"
+#endif
     "    r.rgb *= r.a; r.a *= saturate(i.texQ.y);\n"
 #endif
     "  } else {\n"
@@ -109,5 +143,9 @@ static const char XBP_DRAW_SHADER[] =
     "  uint f = misc.y; float a = r.a, ref = misc.z / 255.0;\n"
     "  bool ok_ = f == 0 ? false : f == 1 ? a < ref : f == 2 ? a == ref : f == 3 ? a <= ref : f == 4 ? a > ref :\n"
     "              f == 5 ? a != ref : f == 6 ? a >= ref : true;\n"
+#ifdef XBP_DRAW_CHANNEL
+    "  if (!ok_) discard; PSOut o; o.color = channel(r, i); o.factor = blendAlpha.xxxx; return o;\n"
+#else
     "  if (!ok_) discard; PSOut o; o.color = r; o.factor = blendAlpha.xxxx; return o;\n"
+#endif
     "}\n";

@@ -159,3 +159,32 @@ void sat_scu_dsp_state(SatSt *io)
         for (u32 i = 0; i < 4; i++) dsp.ct[i] &= 63u;
     }
 }
+
+#include "sat_qa_snapshot.h"
+void sat_snapshot_scu(QaScu *s)
+{
+    static const u8 levels[] = {15, 14, 13, 12, 11, 10, 9, 8, 8, 6, 6, 5, 3, 2};
+    for (u32 i = 0; i < 3; ++i) {
+        const u32 *r = g_reg + 8*i;
+        QaDma *d = &s->dma[i];
+        d->src = r[0], d->dst = r[1], d->count = r[2];
+        d->src_inc = r[3] & 0x100 ? 4 : 0;
+        d->dst_inc = add_value(r[3]);
+        d->src_update = (r[5] >> 16) & 1, d->dst_update = (r[5] >> 8) & 1;
+        d->enabled = (r[4] >> 8) & 1, d->trigger = r[5] & 7, d->indirect = (r[5] >> 24) & 1;
+    }
+    memcpy(s->program, dsp.code, sizeof s->program);
+    memcpy(s->data, dsp.md, sizeof s->data);
+    s->pc = (u8)dsp.pc, s->address = (u8)dsp.host, s->next = dsp.code[s->pc];
+    s->sign = !!(dsp.status & DSP_S), s->zero = !!(dsp.status & DSP_Z);
+    s->carry = !!(dsp.status & DSP_C), s->ended = !!(dsp.status & DSP_E);
+    for (u32 i = 0; i < 4; ++i) s->ct[i] = (u8)dsp.ct[i];
+    s->acc = dsp.a, s->product = dsp.p, s->x = dsp.x, s->y = dsp.y;
+    s->ra = dsp.ra, s->wa = dsp.wa, s->lop = (u16)dsp.lop, s->top = (u8)dsp.top;
+    s->mask = g_ims, s->status = g_ist;
+    for (u8 i = 0; i < sizeof levels; ++i)
+        if (sat_scu_deliverable() & (1u << i)) { s->irq = i, s->level = levels[i]; break; }
+    s->timer = (u16)g_timer0_count, s->compare = (u16)g_reg[T0C];
+    s->reload = (u16)g_reg[T0C+1], s->enable = g_reg[T0C+2] & 1, s->mode = (g_reg[T0C+2] >> 8) & 1;
+    s->wram = 1;
+}

@@ -18,6 +18,11 @@
 extern "C" {
 #endif
 
+/* Optional continuous draw observer, independent of the one-frame recording.
+ * Receives JSON members without braces, or NULL for an oversized record. */
+extern void (*fcap_draw_sink)(const char *members);
+/* Optional list boundary observer, after the renderer resolves into the draw target. */
+extern void (*fcap_list_sink)(const char *kind);
 extern int g_fcap_on;   /* 1 while a frame is recorded */
 
 void fcap_arm(const char *dir);   /* scene_dump.c: record the frame after this one into dir (made by the caller) */
@@ -35,6 +40,8 @@ unsigned fcap_next(void);
 int fcap_blob(const char *name, const void *data, size_t n);
 /* A PNG of w x h RGBA rows (stored, not compressed) into path; 1 if written. For tests and any kit */
 int fcap_write_png(const char *path, unsigned w, unsigned h, const u8 *rgba, unsigned pitch);
+/* The same for w x h RGB rows: an RGB8 PNG */
+int fcap_write_png_rgb(const char *path, unsigned w, unsigned h, const u8 *rgb, unsigned pitch);
 
 #ifdef __cplusplus
 }

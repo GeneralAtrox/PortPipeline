@@ -56,6 +56,7 @@ void console_replay_args(struct Json *j, int after)
 }
 
 int console_capture_bmp(const char *path) { return gx_capture_bmp(path); }
+int console_capture_rgb(u8 *rgb, u32 w, u32 h) { return gfx_capture_rgb(rgb, w, h); }
 
 void console_view(PortView *v)
 {

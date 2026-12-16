@@ -4,6 +4,7 @@
 #include <string.h>
 #include "platform.h"
 #include "port.h"
+#include "dc_qa_snapshot.h"
 #include "tx_rt.h"
 #include "../aica_arm.h"
 #include "dc_rewind_region.h"
@@ -146,7 +147,7 @@ u32 port_tx_spin_read(u32 addr, u32 value)
  * unchanged within one vertical blank waits for the next one and reads it again (spin_read's rule, with no word named:
  * Kamui's kmStopDisplayFrameBuffer waits on the frame count its vertical-blank handler steps). */
 #define POLL_LOGGED_WORDS 16
-unsigned int port_tx_spin_poll(unsigned int addr, unsigned int value, unsigned int size)
+u32 port_tx_spin_poll_at(u32 addr, u32 value, u32 size, u32 pc, u32 pr)
 {
     static u32 last_addr = AREA_MASK, last_value, last_blank, reads, logged[POLL_LOGGED_WORDS];
     static int nlogged;
@@ -165,13 +166,19 @@ unsigned int port_tx_spin_poll(unsigned int addr, unsigned int value, unsigned i
                      "blank\n", addr, SPIN_READS);
         }
     }
-    port_wait_vblank();
+    if (pc) dc_snapshot_spin(pc, pr);
+    else port_wait_vblank();
     reads = 0;
     last_blank = port_vblank_count();
     value = size == 1u ? *(const volatile u8 *)(uintptr_t)addr : size == 2u ? *(const volatile u16 *)(uintptr_t)addr
                        : *(const volatile u32 *)(uintptr_t)addr;
     last_value = value;
     return value;
+}
+
+u32 port_tx_spin_poll(u32 addr, u32 value, u32 size)
+{
+    return port_tx_spin_poll_at(addr, value, size, 0, 0);
 }
 
 /* A poll by call: a guest function that calls nothing, called again and again with the same arguments and giving the same

@@ -31,7 +31,7 @@ static NpSession *room;
 static NpConfig settings = {.port = 27840, .delay = 3, .hash_every = 60, .pred_max = -1};
 static NpTick current;
 static u32 next, finish, plant;
-static int scripted, registered, controller, catching_up;
+static int realtime, scripted, registered, controller, catching_up;
 
 static void room_event(void *ctx, const NpEvent *ev)
 {
@@ -200,6 +200,7 @@ int xbp_net_option(const char *arg, const char *v)
         if (*end || n > 0x7fffffffu) return -1;
         if (!strcmp(arg, "--xbox-net-host") && n && n <= 65535) settings.port = (int)n;
         else if (!strcmp(arg, "--xbox-net-jitter") && n <= 250) settings.test_jitter = (int)n;
+        else if (!strcmp(arg, "--xbox-net-realtime") && n <= 1) realtime = (int)n;
         else if (!strcmp(arg, "--xbox-net-frames") && n) finish = n;
         else if (!strcmp(arg, "--xbox-net-plant") && n) plant = n;
         else return -1;
@@ -220,7 +221,12 @@ int xbp_net_init(void)
     NpGame game = {.players = 4, .input_size = sizeof(XboxInput), .tick_word = "frame",
                    .hash = state_hash, .idle = wait_pump, .log = log_line, .confirmed = confirmed};
     if (scripted && (scripted != 2 || !g_gfx.headless || !xbp_deterministic_clock || !finish || session_replaying())) return 0;
-    if (!scripted && (g_gfx.headless || session_replaying() || !rw_enabled)) return 1;
+    /* Windowless LAN-only Blitz walkthrough. Capture the same local boot as play. */
+    int ui_test = g_gfx.headless && !scripted && rw_enabled && !host_fixed_clock() && !session_replaying() &&
+                  port_addon_enabled("deathrow_online_ui") &&
+                  GetEnvironmentVariableA("XBP_BLITZ_UI_TEST", NULL, 0);
+    if (ui_test) xbp_state_active = -1;
+    if (!scripted && ((g_gfx.headless && !ui_test) || session_replaying() || !rw_enabled)) return 1;
     if (!identity()) return !scripted;
     settings.drop_ms = 90000;
     if (!scripted) {
@@ -295,36 +301,15 @@ static void advance(void)
     }
 }
 
-/* Only the live host sets the cadence. Guests wait for its decisions in
- * np_tick and must be free to catch up. host_ticks and pace_nap_until
- * advance the hashed virtual clock, so wait on the wall clock alone.
- * Keep deadlines in sixtieths of a counter tick to avoid rounding drift. */
-static s64 deadline;
-void xbp_net_pace(u32 blanks)
-{
-    static LARGE_INTEGER hz;
-    LARGE_INTEGER now;
-    if (!hz.QuadPart) QueryPerformanceFrequency(&hz);
-    deadline += hz.QuadPart * blanks;
-    for (;;) {
-        QueryPerformanceCounter(&now);
-        s64 left = deadline - now.QuadPart * 60;
-        if (left <= 0) {
-            if (left <= -hz.QuadPart) deadline = now.QuadPart * 60; /* no burst after a stall */
-            return;
-        }
-        s64 us = left * 1000000 / (60 * hz.QuadPart);
-        if (us > 500) pace_sleep_us((u64)us - 500u);
-        else SwitchToThread();
-    }
-}
+#include "xbp_net_pace.h"
 
 /* A live room gets a fresh profile. Neither peer's saves, music nor
  * cache entries may affect startup or be sent in a repair image. */
 static void start_room(void)
 {
     seeded = 0;
-    deadline = 0;
+    deadline = earliest = 0;
+    last_slot = 0;
     u8 random[32];
     char profile[65];
     xbp_net_restart(1);
@@ -370,6 +355,7 @@ int ma_active(void);
 
 void xbp_net_poll(void)
 {
+    pace_headless();
     ma_poll();
     if (ma_active()) return;
     if (scripted && next == 1) advance(); /* admission precedes the first dispatch */

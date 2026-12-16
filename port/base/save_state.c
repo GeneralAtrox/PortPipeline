@@ -30,6 +30,7 @@ typedef struct {
 struct SaveStateIn {
     u8 *data;
     u32 size, n, packed;
+    int disk;
     Block *b;
     char note[192]; /* loads, but made by another build of this game */
 };
@@ -275,7 +276,9 @@ SaveStateIn *save_state_decode(const u8 *data, u32 size, const char **why)
     if (size < HDR + TRAILER) return *why = "too short to be a state", NULL;
     if (!sha256(data, size - TRAILER, hash) || memcmp(hash, data + size - TRAILER, 32)) return *why = "damaged (its hash differs)", NULL;
     if ((head = save_state_header_why(data, size)) != NULL) return *why = head, NULL;
-    return blocks(data, size - TRAILER, NULL, why);
+    SaveStateIn *in = blocks(data, size - TRAILER, NULL, why);
+    if (in) in->disk = 1;
+    return in;
 }
 
 void save_state_free(SaveStateIn *in)
@@ -295,9 +298,41 @@ const u8 *save_state_find(const SaveStateIn *in, const char *tag, u32 version, u
     return NULL;
 }
 
+/* The provider owns port_vblank_count(). Xbox and GC reconstruct to the
+ * header blank by replaying their tape, DC replays from boot, and Saturn
+ * and N64 deserialize their clocks. Never advance a replay's clock here.
+ * Keep the QA frame history and fixed-clock phase on the same timeline.
+ * The standalone codec harness links neither the presenter nor clock.c. */
+void frame_diag_truncate(u32 vb);
+void state_no_history(u32 vb) { (void)vb; }
+void state_no_clock(u64 t) { (void)t; }
+#if defined(_M_IX86)
+#pragma comment(linker, "/alternatename:_frame_diag_truncate=_state_no_history")
+#pragma comment(linker, "/alternatename:_host_virt_restore=_state_no_clock")
+#else
+#pragma comment(linker, "/alternatename:frame_diag_truncate=state_no_history")
+#pragma comment(linker, "/alternatename:host_virt_restore=state_no_clock")
+#endif
+
+static int apply_disk(const SaveStateIn *in)
+{
+    u32 vb = save_state_vblank(in);
+    if (!g_p->load(in)) return 0;
+    for (int i = 1; i < __argc; ++i) {
+        if (strcmp(__argv[i], "--state-keep-vblank")) continue;
+        frame_diag_truncate(vb);
+        if (!(port_console.flags & PORT_CONSOLE_STATE_REPLAY) && port_console.tick_hz &&
+            port_vblank_count() == vb)
+            host_virt_restore((u64)vb * VIRT_HZ / port_console.tick_hz);
+        break;
+    }
+    return 1;
+}
+
 int save_state_apply(const SaveStateIn *in)
 {
     if (!g_p || !g_p->load || !in) return 0;
+    if (in->disk) return apply_disk(in);
     if (!in->packed) return g_p->load(in);
     DECOMPRESSOR_HANDLE codec;
     if (!CreateDecompressor(COMPRESS_ALGORITHM_XPRESS, NULL, &codec)) return 0;

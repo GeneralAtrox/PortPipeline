@@ -34,6 +34,7 @@
 #include <windows.h>
 #include "pvr_int.h"
 #include "platform.h"
+#include "pvr_chan.h"
 
 #ifdef PORT_TEXTURE_PACK
 #define PACK_DEFAULT PORT_TEXTURE_PACK /* game.json texture_pack */
@@ -363,7 +364,8 @@ void pvr_pack_refresh(void)
 /* --texture-pack NAME (a folder of packs/ beside port.exe) | DIR | on | off; --pack-mips[-check] DIR (pvr_pack_png.c) */
 int pvr_pack_option(const char *arg, const char *value)
 {
-    if (pvr_keys_option(arg, value) || pad_style_option(arg, value) || pvr_tex_option(arg, value)) return 2;
+    if (pvr_keys_option(arg, value) || pad_style_option(arg, value) || pvr_tex_option(arg, value) ||
+        pvr_chan_option(arg, value)) return 2;
     if (value && (!strcmp(arg, "--pack-mips") || !strcmp(arg, "--pack-mips-check")))
         ExitProcess((UINT)pvr_pack_write_mips(value, arg[11] == '-')); /* a tool's run: it opens nothing */
     if (strcmp(arg, "--texture-pack") || !value) return 0;

@@ -2,8 +2,8 @@
 enum { DRO_PORT = 27800, DRO_ROWS = 8, DRO_FIRST = 183, DRO_PITCH = 28 };
 #define DRO_GAME "deathrow-xbox"
 static struct {
-    int open, staged, row, top, count, released, boot, saw_menu;
-    u32 held, page, menu_frame, ticks, next, rtts[NP_MAX_PLAYERS];
+    int open, staged, row, top, count, released, boot;
+    u32 held, page, rtts[NP_MAX_PLAYERS];
     u64 probe_at;
     NpMatchRoom rooms[NP_MATCH_ROOMS];
     NpProbe *probe;
@@ -102,6 +102,7 @@ static int dro_stage(u32 press)
         np_native_status(st);
         return 2;
     }
+    if (g_gfx.headless) return -1; /* Never list a windowless test room. */
     u8 digest[NET_DIGEST];
     char signal[96];
     np_match_digest(np_ui_config(), 1, digest);
@@ -149,7 +150,7 @@ static int dro_step(HostPad pad)
         dro.message = NULL;
         return 1;
     }
-    if (!dro_scan()) return 5;
+    if (!g_gfx.headless && !dro_scan()) return 5;
     if (press & (HOST_PAD_UP | HOST_PAD_DOWN)) {
         int next = dro.row + (press & HOST_PAD_UP ? -1 : 1);
         if (next < 0 || next > dro.count) return 5;
@@ -161,7 +162,7 @@ static int dro_step(HostPad pad)
     if (!dro.row) {
         np_match_name("DRW", dro.name, sizeof dro.name);
         dro.id[0] = 0;
-        if (!np_native_host(DRO_PORT, 2, 1, 0)) {
+        if (!np_native_host(DRO_PORT, 2, !g_gfx.headless, 0)) {
             dro.message = "COULD NOT HOST ROOM";
             return 5;
         }

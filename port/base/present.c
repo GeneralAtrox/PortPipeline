@@ -11,42 +11,17 @@
 #include "frame_diag.h"
 #include "rewind.h"
 #include "audio_stems.h"
+#include "renderdoc_cap.h"
 static ID3D11RenderTargetView *g_back_rtv;
 ID3D11RenderTargetView *gfx_back_rtv(void) { return g_back_rtv; }
 static u32 g_border = 0xff000000u;
 void gfx_set_border(u32 argb) { g_border = argb; }
 u32 gfx_border(void) { return g_border; }
-
-/* Default to the window for widescreen play and 4:3 for fixed-clock or headless checks. */
-f32 gfx_aspect(void)
-{
-    if (g_gfx.aspect_set) return g_gfx.aspect;
-    return console_widens() && !g_gfx.headless && !host_fixed_clock() ? 0.0f : 4.0f / 3.0f;
-}
-
-int gfx_set_aspect(const char *text)
-{
-    f32 r;
-    if (!gfx_aspect_parse(text, &r)) return 0;
-    g_gfx.aspect = r;
-    g_gfx.aspect_set = 1;
-    if (g_gfx.frame) gfx_resize(g_gfx.client_w, g_gfx.client_h);
-    return 1;
-}
-
-const char *gfx_aspect_text(void)
-{
-    static char buf[16];
-    return gfx_aspect_name(gfx_aspect(), buf);
-}
-
-f32 port_widescreen(void) { return g_gfx.wide_k > 1.0f ? g_gfx.wide_k : 1.0f; }
-f32 port_tallscreen(void) { return g_gfx.tall_k > 1.0f ? g_gfx.tall_k : 1.0f; }
-/* The shape was chosen (--aspect, the menu) or follows the window: anything but a check at its original 4:3. */
-int port_shape_chosen(void) { return g_gfx.aspect_set || gfx_aspect() == 0.0f; }
-
+static ID3D11Texture2D *g_peek; /* gfx_capture_rgb's staging copy, the frame's size */
 static void release_frame(void)
 {
+    if (g_peek) ID3D11Texture2D_Release(g_peek);
+    g_peek = NULL;
     if (g_gfx.draw != g_gfx.frame) {
         if (g_gfx.draw_srv) ID3D11ShaderResourceView_Release(g_gfx.draw_srv);
         if (g_gfx.draw_rtv) ID3D11RenderTargetView_Release(g_gfx.draw_rtv);
@@ -156,6 +131,31 @@ int gfx_resize(unsigned out_w, unsigned out_h)
         return 0;
     }
     return create_draw();
+}
+
+/* The frame sampled to w x h top-down RGB8 in memory, no file: --step-ipc shot_rgb on every console drawing into it. */
+int gfx_capture_rgb(u8 *rgb, u32 w, u32 h)
+{
+    D3D11_TEXTURE2D_DESC d;
+    D3D11_MAPPED_SUBRESOURCE m = {0};
+    int ok = 0;
+    if (!g_gfx.frame || !g_gfx.frame_w || !g_gfx.frame_h) return 0;
+    gfx_lock();
+    ID3D11Texture2D_GetDesc(g_gfx.frame, &d);
+    d.Usage = D3D11_USAGE_STAGING, d.BindFlags = 0, d.CPUAccessFlags = D3D11_CPU_ACCESS_READ;
+    if (g_peek || SUCCEEDED(ID3D11Device_CreateTexture2D(g_gfx.dev, &d, NULL, &g_peek))) {
+        ID3D11DeviceContext_CopyResource(g_gfx.ctx, (ID3D11Resource *)g_peek, (ID3D11Resource *)g_gfx.frame);
+        ok = SUCCEEDED(ID3D11DeviceContext_Map(g_gfx.ctx, (ID3D11Resource *)g_peek, 0, D3D11_MAP_READ, 0, &m));
+    }
+    if (ok) {
+        for (u32 y = 0; y < h; y++) {
+            const u8 *row = (const u8 *)m.pData + (size_t)(y * g_gfx.frame_h / h) * m.RowPitch;
+            for (u32 x = 0; x < w; x++, rgb += 3) memcpy(rgb, row + 4u * (x * g_gfx.frame_w / w), 3);
+        }
+        ID3D11DeviceContext_Unmap(g_gfx.ctx, (ID3D11Resource *)g_peek, 0);
+    }
+    gfx_unlock();
+    return ok;
 }
 
 static void argb_to_float(u32 argb, float out[4])
@@ -376,7 +376,7 @@ static void show_inner(void)
     present_made();
     if (!gfx_on_present_thread()) gfx_pump();
 }
-void present_show(void) { show_inner(); }
+void present_show(void) { show_inner(); rdc_frame_end(); }
 void gfx_shutdown(void)
 {
     gfx_lock(); /* kept to the end of the process: the thread that shows in-between frames draws no more */

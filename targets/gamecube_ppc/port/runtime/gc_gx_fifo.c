@@ -62,6 +62,7 @@ static u32 command(const u8 *p, u32 avail, int depth, u32 *wait_for)
             gx_pack_start();
         }
     }
+    if (gc_snapshot_on && op != GX_CALL_DL) gc_snapshot_cmd(p, need);
 #endif
     if (gx_pack_on && !depth) gx_pack_cmd(p, need);
     s_cmds[op >= 0x80u ? op & 0xF8u : op >= GX_LOAD_INDX_A && op <= GX_LOAD_INDX_D ? GX_LOAD_INDX_A : op]++;

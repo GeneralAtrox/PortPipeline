@@ -1,6 +1,4 @@
-/* The kit's start-up, called by the base's entry (base/host_main.cpp): --image IMAGE.bin --entry HEX, with the log (--log) and
- * the base's options. It loads the image, calls the entry point and logs what ends the run. --seconds N ends the run after N
- * seconds whatever the game is doing (0 or none: never, a play run). Bring-up aids stay in the XB_* variables (README.md). */
+/* Kit startup: --image IMAGE.bin --entry HEX, --seconds N watchdog (0 disables), XB_* diagnostics. */
 #include <windows.h>
 #include <errno.h>
 #include <stdio.h>
@@ -17,6 +15,8 @@
 #include "scene_host.h"
 #include "frame_capture.h"   /* fcap_arm: XB_FCAP_AT */
 #include "session.h"
+#include "qa_step.h"
+#include "frame_diag.h"
 #include "play_stats.h"
 #include "xv_simd.h"   /* xb_vmx_mode: the vector helpers' route (SSE, the scalar answer key, or both checked) */
 #include "present.h"
@@ -40,8 +40,7 @@ void xb_report(void)
         fclose(f);
     }
 }
-/* XB_VMX_CHECK=1: per vector helper, the calls and those whose SSE result differs from the scalar one in any of its 16
- * bytes (the scalar helpers record no VSCR[SAT], so there is no SAT bit to compare) */
+/* XB_VMX_CHECK=1 compares each vector helper with the scalar result (16 bytes, excluding VSCR). */
 #define VMX_IDS 128
 static volatile LONG64 vmx_calls[VMX_IDS], vmx_bad[VMX_IDS];
 static const char *volatile vmx_names[VMX_IDS];
@@ -68,18 +67,14 @@ static void vmx_check_report(const char *when)
 static DWORD WINAPI vmx_check_logger(LPVOID p)
 {
     (void)p;
-    for (;;) {
-        Sleep(5000);
-        vmx_check_report("at");
-    }
+    for (;;) { Sleep(5000); vmx_check_report("at"); }
 }
 void port_exit(const char *why, int code)
 {
     static LONG exiting;
     if (InterlockedExchange(&exiting, 1)) return;
-    /* The base's exit line, the same text on every console (port/runtime/main.c; onboard_dc_bootsplit.EXIT_LINE reads it). A vertical blank
-     * here is a frame the game swapped (xb_frame_number, port_vblank_count) */
-    port_log("EXIT: %s after %u vertical blanks (code %d)\n", why, xb_frame_number(), code);
+    /* Keep the base exit format for onboard_dc_bootsplit.EXIT_LINE. */
+    port_log("EXIT: %s after %u vertical blanks (code %d)\n", why, port_vblank_count(), code);
     if (xb_vmx_mode == 2) vmx_check_report("exit");
     xb_report();
     xb_wait_report();   /* the nativiser's wait_loops: nothing when no loop was passed */
@@ -92,7 +87,6 @@ void port_exit(const char *why, int code)
     port_log_flush();
     ExitProcess((UINT)code);
 }
-
 void xb_stop(const char *kind, const char *detail, u32 value)
 {
     static LONG stopping;
@@ -108,19 +102,16 @@ void xb_stop(const char *kind, const char *detail, u32 value)
     }
     port_exit(kind, 3);
 }
-
 static DWORD WINAPI watchdog(LPVOID p)
 {
     Sleep((DWORD)(UINT_PTR)p * 1000u); /* not the tick: a watchdog */
     port_log("STOP timeout - the run was still going\n");
-    xb_threads_dump();
-    xb_cs_waits_dump();
+    xb_threads_dump(), xb_cs_waits_dump();
     port_exit("watchdog", 4);
     return 0;
 }
 #ifdef XB_STALL_SAMPLE_SECONDS
-/* A live run has no timeout. Capture two stacks for a stationary presenter
- * without terminating a slow load or changing guest event ownership. */
+/* Sample a stationary presenter twice without terminating a slow load. */
 static DWORD WINAPI stall_sampler(LPVOID unused)
 {
     unsigned previous = 0, samples = 0, frame;
@@ -139,27 +130,20 @@ static DWORD WINAPI stall_sampler(LPVOID unused)
     }
 }
 #endif
-/* XB_SAMPLE=N: every N seconds, each guest thread's stack and the file reads since the last sample, so a screen that never moves on says whether
- * the game is loading or waiting (Too Human's quote card stayed 400 s and more after its logos) */
+/* XB_SAMPLE=N: every N seconds, sample guest stacks and recent file reads during long loads. */
 static DWORD WINAPI sampler(LPVOID p)
 {
     ULONGLONG t0 = GetTickCount64();
     for (;;) {
         Sleep((DWORD)(UINT_PTR)p * 1000u);   /* not the tick: a sampler */
         port_log("sample at %.0f s, frame %u\n", (GetTickCount64() - t0) / 1000.0, port_vblank_count());
-        xb_file_reads_since();
-        xb_d3d_times_since();
-        xb_import_counts_since();
+        xb_file_reads_since(), xb_d3d_times_since(), xb_import_counts_since();
         xb_peek_dump();
-        xb_threads_dump();
-        xb_cs_waits_dump();
+        xb_threads_dump(), xb_cs_waits_dump();
     }
 }
-
-/* GetTickCount reads the kernel's KeTimeStampBundle from guest memory. The
- * real-time clock keeps advancing when a title polls it before its next Swap. */
+/* Keep KeTimeStampBundle moving when a title polls GetTickCount between Swaps. */
 static u32 s_time_stamp;
-
 static void time_stamp_update(void)
 {
     if (!s_time_stamp) return;
@@ -168,14 +152,11 @@ static void time_stamp_update(void)
     wr64(s_time_stamp + 8u, ms * 10000u);
     wr32(s_time_stamp + 0x10u, (u32)ms);
 }
-
 static void CALLBACK time_stamp_timer(void *unused, BOOLEAN fired)
 {
-    (void)unused;
-    (void)fired;
+    (void)unused, (void)fired;
     time_stamp_update();
 }
-
 static void time_stamp_start(void)
 {
     for (unsigned i = 0; !s_time_stamp && i < xb_var_count; i++)
@@ -187,11 +168,8 @@ static void time_stamp_start(void)
     if (!host_fixed_clock() && !CreateTimerQueueTimer(&timer, NULL, time_stamp_timer, NULL, 4, 4, WT_EXECUTEINTIMERTHREAD))
         xb_stop("time_stamp", "cannot start the kernel clock", GetLastError());
 }
-
-/* Copy Agent Prompt uses the presented frame number (also --stop-at).
- * XB_DUMP_AT instead selects a zero-based guest texture before scan-out. */
+/* --stop-at counts presented frames. XB_DUMP_AT selects a zero-based texture before scan-out. */
 static const char *dump_dir = ".", *dump_frames;
-
 static int frame_list(const char *p, u32 frame)
 {
     int found = 0;
@@ -206,7 +184,6 @@ static int frame_list(const char *p, u32 frame)
         p = end + 1;
     }
 }
-
 static void dump_presented_frame(u32 frame)
 {
     char path[1024];
@@ -217,11 +194,45 @@ static void dump_presented_frame(u32 frame)
         port_exit("frame dump failed", 2);
     }
 }
-
-/* Each shown frame ends here, on the thread that pumps the window: the base's per-frame work, then the wait for the blank (the
- * original's Swap shows the frame on one). */
+/* Never block the kernel timestamp timer on pipe IO. Serialize blank loads with Swap
+ * (including scene_dump_poll and pad sampling) and never count time waiting for the client. */
+void xb_step_blank(int shown);
+static ULONGLONG step_last;
+static int stepping;
+static DWORD WINAPI step_clock(LPVOID arg)
+{
+    (void)arg;
+    for (;;) {
+        Sleep(16);
+        if (!gfx_try_lock()) continue;
+        if (GetTickCount64() - step_last >= 32) {
+            xb_step_blank(0);
+            qa_step_vblank();
+            xb_pads_poll();
+        }
+        gfx_unlock();
+    }
+}
+static void arm_frame_capture(u32 frame)
+{
+    static const char *at = (const char *)1;
+    if (at == (const char *)1) at = getenv("XB_FCAP_DIR") ? getenv("XB_FCAP_AT") : NULL;
+    for (const char *p = at; p && *p;) {
+        char *e; unsigned long f = strtoul(p, &e, 10);
+        if (e == p) break;
+        if (f == frame) {
+            char dir[400];
+            sprintf_s(dir, sizeof dir, "%s\\fcap_%05lu", getenv("XB_FCAP_DIR"), f);
+            port_create_directory(getenv("XB_FCAP_DIR"), NULL), port_create_directory(dir, NULL);
+            fcap_arm(dir);
+            port_log("frame capture (XB_FCAP_AT) armed at frame %u into %s\n", frame, dir);
+        }
+        p = *e ? e + 1 : e;
+    }
+}
 void xb_tick_end(void)
 {
+    if (stepping) { gfx_lock(); xb_step_blank(1); }
     u32 frame = xb_frame_number();
     xb_xam_ui_tick(frame);
     xb_net_tick();
@@ -231,26 +242,8 @@ void xb_tick_end(void)
     game_log_poll(frame);
     dump_presented_frame(frame);
     scene_dump_poll(frame);
-    {   /* XB_FCAP_AT=f[,f...] with XB_FCAP_DIR (bring-up): the frame capture of the frame after each, into XB_FCAP_DIR\fcap_<f>, several in one run (the
-         * scene dump's --scene-dump-at takes one); scene_dump_poll has just ended the one before */
-        static const char *at = (const char *)1;
-        if (at == (const char *)1) at = getenv("XB_FCAP_DIR") ? getenv("XB_FCAP_AT") : 0;
-        for (const char *p = at; p && *p;) {
-            char *e;
-            unsigned long f = strtoul(p, &e, 10);
-            if (e == p) break;
-            if (f == frame) {
-                char dir[400];
-                sprintf_s(dir, sizeof dir, "%s\\fcap_%05lu", getenv("XB_FCAP_DIR"), f);
-                port_create_directory(getenv("XB_FCAP_DIR"), NULL), port_create_directory(dir, NULL);
-                fcap_arm(dir);
-                port_log("frame capture (XB_FCAP_AT) armed at frame %u into %s\n", frame, dir);
-            }
-            p = *e ? e + 1 : e;
-        }
-    }
-    {   /* XB_SHOT_DIR with XB_SHOT_AT=from:to:step (a diagnostic, never on in play): the shown picture of every step-th frame from..to as
-         * shot_<frame>.bmp, for picture series against a reference (the intro against Xenia's, 2026-11-15) without a scene dump each */
+    arm_frame_capture(frame);
+    {   /* XB_SHOT_AT=from:to:step saves a picture series in XB_SHOT_DIR. */
         static int set = -1;
         static unsigned long from, to, step;
         if (set < 0) set = getenv("XB_SHOT_DIR") && getenv("XB_SHOT_AT") && sscanf_s(getenv("XB_SHOT_AT"), "%lu:%lu:%lu", &from, &to, &step) == 3 && step;
@@ -279,14 +272,13 @@ void xb_tick_end(void)
     int tag, index;
     while (pg_native_menu_take(&tag, &index)) port_addons_pick(tag, index);
     if (host_fixed_clock()) time_stamp_update();
+    if (stepping) { step_last = GetTickCount64(); gfx_unlock(); }
 }
-
 typedef struct KitRun {
     const char *image, *log;
     u32 entry;
     unsigned seconds;
 } KitRun;
-
 static int kit_option(const char *a, const char *v, KitRun *r)
 {
     if (!v) return 0;
@@ -304,7 +296,6 @@ static int kit_option(const char *a, const char *v, KitRun *r)
     else return 0;
     return 2;
 }
-
 int port_main(int argc, char **argv)
 {
     KitRun run = {NULL, "xbox360_port.log", 0, 0};
@@ -364,8 +355,7 @@ int port_main(int argc, char **argv)
     XB_GAME_DIAGNOSTICS();
 #endif
     if (run.seconds) CreateThread(NULL, 0, watchdog, (LPVOID)(UINT_PTR)run.seconds, 0, NULL);
-    { /* the vector helpers (runtime/xv_simd.h): SSE, unless XB_VMX_SCALAR=1 or the host lacks SSSE3 / SSE4.1 (cpuid 1: ecx 9,
-       * 19); XB_VMX_CHECK=1 runs both and counts differing results (xb_vmx_check) */
+    { /* SSE unless XB_VMX_SCALAR=1 or SSSE3 / SSE4.1 are absent. XB_VMX_CHECK=1 compares both. */
         int c[4];
         __cpuid(c, 1);
         if ((getenv("XB_VMX_SCALAR") && atoi(getenv("XB_VMX_SCALAR")) > 0) || !(c[2] & (1 << 9)) || !(c[2] & (1 << 19)))
@@ -390,9 +380,19 @@ int port_main(int argc, char **argv)
 #endif
     xb_prof_start();
     time_stamp_start();
-    memset(&a, 0, sizeof a);
-    a.sp[0] = 0x700FFF00u;
+    if (host_arg("--step-ipc")) {
+#ifndef XB_D3D_STATES_3529
+        gfx_lock_on();
+#endif
+        xb_step_blank(0), qa_step_poll(), xb_pads_poll();
+        stepping = 1, step_last = GetTickCount64();
+        HANDLE thread = CreateThread(NULL, 0, step_clock, NULL, 0, NULL);
+        if (!thread) xb_stop("step", "cannot start blank clock", GetLastError());
+        CloseHandle(thread);
+    }
+    memset(&a, 0, sizeof a), a.sp[0] = 0x700FFF00u;
     port_log("start %08x\n", run.entry);
+    arm_frame_capture(0);
     (void)tc_call(run.entry, &a);
     port_exit("the entry point returned", 0);
     return 0;

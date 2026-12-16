@@ -134,36 +134,42 @@ APPROACH = ('LEFT', 'RIGHT', 'UP', 'DOWN', 'UP_LEFT', 'UP_RIGHT', 'DOWN_LEFT', '
             'LEFT_B', 'RIGHT_B', 'A_B')     # a play plan's first beat moves or jumps in: no swinging at air on the spot
 
 
-def joint_grammar(scenes, choices, players, beats):
+def joint_grammar(scenes, choices, players, beats, tags=()):
     """{"s":"play","p1":"X X RIGHT",...}: inputs unquoted inside one string per player, few fixed tokens. Without the
     keys (play|X X X|...) Lumine2 loses the roles and gives every player the same presses (measured 2026-12-15)."""
     plan = ' " " '.join((['approach'] + ['action'] * (beats - 1)) if beats > 1 else ['action'])
     approach = [c for c in choices if c in APPROACH] or choices
     body = ''.join(f' ",\\"p{p + 1}\\":\\"" {plan} "\\""' for p in range(players))
+    if tags:
+        body += ' ",\\"anomaly\\":\\"" tag "\\""'
     return (f'root ::= "{{\\"{SCENE_KEY}\\":\\"" scene "\\""{body} "}}"\n'
+            + (f'tag ::= {" | ".join(json.dumps(v) for v in tags)}\n' if tags else '') +
             f'scene ::= {" | ".join(json.dumps(v) for v in scenes)}\n'
             + (f'approach ::= {" | ".join(json.dumps(v) for v in approach)}\n' if beats > 1 else '') +
             f'action ::= {" | ".join(json.dumps(v) for v in choices)}\n')
 
 
 def build_joint_payload(image_url, route, system, text, players, beats, slot=0, scenes=None, seed=42,
-                        temperature=0.4):
+                        temperature=0.4, tags=()):
     """scenes narrows what s may be: a caller that can see the HUD passes ['play']."""
     scenes, choices = scenes or route.get('scenes', SCENES), route['controls']['buttons']
     content = [dict(type='image_url', image_url=dict(url=image_url)), dict(type='text', text=text)]
     return dict(model='lumine2-en', stream=False, temperature=temperature, seed=seed, max_tokens=16 + 8 * players * beats,
                 chat_template_kwargs=dict(enable_thinking=False), cache_prompt=True, id_slot=slot,
                 messages=[dict(role='system', content=system), dict(role='user', content=content)],
-                grammar=joint_grammar(scenes, choices, players, beats))
+                grammar=joint_grammar(scenes, choices, players, beats, tags))
 
 
-def joint_parser(choices, players, beats):
+def joint_parser(choices, players, beats, tags=()):
     def parse(reply):
         answer = json.loads(reply['choices'][0]['message']['content'])
         plans = [answer[f'p{p + 1}'].split() for p in range(players)]
         if any(len(plan) != beats or any(a not in choices for a in plan) for plan in plans):
             raise ValueError(f'model chose {plans!r}')
-        return dict(scene=answer[SCENE_KEY], plans=plans, timings=reply.get('timings'), usage=reply.get('usage'))
+        if tags and answer['anomaly'] not in tags:
+            raise ValueError('invalid anomaly tag')
+        return dict(scene=answer[SCENE_KEY], plans=plans, timings=reply.get('timings'), usage=reply.get('usage'),
+                    **({'anomaly': answer['anomaly']} if tags else {}))
     return parse
 
 

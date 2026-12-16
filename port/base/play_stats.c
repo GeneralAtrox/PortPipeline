@@ -12,6 +12,7 @@
 #include "play_stats.h"
 #include "frame_diag.h"
 #include "session.h"
+#include "renderdoc_cap.h"
 
 int g_play_stats;
 
@@ -75,6 +76,7 @@ static int decide(void)
 int play_stats_option(const char *arg, const char *value)
 {
     if (perf_option(arg, value)) return 2; /* --perf-*, --play-frames: every console takes them through this */
+    if (rdc_option(arg, value)) return 2;  /* --rdc-frames, --rdc-dir: headless RenderDoc captures */
     if (!strcmp(arg, "--play-late-from") && value) return g_late_from = (u32)strtoul(value, NULL, 10), 2;
     if (strcmp(arg, "--play-summary") || !value) return 0;
     g_force = !strcmp(value, "on") ? 1 : !strcmp(value, "off") ? -1 : 0;

@@ -11,6 +11,7 @@
 #include "host.h" /* port_menu_pick_poll: --menu-pick FRAME is the vertical blank here */
 #include "save_state.h"
 #include "session.h"
+#include "qa_step.h"
 
 enum { VIRTUAL_STEP_US = 1000, READ_STEP_US = 5 }; /* the virtual clock's step at each safe point (a poll for an interrupt) */
 enum { MIN_GAME_US = 5000 }; /* the real clock: the game's least time between one vertical blank's work and the next */
@@ -28,9 +29,7 @@ static u32 g_speed = 1u, g_ff_vb;
 static LONGLONG g_ff_at;
 static LONGLONG g_hold_until, g_hold_t0; /* a loading picture held until then (sat_sys_hold) */
 static void hold(void);
-
 u32 sat_vblank_count(void) { return g_vblanks; }
-
 static void next_deadline(void) { g_next.QuadPart += (LONGLONG)g_period_us * g_freq.QuadPart / 1000000; }
 
 /* the machine's time: the virtual clock's, else the computer's (fast forward's: port_speed_clock) */
@@ -54,6 +53,7 @@ static LONGLONG clock_now(void)
 
 long long sat_sys_now(void) { return clock_now(); }
 u32 sat_sys_speed(void) { return g_speed; }
+u32 sat_sys_hz(void) { return g_hz; }
 
 void sat_sys_init(void)
 {
@@ -363,8 +363,6 @@ void sat_idle_turn(void)
     if (++g_turns >= IDLE_TURNS) sat_vblank_wait();
 }
 
-u32 sat_sys_hz(void) { return g_hz; }
-
 void sat_vblank_counted(void)
 {
     static u32 s_writes;
@@ -375,6 +373,7 @@ void sat_vblank_counted(void)
     s_writes = sat_wr_n;
     work_count_tick(g_vblanks);
     save_state_tick(g_vblanks); /* --state-save / --state-load come due (base/save_state_slots.c) */
+    qa_step_vblank();           /* --step-ipc: a step may end at this blank (base/qa_step.c) */
 }
 
 /* A save state's clock: the vertical blank count and the safe points' counts, and the machine's time as it stands

@@ -338,7 +338,7 @@ void xbp_vsh_draw(u32 prim, u32 first, u32 n, const u8 *up, u32 up_stride, const
     u32 batch = s->n && vertices >= 4u && vp_batchable(s) ? vertices : 0;
     if (batch) {
         XbpVshBatch job = {s, base, stride, idx ? s_input_vertex : NULL, viewport};
-        if (!tracing && !g_fcap_on && g_xbp_max_draw == ~0u && !xbp_display.horplus) {
+        if (!tracing && !g_fcap_on && !fcap_draw_sink && g_xbp_max_draw == ~0u && !xbp_display.horplus) {
             xbp_d3d_submit(prim, NULL, vertices, idx ? s_draw_indices : NULL, count, !viewport, &job);
             return;
         }

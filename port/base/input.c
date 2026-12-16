@@ -37,6 +37,7 @@
 #include "host.h"
 #include "session.h"
 #include "qa_step.h"
+#include "live_agent_ipc.h"
 #include "game_log.h"
 #include "input_priv.h"
 
@@ -221,8 +222,21 @@ static void claim_player(HostDevice *d, const PadState *s)
 /* The keyboard and the mouse (player 1), by the layout (input_kbm.c); keys: SDL's state, or NULL for --kbm-inject. */
 static void read_keyboard(const bool *keys, KbmPad *k)
 {
-    if (keys && (SDL_GetModState() & SDL_KMOD_ALT) &&
+    SDL_Keymod mods = keys ? SDL_GetModState() : SDL_KMOD_NONE;
+    bool filtered[SDL_SCANCODE_COUNT];
+    if ((mods & SDL_KMOD_ALT) &&
         (keys[SDL_SCANCODE_RETURN] || keys[SDL_SCANCODE_KP_ENTER] || keys[SDL_SCANCODE_TAB])) return;
+    if ((mods & (SDL_KMOD_CTRL | SDL_KMOD_SHIFT)) && live_agent_tools()) {
+        int pause = live_agent_hotkey();
+        /* Keep the agent shortcuts out of gameplay, including Shift's trigger during Ctrl+Shift. */
+        if (keys[pause] || keys[SDL_SCANCODE_S] || ((mods & SDL_KMOD_CTRL) && (mods & SDL_KMOD_SHIFT))) {
+            memcpy(filtered, keys, sizeof filtered);
+            filtered[pause] = filtered[SDL_SCANCODE_S] = false;
+            filtered[SDL_SCANCODE_LCTRL] = filtered[SDL_SCANCODE_RCTRL] = false;
+            filtered[SDL_SCANCODE_LSHIFT] = filtered[SDL_SCANCODE_RSHIFT] = false;
+            keys = filtered;
+        }
+    }
     input_kbm_read(keys, k);
 }
 
@@ -274,18 +288,19 @@ u32 host_pads_read(HostPad pad[HOST_PADS])
     const u32 n = cap > HOST_GAME_PADS ? (u32)cap : (u32)HOST_GAME_PADS; /* players 1..4, or as many as the cap */
     KbmPad kbm = {0};
     u32 connected = input_script_players(), own = 0, load = autoload_buttons(&own); /* autoload.c: a load it drives */
+    int human = 0; /* a device or the keyboard was used this tick (live_agent_pads' human pause) */
     pad_style_tick();
     if (input_live() && input_sdl_ready()) {
         pad_virtual_tick(); /* --virtual-pad: a test driver's SDL gamepad, pressed before the devices are read */
         read_keyboard(SDL_GetKeyboardState(NULL), &kbm);
-        if (kbm.any) pad_style_used(0u);
+        if (kbm.any) pad_style_used(0u), human = 1;
         input_scan_devices(cap), console_pads_changed();
         for (int i = 0; i < g_dev_n; i++) {
             PadState one = read_device(&g_dev[i]);
             if (!device_in_use(&g_dev[i], &one)) one = (PadState){0};
             claim_player(&g_dev[i], &one);
             if (g_dev[i].player == NO_PLAYER) continue;
-            if (one.b || abs(one.x) >= RS_ON || abs(one.y) >= RS_ON || one.l >= TRIGGER_USED || one.r >= TRIGGER_USED) pad_style_used(g_dev[i].id);
+            if (one.b || abs(one.x) >= RS_ON || abs(one.y) >= RS_ON || one.l >= TRIGGER_USED || one.r >= TRIGGER_USED) pad_style_used(g_dev[i].id), human = 1;
             merge(&s[g_dev[i].player], &one);
             connected |= 1u << g_dev[i].player;
         }
@@ -321,7 +336,8 @@ u32 host_pads_read(HostPad pad[HOST_PADS])
     if (!g_right[0][0]) g_right[0][0] = (s8)(kbm.b & HOST_PAD_RS_LEFT ? -128 : kbm.b & HOST_PAD_RS_RIGHT ? 127 : 0);
     if (!g_right[0][1]) g_right[0][1] = (s8)(kbm.b & HOST_PAD_RS_UP ? -128 : kbm.b & HOST_PAD_RS_DOWN ? 127 : 0);
     port_twin_apply(pad);
-    qa_step_pad(&pad[0]);
+    connected |= qa_step_pads(pad, n, g_right); /* --step-ipc: a step's pads, players 1.. */
+    connected |= live_agent_pads(pad, n, g_right, human); /* --agent-tools: leased virtual seats, recorded below */
     if (!session_inputs_deferred()) {
         session_pad(&pad[0]); /* recorded, or the replay's */
         for (u32 p = 0; p < n; p++) /* players 2..8 and the right sticks too, so a game several play replays */

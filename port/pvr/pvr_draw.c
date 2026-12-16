@@ -9,10 +9,12 @@
 #include <string.h>
 #include "pvr_pipeline.h"
 #include "pvr_fcap.h"
+#include "pvr_chan.h"
 #include "scene_radar.h"
 #include "platform.h"
 #include "prof.h"
 #include "play_stats.h"
+#include "qa_step.h"
 #include <d3d11_1.h> /* ClearView, for a clear within the global clip */
 
 #define DEPTH_NEVER 0u
@@ -112,6 +114,7 @@ static void draw_list(u32 pass, u32 list, int autosort)
         if (scene_radar_active) radar_batch(s, b);
         t = perf_timer_begin();
         ID3D11DeviceContext_Draw(g_gfx.ctx, b->count, b->first);
+        if (fcap_draw_sink && !g_pvr_fcap_scene) pvr_capture_draw(s, b, g_pvr_batch_srvs[i] != NULL, autosort);
         perf_timer_end(PVR_T_DRAW, t);
     }
 }
@@ -141,6 +144,7 @@ static int draw_scene(const PvrPass *passes, int reuse)
     f32 bg[4], scale;
     u64 t;
     if (!pvr_upload_scene(g_sc, reuse, g_kept, &scale)) return 0;
+    void (*capture)(const char *) = reuse ? NULL : fcap_list_sink;
     pvr_argb_float(g_pvr_drawn->bg_argb[0] | 0xff000000u, bg);
     t = perf_timer_begin();
     if (!g_pvr_keep) {
@@ -149,6 +153,7 @@ static int draw_scene(const PvrPass *passes, int reuse)
     }
     perf_timer_end(PVR_T_CLEAR, t);
     pvr_bind_pipeline(g_gpu_blend);
+    if (capture) capture("bg_clear");
     for (u32 p = 0; p < g_sc->passes; p++) {
         t = perf_timer_begin();
         if (p == 0 || passes[p].z_clear) {
@@ -158,8 +163,12 @@ static int draw_scene(const PvrPass *passes, int reuse)
             if (g_pvr_fcap_scene) pvr_capture_clear("depth_stencil", p, NULL, depth);
         }
         perf_timer_end(PVR_T_CLEAR, t);
+        pvr_chan_list(p, PVRX_LIST_OPAQUE, 0, g_sc, capture != NULL, g_gpu_blend);
         draw_list(p, PVRX_LIST_OPAQUE, 0);
+        if (capture) capture("opaque");
+        pvr_chan_list(p, PVRX_LIST_PUNCH, 0, g_sc, capture != NULL, g_gpu_blend);
         draw_list(p, PVRX_LIST_PUNCH, 0);
+        if (capture) capture("punch_through");
         if (g_sc->range[p][PVRX_LIST_OPAQUE_MOD][1] > g_sc->range[p][PVRX_LIST_OPAQUE_MOD][0]) {
             t = perf_timer_begin();
             if (g_pvr_fcap_scene) pvr_capture_list(p, PVRX_LIST_OPAQUE_MOD);
@@ -167,7 +176,10 @@ static int draw_scene(const PvrPass *passes, int reuse)
             perf_timer_end(PVR_T_PASSES, t);
             pvr_bind_pipeline(g_gpu_blend);
         }
+        if (capture) capture("modvol");
+        pvr_chan_list(p, PVRX_LIST_TRANSLUCENT, passes[p].autosort, g_sc, capture != NULL, g_gpu_blend);
         draw_translucent(&passes[p], p);
+        if (capture) capture("translucent"); /* includes the OIT resolve */
     }
     ID3D11DeviceContext_OMSetRenderTargets(cx, 0, NULL, NULL);
     return 1;
@@ -248,8 +260,16 @@ static int keep_scanout(const PvrScene *s, const PvrLateUpload *uploads, u32 n)
 static int render(const PvrPass *passes, u32 count, const PvrLateUpload *uploads, u32 n)
 {
     port_vram_sync(); /* what guest code stored into texture memory since the last render */
+    if (pvr_snapshot_render) pvr_snapshot_render(passes, count);
+    /* --headless-skip-draw: a blank nobody will look at keeps the slot's bookkeeping and draws nothing. A render over
+     * late uploads is drawn: the next one may keep its picture (keep_scanout). */
+    if (qa_step_skip_draw() && !fcap_list_sink && !n && !g_pvr_capture_request && !g_pvr_pack_pending && !gfx_capture_asked()) {
+        pvr_slot_begin(), pvr_take_keep();
+        g_scanout = 0, g_last_frame = NULL;
+        return 1;
+    }
     u64 pt = prof_begin(PROF_D3D);
-    int check = uploads && (n || (g_scanout && g_held_writes == pvr_tex_writes())) && pvr_slot_alone();
+    int check = uploads && !fcap_list_sink && (n || (g_scanout && g_held_writes == pvr_tex_writes())) && pvr_slot_alone();
     int early = !check && !g_fcap_on && !g_pvr_capture_request && pvr_slot_alone() &&
         pvr_blend_early_parse(g_scenes, passes, count); /* --interp-early: parsed, paired */
     u64 lt = perf_timer_begin();

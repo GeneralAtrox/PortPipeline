@@ -15,6 +15,8 @@
 #include <string.h>
 #include <windows.h>
 #include "audio_out.h"
+#include "qa_export.h"
+#include "dc_qa_snapshot.h"
 #include "aica.h"
 #include "audio_stems.h"
 #include "gfx.h"
@@ -168,6 +170,7 @@ static u32 mix_chunk(s16 *frames)
             frames[i] = (s16)(v > 32767 ? 32767 : v < -32768 ? -32768 : v);
         }
     }
+    if (qa_audio_on) qa_export_pcm(frames, n, AICA_RATE);
     aica_next_frames(aica_vblank_frames(g_ticks));
     if (g_dump != INVALID_HANDLE_VALUE && !dc_net_silent()) {
         DWORD put;
@@ -239,6 +242,7 @@ static void tick(void *arg)
 {
     static s16 frames[2 * AICA_VBLANK_MAX_FRAMES];
     (void)arg;
+    if (dc_snapshot_requested) dc_snapshot_before_mix();
     u32 n = mix_chunk(frames), ahead = session_mix_ahead_replayed();
     if (ahead) { /* a replay: the recorded run mixed these ahead of its clock here */
         session_mix_ahead(ahead);

@@ -50,6 +50,13 @@ const FrameInfo *frame_history(int age, const u32 **rgba)
     return s ? &s->meta.info : NULL;
 }
 
+const FrameInfo *frame_recent(const u32 **rgba)
+{
+    Sample *s = recent && used ? &recent[(head + RECENT - 1) % RECENT] : NULL;
+    if (rgba) *rgba = s ? s->rgba : NULL;
+    return s ? &s->meta.info : NULL;
+}
+
 void frame_history_fields(int age)
 {
     Sample *s = at(age);

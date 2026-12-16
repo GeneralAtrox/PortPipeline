@@ -2,7 +2,7 @@
 Nearest existing: tools/qa/qa_incremental.py - tracks per-stage freshness stamps; this orchestrates Stages 1-4 end
 to end, holds the shared vision model server, and stamps what passed.
   py -3.12 tools/qa/run_4stage.py --game <slug|key|all> [--stages 1,2,3,4] [--minutes 5]
-        [--vlm-preset alienware-volume|interactive] [--endpoint URL] [--dry-run] [--force]
+        [--vlm-preset rtx5080-volume|interactive] [--endpoint URL] [--dry-run] [--force]
 0 skips fresh stages; 1 boot; 2 level sweep; 3 one player and audio gate; 4 co-op, audio gate and netplay.
 Model: LLAMA_SERVER, VLM_MODEL, VLM_MMPROJ; --endpoint is its failover. Exit 1 failed, 2 blocked; results in .work/qa4.
 """
@@ -15,11 +15,12 @@ import shutil
 import subprocess
 import sys
 import time
-from types import SimpleNamespace
 
 ROOT = Path(__file__).resolve().parents[2]
 sys.path.insert(0, str(ROOT))
 sys.path += [str(ROOT / 'tools'), str(ROOT / 'tools/qa'), str(ROOT / 'tools/blackbox')]
+from tools.qa import vlm_server, sweep_options
+from tools.qa.sweep_options import Model, Stop
 import qa_incremental                                                    # noqa: E402
 from tools import bounded                                                # noqa: E402
 
@@ -27,43 +28,6 @@ if sys.path[0] == str(ROOT / 'tools'):      # qa_incremental put it first, where
     sys.path.pop(0)
 library = qa_incremental.library
 TARGETS = ('dreamcast_sh4', 'saturn_sh2', 'gamecube_ppc', 'gba_arm7', 'xbox_x86', 'xbox360_ppc')
-LOCAL_PORT = 11558
-
-
-class Stop(Exception):
-    """Stop(status, note): FAIL (stamped), BLOCKED (the stage could not judge the game) or N/A."""
-
-
-class Model:
-    """The one vision model server every Stage 3 and 4 shares, started at the first that needs it."""
-
-    def __init__(self, args):
-        import magnus_vlm as presets
-        exe = os.environ.get('LLAMA_SERVER', 'llama-server')
-        model = str(Path(os.environ.get('VLM_MODEL', presets.MODEL)).resolve())
-        mmproj = str(Path(os.environ.get('VLM_MMPROJ', presets.MMPROJ)).resolve())
-        self.args, self.held, self.urls, self.why = args, None, None, ''
-        self.settings = SimpleNamespace(
-            server=shutil.which(exe) or exe, model=model, mmproj=mmproj, local=True, host='', port=LOCAL_PORT,
-            remote_port=LOCAL_PORT, alias='lumine2-en', lookup_ngram_min=0, draft_max=8,
-            log=str(args.out / 'llama.log'), silence=60, load_timeout=240, **presets.PRESETS[args.vlm_preset])
-
-    def endpoints(self):
-        if self.urls is None:
-            self.urls = [self.args.endpoint] if self.args.endpoint else []
-            try:
-                if not self.args.dry_run:
-                    files = (self.settings.server, self.settings.model, self.settings.mmproj)
-                    if missing := [f for f in files if not Path(f).is_file()]:
-                        raise OSError(f'missing {", ".join(missing)}')
-                    import magnus_vlm
-                    self.held = magnus_vlm.Server(self.settings).__enter__()
-                self.urls.insert(0, f'http://127.0.0.1:{LOCAL_PORT}')
-            except (OSError, RuntimeError, TimeoutError) as error:
-                self.why = str(error)
-        if not self.urls:
-            raise Stop('BLOCKED', f'no model server ({self.why}) and no --endpoint')
-        return self.urls
 
 
 def choose(name):
@@ -191,15 +155,20 @@ def stage2(ctx):
     if not ctx.dry and library.read(levels).get('status') != 'ready':
         raise Stop('BLOCKED', f"level manifest not ready: {library.read(levels).get('reason') or 'level_finder.log'}")
     out = ctx.dir / 'sweep'
-    code = ctx.step('level_sweep', 'tools/qa/level_sweep.py', [slug, '--save-checkpoints', '--ref-compare', 'all',
-                    '--triage-on-flag', 'passes,rdc', '--out', out], 4 * 3600)
+    options = sweep_options.forward(ctx.args, ctx.model)
+    limit = sweep_options.timeout(ctx.args, len(library.read(levels).get('levels', [])))
+    code = ctx.step('level_sweep', 'tools/qa/level_sweep.py', [slug, *options, '--out', out], limit)
     if ctx.dry:
         return
+    if code == 2 and sweep_options.custom(ctx.args):
+        raise Stop('BLOCKED', f'cannot start sweep, see {ctx.dir / "level_sweep.log"}')
     rows = library.read(out / 'level_sweep.json').get('levels', [])
     failed = [row['id'] for row in rows if row['status'] == 'FAIL']
     for row in rows:                          # a passing level's state and GPU pack are spent
-        if row['status'] == 'PASS' and row.get('checkpoint'):
+        if row['status'] == 'PASS' and row.get('checkpoint') and not sweep_options.custom(ctx.args):
             shutil.rmtree((out / row['checkpoint']).parent, ignore_errors=True)
+    if sweep_options.custom(ctx.args):
+        ctx.notes.append(str(out / 'COMPLETE_COVERAGE_REPORT.md'))
     if code or failed or not rows:
         raise Stop('FAIL', f"{len(failed)} of {len(rows)} levels fail {' '.join(failed[:8])} (exit {code}, {out})")
     ctx.notes.append(f"{len(rows)} levels, {sum(row['status'] == 'WARN' for row in rows)} WARN")
@@ -210,10 +179,11 @@ def play(ctx, players, on):
     minutes, urls = ctx.args.minutes, ctx.model.endpoints()
     data, launch = stage_guide(ctx.game, on, players)
     common = ['--exe', ctx.exe, '--disc', ctx.disc, '--console', ctx.game['console']]
+    model_id = ['--model-id', ctx.args.vlm_model] if ctx.args.vlm_url and ctx.args.vlm_model else []
     code = ctx.step('coop', 'tools/blackbox/blackbox_coop.py', [*common, '--out', ctx.dir, '--game',
                     ctx.guide(ctx.dir / 'guide', data), '--players', players, '--minutes', f'{minutes:g}',
                     '--parallel', ctx.model.settings.parallel, *(w for url in urls for w in ('--endpoint', url)),
-                    *ctx.extra], int(900 + minutes * 600))
+                    *model_id, *ctx.extra], int(900 + minutes * 600))
     recording, stop = ctx.dir / 'session.ptrec', '<last vblank>'
     if not ctx.dry:
         if code:
@@ -292,8 +262,10 @@ def game_run(args, game, commit, wanted, model, rows):
     if dry:
         print(f"# {game['key']} ({game['slug']}, {game['target']})")
     for number in wanted:
-        state, why, _, key = (qa_incremental.status(game, commit, number, also) if built
-                              else ('STALE', 'no executable', None, None))
+        custom = number == '2' and sweep_options.custom(args)
+        state, why, _, key = (('STALE', 'explicit sweep', None, None) if custom else
+                              qa_incremental.status(game, commit, number, also) if built else
+                              ('STALE', 'no executable', None, None))
         if dry:
             print(f'stage 0 qa_incremental {number}: {state} ({why}){" forced" if args.force else ""}')
         if state == 'FRESH' and not args.force:
@@ -304,7 +276,7 @@ def game_run(args, game, commit, wanted, model, rows):
             result = dict(status='BLOCKED', note='Stage 1 failed', seconds=0)
         else:
             result = one_stage(args, game, number, model)
-            if not dry and result['status'] in ('PASS', 'FAIL'):
+            if not dry and not custom and result['status'] in ('PASS', 'FAIL'):
                 stamp = qa_incremental.read_stamp(game)
                 qa_incremental.record(game, stamp, number, key, result['status'].lower(), result['note'])
         row['stages'][number] = result
@@ -320,12 +292,13 @@ def main(argv=None):
     ap.add_argument('--game', required=True, help='a qa_scenes slug, a library key, or all')
     ap.add_argument('--stages', default='1,2,3,4')
     ap.add_argument('--minutes', type=float, default=5.0, help='game minutes of Stages 3 and 4')
-    ap.add_argument('--vlm-preset', choices=('alienware-volume', 'interactive'), default='alienware-volume')
+    sweep_options.add(ap)
     ap.add_argument('--endpoint', help='a second model server for failover, or the only one')
     ap.add_argument('--out', type=lambda p: Path(p).resolve(), default=ROOT / '.work/qa4')
     ap.add_argument('--dry-run', action='store_true', help='print what would run; start nothing')
     ap.add_argument('--force', action='store_true', help='run stages that are fresh')
     args = ap.parse_args(argv)
+    sweep_options.validate(ap, args)
     wanted = sorted({s.strip() for s in args.stages.split(',') if s.strip()})
     if not wanted or set(wanted) - set(RUNNERS):
         ap.error('--stages takes numbers from 1 to 4')
@@ -336,9 +309,8 @@ def main(argv=None):
         temp = args.out / 'tmp'
         temp.mkdir(parents=True, exist_ok=True)
         os.environ.update(TEMP=str(temp), TMP=str(temp), SDL_AUDIODRIVER='dummy')     # every child's
-    elif set(wanted) & {'3', '4'}:
-        import magnus_vlm
-        print('stage 0 model server:', subprocess.list2cmdline(magnus_vlm.server_command(model.settings)))
+    elif not args.vlm_url and (set(wanted) & {'3', '4'} or '2' in wanted and args.vlm_play):
+        print('stage 0 model server:', subprocess.list2cmdline(vlm_server.server_command(model.settings)))
     try:
         for game in games:
             game_run(args, game, commits[game['key']], wanted, model, rows)

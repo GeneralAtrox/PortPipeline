@@ -21,7 +21,7 @@ def build(exe, source=None):
     out = exe.parent
     obj = out / "obj_pvr"
     obj.mkdir(parents=True, exist_ok=True)
-    (obj / "port_config.h").write_text('#define PORT_GAME_ID "replay"\n', encoding="ascii")
+    (obj / "port_config.h").write_text('#define PORT_GAME_ID "replay"\n#define PORT_PRESENT_THREAD 0\n', encoding="ascii")
     vc = build_native.vcvars64(32)
     cmake = (PORT / "CMakeLists.txt").read_text(encoding="utf-8")
     shaders = re.findall(r'/T (\w+_5_0) /E (\w+) /Vn (g_pvr_\w+) /Fh "\$\{PORT_SHADERS\}/(\w+\.h)"\s+'

@@ -314,6 +314,7 @@ int xbp_d3d_call(const char *name, XbCpu *c, u32 *ret)
     xbp_block_sync_recording();
     xbp_push_flush();
     if (g_xbp_pack_on) xbp_pack_call(name, c);
+    xbp_qasnap_call(name, c);
     for (u32 k = 0; k < D3D_TABLES; k++) {
         int done = k_tables[k](name, c, ret);
         if (done >= 0) {
@@ -352,6 +353,7 @@ int xbp_d3d_role(const XbpFn *f, XbCpu *c, u32 *ret)
     xbp_block_sync_recording();
     xbp_push_flush();
     if (g_xbp_pack_on) xbp_pack_call(f->name, c);
+    xbp_qasnap_call(f->name, c);
     if (binding->table == D3D_UNKNOWN) {
         if (g_fcap_on) xbp_fcap_call(f->name, 0);
         return 0;

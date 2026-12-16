@@ -13,6 +13,9 @@
 #define GX_PACK_DEPTH 0x10000002u
 #define GX_PACK_EFB_TEXTURE 0x10000003u
 
+#ifndef GC_GPU_REPLAY
+#include "gc_qa_snapshot.h"
+#endif
 extern int gx_pack_on;
 extern int gx_fcap_ok;
 void gx_pack_init(void);
@@ -25,6 +28,9 @@ void gx_pack_surface(u32 address, ID3D11Texture2D *texture, const u32 *header, u
 static inline u8 *gx_mem(u32 address, u32 size)
 {
     u8 *p = gc_ram(address, size);
+#ifndef GC_GPU_REPLAY
+    if (gc_snapshot_on && p && size) gc_snapshot_mem(p, size);
+#endif
     if (gx_pack_on && p && size) gx_pack_mem(p, size);
     return p;
 }

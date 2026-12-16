@@ -1,0 +1,40 @@
+{
+  "game": "fullauto",
+  "title": "Full Auto",
+  "console": "xbox360",
+  "scenes": [
+    {
+      "id": "title",
+      "frame": 1200,
+      "fast": true,
+      "world": false,
+      "input": "START@830+5,START@1150+5"
+    },
+    {
+      "id": "menu",
+      "frame": 1500,
+      "fast": false,
+      "world": false,
+      "input": "START@830+5,START@1150+5,START@1320+5"
+    },
+    {
+      "id": "level_1",
+      "frame": 3750,
+      "fast": false,
+      "world": true,
+      "input": "START@830+5,START@1150+5,START@1320+5,START@1510+5,A@1810+5,A@2380+5,A@2540+5,A@2710+5,A@3240+5,A@3410+5,RT@3420+90,LSRIGHT@3510+8,RT@3510+8,RT@3518+82,LSLEFT@3600+8,RT@3600+8,RT@3608+82,LSRIGHT@3690+8,RT@3690+8,RT@3698+82",
+      "stems": [
+        "music",
+        "sfx",
+        "voices"
+      ]
+    },
+    {
+      "id": "arena",
+      "frame": 4500,
+      "fast": false,
+      "world": true,
+      "input": "START@830+5,START@1150+5,START@1320+5,START@1510+5,A@1810+5,A@2380+5,A@2540+5,A@2710+5,A@3240+5,A@3410+5,RT@3420+90,LSRIGHT@3510+8,RT@3510+8,RT@3518+82,LSLEFT@3600+8,RT@3600+8,RT@3608+82,LSRIGHT@3690+8,RT@3690+8,RT@3698+82,RT@3780+90,LSRIGHT@3870+8,RT@3870+8,RT@3878+82,LSLEFT@3960+8,RT@3960+8,RT@3968+82,LSRIGHT@4050+8,RT@4050+8,RT@4058+82,RT@4140+90,LSRIGHT@4230+8,RT@4230+8,RT@4238+82,LSRIGHT@4320+18,RT@4320+18,RT@4338+72,LSRIGHT@4410+8,RT@4410+8,RT@4418+82"
+    }
+  ]
+}

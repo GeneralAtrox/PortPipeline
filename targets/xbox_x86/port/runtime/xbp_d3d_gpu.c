@@ -7,6 +7,7 @@
 #include "present.h"
 #include "host.h"
 #include "frame_capture.h"
+#include "qa_step.h"
 #include "xbp_local.h"
 #ifndef XBP_GPU_REPLAY
 #include "draw_split.h"
@@ -50,7 +51,7 @@ static u32 s_width, s_height, s_samples;
 #include "xbp_d3d_scale.h"
 #include "xbp_d3d_targets.h"
 
-static u32 s_bkey[NCACHE], s_rkey[NCACHE];
+static u32 s_bkey[NCACHE];
 static ID3D11BlendState *s_bs[NCACHE];
 static ID3D11DepthStencilState *s_dss[NCACHE];
 static ID3D11RasterizerState *s_rs[NCACHE];
@@ -82,6 +83,14 @@ void *xbp_gpu_target(void)
     return s_back.resolved;
 }
 
+/* --headless-skip-draw: the back buffer of a blank nobody will look at is not drawn. An offscreen target (a shadow, a
+ * portrait) keeps its picture for later frames, so it is always drawn; so is everything a visibility test counts. */
+static int unseen(void)
+{
+    return qa_step_skip_draw() && g_xd.rt == g_xd.backbuffer && !xbp_query_counting() && !g_xbp_passes_on &&
+           !g_xbp_pack_armed && g_xbp_max_draw == ~0u && !xbp_shot_listed();
+}
+
 void xbp_gpu_clear(u32 flags, u32 argb, f32x z, u32 stencil)
 {
     float col[4] = {((argb >> 16) & 255u) / 255.0f, ((argb >> 8) & 255u) / 255.0f, (argb & 255u) / 255.0f, (argb >> 24) / 255.0f};
@@ -89,9 +98,10 @@ void xbp_gpu_clear(u32 flags, u32 argb, f32x z, u32 stencil)
     ID3D11RenderTargetView *rtv;
     ID3D11DepthStencilView *dsv;
     if (g_fcap_on && s_ok) xbp_fcap_clear(flags, argb, z, stencil);
-    if (!s_ok) return;
+    if (!s_ok || unseen()) return;
     gfx_lock();
     rtv = render_target(), dsv = depth_target();
+    if (g_xbp_passes_on) xbp_passes_clear(rtv, flags, argb);
     if (rtv && (flags & 0xF0u)) ID3D11DeviceContext_ClearRenderTargetView(g_gfx.ctx, rtv, col);
     if (dsv && ds) ID3D11DeviceContext_ClearDepthStencilView(g_gfx.ctx, dsv, ds, z < 0 ? 0 : z > 1 ? 1 : z, (UINT8)stencil);
     gfx_unlock();
@@ -130,21 +140,33 @@ static int slot(u32 *keys, void **objs, u32 key)
 }
 #include "xbp_d3d_blend.h"
 #include "xbp_d3d_depth.h"
+#include "xbp_d3d_lines.h"
 
-static ID3D11RasterizerState *raster_state(int points)
+static ID3D11RasterizerState *raster_state(int topo)
 {
+    static D3D11_RASTERIZER_DESC keys[NCACHE];
+    static u32 replace;
     u32 cull = g_xd.cull == 0x900u ? 1u : g_xd.cull == 0x901u ? 2u : 0, wire = g_xd.fill == 0x1B01u;
-    if (points) cull = wire = 0;
-    u32 key = cull | wire << 2;
-    int i = slot(s_rkey, (void **)s_rs, key);
-    D3D11_RASTERIZER_DESC d;
-    if (i >= 0) return s_rs[i];
-    i = -i - 1;
-    if (s_rs[i]) ID3D11RasterizerState_Release(s_rs[i]), s_rs[i] = NULL;
-    memset(&d, 0, sizeof d);
+    D3D11_RASTERIZER_DESC d = {0};
+    if (topo != XG_TRIS) cull = wire = 0;
     d.FillMode = wire ? D3D11_FILL_WIREFRAME : D3D11_FILL_SOLID, d.DepthClipEnable = TRUE;
-    d.MultisampleEnable = s_samples > 1;
+    d.MultisampleEnable = s_samples > 1, d.ScissorEnable = g_xd.scissor_count != 0;
     d.CullMode = cull == 1u ? D3D11_CULL_FRONT : cull == 2u ? D3D11_CULL_BACK : D3D11_CULL_NONE;
+    if (topo == XG_TRIS && g_xd.simple[wire ? 0xD : 0xE]) {
+        float units;
+        memcpy(&units, &g_xd.simple[0x22], sizeof units);
+        memcpy(&d.SlopeScaledDepthBias, &g_xd.simple[0x21], sizeof units);
+        d.DepthBias = (INT)fmaxf(-16777215, fminf(16777215, units));
+    }
+    u32 i;
+    for (i = 0; i < NCACHE && s_rs[i]; ++i)
+        if (!memcmp(&d, &keys[i], sizeof d)) return s_rs[i];
+    if (i == NCACHE) {
+        i = replace++ % NCACHE;
+        ID3D11RasterizerState_Release(s_rs[i]);
+        s_rs[i] = NULL;
+    }
+    keys[i] = d;
     ID3D11Device_CreateRasterizerState(g_gfx.dev, &d, &s_rs[i]);
     return s_rs[i];
 }
@@ -160,29 +182,6 @@ static void *map(ID3D11Buffer *b, u32 *pos, u32 n, u32 cap)
 }
 
 #include "xbp_d3d_constants.h"
-#include <d3dcompiler.h>
-
-/* The base compiles vertex/pixel pairs. Compile the point expansion stage on first use. */
-static ID3D11GeometryShader *point_shader(void)
-{
-    static ID3D11GeometryShader *shader;
-    static int tried;
-    if (tried) return shader;
-    tried = 1;
-    HMODULE dll = LoadLibraryW(L"d3dcompiler_47.dll");
-    pD3DCompile fn = dll ? (pD3DCompile)(void *)GetProcAddress(dll, "D3DCompile") : NULL;
-    ID3DBlob *code = NULL, *err = NULL;
-    HRESULT hr = fn ? fn(k_main, strlen(k_main), "xbp_points", NULL, NULL, "gs_points", "gs_5_0", 0, 0, &code, &err) : E_FAIL;
-    if (SUCCEEDED(hr))
-        hr = ID3D11Device_CreateGeometryShader(g_gfx.dev, ID3D10Blob_GetBufferPointer(code),
-                                              ID3D10Blob_GetBufferSize(code), NULL, &shader);
-    if (FAILED(hr)) port_log("d3d: gs_points failed (%08lx): %s\n", (unsigned long)hr,
-                             err ? (const char *)ID3D10Blob_GetBufferPointer(err) : "");
-    if (err) ID3D10Blob_Release(err);
-    if (code) ID3D10Blob_Release(code);
-    if (dll) FreeLibrary(dll);
-    return shader;
-}
 
 void xbp_gpu_draw(int topo, const XbpHv *v, u32 nv, const u32 *idx, u32 ni, int pre, const XbpVshBatch *job)
 {
@@ -203,7 +202,7 @@ void xbp_gpu_draw(int topo, const XbpHv *v, u32 nv, const u32 *idx, u32 ni, int 
     u32 vbase, ibase;
     float factor[4];
     ID3D11SamplerState *samp[4] = {NULL};
-    if (!s_ok || !ni || nv > RING_V || ni > RING_I) return;
+    if (!s_ok || !ni || nv > RING_V || ni > RING_I || unseen()) return;
     u32 kind = !program ? 0u : detail_blend(program) ? 2u : 1u;
     ps = draw_shader(program, kind);
     if (!ps) return;
@@ -282,8 +281,9 @@ void xbp_gpu_draw(int topo, const XbpHv *v, u32 nv, const u32 *idx, u32 ni, int 
     if (full) scale_view(&vp);
     int fitted = wide && !scene && !composite && !covers_screen(v, nv, textures != 0);
     if (fitted) fit_ui(&vp);
-    ID3D11GeometryShader *expand = topo == XG_POINTS ? point_shader() : NULL;
-    float width = full && expand ? (float)s_height / (float)s_h : 1.0f;
+    float width = topo == XG_LINES ? (float)(g_xd.simple[0x20] & 511u) * 0.125f : 1.0f;
+    if (full && topo != XG_TRIS) width *= (float)s_height / (float)s_h;
+    ID3D11GeometryShader *expand = topo == XG_POINTS || width > 1.0f ? expand_shader(topo) : NULL;
     if (sprite) textures |= 0x100u; /* generated coordinates, even at native resolution */
     if (!update_constants(program, kind, textures, ti, expand ? &vp : NULL, width)) {
         gfx_unlock();
@@ -300,7 +300,7 @@ void xbp_gpu_draw(int topo, const XbpHv *v, u32 nv, const u32 *idx, u32 ni, int 
     blend_factor(factor);
     ID3D11DeviceContext_OMSetBlendState(c, blend_state(), factor, 0xFFFFFFFFu);
     ID3D11DeviceContext_OMSetDepthStencilState(c, depth_state(), g_xd.simple[0x1A] & 255u);
-    ID3D11DeviceContext_RSSetState(c, raster_state(expand != NULL));
+    ID3D11DeviceContext_RSSetState(c, raster_state(topo));
     ID3D11DeviceContext_RSSetViewports(c, 1, &vp);
     ID3D11DeviceContext_IASetPrimitiveTopology(c, tp[topo]);
     if (!s_draw_pipeline_bound) {
@@ -318,11 +318,16 @@ void xbp_gpu_draw(int topo, const XbpHv *v, u32 nv, const u32 *idx, u32 ni, int 
         memcpy(s_bound_srv, srv, sizeof srv);
     }
     ID3D11DeviceContext_PSSetSamplers(c, 0, slots, samp);
+    if (g_xbp_passes_on) xbp_passes_draw(rtv, topo, v, nv, ni, pre);
     if (expand) {
         ID3D11DeviceContext_GSSetShader(c, expand, NULL, 0);
         ID3D11DeviceContext_GSSetConstantBuffers(c, 0, 1, &s_cb);
     }
-    ID3D11DeviceContext_DrawIndexed(c, ni, ibase, 0);
+    if (g_xbp_chan_on)
+        xbp_chan_draw(ps == s_program, ni, ibase, full ? (float)s_width / (float)s_w : 1.0f, full ? (float)s_height / (float)s_h : 1.0f);
+    xbp_scissor_draw(c, ni, ibase, full ? (float)s_width / (float)s_w : 1.0f, full ? (float)s_height / (float)s_h : 1.0f);
+    if (fcap_draw_sink && !g_fcap_on && g_xbp_max_draw == ~0u)
+        xbp_fcap_draw(topo, v, nv, ni, pre, srv[0] ? srv[0] : srv[4]);
     if (expand) ID3D11DeviceContext_GSSetShader(c, NULL, NULL, 0);
     gfx_unlock();
 }
@@ -335,6 +340,7 @@ void xbp_gpu_present(void)
     D3D11_VIEWPORT vp;
     u32 r[4];
     if (g_fcap_on) xbp_fcap_present();
+    if (g_xbp_passes_on) xbp_passes_present();
     if (g_xbp_pack_armed) xbp_pack_swap(g_xd.frames);
     if (s_ok && g_gfx.draw_rtv) {
         gfx_lock();

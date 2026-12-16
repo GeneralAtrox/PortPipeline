@@ -15,7 +15,7 @@ extern Gba gba_machine;
 static ID3D11Texture2D *s_texture;
 const PortConsole port_console = {
     "gba", "Game Boy Advance", GBA_GAME_NAME, "GBA port 1",
-    GBA_W, GBA_H, 60, PORT_CONSOLE_FCAP | PORT_CONSOLE_SPEED, 0, NULL
+    GBA_W, GBA_H, 60, PORT_CONSOLE_FCAP | PORT_CONSOLE_SPEED | PORT_CONSOLE_STEP_LITE, 0, NULL
 };
 const PortOptions port_console_options = {NULL, 0};
 #ifndef GBA_GAME_OPTIONS
@@ -72,6 +72,17 @@ int console_capture_bmp(const char *path)
         written += fwrite(row, 1, sizeof row, file);
     }
     return fclose(file) == 0 && written == 54 + GBA_W * GBA_H * 3;
+}
+
+/* The LCD sampled to w x h RGB8 (--step-ipc shot_rgb): read from RAM, no file. */
+int console_capture_rgb(u8 *rgb, u32 w, u32 h)
+{
+    for (u32 y = 0; y < h; y++)
+        for (u32 x = 0; x < w; x++, rgb += 3) {
+            u32 c = gba_machine.rgba[y * GBA_H / h][x * GBA_W / w];
+            rgb[0] = (u8)c, rgb[1] = (u8)(c >> 8), rgb[2] = (u8)(c >> 16);
+        }
+    return 1;
 }
 
 void console_view(PortView *v) { cpu_present_view(v); }

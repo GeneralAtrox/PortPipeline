@@ -9,6 +9,7 @@
 #include "console.h"
 #include "host.h"
 #include "show_count.h"
+#include "renderdoc_cap.h"
 #pragma warning(push)
 #pragma warning(disable : 4201)
 #include <d3dcompiler.h>
@@ -173,7 +174,7 @@ int gfx_make_swap_chain(IDXGIFactory2 *factory)
 
 /* The start-up picture. The window is shown when it is made (host_window_open), and before this the first Present was
  * the game's first frame, after the whole of the game's start-up (loading, the disc, its first tick): for that long the
- * window showed nothing of ours, on MAGNUS and the user's laptop about 2.3 s of an unpainted or stale window. The 1 s
+ * window showed nothing of ours, on both test laptops about 2.3 s of an unpainted or stale window. The 1 s
  * forced Present (present.c's show_overdue) could not cover it: it is reached only from present_show, so only once the
  * game hands a frame over; it guards against lost latency counts, it is no keep-alive. So the swap chain's back buffer
  * is cleared to the border colour and presented once, straight after the swap chain is made, with a latency count like
@@ -250,6 +251,7 @@ int gfx_init(void)
     } else {
         gfx_window_made();
     }
+    rdc_pre_device_init();
     if (FAILED(CreateDXGIFactory2(0, &IID_IDXGIFactory2, (void **)&factory))) {
         port_log("gfx: CreateDXGIFactory2 failed\n");
         return 0;
@@ -257,6 +259,7 @@ int gfx_init(void)
     ok = gfx_make_device(factory) && (g_gfx.headless || gfx_make_swap_chain(factory)) &&
          gfx_resize(g_gfx.out_w, g_gfx.out_h);
     IDXGIFactory2_Release(factory);
+    if (ok) rdc_post_device_init(g_gfx.dev);
     if (ok && g_gfx.swap) gfx_startup_present();
     if (ok)
         port_log("gfx: output %ux%u, frame %ux%u%s\n", g_gfx.out_w, g_gfx.out_h, g_gfx.frame_w, g_gfx.frame_h,

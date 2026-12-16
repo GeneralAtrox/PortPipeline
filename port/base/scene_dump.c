@@ -28,6 +28,7 @@
 #include "qa_force.h"
 #include "qa_trace.h"
 #include "qa_step.h"
+#include "live_agent_ipc.h"
 #include "scene_dump_doc.h"
 
 #define SCENE_STATE_WAIT 60u /* vertical blanks a dump waits for its state's safe point */
@@ -57,7 +58,7 @@ static char g_base[PATH_CAP];        /* the waiting dump's path, without the ext
 
 int scene_dump_option(const char *arg, const char *value)
 {
-    if (qa_step_option(arg, value)) return 2;
+    if (qa_step_option(arg, value) || live_agent_option(arg, value)) return 2;
     if (!value) return 0;
     if (qa_trace_option(arg, value) || qa_force_option(arg, value)) return 2;
     if (!strcmp(arg, "--netplay-shot")) { np_ui_capture(value); return 2; }
@@ -195,6 +196,8 @@ int scene_history_dump(int age)
     return p && dump_base(base) && dump(p->frame, base, &st, clock(), age);
 }
 
+int scene_dump_pending(void) { return g_at || g_requested || g_waiting; }
+
 void scene_dump_poll(u32 frame)
 {
     if (g_at && port_vblank_count() >= g_at) {
@@ -231,6 +234,7 @@ void scene_dump_poll(u32 frame)
     frame_diag_poll(frame);
     np_ui_capture_frame();
     rewind_frame();
+    live_agent_poll(frame); /* --agent-tools: the frame tap and fail-safes; detached, a branch */
     qa_step_poll();
     if (g_requested && !g_waiting) {
         g_requested = 0;

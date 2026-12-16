@@ -22,6 +22,8 @@
 #define MAX_SHOTS 64u
 static u32 s_want[MAX_SHOTS], s_nwant;
 
+int xbp_shot_listed(void) { return s_nwant != 0; }
+
 int xbp_shot_option(const char *list)
 {
     const char *p = list;

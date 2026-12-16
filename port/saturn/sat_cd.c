@@ -372,3 +372,22 @@ void sat_cd_state(SatSt *io)
     if (sat_st_loading(io) && !sat_sys_det() && !sat_sys_virtual() && !sat_sys_fast())
         audio_at = sat_clock_ticks(75u);
 }
+
+#include "sat_qa_snapshot.h"
+void sat_snapshot_cd(QaCd *c)
+{
+    u32 number = 0;
+    const SatTrack *t = track_at(g_pos, &number);
+    c->target = c->seek = c->fad = g_pos, c->done = 1;
+    memcpy(c->command, g_cr, sizeof g_cr);
+    memcpy(c->response, g_cr, sizeof g_cr);
+    c->hirq = (u16)g_hirq, c->mask = (u16)g_mask, c->status = (u8)g_state;
+    c->ctrl = t ? t->ctrl : 0, c->track = (u8)number, c->index = 1;
+    c->ready = !g_unread, c->speed = t && !(t->ctrl & 0x40) ? 1 : 2;
+    c->period = g_playing ? 800000u / c->speed : 1000000u;
+    c->start = g_play_start, c->end = g_play_end, c->max_repeat = (u8)g_repeat;
+    c->start_param = g_play_start | 0x800000u, c->end_param = 0x800000u | (g_play_end - g_play_start);
+    c->auth = t ? 4 : 0, c->actual = g_actual;
+    if (g_ndir > 0) c->directory = g_dir[0].dir_lba;
+    sat_snapshot_buffers(c);
+}

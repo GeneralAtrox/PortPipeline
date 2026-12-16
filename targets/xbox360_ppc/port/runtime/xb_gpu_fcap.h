@@ -2,6 +2,7 @@
  * Each draw (drawn, or left with its reason), clear, resolve (with pictures and destination stats) and present of the recorded frame, in order.
  * Off, every entry point returns at its test of g_fcap_on. */
 #include "frame_capture.h"
+#include "pass_dump.h"
 static unsigned s_fcap_after;   /* the chosen draw being recorded (XB_FCAP_DRAWS / XB_FCAP_PS), ~0u none: set below */
 
 /* A small number for a host texture, so the records name targets and textures by the same id through the frame */
@@ -31,6 +32,66 @@ static const char *fcap_guest_fmt(int f)
 }
 
 #include "xb_gpu_fcap_img.h"
+
+/* Keep the actual resource alive across target switches. The host wrapper can
+ * be reused before the next draw closes the previous pass. */
+static ID3D11Texture2D *pass_tex;
+static u32 pass_rt, pass_vs, pass_ps, pass_blend, pass_depth, pass_draws;
+
+static int xb_pass_active(void)
+{
+    if (pd.pass) return 1;
+    if (!pd_begin(xb_frame_number() + 1u)) return 0;
+    if (!g_fcap_on) {
+        char raw[280];
+        snprintf(raw, sizeof raw, "%s\\fcap", pd.dir);
+        if (scene_make_dir(raw)) fcap_arm(raw);
+    }
+    return 1;
+}
+
+static void xb_pass_close(void)
+{
+    if (!pass_tex) return;
+    char state[160];
+    u32 w = 0, h = 0;
+    u8 *px = tex_read_rgba8(pass_tex, &w, &h);
+    snprintf(state, sizeof state, "\"vshader\":\"0x%08X\",\"pshader\":\"0x%08X\",\"blend_enable\":%u,\"depth_enable\":%u",
+             pass_vs, pass_ps, pass_blend, pass_depth);
+    pd_picture(pass_draws ? "draws" : "clear", pass_draws, pass_rt, w, h, px, state);
+    free(px);
+    ID3D11Texture2D_Release(pass_tex);
+    pass_tex = NULL, pass_draws = 0;
+}
+
+static void xb_pass_start(int clear)
+{
+    XbHostTex *t = s_target[0];
+    if (!xb_pass_active()) return;
+    if (clear || !pass_draws || !t || pass_tex != t->tex || pass_vs != s_vs_addr || pass_ps != s_ps_addr ||
+        pass_blend != xb_rs(60) || pass_depth != xb_rs(40)) xb_pass_close();
+    if (!t || !t->tex || t->depth) return;
+    if (!pass_tex) {
+        pass_tex = t->tex, pass_rt = fcap_id(t);
+        ID3D11Texture2D_AddRef(pass_tex);
+        pass_vs = s_vs_addr, pass_ps = s_ps_addr, pass_blend = xb_rs(60), pass_depth = xb_rs(40);
+    }
+    if (!clear) pass_draws++;
+}
+
+static void xb_pass_copy(XbHostTex *t, const char *kind, u32 from)
+{
+    u32 w = 0, h = 0;
+    char state[64];
+    xb_pass_close();
+    if (!t || !t->tex || t->depth) return;
+    u8 *px = tex_read_rgba8(t->tex, &w, &h);
+    snprintf(state, sizeof state, "\"copy_from\":%u", from);
+    u32 before = pd.count;
+    pd_picture(kind, 0, fcap_id(t), w, h, px, state);
+    if (pd.count > before) pd.pass[before].source = from;
+    free(px);
+}
 
 static void fcap_tex_list(char *s, size_t cap)
 {
@@ -82,6 +143,7 @@ void xb_fcap_draw(unsigned prim, unsigned nverts, unsigned nattr, const char *wh
     int sc_on = 0;
     char rsl[1600], uh[64];
     int uat;
+    if (!why) xb_pass_start(0);
     if (!g_fcap_on) return;
     {   /* the scissor the host rasterises with (its enable and rectangle), and every guest render state not 0 as index:value, the guest's scissor
          * test and rectangle among them (the kit has no case for them) */
@@ -286,6 +348,7 @@ void xb_fcap_resolve_skip(const char *why, u32 dst)
 
 static void fcap_clear(const char *kind, u32 flags, const float *rgba, float z, u32 stencil, unsigned rects)
 {
+    if (flags & 0x10u) xb_pass_start(1);
     if (!g_fcap_on) return;
     fcap_rec("\"k\":\"clear\",\"how\":\"%s\",\"flags\":\"%x\",\"rgba\":[%g,%g,%g,%g],\"z\":%g,\"stencil\":%u,\"rects\":%u,\"rt0\":{\"id\":%u,\"w\":%u,\"h\":%u},\"depth\":%u",
              kind, flags, (double)rgba[0], (double)rgba[1], (double)rgba[2], (double)rgba[3], (double)z, stencil, rects, fcap_id(s_target[0]),
@@ -300,6 +363,7 @@ static void fcap_resolve(XbHostTex *src, XbHostTex *dst, int exp_bias, u32 dst_g
     unsigned src_id = fcap_id(src), dst_id = fcap_id(dst);
     int src_png, guest_fmt = dst_guest ? xb_d3d_texture_format(dst_guest) : s_box_fmt;
     FcapResolveStats stats;
+    if (xb_pass_active()) xb_pass_copy(dst, "resolve", src_id);
     sprintf_s(dst_name, sizeof dst_name, "resolve_%03u_dst%u_%d", n, dst_id, guest_fmt);
     sprintf_s(src_name, sizeof src_name, "resolve_%03u_src%u", n++, src_id);
     stats = fcap_resolve_image(dst, guest_fmt, dst_name);
@@ -317,6 +381,19 @@ static void fcap_resolve(XbHostTex *src, XbHostTex *dst, int exp_bias, u32 dst_g
 
 static void fcap_present(XbHostTex *src)
 {
+    if (xb_pass_active()) {
+        xb_pass_copy(src, "present", fcap_id(src));
+        /* Follow scan-out resolves back to the render-target draws that produced them. */
+        u8 display[257] = {0};
+        display[fcap_id(src)] = 1;
+        for (u32 i = pd.count; i; --i) {
+            PassPicture *p = pd.pass + i - 1;
+            p->displayed = display[p->rt];
+            if (p->displayed && p->source) display[p->source] = 1;
+            if (!strcmp(p->kind, "clear")) display[p->rt] = 0;
+        }
+        pd_finish("xbox360_ppc", fcap_id(src), s_game_w, s_game_h);
+    }
     if (!g_fcap_on) return;
     fcap_rec("\"k\":\"present\",\"src\":{\"id\":%u,\"w\":%u,\"h\":%u},\"game\":[%u,%u]", fcap_id(src), src ? src->w : 0, src ? src->h : 0, s_game_w, s_game_h);
 }

@@ -138,7 +138,7 @@ int xbp_fcap_draw(int topo, const XbpHv *v, u32 nv, u32 ni, int pre, const void 
         return 0;
     }
     s_drawn++;
-    if (!g_fcap_on) return 1;
+    if (!g_fcap_on && !fcap_draw_sink) return 1;
     xbp_target_size(&bw, &bh);
     for (u32 k = 0; k < 6u; k++) vp[k] = pre ? (k == 2u ? bw : k == 3u ? bh : k == 5u ? 1.0 : 0.0) : (double)g_xd.vp[k];
     if (xbp_display.integer_centers) {

@@ -6,6 +6,7 @@
 #include <stdlib.h>
 #include <string.h>
 #include "gc_gx_fcap.h"
+#include "pass_dump.h"
 
 static u32 s_pass;
 static int s_final;
@@ -14,7 +15,45 @@ int gx_fcap_ok = 1;
 static const char *truth(int value) { return value ? "true" : "false"; }
 static const char *const k_cmp[] = {"never", "less", "equal", "lequal", "greater", "nequal", "gequal", "always"};
 
-void gx_fcap_begin(void) { s_pass = 0; s_final = 0; gx_fcap_ok = 1; }
+static u32 gx_draws, gx_bm, gx_z, gx_stages;
+static int gx_clear_pending;
+
+#ifndef GC_GPU_REPLAY
+/* The FIFO polls fcap before the first command. Queue that poll before the
+ * host enters port_main, then queue subsequent requests at XFB boundaries. */
+static void gx_queue(u32 after)
+{
+    u32 frame = pd_next(after);
+    char option[300];
+    if (!frame) return;
+    snprintf(option, sizeof option, "%s\\fcap_%05u:%u", pd.root, frame, frame);
+    fcap_option("--fcap-pack", option);
+}
+
+static void __cdecl gx_queue_first(void) { gx_queue(0); }
+#pragma section(".CRT$XCU", read)
+__declspec(allocate(".CRT$XCU")) void (__cdecl *const gx_queue_init)(void) = gx_queue_first;
+#endif
+
+void gx_fcap_begin(void)
+{
+    s_pass = gx_draws = 0, gx_clear_pending = s_final = 0, gx_fcap_ok = 1;
+    pd_begin(gc_gx_frames() + 1u);
+}
+
+/* Read the same EFB rectangle for every batch. Texture copies may be tiny
+ * subrectangles and must not stand in for the full, evolving picture. */
+static void gx_boundary(void)
+{
+    if (!pd.pass || (!gx_draws && !gx_clear_pending)) return;
+    char state[144];
+    u8 *px = gx_read_pixels(g_gxd.efb, 0, 0, 640, 480);
+    snprintf(state, sizeof state, "\"gx_pass\":%u,\"blend_bp\":%u,\"depth_bp\":%u,\"tev_stages\":%u",
+             s_pass, gx_bm, gx_z, gx_stages);
+    pd_picture(gx_clear_pending ? "clear" : "draws", gx_draws, 0, 640, 480, px, state);
+    free(px);
+    gx_draws = 0, gx_clear_pending = 0;
+}
 
 void gx_fcap_skip(u32 prim, u32 count, const char *reason, int expected)
 {
@@ -25,6 +64,7 @@ void gx_fcap_skip(u32 prim, u32 count, const char *reason, int expected)
 void gx_fcap_clear(int all)
 {
     u32 ar = g_gx.bp[0x4F], gb = g_gx.bp[0x50];
+    if (pd.pass) gx_clear_pending = 1;
     fcap_rec("\"k\":\"clear\",\"pass_id\":%u,\"color\":[%u,%u,%u,%u],\"depth24\":%u,\"color_write\":%s,\"depth_write\":%s",
              s_pass, ar & 255u, gb >> 8 & 255u, gb & 255u, ar >> 8 & 255u, g_gx.bp[0x51],
              truth(all || (g_gx.bp[0x41] & 24u)), truth(all || (g_gx.bp[0x40] & 16u)));
@@ -150,6 +190,11 @@ void gx_fcap_draw(u32 prim, u32 count, const GxVtx *v, const D3D11_VIEWPORT *vp,
     char tex[2300];
     const u32 *fog = g_gx.bp + 0xE8; /* raw BP E8..F2, including inactive state */
     if (prim == GX_DRAW_LINES || prim == GX_DRAW_LINESTRIP) c = 0;
+    if (pd.pass) {
+        u32 stages = (g_gx.bp[0] >> 10 & 15u) + 1u;
+        if (gx_clear_pending || bm != gx_bm || z != gx_z || stages != gx_stages) gx_boundary();
+        gx_bm = bm, gx_z = z, gx_stages = stages, gx_draws++;
+    }
     textures(tex, sizeof tex);
     fcap_rec("\"k\":\"draw\",\"pass_id\":%u,\"prim\":%u,\"vtx_count\":%u,\"target\":{\"w\":%u,\"h\":%u,\"fmt\":\"rgba8\"},"
              "\"viewport\":[%.9g,%.9g,%.9g,%.9g,%.9g,%.9g],\"scissor\":[%ld,%ld,%ld,%ld],"
@@ -211,6 +256,7 @@ void gx_fcap_copy(ID3D11Texture2D *texture, u32 x, u32 y, u32 w, u32 h, const ch
     u64 sum = 0;
     int xfb = !strcmp(kind, "xfb");
     if (!px) { gx_fcap_ok = 0; return; }
+    if (pd.pass) gx_boundary();
     if (!strcmp(kind, "depth")) for (u32 i = 0; i < n; i += 4u) {
         px[i] = px[i + 1] = px[i + 2] = px[i + 2];
         px[i + 3] = 255;
@@ -219,6 +265,18 @@ void gx_fcap_copy(ID3D11Texture2D *texture, u32 x, u32 y, u32 w, u32 h, const ch
         if (px[i] < min) min = px[i];
         if (px[i] > max) max = px[i];
         sum += px[i], zero += px[i] == 0;
+    }
+    if (pd.pass) {
+        char state[128];
+        u32 dst = (g_gx.bp[0x4B] & 0xffffffu) << 5;
+        snprintf(state, sizeof state, "\"gx_pass\":%u,\"destination\":%u,\"origin\":[%u,%u]", s_pass, dst, x, y);
+        pd_picture(kind, 0, xfb ? 0 : dst + 1, w, h, px, state);
+        if (xfb) {
+            pd_finish("gamecube_ppc", 0, w, h);
+#ifndef GC_GPU_REPLAY
+            gx_queue(pd.frame);
+#endif
+        }
     }
     sprintf_s(name, sizeof name, "pass_%03u", s_pass);
     gx_fcap_ok &= fcap_png(name, w, h, px, w * 4u);

@@ -35,10 +35,17 @@ NEEDS_BACKING = RIG_CODES + ("DEGENERATE_TRI_SPIKE", "TRI_CENTROID_COLLAPSE")
 
 def load_frame(folder):
     path, summary = Path(folder) / "frame.jsonl", Path(folder) / "summary.json"
+    if not path.exists() and (path.parent / "draws.jsonl").is_file():
+        path = path.parent / "draws.jsonl"
     lines = path.read_text(encoding="utf-8", errors="replace").splitlines()
     draws = [row for row in (json.loads(line) for line in lines if line.strip()) if row.get("k") == "draw"]
     if not draws:
         raise ValueError(f"{path}: no draw records")
+    if path.name == "draws.jsonl":
+        frames = {draw["vblank"] for draw in draws}
+        if len(frames) != 1:
+            raise ValueError(f"{path}: expected a single captured vblank")
+        return frames.pop(), draws
     return (json.loads(summary.read_text(encoding="utf-8")).get("frame") if summary.is_file() else None), draws
 
 

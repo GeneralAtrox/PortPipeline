@@ -61,7 +61,8 @@ KIT_RUNTIME = ["xbp_x87_wide.c", "xbp_display.c", "xbp_mem.c", "xbp_call.c", "xb
                "xbp_kernel_io.c", "xbp_kernel_hdd.c", "xbp_kernel_apc.c", "xbp_kernel_xc.c", "xbp_thread.c", "xbp_rewind.c", "xbp_state.c", "xbp_state_tape.c", "xbp_hle.c", "xbp_libc.c", "xbp_libc_fmt.c", "xbp_main.c", "console_xbox.c",
                "xbp_cpu.c", "xbp_d3d.c", "xbp_d3d_push.c", "xbp_d3d_push_vtx.c", "xbp_d3d_res.c", "xbp_d3d_state.c", "xbp_d3d_draw.c", "xbp_d3d_gpu.c",
     "xbp_d3d_tex.c", "xbp_d3d_shot.c", "xbp_d3d_vsh.c", "xbp_d3d_query.c", "xbp_d3d_block.c", "xbp_d3d_overlay.c",
-    "xbp_d3d_fcap.c", "xbp_d3d_pack.c", "xbp_sj.c", "xbp_dsound.c", "xbp_dsound_mix.c", "xbp_net.c",
+    "xbp_d3d_fcap.c", "xbp_d3d_pack.c", "xbp_d3d_scissor.c", "xbp_d3d_passes.c", "xbp_d3d_chan.c", "xbp_qa_snapshot.c", "xbp_nv2a_emit.c",
+    "xbp_nv2a_combiner.c", "xbp_nv2a_xform.c", "xbp_sj.c", "xbp_dsound.c", "xbp_dsound_mix.c", "xbp_net.c",
                "xbp_net_tunnel.c", "xbp_ma_room.c", "xbp_ma_listing.c", "xbp_ma_socket.c", "xbp_ma_live.c", "xbp_ma_menu.c"]
 SHARED_RUNTIME = [SHARED / n for n in ("xb_kernel_stubs.c", "xb_x87.c", "xb_x87_conv.c", "xb_x87_num.c", "xb_x87_trans.c")]
 BASE_LIBS = ["user32.lib", "gdi32.lib", "winmm.lib", "kernel32.lib", "shell32.lib", "advapi32.lib", "ole32.lib", "d3d11.lib",

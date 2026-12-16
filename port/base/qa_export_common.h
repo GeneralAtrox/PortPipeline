@@ -78,6 +78,11 @@ typedef struct QaWav {
 
 #if defined(__cplusplus)
 #define QA_ASSERT static_assert
+#elif defined(_MSC_VER) && !defined(__STDC_VERSION__)
+/* Some base consumers still use MSVC's default C dialect. */
+#define QA_SIZE_CHECK(line, ok) typedef char qa_size_check_##line[(ok) ? 1 : -1]
+#define QA_CHECK_LINE(line, ok) QA_SIZE_CHECK(line, ok)
+#define QA_ASSERT(ok, message) QA_CHECK_LINE(__LINE__, ok)
 #else
 #define QA_ASSERT _Static_assert
 #endif
@@ -85,6 +90,8 @@ QA_ASSERT(sizeof(QaGeomHeader) == 32 && sizeof(QaDraw) == 48 && sizeof(QaPostVer
 QA_ASSERT(sizeof(QaRamHeader) == 16 && sizeof(QaRamPacket) == 16 && sizeof(QaRamDelta) == 12, "PRAM4K01");
 QA_ASSERT(sizeof(QaWav) == 44 && sizeof(QaPad) == 16 && sizeof(QaOtherPad) == 20, "WAV/PORTREC1");
 #undef QA_ASSERT
+#undef QA_CHECK_LINE
+#undef QA_SIZE_CHECK
 
 /* Match dc_state.c hash64, including its nonstandard decimal offset basis. */
 static inline uint64_t qa_fnv1a64(const void *data, size_t bytes)

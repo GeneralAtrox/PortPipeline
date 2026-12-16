@@ -28,6 +28,11 @@ typedef struct {
 #include "dc_rewind_region.h"
 u8 g_aica_regs[AICA_REG_SIZE];
 static Eg g_eg[AICA_VOICES];
+void dc_snapshot_envelopes(void *out)
+{
+    _Static_assert(sizeof(Eg) == 36, "AUD0 envelope layout");
+    memcpy(out, g_eg, sizeof g_eg);
+}
 static float g_gain[GAIN_STEPS];
 
 static u32 field(u32 ch, u32 reg, u32 hi, u32 lo)

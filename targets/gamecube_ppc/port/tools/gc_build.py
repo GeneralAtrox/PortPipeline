@@ -87,7 +87,9 @@ def build(self, BASE, RUNTIME, GC, REPO, KIT_RUNTIME, SHARED_RUNTIME, CXX_FLAGS,
         header.write_text(text)
     main = RUNTIME / "gc_main.c"
     shard_deps[main] = max(shard_deps[main], header.stat().st_mtime)
-    strict = [s for s in base if s.name in ("port_addon.c", "audio_stems.c", "host_menu_extra.cpp", "host_settings.cpp")]
+    strict_names = ("qa_export.c", "qa_export_gpu.c", "frame_capture.c", "clock.c", "port_addon.c",
+                    "audio_stems.c", "host_menu_extra.cpp", "host_settings.cpp")
+    strict = [s for s in base if s.name in strict_names]
     # Both consumers must agree on the game's menu, including when
     # changing a cached build from a game with a menu to one without.
     menu = self.obj / "gc_game_menu.txt"

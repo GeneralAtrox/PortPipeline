@@ -128,6 +128,12 @@ void layout(HMENU menu, const State &s, int w, unsigned dpi, Layout *l)
     l->copy = rect(edge - copy, 0, edge, h);
     l->scrub = rect(l->copy.left - text_w(dc, f.text, L"Scrub") - px(dpi, 18), 0, l->copy.left, h);
     int right = l->scrub.left;
+    l->agent = RECT{};
+    if (s.agent) { // the agents' pill, left of Scrub: one click pauses or resumes them
+        int aw = text_w(dc, f.text, s.agent_text) + px(dpi, 22), ah = px(dpi, 22);
+        l->agent = rect(right - px(dpi, 4) - aw, (h - ah) / 2, right - px(dpi, 4), (h - ah) / 2 + ah);
+        right = l->agent.left;
+    }
     l->pill = RECT{};
     if (s.shown[0]) {
         int pw = text_w(dc, f.text, s.shown) + text_w(dc, f.text, L"   ") + text_w(dc, f.text, s.game) + px(dpi, 20);
@@ -157,7 +163,7 @@ void layout(HMENU menu, const State &s, int w, unsigned dpi, Layout *l)
     x += mk + px(dpi, 10);
     if (x + total > right) { // compact titles before they can cover the caption buttons
         l->pill = RECT{};
-        right = l->scrub.left;
+        right = l->agent.right > l->agent.left ? l->agent.left : l->scrub.left;
         if (x + total > right) l->mark = RECT{}, x = px(dpi, 5);
         int n = std::max(1, static_cast<int>(l->titles.size()));
         int trim = (std::max(0, x + total - right) + n - 1) / n;
@@ -184,6 +190,7 @@ int hit(const Layout &l, int x, int y)
     if (in(l.max, x, y)) return kMax;
     if (in(l.min, x, y)) return kMin;
     if (in(l.scrub, x, y)) return kScrub;
+    if (in(l.agent, x, y)) return kAgentPill;
     if (in(l.copy, x, y)) return kCopy;
     if (in(l.pill, x, y)) return kPillPart;
     if (in(l.mark, x, y)) return kMark;
@@ -235,6 +242,13 @@ void paint(HDC dc, const Layout &l, const State &s)
         text(dc, f.text, label, r, fg, DT_CENTER);
     };
     action(l.scrub, kScrub, L"Scrub");
+    if (s.agent && l.agent.right > l.agent.left) {
+        COLORREF tone = s.agent == 1 ? kAccent : kAmber;
+        round_fill(dc, l.agent, l.agent.bottom - l.agent.top, tone);
+        RECT in_r = rect(l.agent.left + 1, l.agent.top + 1, l.agent.right - 1, l.agent.bottom - 1);
+        round_fill(dc, in_r, in_r.bottom - in_r.top, s.hot == kAgentPill ? kHover : kPill);
+        text(dc, f.text, s.agent_text, l.agent, tone, DT_CENTER);
+    }
     if (l.copy_label) action(l.copy, kCopy, L"Copy Agent Prompt");
     else button(l.copy, kCopy, kGlyphCopy);
     button(l.min, kMin, kGlyphMin);

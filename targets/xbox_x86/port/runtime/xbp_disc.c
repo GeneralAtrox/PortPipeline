@@ -1,4 +1,4 @@
-/* The disc's file system (XDVDFS) read straight from the user's image: a plain XISO, or a whole-disc image whose game
+/* Read-only Xbox media: an extracted directory, a plain XISO, or a whole-disc image whose game
  * partition starts later. Each directory is a binary tree of entries (left and right offsets in 4-byte units, the
  * file's first sector and size, attributes, name); a lookup walks every entry of the table and compares names without
  * regard to case. Read only.
@@ -18,6 +18,108 @@ static FILE *s_f;
 static u64 s_part;
 static XbpDiscEnt s_root;
 static const u64 k_parts[] = {0, 0x18300000ull, 0x0FD90000ull, 0x02080000ull};
+
+/* Extracted media use stable indices in place of XDVDFS sectors. Index each
+ * directory in name order, so enumeration and saved handles survive a restart.
+ * Only names from the host listing enter a path, never guest path components. */
+typedef struct DiscNode {
+    char *path;
+    const char *name;
+    u32 size, dir, first, count;
+} DiscNode;
+static DiscNode *nodes;
+static u32 node_count, node_cap, open_node, folder_sectors;
+
+static void close_media(void)
+{
+    if (s_f) fclose(s_f);
+    s_f = NULL;
+    for (u32 i = 0; i < node_count; ++i) free(nodes[i].path);
+    free(nodes);
+    nodes = NULL;
+    node_cap = node_count = open_node = folder_sectors = 0;
+    s_root = (XbpDiscEnt){0};
+}
+
+static int add_node(const char *parent, const char *name, u32 size, u32 dir)
+{
+    if (node_count == node_cap) {
+        u32 cap = node_cap ? node_cap * 2u : 128u;
+        if (cap >= 0x80000000u) return 0; /* high bit reserved for overrides */
+        DiscNode *p = realloc(nodes, cap * sizeof *nodes);
+        if (!p) return 0;
+        nodes = p;
+        node_cap = cap;
+    }
+    size_t prefix = parent ? strlen(parent) + 1 : 0;
+    size_t length = prefix + strlen(name) + 1;
+    char *path = malloc(length);
+    if (!path) return 0;
+    if (parent) {
+        memcpy(path, parent, prefix - 1);
+        path[prefix - 1] = '\\';
+    }
+    memcpy(path + prefix, name, length - prefix);
+    nodes[node_count++] = (DiscNode){path, path + prefix, size, dir, 0, 0};
+    folder_sectors += (u32)(((u64)size + 2047u) / 2048u);
+    return 1;
+}
+
+static int by_name(const void *a, const void *b)
+{
+    const DiscNode *left = a, *right = b;
+    int cmp = _stricmp(left->name, right->name);
+    return cmp ? cmp : strcmp(left->name, right->name);
+}
+
+static int index_folder(const char *root)
+{
+    if (!add_node(NULL, root, 0, 1)) return 0;
+    for (u32 i = 0; i < node_count; ++i) {
+        if (!nodes[i].dir) continue;
+        const char *path = nodes[i].path;
+        size_t len = strlen(path);
+        char *pattern = malloc(len + 3);
+        if (!pattern) return 0;
+        memcpy(pattern, path, len);
+        strcpy_s(pattern + len, 3, "\\*");
+        WIN32_FIND_DATAA f;
+        HANDLE h = port_find_first_file(pattern, &f);
+        DWORD err = GetLastError();
+        free(pattern);
+        if (h == INVALID_HANDLE_VALUE) {
+            if (err == ERROR_FILE_NOT_FOUND) continue;
+            return 0;
+        }
+        u32 first = node_count;
+        do {
+            const char *name = f.cFileName;
+            if (!*name || !strcmp(name, ".") || !strcmp(name, "..") || (f.dwFileAttributes & FILE_ATTRIBUTE_REPARSE_POINT))
+                continue;
+            u32 dir = (f.dwFileAttributes & FILE_ATTRIBUTE_DIRECTORY) != 0;
+            if (f.nFileSizeHigh || !add_node(path, name, dir ? 0 : f.nFileSizeLow, dir)) {
+                FindClose(h);
+                return 0;
+            }
+        } while (port_find_next_file(h, &f));
+        err = GetLastError();
+        FindClose(h);
+        if (err != ERROR_NO_MORE_FILES) return 0;
+        nodes[i].first = first;
+        nodes[i].count = node_count - first;
+        qsort(nodes + first, node_count - first, sizeof *nodes, by_name);
+    }
+    s_root = (XbpDiscEnt){0, 0, 1};
+    return 1;
+}
+
+static int folder_entry(const XbpDiscEnt *d, u32 index, XbpDiscEnt *out)
+{
+    if (d->sector >= node_count || index >= nodes[d->sector].count) return 0;
+    u32 id = nodes[d->sector].first + index;
+    *out = (XbpDiscEnt){id, nodes[id].size, nodes[id].dir};
+    return 1;
+}
 
 /* Bind only existing files, by their retail extent. Synthetic sectors identify
  * open handles even if the owner is removed while a read is pending. */
@@ -76,7 +178,13 @@ int xbp_disc_open(const char *iso)
 {
     char magic[20];
     u32 v[2];
-    if (s_f) fclose(s_f);
+    close_media();
+    DWORD attr = port_file_attributes(iso);
+    if (attr != INVALID_FILE_ATTRIBUTES && (attr & FILE_ATTRIBUTE_DIRECTORY)) {
+        if (index_folder(iso)) return 0;
+        close_media();
+        return port_media_fail(4, "Cannot index Xbox content directory %s.", iso);
+    }
     s_f = port_fopen(iso, "rb");
     if (!s_f) return port_media_fail(4, "Cannot open Xbox disc %s.", iso);
     for (u32 i = 0; i < sizeof k_parts / sizeof k_parts[0]; i++) {
@@ -96,6 +204,7 @@ int xbp_disc_open(const char *iso)
 
 u32 xbp_disc_sectors(void)
 {
+    if (nodes) return folder_sectors;
     u64 end = 0;
     if (s_f && !_fseeki64(s_f, 0, SEEK_END)) end = (u64)_ftelli64(s_f);
     return end > s_part ? (u32)((end - s_part) / 2048u) : 0;
@@ -103,6 +212,17 @@ u32 xbp_disc_sectors(void)
 
 static int lookup(const XbpDiscEnt *d, const char *name, u32 len, XbpDiscEnt *out)
 {
+    if (nodes) {
+        XbpDiscEnt child;
+        for (u32 i = 0; folder_entry(d, i, &child); ++i) {
+            const char *leaf = nodes[child.sector].name;
+            if (strlen(leaf) == len && !_strnicmp(leaf, name, len)) {
+                *out = child;
+                return 1;
+            }
+        }
+        return 0;
+    }
     u8 *t;
     u32 todo[256], n = 0, found = 0, guard = 0;
     if (!d->dir || !d->size || d->size > 0x01000000u || (t = (u8 *)malloc(d->size)) == NULL) return 0;
@@ -132,6 +252,13 @@ static int lookup(const XbpDiscEnt *d, const char *name, u32 len, XbpDiscEnt *ou
 /* The index-th entry of directory d, in the order its tree is walked (the same every run): its name and place */
 int xbp_disc_entry(const XbpDiscEnt *d, u32 index, char *name, u32 cap, XbpDiscEnt *out)
 {
+    if (!cap) return 0;
+    if (nodes) {
+        if (!folder_entry(d, index, out)) return 0;
+        strncpy_s(name, cap, nodes[out->sector].name, _TRUNCATE);
+        redirect(out);
+        return 1;
+    }
     u8 *t;
     u32 todo[256], n = 0, seen = 0, guard = 0;
     int found = 0;
@@ -191,6 +318,15 @@ u32 xbp_disc_read(const XbpDiscEnt *e, u32 off, void *dst, u32 n)
             return n;
         }
         return 0;
+    }
+    if (nodes) {
+        if (e->sector >= node_count || nodes[e->sector].dir) return 0;
+        if (!s_f || open_node != e->sector) {
+            if (s_f) fclose(s_f);
+            s_f = port_fopen(nodes[e->sector].path, "rb");
+            open_node = e->sector;
+        }
+        return at(off, dst, n) ? n : 0;
     }
     return at(s_part + (u64)e->sector * 2048u + off, dst, n) ? n : 0;
 }

@@ -99,10 +99,22 @@ def loop_read(loop, code):
     return None
 
 
+# A machine snapshot may resume only at an identified guest instruction.
+# Keep the actual backward branch's destination in sp_input builds.
+SPIN = re.compile(r"\btc_spin\(\);(?=\s*if\s*\([^;{}]*\)\s*goto L_([0-9a-f]{8});)")
+SNAP_DECL = ("void dc_snapshot_spin(unsigned int, unsigned int);\n"
+             "unsigned int port_tx_spin_poll_at(unsigned int, unsigned int, unsigned int, "
+             "unsigned int, unsigned int);\n")
+
+
 def transform(text):
     """(text with each tight wait's read through port_tx_spin_poll, how many)."""
     code = nw.COMMENT.sub(lambda comment: " " * len(comment[0]), text)
     edits = []
+    sp_input = "body(u32 sp, u32 ret_addr" in code
+    if sp_input:
+        for site in SPIN.finditer(code):
+            edits.append((site.start(), site.end(), f"dc_snapshot_spin(0x{site[1]}u, ret_addr);"))
     for shape in SHAPES:
         for loop in shape.finditer(code):
             found = loop_read(loop, code)
@@ -114,14 +126,20 @@ def transform(text):
             size = read["size"]
             cast = {"8": "(u8)", "16": "(u16)", "32": ""}[size]
             end = at + len(read["read"])
-            edits.append((at, end, f"{cast}port_tx_spin_poll({addr}, {text[at:end]}, {int(size) // 8}u)"))
+            args = f"{addr}, {text[at:end]}, {int(size) // 8}u"
+            label = loop.groupdict().get("label")
+            if sp_input and label:
+                call = f"port_tx_spin_poll_at({args}, 0x{label[2:]}u, ret_addr)"
+            else:
+                call = f"port_tx_spin_poll({args})"
+            edits.append((at, end, cast + call))
     if not edits:
         return text, 0
     for lo, hi, new in sorted(set(edits), reverse=True):
         text = text[:lo] + new + text[hi:]
     m = re.search(r'^#include "tc_rt\.h"[^\n]*\n', text, re.M)
     at = m.end() if m else 0
-    return text[:at] + DECL + text[at:], len(set(edits))
+    return text[:at] + DECL + (SNAP_DECL if sp_input else "") + text[at:], len(set(edits))
 
 
 def apply(tx_texts, out, write_if_changed):
@@ -134,7 +152,7 @@ def apply(tx_texts, out, write_if_changed):
         if not m or not re.fullmatch(r"[0-9a-f]{8}", addr):
             continue
         text = pathlib.Path(m.group(1)).read_text(encoding="utf-8", errors="replace")
-        if "rd" not in text or not ("while" in text or "goto" in text):
+        if ("rd" not in text and "tc_spin" not in text) or not ("while" in text or "goto" in text):
             continue
         new, k = transform(text)
         if not k:

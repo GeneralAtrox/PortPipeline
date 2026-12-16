@@ -7,6 +7,7 @@
  * Nearest existing: targets/xbox360_ppc/port/runtime/xb_sound_out.c (the Xbox 360's mixed sound into the same output,
  * XB_WAV); here the console's own DMA is the clock. */
 #include "gc_rewind_internal.h"
+#include "qa_export.h"
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
@@ -104,6 +105,7 @@ static void play(u32 addr, u32 bytes)
     if (gc_rewind_test_clock)
         for (u32 i = 0; i < 2u * n; i++) gc_ai_proof_hash = (gc_ai_proof_hash ^ (u16)buf[i]) * 1099511628211ull;
     s_frames += n;
+    if (qa_audio_on) qa_export_pcm(buf, n, s_rate);
     if (s_wav) fwrite(buf, 4, n, s_wav);
     if (s_out) to_device(buf, n);
 }

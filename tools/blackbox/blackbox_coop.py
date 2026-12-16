@@ -97,6 +97,10 @@ class Team:
             from coop_mock import MIX
             self.choices = list(dict.fromkeys([*self.choices, *MIX, 'WAIT']))
         self.system = joint_system_prompt(route, players)
+        self.tags = getattr(args, 'anomaly_tags', ())
+        if self.tags:
+            self.system += ('\nAppend the string field anomaly. Report the clearest visible defect or none. '
+                            'Choose from ' + ', '.join(self.tags) + '.')
         self.sizes = dict(SIZES, **route['coop'].get('image', {}))
         self.guards = [CycleGuard() for _ in range(players)]
         self.history = [[] for _ in range(players)]        # each player's sent plans
@@ -123,9 +127,13 @@ class Team:
         self.cost['image_bytes'] += len(url)
         body = build_joint_payload(url, self.route, self.system, text, self.n, beats, self.args.slot,
                                    ['play'] if fighting else None,
-                                   seed=42 + round_no, temperature=0.75 if quiet >= 2 else 0.55)
+                                   seed=42 + round_no, temperature=0.75 if quiet >= 2 else 0.55, tags=self.tags)
+        if self.tags:
+            body['max_tokens'] += 18
+        if getattr(self.args, 'model_id', None):
+            body['model'] = self.args.model_id
         try:
-            answer, info = self.pool.ask('team', body, joint_parser(self.choices, self.n, beats), 0,
+            answer, info = self.pool.ask('team', body, joint_parser(self.choices, self.n, beats, self.tags), 0,
                                          hedge=self.args.hedge)
         except Exception as error:                    # a dead endpoint must not stop the run
             self.errors += 1
@@ -256,12 +264,25 @@ def play(args, game, team, director, hud, keys, log, goal, stats):
                                   scene=answer['scene'], state=turn['state'], vlm=answer['plans'], sent=sent,
                                   notes=notes, early=why, latency_ms=round(info.get('latency_ms', 0)),
                                   endpoint=info.get('endpoint'), timings=answer.get('timings'),
-                                  error=info.get('error'))) + '\n')
+                                  error=info.get('error'), **({'anomaly': answer.get('anomaly')} if team.tags else {}))) + '\n')
         log.flush()
         rounds += 1
         turn = ahead[0] if ahead and why is None else None     # ended early: that look is out of date, look again
     decider.thread.shutdown(wait=True)
     return rounds, game.vblank - first
+
+
+def setup_play(args, route, pool, in_play):
+    team = Team(route, args.players, pool, args)
+    if in_play:
+        team.scene = 'play'
+    director = Director(args.players, team.choices, playing=in_play)
+    spec = (route['coop'].get('hud') or route.get('hud') or route['controls'].get('hud')
+            or route.get('_profile', {}).get('hud'))
+    hud = Hud(spec, args.players, args.continue_template)
+    keys = Keyframes(limit=args.keyframes, every=args.every * VBLANK_HZ)
+    stats = dict(vlm_wait_s=0.0, run_s=0.0, early={}, blanks_a_second=80.0)
+    return team, director, hud, keys, stats
 
 
 def run(args):
@@ -270,15 +291,9 @@ def run(args):
     started = time.time()
     route = game_route(args.game, args.console)
     pool = build_pool(args)
-    team = Team(route, args.players, pool, args)
     boot = boot_script(route, args.players)
-    director = Director(args.players, team.choices, playing=boot.get('in_play', False))
-    spec = (route['coop'].get('hud') or route.get('hud') or route['controls'].get('hud')
-            or route.get('_profile', {}).get('hud'))
-    hud = Hud(spec, args.players, args.continue_template)
-    keys = Keyframes(limit=args.keyframes, every=args.every * VBLANK_HZ)
+    team, director, hud, keys, stats = setup_play(args, route, pool, boot.get('in_play', False))
     scripts = [events(s) for s in boot['pads'][:args.players]] + [[]] * max(0, args.players - len(boot['pads']))
-    stats = dict(vlm_wait_s=0.0, run_s=0.0, early={}, blanks_a_second=80.0)
     log = (out / 'rounds.jsonl').open('w')
     rounds, blanks, crashed, fault = 0, 0, False, None
     launch = list(boot.get('launch', route['coop'].get('launch', [])))
@@ -353,6 +368,7 @@ def main(argv=None):
     ap.add_argument('--minutes', type=float, default=5.0, help='game minutes played after the boot script')
     ap.add_argument('--boot-until', type=int, help="hand over to the model at this blank, not the guide's")
     ap.add_argument('--endpoint', action='append', help='first: every call; a second one: hedged failover only')
+    ap.add_argument('--model-id', help='model ID advertised by the selected endpoint')
     ap.add_argument('--hedge', type=float, default=2.5, help='seconds before the second endpoint is asked too')
     ap.add_argument('--parallel', type=int, default=1, help="each server's --parallel")
     ap.add_argument('--slot', type=int, default=0, help="the server slot that keeps this run's prompt")

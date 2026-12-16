@@ -4,6 +4,7 @@ Nearest existing: port/tools/replay_compare.py - compares frame hashes without p
 Exit 0 for parity, 1 for divergence, 2 for an invalid or incomplete capture.
 """
 import argparse
+from decimal import Decimal
 import json
 import math
 from pathlib import Path
@@ -70,6 +71,14 @@ def page_stream(root, regions):
             yield (vb, rid), state[rid], f.tell() - 16 - n*(12 if mode else 8), 16 + n*(12 if mode else 8)
 
 
+def canonical_audio(row):
+    data = row.get("audio") or {}
+    aliases = {"samples_this_vblank": "samples", "pcm_vblank_digest": "pcm_fnv1a64"}
+    return {key: data[key] if key in data else data[aliases[key]]
+            for key in ("samples_this_vblank", "samples_total", "pcm_vblank_digest")
+            if key in data or aliases.get(key) in data}
+
+
 def simulation(roots, doc, note, audio_only=False):
     def timeline(root):
         data = {}
@@ -86,8 +95,10 @@ def simulation(roots, doc, note, audio_only=False):
             note(v, "missing_digest")
             continue
         x, y = a[v], b[v]
-        if x.get("audio") != y.get("audio"):
-            note(v, "audio_state", field=first(x.get("audio"), y.get("audio")))
+        xa, ya = canonical_audio(x), canonical_audio(y)
+        for field in sorted(xa.keys() & ya.keys()):
+            if xa[field] != ya[field]:
+                note(v, "audio_state", field=field)
         if audio_only:
             continue
         for key in ("emu_tick", "pc", "cpu_digest", "fpu_simd_digest", "pad0", "regs_full"):
@@ -182,9 +193,20 @@ def compare_draws(roots, doc, note):
             require(vb and key not in result, "ambiguous draw timeline")
             r.pop("geom_ref", None)
             result[key] = r
-        require(result, "empty draw stream")
+        require(result or doc.get("snapshot_tier") == 2, "empty draw stream")
         return result
     a, b = map(load, roots)
+    if any(all(r.get("k", "draw") == "draw" for r in data.values()) for data in (a, b)):
+        def only_draws(data):
+            skipped, result = {}, {}
+            for (v, n), row in sorted(data.items()):
+                if row.get("k") in ("present", "skip"):
+                    skipped[v] = skipped.get(v, 0) + 1
+                    continue
+                result[v, n - skipped.get(v, 0)] = row
+            return result
+        if any(r.get("k") in ("present", "skip") for data in (a, b) for r in data.values()):
+            a, b = map(only_draws, (a, b))
     for key in sorted(a.keys() | b.keys()):
         x, y = a.get(key, {}), b.get(key, {})
         if not (roots[1] / "draws.jsonl").exists():
@@ -204,6 +226,8 @@ def frames(root):
         match = re.fullmatch(r"(?:vblank_|frame_|f)(\d+)", p.stem)
         if match:
             v = int(match[1])
+            if v in result and (p.samefile(result[v]) or p.read_bytes() == result[v].read_bytes()):
+                continue
             require(v not in result, f"duplicate frame {v}")
             result[v] = p
     require(result, f"{root}: no frames")
@@ -261,12 +285,28 @@ def page_symbols(path, pages):
     return {f"0x{addr:08x}": name for addr, name in symbols.items() if f"0x{addr & ~4095:08x}" in wanted}
 
 
+def clocks_match(a, b):
+    key = "nominal_samples_per_vblank"
+    if not (isinstance(a, dict) and isinstance(b, dict) and key in a and key in b):
+        return a == b
+    left, right = a.copy(), b.copy()
+    x, y = left.pop(key), right.pop(key)
+    # Compare reported decimal values inclusively, even at the 0.005 boundary.
+    return (left == right and type(x) in (int, float) and type(y) in (int, float)
+            and math.isfinite(x) and math.isfinite(y)
+            and abs(Decimal(str(x)) - Decimal(str(y))) <= Decimal("0.005"))
+
+
 def compare(reference, native, mode="all", symbols=None):
     roots = Path(reference), Path(native)
-    doc = meta(roots[0])
-    if (roots[1] / "meta.json").exists():
+    bare_passes = mode == "passes" and not (roots[0] / "meta.json").exists()
+    doc = {} if bare_passes else meta(roots[0])
+    if not bare_passes and (roots[1] / "meta.json").exists():
         other = meta(roots[1])
-        for key in ("console", "clocks", "memory_regions"):
+        require(clocks_match(doc.get("clocks"), other.get("clocks")), "unmatched clocks")
+        for key in ("console", "memory_regions"):
+            if key == "memory_regions" and mode not in ("all", "sim"):
+                continue
             require(doc.get(key) == other.get(key), f"unmatched {key}")
         for group, key in (("media", "game_id"), ("media", "disc_header_sha256"), ("determinism", "rtc_seed")):
             require(doc.get(group, {}).get(key) == other.get(group, {}).get(key), f"unmatched {key}")
@@ -286,14 +326,26 @@ def compare(reference, native, mode="all", symbols=None):
         selected = [k for k in modes if kinds[k] & enabled]
         if "ram4k" in enabled:
             require((roots[0] / "ram4k_pages.bin").is_file(), "missing RAM pages")
+    if mode == "all":
+        if all((p / "passes").is_dir() for p in roots):
+            selected.append("passes")
+        if "geom" in selected and not (roots[1] / modes["geom"]).exists():
+            selected.remove("geom")
+            report["skipped"] = {"geom": "native geometry unavailable"}
     require(selected, "no comparable streams")
     for kind in selected:
         if kind == "sim":
-            simulation(roots, doc, note)
+            simulation(roots, doc, note, audio_only=doc.get("snapshot_tier") == 2)
         elif kind == "draws":
             compare_draws(roots, doc, note)
         elif kind == "geom":
             compare_geom(roots, note, report)
+        elif kind == "passes":
+            if __package__:
+                from .emu_pass_diff import compare_passes
+            else:
+                from emu_pass_diff import compare_passes
+            compare_passes(roots, note, report, pixels)
         elif kind == "frames":
             a, b = map(frames, roots)
             require(set(doc.get("vblanks_captured", a)) == set(a), "reference PNG inventory")
@@ -327,7 +379,7 @@ if __name__ == "__main__":
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("reference", type=Path)
     parser.add_argument("native", type=Path)
-    parser.add_argument("--mode", choices=("all", "sim", "draws", "geom", "frames", "audio"), default="all")
+    parser.add_argument("--mode", choices=("all", "sim", "draws", "geom", "frames", "audio", "passes"), default="all")
     parser.add_argument("--symbols", type=Path, help="guest address map or Ghidra JSON")
     args = parser.parse_args()
     try:

@@ -11,6 +11,7 @@
 #include <string.h>
 #include "xbp.h"
 #include "base.h"
+#include "xbp_io_misses.h"
 
 #define LINKS 32u
 static char s_link[LINKS][64], s_target[LINKS][120];
@@ -46,7 +47,7 @@ static u32 k_full_info(XbCpu *c)
     resolve(name, rd32(attrs), full, sizeof full);
     if (xbp_trace_files()) port_log("file: query full attributes %s\n", full);
     if (xbp_hdd_path(full)) return xbp_hdd_full_info(full, info);
-    if (_strnicmp(full, "\\Device\\CdRom0", 14) || !xbp_disc_find(full + 14, &e)) return 0xC0000034u;
+    if (!disc_lookup(full, &e)) return 0xC0000034u;
     memset(xbp_ram(info, 56u), 0, 56u);
     wr32(info + 32u, (e.size + 2047u) & ~2047u), wr32(info + 40u, e.size);
     wr32(info + 48u, e.dir ? 0x10u : 0x80u);
@@ -61,16 +62,17 @@ static u32 open_path(u32 access, u32 ph, u32 attrs, u32 iosb, u32 disp, u32 opts
     xbp_astr(rd32(attrs + 4u), name, sizeof name);
     resolve(name, rd32(attrs), full, sizeof full);
     if (xbp_hdd_path(full)) {
-        u32 st = xbp_hdd_open(full, access, ph, iosb, disp, opts);
-        if (st && st != 0xC0000035u) port_log("file: %s answers %08x\n", full, st);
+        u32 st = disk_open(full, access, ph, iosb, disp, opts);
+        if (st && st != 0xC0000035u && ((st != 0xc0000034u && st != 0xc000003au) || log_missing()))
+            port_log("file: %s answers %08x\n", full, st);
         return st;
     }
     s_opens++;
     if (xbp_trace_files()) port_log("file: open %s (options %08x)\n", full, opts);
-    if (_strnicmp(full, "\\Device\\CdRom0", 14) || !xbp_disc_find(full + 14, &e)) {
-        if (s_misses < 8u) strcpy_s(s_missed[s_misses], sizeof s_missed[0], full);
+    if (!disc_lookup(full, &e)) {
+        if (s_misses < 8u) strncpy_s(s_missed[s_misses], sizeof s_missed[0], full, _TRUNCATE);
         s_misses++;
-        port_log("file: %s not found%s\n", full, disp != 1u ? " (create)" : "");
+        if (log_missing()) port_log("file: %s not found%s\n", full, disp != 1u ? " (create)" : "");
         if (iosb) wr32(iosb, 0xC000003Au), wr32(iosb + 4u, 0);
         return 0xC000003Au; /* STATUS_OBJECT_PATH_NOT_FOUND */
     }
@@ -332,6 +334,9 @@ void xbp_kio_report(void)
     u64 bytes;
     xbp_disc_io_counts(&reads, &bytes);
     xbp_hdd_report();
+    port_log("disc cache: %u lookups, %u negative hits, %u scratch hits, %u miss lines suppressed\n",
+             disc_probes, disc_hits, disk_hits, muted);
+    if (shader_requests) port_log("disc cache: %u SCH requests, %u disc probes\n", shader_requests, shader_probes);
     port_log("files: %u opens, %u not found, %u reads, %llu bytes\n", s_opens, s_misses, reads, (unsigned long long)bytes);
     for (u32 i = 0; i < s_misses && i < 8u; i++) port_log("  not found: %s\n", s_missed[i]);
 }

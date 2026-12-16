@@ -8,6 +8,9 @@
 #include "host.h"
 #include "frame_cost.h"
 #include "show_count.h"
+#include "audio_stems.h"
+#include "netplay_ui.h"
+#include "renderdoc_cap.h"
 
 const PortConsole port_console = {
     "dreamcast", "Dreamcast", "pvr_gpu_replay", "DCTA v1", 640u, 480u, 60u, PORT_CONSOLE_FCAP, 0, NULL,
@@ -68,6 +71,16 @@ int host_headless(void) { return 1; }
 const char *host_data_folder(void) { return "."; }
 void host_notice(const char *utf8) { (void)utf8; }
 int host_fixed_clock(void) { return 1; }
+int audio_stem_preview(void) { return -1; }
+void np_ui_present(void) {}
+void np_ui_shutdown(void) {}
+void rdc_pre_device_init(void) {}
+void rdc_post_device_init(void *device) { (void)device; }
+void rdc_frame_end(void) {}
+void rewind_live_present(void) {} /* present.c: no rewind in the replay */
+void rewind_live_close(void) {}
+int qa_step_skip_draw(void) { return 0; } /* no --step-ipc here: every render is drawn */
+int gfx_capture_asked(void) { return 0; }
 int port_menu_check_on(const char *setting) { (void)setting; return 0; }
 int pad_style_option(const char *arg, const char *value) { (void)arg; (void)value; return 0; }
 u32 pad_style_serial(void) { return 0; }

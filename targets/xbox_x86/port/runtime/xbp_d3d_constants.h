@@ -33,6 +33,10 @@ static int update_constants(const u32 *program, u32 kind, u32 textures, XbpTexIn
     }
     if (program) {
         memcpy(vals.ps_words, program, sizeof vals.ps_words);
+        /* The XDK runtime picks a PROJECT2D stage's lookup from the texture set on it: a cube map is sampled as a cube
+         * (CUBEMAP) by the reflection vector in its texture coordinates, not as a flat face. */
+        for (u32 s = 0; s < 4u; s++)
+            if ((textures & (16u << s)) && ((vals.ps_words[54] >> (5u * s)) & 31u) == 1u) vals.ps_words[54] += 2u << (5u * s);
         for (u32 i = 0; i < 18u; i++) {
             u32 word = i < 16u ? 10u + i : 43u + (i - 16u);
             u32 mapping = program[57u + i / 8u] >> (4u * (i % 8u)) & 15u;

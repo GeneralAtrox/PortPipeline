@@ -37,15 +37,9 @@ void rewind_modal(const char *shot);
 void rewind_live_open(void);
 int rewind_live_event(const void *event);
 void rewind_live_update(void);
-#if !__has_include(<SDL3/SDL.h>)
-/* Standalone replays lack the SDL menu that draws the history overlay. */
-static inline void rewind_live_present(void) {}
-static inline void rewind_live_close(void) {}
-#else
 void rewind_live_present(void);
 void rewind_live_paused(void); /* present.c, under the graphics lock */
 void rewind_live_close(void);
-#endif
 void rewind_resume(u32 vb);
 int scene_history_dump(int age);
 #ifdef __cplusplus

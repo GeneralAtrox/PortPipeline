@@ -24,7 +24,7 @@ const PortMenuItem *sat_logos_menu(void); /* sat_logos.c */
 #include "sat_gpu.h"
 #include "sat_display.h"
 
-#define SAT_CONSOLE_FLAGS (PORT_CONSOLE_FPSCAP | PORT_CONSOLE_ONLINE | PORT_CONSOLE_SPEED | PORT_CONSOLE_FCAP) /* online play (sat_net.c): the Online menu */
+#define SAT_CONSOLE_FLAGS (PORT_CONSOLE_FPSCAP | PORT_CONSOLE_ONLINE | PORT_CONSOLE_SPEED | PORT_CONSOLE_FCAP | PORT_CONSOLE_STEP_LITE) /* online play (sat_net.c): the Online menu */
 const PortConsole port_console = {"saturn", "Saturn", SAT_GAME_NAME, "saturn kit 1", 320u, 224u, SAT_FRAME_HZ, SAT_CONSOLE_FLAGS};
 
 /* ---- run state ---- */
@@ -108,6 +108,20 @@ int console_capture_bmp(const char *path)
     }
     free(line);
     fclose(f);
+    return 1;
+}
+
+/* The composed frame sampled to w x h RGB8 (--step-ipc shot_rgb): read from RAM, no file. */
+int console_capture_rgb(u8 *rgb, u32 w, u32 h)
+{
+    const u32 fw = sat_frame_w, fh = sat_frame_h;
+    if (!fw || !fh) return 0;
+    sat_frame_now();
+    for (u32 y = 0; y < h; y++)
+        for (u32 x = 0; x < w; x++, rgb += 3) {
+            u32 c = sat_frame[(y * fh / h) * fw + x * fw / w];
+            rgb[0] = (u8)(c >> 16), rgb[1] = (u8)(c >> 8), rgb[2] = (u8)c;
+        }
     return 1;
 }
 

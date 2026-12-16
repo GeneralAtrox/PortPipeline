@@ -190,6 +190,7 @@ def forced_levels(force, report, index):
         vfs, ram = ([rule.format(**values) for rule in entry.get(kind, force.get(kind, []))]
                     for kind in ("vfs", "ram"))
         levels.append(level(number, name, asset, vfs, ram, geometry.get(asset.lower()), entry.get("label")))
+        levels[-1].update({key: entry[key] for key in ("chapter", "mission") if key in entry})
     return levels
 
 

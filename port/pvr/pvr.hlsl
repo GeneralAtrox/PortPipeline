@@ -137,12 +137,38 @@ float4 shade(PSIn i, Batch b)
     return saturate(c);
 }
 
+#ifdef PVR_CHAN
+// --qa-channel-dump (pvr_chan.c compiles this file with PVR_CHAN at run time): one value of the pixel in place of its
+// colour. The alpha test, clip and depth stay as drawn, so every channel covers the same pixels.
+cbuffer Chan : register(b2)
+{
+    uint chan_mode; // 0 normal, 1 isolated (the final colour), 2 texture, 3 base, 4 offset, 5 fog factor, 6 alpha
+};
+
+float3 chan_tap(PSIn i, Batch b, float4 c)
+{
+    uint fog = (b.tsp >> 22) & 3u;
+    float3 t = tex.Sample(smp, i.uv).rgb;
+    if (chan_mode == 2u) return (b.flags & BF_TEXTURE) ? t : float3(1.0, 1.0, 1.0);
+    if (chan_mode == 3u) return i.base.rgb;
+    if (chan_mode == 4u) return i.off.rgb;
+    if (chan_mode == 5u) {
+        if (fog == 0u || fog == 3u) return fog_lookup(i.invw);
+        return fog == 1u && (b.flags & BF_OFFSET) ? i.off.a : 0.0;
+    }
+    return chan_mode == 6u ? c.aaa : c.rgb;
+}
+#endif
+
 float4 ps_main(PSIn i) : SV_Target
 {
     Batch b = batches[i.batch];
     float4 c = shade(i, b);
     if ((b.flags & BF_PUNCH) && c.a < punch_ref)
         discard;
+#ifdef PVR_CHAN
+    c.rgb = chan_tap(i, b, c);
+#endif
     return c;
 }
 

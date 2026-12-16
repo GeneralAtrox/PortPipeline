@@ -7,7 +7,7 @@ llama-server in a Job Object with kill-on-close, and ends it when this side clos
 goes silent for a minute, so no GPU memory is left behind. Give a command after -- to run it
 while the server is up, or --ttl to hold the server for that long.
 
-py -3.12 tools/qa/magnus_vlm.py --server llama-server.exe --model M.gguf --mmproj P.gguf -- py -3.12 ...
+py -3.12 tools/qa/vlm_server.py --server llama-server.exe --model M.gguf --mmproj P.gguf -- py -3.12 ...
 """
 import argparse
 import base64
@@ -76,7 +76,10 @@ PORT = 11568
 PRESETS = {
     'default': dict(parallel=2, ctx_size=8192, image_min_tokens=0, image_max_tokens=256),
     'interactive': dict(parallel=1, ctx_size=4096, image_min_tokens=0, image_max_tokens=256),
-    'alienware-volume': dict(parallel=8, ctx_size=16384, image_min_tokens=256, image_max_tokens=320),
+    'rtx5080-volume': dict(parallel=8, ctx_size=16384, image_min_tokens=256, image_max_tokens=320),
+    # live 4+1 local agent session (tools/blackbox/local_scheduler.py): slots 0-3 players, 4 Director, 5 spare;
+    # ~8.3-8.7 GiB peak at Q4, leaving the game ~7.6 GiB of the RTX 5080's 16 GiB
+    'rtx5080-6slot': dict(parallel=6, ctx_size=12288, image_min_tokens=192, image_max_tokens=256),
 }
 
 
@@ -101,8 +104,10 @@ def apply_preset(args):
     for name, value in defaults.items():
         if getattr(args, name) is None:
             setattr(args, name, value)
-    if args.preset == 'alienware-volume':
+    if args.preset in ('rtx5080-volume', 'rtx5080-6slot'):
         args.local = True
+    if args.preset == 'rtx5080-6slot' and not args.lookup_ngram_min:
+        args.lookup_ngram_min = 3
 
 
 def server_command(a):
@@ -219,7 +224,7 @@ class Server:
 def main(argv=None):
     parser = argparse.ArgumentParser(description=__doc__.splitlines()[0])
     server_options(parser)
-    parser.add_argument("--host", default="magnus", help="ssh host name")
+    parser.add_argument("--host", default="vlm-host", help="ssh host name")
     parser.add_argument("--local", action="store_true", help="run the supervisor on this machine")
     parser.add_argument("--port", type=int, default=18558, help="local forwarded port")
     parser.add_argument("--remote-port", type=int, help="server port (11568 for named presets, otherwise 11558)")

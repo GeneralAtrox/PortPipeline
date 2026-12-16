@@ -11,6 +11,7 @@
 #include "host.h"
 #include "netplay_ui.h"
 #include "host_internal.hpp"
+#include "host_agent_menu.hpp"
 #include "save_state.h"
 #include <vector>
 
@@ -104,6 +105,7 @@ HMENU build_menu()
     AppendMenuW(settings, MF_STRING, host::kInputs, L"&Inputs");
     AppendMenuW(menu, MF_POPUP, reinterpret_cast<UINT_PTR>(app), L"&App");
     AppendMenuW(menu, MF_POPUP, reinterpret_cast<UINT_PTR>(settings), L"&Settings");
+    host::agent_menu_append(menu); // --agent-tools on: &Tools (host_agent_menu.cpp)
     return menu;
 }
 
@@ -115,6 +117,7 @@ void sync()
     check(kPause, host::manual_pause());
     EnableMenuItem(g_menu, kPause, MF_BYCOMMAND | (!host::manual_pause() && host::pause_locked() ? MF_GRAYED : MF_ENABLED));
     save_state_labels(); // each slot's time (save_state.c)
+    host::agent_menu_sync();
     for (unsigned i = 0; i < g_extra_count; i++) {
         const PortMenuItem &e = g_extra[i];
         if (!g_extra_at[i].first) continue;
@@ -168,6 +171,7 @@ void command(UINT id)
     } else if (id == host::kGame || id == host::kRendering || id == host::kInputs) {
         host::controls_request(id == host::kGame ? host::SettingsTab::Game :
                                id == host::kRendering ? host::SettingsTab::Rendering : host::SettingsTab::Inputs);
+    } else if (host::agent_menu_command(id)) { // Tools and the agents' pill (host_agent_menu.cpp)
     } else if (host::menu_tagged_command(id)) { // a game's list entry: queued for its next tick (host_menu_tagged.cpp)
     } else if (id >= kExtra && (id - kExtra) / 16 < g_extra_count) {
         host::menu_extra_apply((id - kExtra) / 16, (id - kExtra) % 16);

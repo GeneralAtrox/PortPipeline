@@ -57,7 +57,7 @@ KIT_RUNTIME = ["gc_state.c", "gc_rewind.c", "gc_rewind_gpu.c", "gc_rewind_proof.
                "gc_dsp_zelda_mix.c", "gc_ai.c",
                "gc_musyx_dsp.c", "gc_musyx_stems.c", "gc_os.c",
                "gc_gx_fifo.c", "gc_gx_state.c", "gc_gx_vtx.c", "gc_gx_xf.c", "gc_gx_tex.c", "gc_gx_texcache.c", "gc_gx_tev.c",
-               "gc_gx_d3d.c", "gc_gx_submit.c", "gc_gx_efb.c", "gc_gx_fcap.c", "gc_gx_pack.c", "gc_gx_logic.c", "gc_gx_shot.c", "gc_gx_trace.c",
+               "gc_gx_d3d.c", "gc_gx_submit.c", "gc_gx_efb.c", "gc_gx_fcap.c", "gc_gx_pack.c", "gc_qa_snapshot.c", "gc_gx_logic.c", "gc_gx_shot.c", "gc_gx_trace.c",
                "gc_snd.c", "gc_display_options.c", "gc_display_prompt.c", "gc_main.c", "console_gc.c"]
 SHARED_RUNTIME = [GC / "runtime" / "tc_ppc.c"]
 BASE_LIBS = ["user32.lib", "gdi32.lib", "winmm.lib", "kernel32.lib", "shell32.lib", "advapi32.lib", "ole32.lib", "d3d11.lib",

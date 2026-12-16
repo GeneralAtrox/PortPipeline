@@ -298,3 +298,23 @@ void sat_smpc_state(SatSt *io)
     sat_st(io, &g_peri_pending, 4);
 #endif
 }
+
+#include "sat_qa_snapshot.h"
+void sat_snapshot_smpc(QaSmpc *s, u8 report[64], QaSmpcTail *tail)
+{
+    for (u32 i = 0; i < 7; ++i) s->in[i] = g_reg[1+2*i];
+    for (u32 i = 0; i < 32; ++i) s->out[i] = g_reg[OREG(i)];
+    s->cmd = g_reg[0x1f], s->sr = g_reg[0x61], s->sf = g_reg[0x63] & 1;
+    for (u32 i = 0; i < 6; ++i) s->ports[i] = g_reg[0x75+2*i];
+#ifdef SAT_SMPC_HARDWARE
+    s->peripheral = !!g_wait, s->optimize = !!(g_ireg1 & 2);
+    s->mode1 = g_ireg1 >> 4 & 3, s->mode2 = g_ireg1 >> 6;
+    memcpy(report, g_peri, sizeof g_peri);
+    s->length = g_peri_len, tail->offset = g_peri_at, tail->active = !!g_wait;
+#else
+    (void)report;
+    s->peripheral = tail->active = !!g_peri_pending;
+#endif
+    tail->bus = 0xff;
+    tail->rtc = (u64)g_clock0 + (g_clock_on ? sat_vblank_count() / sat_sys_hz() : 0);
+}

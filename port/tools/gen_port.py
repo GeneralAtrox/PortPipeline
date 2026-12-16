@@ -43,6 +43,7 @@ import tx_sqfast  # noqa: E402  (DP_TX_HUGE_FN: port_files.cmake's per-file flag
 import tx_edits  # noqa: E402  (the translated C's rewrites: sq_fast, tx_edits, move_tables)
 import wide_cull  # noqa: E402
 from gen_wrap import OWN_CRT, no_pch, own_float_maths, pointer_adapter, wrap_defines, wrapper_proto  # noqa: E402,F401  (gen_port.wrap_defines etc.: callers and tests)
+from gen_port_names import DEF, defined_names  # noqa: E402,F401  (hw_tags and tests reach them here)
 from gen_hw import hw_forwarders  # noqa: E402,F401  (tests reach it as gen_port.hw_forwarders)
 
 CHUNK_STUBS, CHUNK_ROWS = 36, 180
@@ -56,35 +57,8 @@ CRT = {"acosf", "atoi", "ceilf", "floorf", "memcmp", "memmove", "memset", "memcp
 # (sdk/sy_heap.c), so readable calls, dispatch rows and any logging stub use it and the host CRT keeps its own.
 GUEST_CRT = {"malloc": "sy_guest_malloc", "free": "sy_guest_free", "calloc": "sy_guest_calloc",
              "realloc": "sy_guest_realloc"}
-# Platform layer (the chosen sdk/ modules and the game's own sources): a non-static definition at column 0 whose
-# name is a registry function replaces that function's logging stub.
-DEF = re.compile(r"^(?!static\b)[A-Za-z_][\w \t*]*?\b([A-Za-z_]\w*)\s*\([^;{]*\)\s*(\{.*)?$")
 # sy_sys's no-op is for native ports with no guest init. The Shinobi wrapper sets up the guest's G2 DMA driver.
 GUEST_INIT = {"syHwInit2"}
-
-
-def defined_names(files):
-    """Names defined (non-static, at column 0) in the given C files; a parameter list may run over several lines. A
-    recorder that keys these reads by the names alone (gen_whole, DP_WHOLE_NAMES) is told so."""
-    out, rec = set(), sha_stat.DirStat.recorder
-    rec = rec if getattr(rec, "by_names", False) else None
-    for f in files:
-        if rec:
-            rec.quiet += 1
-        try:
-            lines = pathlib.Path(f).read_text(encoding="utf-8").splitlines()
-        finally:
-            if rec:
-                rec.quiet -= 1
-        for i, ln in enumerate(lines):
-            j = i
-            while ln[:1].isalpha() and ln.count("(") > ln.count(")") and j + 1 < len(lines):
-                j += 1
-                ln += " " + lines[j].strip()
-            m = DEF.match(ln)
-            if m and m.group(1) not in ("if", "while", "for", "switch", "return"):
-                out.add(m.group(1))
-    return out
 
 
 def args_parse():
@@ -288,7 +262,8 @@ def main():
                             and not readable.parse_proto(protos[x])[2]), None)
         if any(p.stem == "gdfs" for p in cfg["sdk"]):
             gdfs_server = None
-        wic(out / "include" / "port_config.h", game_config.port_config_h(cfg, {names[x] for x in own_crt},
+        tx_flag = "#define PORT_QA_TX_ONLY 1\n" if tx and tx[1] == "only" else ""
+        wic(out / "include" / "port_config.h", tx_flag + game_config.port_config_h(cfg, {names[x] for x in own_crt},
                                                                         "BUS_BACKUPFILEHEADER" in game_h, guest_init,
                                                                         gdfs_server))
         pnames = sdk_definitions(cfg) | defined_names(sources)

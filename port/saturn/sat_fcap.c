@@ -16,6 +16,55 @@
 #include "sat_vdp.h"
 #include "sat_fcap.h"
 #include "sat_gpu.h"
+#include "pass_dump.h"
+#include "scene_dump.h"
+
+/* A list can span several blanks. Use the base's previous-blank trigger in
+ * headless runs so even a VDP2-only frame reaches sat_fcap_v2. The standalone
+ * chip replay links frame_capture.c without the scene dispatcher. */
+int sat_no_scene(const char *arg, const char *value) { (void)arg; (void)value; return 0; }
+#ifdef _M_IX86
+#pragma comment(linker, "/alternatename:_scene_dump_option=_sat_no_scene")
+#else
+#pragma comment(linker, "/alternatename:scene_dump_option=sat_no_scene")
+#endif
+
+static void sat_arm(void)
+{
+    char raw[280];
+    snprintf(raw, sizeof raw, "%s\\fcap", pd.dir);
+    if (scene_make_dir(raw)) fcap_arm(raw);
+}
+
+static void sat_queue(u32 after)
+{
+    u32 frame = pd_next(after);
+    char at[16];
+    if (!frame) return;
+    if (frame == 1) {
+        if (pd_begin(frame)) sat_arm();
+        return;
+    }
+    int headless = 0;
+    for (int i = 1; i < __argc; i++) {
+        if (!strcmp(__argv[i], "--scene-dump-at")) return;
+        if (!strcmp(__argv[i], "--headless")) headless = 1;
+    }
+    if (headless) {
+        snprintf(at, sizeof at, "%u", frame - 1);
+        scene_dump_option("--scene-state", "off");
+        scene_dump_option("--scene-dump-at", at);
+    }
+}
+
+static void __cdecl sat_queue_first(void) { sat_queue(0); }
+#pragma section(".CRT$XCU", read)
+__declspec(allocate(".CRT$XCU")) void (__cdecl *const sat_queue_init)(void) = sat_queue_first;
+
+static u32 batch_draws;
+static int restore_bands;
+static void v1_picture(const u8 *fb);
+
 
 int sat_fcap_cut;
 static int g_sysx, g_sysy, g_u[4], g_lx, g_ly; /* the list's state as the recording walk has it (sat_vdp1.c's own) */
@@ -86,11 +135,18 @@ int sat_fcap_v1(u32 cmd, u32 ctrl, int n, int *nd)
     else if (comm == 10u) g_lx = sx13(lw(cmd + 0x0cu)), g_ly = sx13(lw(cmd + 0x0eu));
     else if (comm == 3u || comm == 7u || comm > 10u) fcap_rec("\"k\":\"skip\",\"pass_id\":0,\"cmd\":%u,\"why\":\"VDP1 command %u is not drawn by the kit\"", cmd, comm);
     else if (!draw) fcap_rec("\"k\":\"skip\",\"pass_id\":0,\"draw\":%d,\"cmd\":%u,\"why\":\"max-draw %d\"", idx, cmd, sat_fcap_cut);
-    else draw_rec(cmd, ctrl, idx);
+    else {
+        if (pd.pass) {
+            if (batch_draws == 32 && !sat_v1g_listing && !sat_wide_fb(sat_v1_draw_fb()))
+                v1_picture(sat_v1_draw_fb());
+            batch_draws++;
+        }
+        draw_rec(cmd, ctrl, idx);
+    }
     return draw;
 }
 
-void sat_fcap_stats(char *out, size_t cap, const u8 *rgba, u32 w, u32 h)
+static void stats(char *out, size_t cap, const u8 *rgba, u32 w, u32 h)
 {
     u32 lo = 255, hi = 0, zero = 0;
     unsigned long long sum = 0;
@@ -122,18 +178,29 @@ static int v1_rgb(u32 w, u32 *rgb)
 void sat_fcap_v1_pre(const u8 *fb)
 {
     int uniform = 1;
-    if (sat_fcap_pack_want) sat_fcap_pack_poll(fb);
+    static int pack_done;
+    if (sat_fcap_pack_want && !pack_done) sat_fcap_pack_poll(fb);
+    pack_done |= !sat_fcap_pack_want;
+    sat_fcap_pack_want = !pack_done;
+    u32 frame = sat_vblank_count() + 1;
+    if (pd_next(frame - 1)) sat_fcap_pack_want = 1;
+    if (pd_begin(frame)) {
+        if (!g_fcap_on) sat_arm();
+        /* Each batch boundary needs all rows, so walk this list in one band. */
+        restore_bands = 1;
+        for (int i = 1; i + 1 < __argc; i++)
+            if (!strcmp(__argv[i], "--v1-bands")) restore_bands = strcmp(__argv[i + 1], "off") != 0;
+        sat_v1_bands_set(0);
+        batch_draws = 0;
+    }
     if (!g_fcap_on) return;
     for (u32 o = 2; o < 0x40000u && uniform; o += 2) uniform = fb[o] == fb[0] && fb[o + 1] == fb[1];
     fcap_rec("\"k\":\"clear\",\"pass_id\":0,\"target\":\"vdp1_fb\",\"fill\":%u,\"uniform\":%d", (u32)fb[0] << 8 | fb[1], uniform);
 }
 
-void sat_fcap_v1_post(const u8 *fb)
+static void v1_picture(const u8 *fb)
 {
-    u32 w, h, rgb, fw;
-    char st[256];
-    int png;
-    if (!g_fcap_on) return;
+    u32 w, h, rgb;
     sat_fcap_disp(&w, &h);
     for (u32 y = 0; y < h; y++)
         for (u32 x = 0; x < w; x++) {
@@ -141,8 +208,58 @@ void sat_fcap_v1_post(const u8 *fb)
             int on = v1_rgb(sat_replay_sprite_word(fb, w, x, y), &rgb);
             sat_fcap_rgba[i] = (u8)(on ? rgb >> 16 : 0), sat_fcap_rgba[i + 1] = (u8)(on ? rgb >> 8 : 0), sat_fcap_rgba[i + 2] = (u8)(on ? rgb : 0), sat_fcap_rgba[i + 3] = (u8)(on ? 255 : 0);
         }
+    if (pd.pass) {
+        pd_picture("VDP1", batch_draws, 1, w, h, sat_fcap_rgba, "\"layer\":\"VDP1\"");
+        batch_draws = 0;
+    }
+}
+
+void sat_fcap_v1_post(const u8 *fb)
+{
+    u32 w, h, fw;
+    char st[256];
+    int png;
+    if (!g_fcap_on) return;
+    if (pd.pass) sat_v1_bands_set(restore_bands);
+    sat_fcap_disp(&w, &h);
+    v1_picture(fb);
     png = fcap_png("pass_000", w, h, sat_fcap_rgba, w * 4u);
-    sat_fcap_stats(st, sizeof st, sat_fcap_rgba, w, h);
+    stats(st, sizeof st, sat_fcap_rgba, w, h);
     fw = w > 512u && !sat_replay_v1_bytes() ? w / 2u : w;
     fcap_rec("\"k\":\"copy\",\"pass_id\":0,\"kind\":\"color\",\"src\":\"vdp1_fb\",\"src_box\":[0,0,%u,%u],\"dst_png\":\"%s\",%s", fw, h, png ? "pass_000.png" : "", st);
+}
+
+/* sat_fcap_v2 has copied the finished picture before asking for its stats.
+ * Add one layer at a time using the real priority, window and blend rules.
+ * Suppress nested captures and keep the original pixels for the last layer. */
+void sat_fcap_stats(char *out, size_t cap, const u8 *rgba, u32 w, u32 h)
+{
+    static const char *const layers[] = {"BACK", "NBG3", "NBG2", "NBG1", "NBG0", "RBG0", "SPRITE"};
+    static const u32 bits[] = {0, 16, 8, 4, 2, 32, 1};
+    u32 mask = sat_layer_mask, frame = sat_vblank_count();
+    stats(out, cap, rgba, w, h);
+    if (!pd_begin(frame)) return;
+    size_t bytes = (size_t)w * h * 4u;
+    u8 *px = malloc(2 * bytes);
+    if (px) {
+        memcpy(px + bytes, sat_frame, bytes);
+        g_fcap_on = 0, sat_layer_mask = 0;
+        for (u32 i = 0; i < _countof(layers); i++) {
+            char state[96];
+            sat_layer_mask |= bits[i] & mask;
+            if (i + 1 == _countof(layers)) sat_layer_mask = mask;
+            sat_compose();
+            for (u32 k = 0; k < w * h; k++) {
+                u32 c = sat_frame[k];
+                px[4*k] = (u8)(c >> 16), px[4*k+1] = (u8)(c >> 8), px[4*k+2] = (u8)c, px[4*k+3] = 255;
+            }
+            snprintf(state, sizeof state, "\"layer\":\"%s\",\"mask\":%u,\"bgon\":%u", layers[i], sat_layer_mask, R2(0x20));
+            pd_picture(layers[i], 1, 0, w, h, i + 1 == _countof(layers) ? rgba : px, state);
+        }
+        memcpy(sat_frame, px + bytes, bytes);
+        g_fcap_on = 1;
+        free(px);
+    }
+    pd_finish("saturn_sh2", 0, w, h);
+    sat_queue(frame);
 }

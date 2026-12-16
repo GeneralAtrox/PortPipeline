@@ -30,11 +30,16 @@ void console_scene_extra(struct Json *j) { json_f(j, ",\n    \"frame\": {\"numbe
 
 void console_replay_args(struct Json *j, int after)
 {
-    if (!after) scene_carry(j, "--iso", 1);
+    if (after) return;
+    scene_carry(j, "--iso", 1);
+    scene_carry(j, "--disc", 1);
+    scene_carry(j, "--image", 1);
+    scene_carry(j, "--root", 1);
 }
 
 /* the frame is the base's own target (xbp_d3d_shot.c reads the same one) */
 int console_capture_bmp(const char *path) { return pg_native_capture_bmp(path); }
+int console_capture_rgb(u8 *rgb, u32 w, u32 h) { return gfx_capture_rgb(rgb, w, h); }
 
 void console_view(PortView *v)
 {

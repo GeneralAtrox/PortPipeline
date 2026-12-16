@@ -32,6 +32,7 @@
 #include <string.h>
 #include "sat.h"
 #include "sat_cpu.h"
+#include "sat_qa_snapshot.h"
 #include "sat_slave_state.h"
 #include "sat_vdp.h"
 #include "sat_gpu.h"
@@ -45,23 +46,35 @@ SatCpu *sat_cpu_cur(void); /* sat_call.c */
 
 #define SAT_STATE_LAYOUT 2u
 enum { SAT_STATE_GIVE_UP = 600 }; /* vertical blanks a request may wait for a safe point (10 s at 60 Hz) */
-enum { ST_MEASURE, ST_SAVE, ST_LOAD };
+enum { ST_MEASURE, ST_SAVE, ST_LOAD, ST_PREFIX };
 struct SatSt {
     int mode;
     SaveStateOut *out;
     const u8 *in;
     u32 n, len;
+    u8 *prefix;
 };
 
 void sat_st(SatSt *io, void *p, u32 len)
 {
     if (io->mode == ST_SAVE) save_state_put(io->out, p, len);
     else if (io->mode == ST_LOAD && io->n + len <= io->len) memcpy(p, io->in + io->n, len);
+    else if (io->mode == ST_PREFIX && io->n < io->len) {
+        u32 left = io->len - io->n;
+        memcpy(io->prefix + io->n, p, len < left ? len : left);
+    }
     io->n += len;
 }
 int sat_st_loading(const SatSt *io) { return io->mode == ST_LOAD; }
 
 typedef void (*Visit)(SatSt *io);
+
+/* Read scalar prefixes via the same synchronization and visitors as local states. */
+void sat_snapshot_prefix(Visit visit, void *out, u32 size)
+{
+    SatSt io = {ST_PREFIX, NULL, NULL, 0, size, out};
+    visit(&io);
+}
 static const Visit k_dev[] = {sat_sys_state, sat_scu_dev_state, sat_smpc_state, sat_cd_state, cdb_state,     sat_scsp_state,
                               sat_mem_state, sat_bios_state, sat_vdp_state, sat_interp_state};
 enum { NDEV = sizeof k_dev / sizeof k_dev[0] };
@@ -165,12 +178,16 @@ static int sat_state_load(const SaveStateIn *in)
     u32 len, sh2_len, dev_len, timer0_len, d, pend = measure(pend_visit);
     u32 fixed = measure(sat_call_state) - ((u32)g_cpu[MASTER].depth + 1u) * SAT_ST_FRAME;
     if (!g_at_point) return 0;
-    for (unsigned i = 0; i < 5; i++)
-        if (!(b[i] = save_state_find(in, need[i].tag, 1, &len)) || len != need[i].len) return 0;
-    if (!(dev = save_state_find(in, "DEV", 1, &dev_len)) || dev_len != measure(dev_visit)) return 0;
+    for (unsigned i = 0; i < 5; i++) {
+        b[i] = save_state_find(in, need[i].tag, 1, &len);
+        if (!b[i] || len != need[i].len) return 0;
+    }
+    dev = save_state_find(in, "DEV", 1, &dev_len);
+    if (!dev || dev_len != measure(dev_visit)) return 0;
     timer0 = save_state_find(in, "TIMER0", 1, &timer0_len);
     if (timer0 && timer0_len != sizeof timer0_initial) return 0;
-    if (!(sh2 = save_state_find(in, "SH2", 2, &sh2_len)) || sh2_len < pend + 4u) return 0;
+    sh2 = save_state_find(in, "SH2", 2, &sh2_len);
+    if (!sh2 || sh2_len < pend + 4u) return 0;
     memcpy(&d, sh2 + pend, 4);
     if (d < 1u || d > MAXDEPTH || sh2_len != pend + fixed + (d + 1u) * SAT_ST_FRAME) return 0;
 
@@ -243,7 +260,8 @@ void sat_state_register(void)
 
 /* A private request uses the existing fast pending check in tc_call.
  * Never replace a user request, or feed this one to the disk slot API. */
-enum { NET_CAPTURE = -1 };
+enum { NET_CAPTURE = -1, QA_CAPTURE = -2 };
+void sat_snapshot_request(void) { InterlockedCompareExchange(&save_state_pending, QA_CAPTURE, 0); }
 void sat_net_request(void) { InterlockedCompareExchange(&save_state_pending, NET_CAPTURE, 0); }
 
 int sat_net_apply(const SaveStateIn *in)
@@ -262,7 +280,14 @@ void sat_state_point(u32 target, const TcArgs *a, u32 site, u32 csp)
     long req = save_state_pending;
     const char *why;
     int loaded;
-    if (!req || sat_net_silent() || (sat_task_on && !sat_task_safe())) return;
+    if (!req || sat_net_silent()) return;
+    /* Ymir resumes the SH-2 directly. Only native restores need a scheduler switch. */
+    if (sat_snapshot_path && g_ready) sat_snapshot_call(target, a, site, csp);
+    if (req == QA_CAPTURE) {
+        if (!sat_snapshot_path) InterlockedCompareExchange(&save_state_pending, 0, req);
+        return;
+    }
+    if (sat_task_on && !sat_task_safe()) return;
     if (req == NET_CAPTURE) {
         if (sat_net_on() && (!g_ready || sat_call_unsafe(1, site, csp))) return;
         if (InterlockedCompareExchange(&save_state_pending, 0, req) != req || !sat_net_on()) return;

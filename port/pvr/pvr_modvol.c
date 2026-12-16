@@ -108,6 +108,7 @@ static void draw_range(const PvrScene *s, u32 first, u32 end)
         pvr_scissor(b);
         if (g_pvr_fcap_scene && !pvr_capture_draw(s, b, 0, b->list == PVRX_LIST_TRANS_MOD)) continue;
         ID3D11DeviceContext_Draw(g_gfx.ctx, b->count, b->first);
+        if (fcap_draw_sink && !g_pvr_fcap_scene) pvr_capture_draw(s, b, 0, b->list == PVRX_LIST_TRANS_MOD);
     }
 }
 

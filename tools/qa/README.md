@@ -11,7 +11,7 @@ checkpoint backtracking and route search.
 
 ```powershell
 py -3.12 tools/qa/run_4stage.py --game all --dry-run
-py -3.12 tools/qa/run_4stage.py --game <slug> --stages 1,2,3,4 --minutes 5 --vlm-preset alienware-volume
+py -3.12 tools/qa/run_4stage.py --game <slug> --stages 1,2,3,4 --minutes 5 --vlm-preset rtx5080-volume
 ```
 
 `--game` accepts a library key, scene slug or `all` for installed Dreamcast, Saturn, GameCube,
@@ -43,7 +43,7 @@ Exit 1 indicates failure and 2 indicates blocked checks when none failed.
 | `vlm_pool.py` | Many sessions on one model server: fanout or beam. |
 | `vlm_workers.py`, `vlm_endpoint.py`, `vlm_step.py` | The request queue, endpoints, port processes and step backends. |
 | `vlm_steer.py`, `cycle_guard.py` | The ten fixed steering profiles and the loop breaker. |
-| `magnus_vlm.py` | Owns server commands and presets for both runners. Holds a local or SSH server for one job. |
+| `vlm_server.py` | Owns server commands and presets for both runners. Holds a local or SSH server for one job. |
 | `playtest_summary.py` | One report of a run for the agent that acts on it. |
 | `n64_build.py`, `n64_parallel.py`, `save_fuzz.py` | N64 QA builds, the second N64 reference, bad-save cases. |
 
@@ -120,7 +120,7 @@ Copy the saved state to `seed.state`. Keep the save folder (`--saves`) with it: 
 ### 3. The model server
 
 ```powershell
-py -3.12 tools/qa/magnus_vlm.py --host magnus --server <llama-server.exe> --model <model.gguf> --mmproj <mmproj.gguf> --ttl 3600
+py -3.12 tools/qa/vlm_server.py --host vlm-host --server <llama-server.exe> --model <model.gguf> --mmproj <mmproj.gguf> --ttl 3600
 ```
 
 The paths are on the machine that runs the server. It forwards `http://127.0.0.1:18558`, the

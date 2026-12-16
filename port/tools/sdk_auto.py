@@ -55,7 +55,7 @@ def guest_adxt(cfg, names, defined_by_game, log=print):
 
 def bind_rf_jump(cfg, registry, names):
     """Use the same RF jump match as a fresh library registry when rebuilding an older one."""
-    if not cfg.get("translator_c") or "rfCreateServer" not in names or "guest_fiber_jump" in names:
+    if not cfg.get("translator_c") or "guest_fiber_jump" in names:
         return
     from core import xmatch
     target_tools = str(kit_features.KIT.parent / "targets" / "dreamcast_sh4" / "tools")

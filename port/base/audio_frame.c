@@ -1,7 +1,33 @@
 /* Nearest existing: audio_out.c owns the device. This layer owns frame
-   buffering, speed changes and an optional capture of the unmodified mix. */
+   buffering, speed changes and an optional capture of the unmodified mix.
+
+   It also accounts for the guest's sound whether or not a device is open, so
+   a headless --audio off run still ends with an "audio_frame verdict:" line:
+   expected/submitted pairs, gaps (device gaps plus guest ticks that brought
+   nothing), runs of digital silence and full-scale samples. */
 #include "audio_frame.h"
 #include <string.h>
+
+/* One stream a process: counts that AudioFrame has no field for. */
+static struct {
+    u64 audible, clipped;
+    u32 starved, silent_runs, zero_run;
+    int sink; /* a device or a WAV was open, so the caller had somewhere to put sound */
+} s_tally;
+
+static void tally(const AudioFrame *a, const s16 (*pcm)[2], u32 pairs, u64 due)
+{
+    u32 run = a->rate / 10; /* 100 ms of exact zeros is a silent run, counted once */
+    if (!pairs && due) ++s_tally.starved;
+    for (u32 i = 0; i < pairs; ++i) {
+        for (u32 j = 0; j < 2; ++j)
+            if (pcm[i][j] == INT16_MAX || pcm[i][j] == INT16_MIN) ++s_tally.clipped;
+        if (pcm[i][0] || pcm[i][1]) {
+            ++s_tally.audible;
+            s_tally.zero_run = 0;
+        } else if (++s_tally.zero_run == run) ++s_tally.silent_runs;
+    }
+}
 
 static int header(AudioFrame *a)
 {
@@ -14,6 +40,7 @@ static int header(AudioFrame *a)
 int audio_frame_open(AudioFrame *a, u32 rate, double hz, int live, const char *wav)
 {
     memset(a, 0, sizeof *a);
+    memset(&s_tally, 0, sizeof s_tally);
     if (!rate || hz <= 0) return 0;
     a->rate = rate;
     a->tick_us = 1000000.0 / hz;
@@ -31,6 +58,7 @@ int audio_frame_open(AudioFrame *a, u32 rate, double hz, int live, const char *w
         port_log("audio frame: %u Hz, device %u us, target %u pairs, %.6f Hz crystal\n",
                  rate, period, a->target, hz);
     }
+    s_tally.sink = a->wav || a->out;
     return 1;
 }
 
@@ -54,7 +82,6 @@ void audio_frame_push(AudioFrame *a, const s16 (*pcm)[2], u32 pairs, unsigned sp
         else a->bytes += 4ull*pairs;
     }
     AudioOut *out = a->out;
-    if (!out) return;
     ++a->ticks;
     if (silent || speed != 1) {
         if (a->running) {
@@ -63,10 +90,17 @@ void audio_frame_push(AudioFrame *a, const s16 (*pcm)[2], u32 pairs, unsigned sp
             a->running = 0;
         }
         a->last = 0;
+        s_tally.zero_run = 0;
         return;
     }
-    a->expected += (u64)((double)a->ticks * a->pairs_per_tick) -
-                   (u64)((double)(a->ticks-1) * a->pairs_per_tick);
+    u64 due = (u64)((double)a->ticks * a->pairs_per_tick) -
+              (u64)((double)(a->ticks-1) * a->pairs_per_tick);
+    a->expected += due;
+    tally(a, pcm, pairs, due);
+    if (!out) { /* no device: what the guest made is what would have been submitted */
+        a->submitted += pairs;
+        return;
+    }
     if (!pairs) return;
     u64 now = audio_out_now_ns();
     u32 q = audio_out_queued(out) / 4;
@@ -106,10 +140,13 @@ int audio_frame_close(AudioFrame *a)
         if (fclose(a->wav)) a->failed = 1;
         a->wav = NULL;
     }
+    int device = a->out != NULL;
+    u32 device_gaps = 0;
     if (a->out) {
         u32 us;
         audio_out_pause(a->out);
         u32 gaps = audio_out_gaps(a->out, &us);
+        device_gaps = gaps;
         double ms = 1000.0 / a->rate;
         port_log("audio verdict: %s rate=%u submitted=%llu expected=%llu gaps=%u gap_ms=%.3f "
                  "queue_ms_min=%.3f/avg=%.3f/max=%.3f steer_pct=%.4f/trim_pct=%.4f\n",
@@ -120,5 +157,15 @@ int audio_frame_close(AudioFrame *a)
         audio_out_close(a->out);
         a->out = NULL;
     }
+    /* "unmeasured": no sound counted, either because no tick ran at normal speed or because the
+       caller drops its samples when it has neither a device nor a WAV to put them in. */
+    u32 gaps = device_gaps + s_tally.starved;
+    const char *status = a->failed ? "fail"
+                         : !a->expected || (!a->submitted && !s_tally.sink) ? "unmeasured"
+                         : a->submitted == a->expected && !gaps ? "pass" : "fail";
+    port_log("audio_frame verdict: submitted=%llu expected=%llu gaps=%u silent_runs=%u clipped=%llu "
+             "audible=%llu rate=%u ticks=%llu device=%s status=%s\n",
+             a->submitted, a->expected, gaps, s_tally.silent_runs, s_tally.clipped,
+             s_tally.audible, a->rate, a->ticks, device ? "on" : "off", status);
     return !a->failed;
 }

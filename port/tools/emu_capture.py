@@ -3,7 +3,7 @@
 Flycast is used as a tool only: this script starts the workbench build of Flycast (build-research-runtime) as a
 separate process, drives it through its loopback control socket (JSON lines) and reads the SQLite recording it
 writes. No Flycast code is used or copied; the socket protocol and the table layout are read from its docs
-(docs/workbench/Workbench.md). The executable is --flycast, or the configured Flycast executable.
+(docs/workbench/Workbench.md). The executable is --flycast, else config.local.json "flycast".
 
     python tools/emu_capture.py --game <the game's port folder> --frames 300,900,1500,2100
         [--out DIR] [--seconds 240] [--around 2] [--flycast EXE]
@@ -129,14 +129,10 @@ def launch(exe, disc, port, token, db, maple=None):
 def kill_tree(proc):
     if proc.poll() is not None:
         return
-    if hasattr(proc, "stop"):  # HiddenProcess. lockstep also passes a regular Popen here.
+    if sys.platform == "win32":
         proc.stop(0)
         return
-    if sys.platform == "win32":
-        subprocess.run(["taskkill", "/PID", str(proc.pid), "/T", "/F"], stdout=subprocess.DEVNULL,
-                       stderr=subprocess.DEVNULL, timeout=30)
-    else:
-        proc.kill()
+    proc.kill()
     try:
         proc.wait(10)
     except subprocess.TimeoutExpired:
@@ -286,7 +282,7 @@ def main():
                                                          "(emu_wVALUE.ram; the port's --dump-ram 1 is its pair)")
     ap.add_argument("--at-pc", help="with --ram: dump when the instruction at this PC (hex) completes with the "
                                     "watched word equal to the value, e.g. kmRender's entry, where the port dumps")
-    ap.add_argument("--flycast", help="override the configured workbench Flycast executable")
+    ap.add_argument("--flycast", help="the workbench Flycast executable (default: config.local.json \"flycast\")")
     ap.add_argument("--record", help="record a Maple timing template to this .fcmr file (no capture)")
     ap.add_argument("--replay", help="replay this .fcmr recording's input while capturing")
     a = ap.parse_args()

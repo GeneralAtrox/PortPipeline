@@ -334,10 +334,10 @@ void gx_draw(u32 prim, u32 vat, u32 count, const u8 *data, u32 bytes)
     if (!g_fcap_on)
         for (u32 i = 0; i < count; i++) gx_xf_snap(&s_out[i], vp.TopLeftX, vp.TopLeftY, vp.Width, vp.Height);
     gfx_lock();
-    if (gx_submit_batch_enabled && !g_fcap_on && n <= GX_BATCH_VERTICES) {
+    if (gx_submit_batch_enabled && !g_fcap_on && !fcap_draw_sink && n <= GX_BATCH_VERTICES) {
         int clipped = 0;
 #ifndef GC_GPU_REPLAY
-        if (prim <= GX_DRAW_TRIFAN && !gx_display_rt && !gx_draw_skip_hook && !gx_scene_hook && !gx_pack_on)
+        if (prim <= GX_DRAW_TRIFAN && !gx_display_rt && !gx_draw_skip_hook && !gx_scene_hook && !gx_pack_on && !gc_snapshot_on)
             clipped = gx_outside(s_out, count, &vp, &sc);
 #endif
         bind(cull, count, clipped);
@@ -354,10 +354,10 @@ void gx_draw(u32 prim, u32 vat, u32 count, const u8 *data, u32 bytes)
             expand(mapped, idx, n, &vp, prim);
             gx_submit_unmap();
             bind(cull, count, 0);
-            if (g_fcap_on) gx_fcap_draw(prim, count, s_out, &vp, &sc);
             if (scene_radar_active) gx_radar(s_frame_draws, s_out, count, &vp, &sc);
             gx_submit_view(&vp, &sc);
             gx_submit_draw(n);
+            if (g_fcap_on || fcap_draw_sink) gx_fcap_draw(prim, count, s_out, &vp, &sc);
             if (gx_display_rt) {
                 GxVtx *copy = (GxVtx *)malloc(n * sizeof *copy);
                 if (copy) {

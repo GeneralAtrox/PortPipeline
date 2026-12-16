@@ -87,6 +87,17 @@ static void rest_pcm(int clear)
     audio_out_lock(s_out, 0);
 }
 
+static void open_pcm(void)
+{
+    char driver[16];
+    int dummy = GetEnvironmentVariableA("SDL_AUDIO_DRIVER", driver, sizeof driver) == 5 && !strcmp(driver, "dummy");
+    if (g_gfx.headless && !dummy) return;
+    s_out = audio_out_open(OUT_RATE);
+    if (!s_out) return;
+    audio_out_pull(s_out, need_pcm, NULL);
+    audio_out_start(s_out);
+}
+
 static void report_pcm(void)
 {
     if (!s_out) return;

@@ -8,18 +8,19 @@
 #include "xbp_d3d.h"
 #include "base.h"
 #include "host.h"
-
+#include "qa_step.h"
+#include "qa_export.h"
 #define SIMPLE(m) g_xd.simple[((m) - 0x300u) / 4u]
-
 extern const u32 xbp_d3d_vblank_offset;
 extern const u32 xbp_d3d_tss_slot, xbp_d3d_ambient_slot;
-
 #include "xbp_d3d_light_state.h"
+#include "xbp_d3d_view.h"
 
 /* Inline XDK setters write into guest RAM. Pull deferred state at draw boundaries. */
 void xbp_d3d_tss_sync(void)
 {
     sync_light_states();
+    sync_transforms();
     if (!g_xd.tss_guest) return;
     const u8 *table = xbp_ram(g_xd.tss_guest, sizeof g_xd.tss);
     if (!table) return;
@@ -64,6 +65,7 @@ void xbp_d3d_state_init(void)
         memset(g_xd.xf[i], 0, sizeof g_xd.xf[i]);
         g_xd.xf[i][0] = g_xd.xf[i][5] = g_xd.xf[i][10] = g_xd.xf[i][15] = 1.0f;
     }
+    init_transforms();
     for (u32 k = 0; k < 4u; k++) g_xd.material.diffuse[k] = g_xd.material.ambient[k] = 1.0f;
     g_xd.table_fog[3] = g_xd.table_fog[4] = 0x3F800000u; /* end, density */
     g_xd.fog.mode = 0x2601u;
@@ -72,6 +74,7 @@ void xbp_d3d_state_init(void)
     SIMPLE(0x35Cu) = 1u, SIMPLE(0x358u) = 0x01010101u, SIMPLE(0x350u) = 0x8006u;
     SIMPLE(0x360u) = SIMPLE(0x36Cu) = 0xFFu;
     SIMPLE(0x364u) = 0x207u;
+    SIMPLE(0x380u) = 8u; /* one pixel in NV097's 1/8 pixel units */
     SIMPLE(0x370u) = SIMPLE(0x374u) = SIMPLE(0x378u) = 0x1E00u;
     g_xd.cull = 0x901u, g_xd.front = 0x900u, g_xd.zenable = 1u, g_xd.fill = 0x1B02u, g_xd.tfactor = 0xFFFFFFFFu;
     g_xd.vp[2] = (f32x)g_xd.bb_w, g_xd.vp[3] = (f32x)g_xd.bb_h, g_xd.vp[5] = 1.0f;
@@ -139,6 +142,8 @@ static int h_render_state(XbCpu *c, u32 *r)
     if (state - 57u < sizeof methods / sizeof methods[0])
         xbp_d3d_simple_state(methods[state - 57u], value);
     else if (state == 145u) xbp_d3d_simple_state(0x370u, value);
+    else if (state == 149u) set_z_bias(value);
+    else if (state == 157u) set_line_width(value);
     else if (state == 138u)
         fog_method(0x02A8u, (value & 0xFF00FF00u) | ((value >> 16) & 255u) | ((value & 255u) << 16));
     else {
@@ -179,6 +184,8 @@ static int one_value(const char *name, XbCpu *c, u32 *r)
             XBP_MARK(*e->field);
         }
     if (!strcmp(name, "D3DDevice_SetRenderState_StencilFail")) xbp_d3d_simple_state(0x370u, D3A(0));
+    if (!strcmp(name, "D3DDevice_SetRenderState_LineWidth")) set_line_width(D3A(0));
+    if (!strcmp(name, "D3DDevice_SetRenderState_ZBias")) set_z_bias(D3A(0));
     if (!strcmp(name, "D3DDevice_SetTextureState_TexCoordIndex"))
         set_tss(D3A(0) & 3u, XBP_TSS_TEXCOORD, D3A(1));
     if (!strcmp(name, "D3DDevice_SetTextureState_BumpEnv")) {
@@ -200,7 +207,7 @@ static int h_tss(XbCpu *c, u32 *r)
     return *r = 0, 1;
 }
 
-#include "xbp_d3d_view.h"
+int xbp_viewport_keep; /* --xbox-rt-viewport keep */
 
 static int h_texture(XbCpu *c, u32 *r)
 {
@@ -261,7 +268,10 @@ static int h_vbcb(XbCpu *c, u32 *r) { g_xd.vbcb = D3A(0); *r = 0; return 1; }
 /* D3DDevice_SetRenderTarget(pRenderTarget, pNewZStencil): NULL keeps that one */
 static int h_render_target(XbCpu *c, u32 *r)
 {
-    if (D3A(0)) g_xd.rt = D3A(0);
+    if (D3A(0)) {
+        g_xd.rt = D3A(0);
+        if (!xbp_viewport_keep) viewport_whole_target();
+    }
     g_xd.zs = D3A(1);
     *r = 0;
     return 1;
@@ -271,12 +281,15 @@ static int h_render_target(XbCpu *c, u32 *r)
  * callback (D3DVBLANKDATA: VBlank, Swap, Flags); wait: block until the next one, as BlockUntilVerticalBlank does */
 static u64 s_vb_next;
 static u32 s_vblanks;
-
 static void vblank_one(XbCpu *c)
 {
     u32 event = vblank_event();
     if (event) wr32(event + 4u, 1);
     s_vblanks++;
+#ifndef XBP_GPU_REPLAY
+    if (qa_export_on) qa_export_vblank();
+#endif
+    qa_step_vblank(); /* --step-ipc: a step ends after its blanks even while nothing is presented (a load) */
     if (!g_xd.vbcb) return;
     if (!g_xd.vbdata) g_xd.vbdata = xbp_d3d_object(16u);
     wr32(g_xd.vbdata, s_vblanks), wr32(g_xd.vbdata + 4u, g_xd.frames), wr32(g_xd.vbdata + 8u, 0);
@@ -362,7 +375,7 @@ const XbpD3dEntry xbp_state_entries[] = {
     {"D3DDevice_SetVertexShader", h_vshader}, {"D3DDevice_GetVertexShader", h_get_vshader},
     {"D3DDevice_SetVerticalBlankCallback", h_vbcb}, {"D3DDevice_SetRenderTarget", h_render_target},
     {"D3DDevice_Swap", h_swap}, {"D3DDevice_BlockUntilVerticalBlank", h_vblank_wait}, {"D3DDevice_GetDeviceCaps", h_caps},
-    {"D3DDevice_SetScissors", h_ok}, {"D3DDevice_Reset", h_reset},
+    {"D3DDevice_SetScissors", h_set_scissors}, {"D3DDevice_Reset", h_reset},
     {"D3DDevice_SetMaterial", h_material}, {"D3DDevice_SetLight", h_light}, {"D3DDevice_LightEnable", h_light_enable},
     {"D3DDevice_SetGammaRamp", h_ok}, {"D3DDevice_SetFlickerFilter", h_ok}, {"D3DDevice_SetSoftDisplayFilter", h_ok},
     {"D3DDevice_SetScreenSpaceOffset", h_ok}, {"D3DDevice_SetShaderConstantMode", h_constant_mode},

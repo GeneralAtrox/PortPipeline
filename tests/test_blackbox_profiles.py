@@ -138,15 +138,15 @@ class UnifiedTest(unittest.TestCase):
 
     def test_entry_points(self):
         for tool in ('blackbox/blackbox_vlm', 'blackbox/blackbox_coop', 'blackbox/blackbox_mapper',
-                     'blackbox/server', 'qa/magnus_vlm', 'qa/ref_compare', 'qa/rdc_inspect', 'qa/run_4stage'):
+                     'blackbox/server', 'qa/vlm_server', 'qa/ref_compare', 'qa/rdc_inspect', 'qa/run_4stage'):
             with self.subTest(tool=tool):
                 self.assertIn('usage:', self.cli(tool + '.py', '--help'))
 
     def test_server_parity(self):
         for extras in ([], ['--parallel', '3', '--ctx-size', '1024', '--image-min-tokens', '0']):
-            args = ['--preset', 'alienware-volume', '--print-command', *extras]
+            args = ['--preset', 'rtx5080-volume', '--print-command', *extras]
             command = json.loads(self.cli('blackbox/server.py', *args))
-            self.assertEqual(command, json.loads(self.cli('qa/magnus_vlm.py', *args)))
+            self.assertEqual(command, json.loads(self.cli('qa/vlm_server.py', *args)))
             self.assertEqual(command[command.index('--parallel') + 1], '3' if extras else '8')
             self.assertEqual(command[command.index('--ctx-size') + 1], '6144' if extras else '16384')
             self.assertEqual('--image-min-tokens' in command, not extras)

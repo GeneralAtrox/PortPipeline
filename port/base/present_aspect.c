@@ -10,6 +10,8 @@
 #include <stdlib.h>
 #include <string.h>
 #include "present.h"
+#include "console.h"
+#include "host.h"
 
 #define RATIO_MIN 0.2
 #define RATIO_MAX 10.0
@@ -129,3 +131,36 @@ void gfx_screen_rect(u32 w, u32 h, f32 wide_k, f32 tall_k, u32 r[4])
     r[0] = (w - r[2]) / 2u;
     r[1] = (h - r[3]) / 2u;
 }
+
+/* The frame's shape. Not chosen (--aspect, the menu): a game that supports a wider view (game.json "widescreen")
+ * follows the window in a play run, and everything else is 4:3, as is every check (headless or on the fixed clock:
+ * regress goldens, lockstep, emulator comparisons). The game's own culling widens by port_widescreen() and
+ * port_tallscreen(), which are 1 at 4:3. */
+f32 gfx_aspect(void)
+{
+    if (g_gfx.aspect_set) return g_gfx.aspect;
+    return console_widens() && !g_gfx.headless && !host_fixed_clock() ? 0.0f : 4.0f / 3.0f;
+}
+
+/* The menu's and the settings file's choice, taking effect at once. */
+int gfx_set_aspect(const char *text)
+{
+    f32 r;
+    if (!gfx_aspect_parse(text, &r)) return 0;
+    g_gfx.aspect = r;
+    g_gfx.aspect_set = 1;
+    if (g_gfx.frame) gfx_resize(g_gfx.client_w, g_gfx.client_h);
+    return 1;
+}
+
+/* The shape in use, in the settings file's words. */
+const char *gfx_aspect_text(void)
+{
+    static char buf[16];
+    return gfx_aspect_name(gfx_aspect(), buf);
+}
+
+f32 port_widescreen(void) { return g_gfx.wide_k > 1.0f ? g_gfx.wide_k : 1.0f; }
+f32 port_tallscreen(void) { return g_gfx.tall_k > 1.0f ? g_gfx.tall_k : 1.0f; }
+/* The shape was chosen (--aspect, the menu) or follows the window: anything but a check at its original 4:3. */
+int port_shape_chosen(void) { return g_gfx.aspect_set || gfx_aspect() == 0.0f; }

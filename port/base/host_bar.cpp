@@ -17,6 +17,7 @@
 #include "game_log.h"
 #include "host.h"
 #include "host_internal.hpp"
+#include "host_agent_menu.hpp"
 
 namespace bar {
 
@@ -109,6 +110,7 @@ void paint_into(HDC dc, int x, int y, int w)
     g.s.maxed = IsZoomed(g.hwnd) != 0;
     g.s.full = g.full;
     host::counter_text(g.s.shown, g.s.game, &g.s.slow);
+    g.s.agent = host::agent_pill(g.s.agent_text, 32);
     layout(g.menu, g.s, w, dpi(), &g.l);
     HDC mem = CreateCompatibleDC(dc);
     HBITMAP bmp = CreateCompatibleBitmap(dc, w, g.l.h);
@@ -173,6 +175,7 @@ void act(int part) // a press on the bar, as the window's own commands
     case kClose: PostMessageW(g.hwnd, WM_SYSCOMMAND, SC_CLOSE, 0); break;
     case kScrub: PostMessageW(g.hwnd, WM_COMMAND, host::kScrub, 0); break;
     case kCopy: PostMessageW(g.hwnd, WM_COMMAND, host::kCopyAgentPrompt, 0); break; // host_copy_button.cpp
+    case kAgentPill: PostMessageW(g.hwnd, WM_COMMAND, g.s.agent == 1 ? host::kAgentPause : host::kAgentResume, 0); break;
     default: request(part, false); break;
     }
 }

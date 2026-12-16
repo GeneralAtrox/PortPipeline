@@ -14,6 +14,7 @@ import sys
 import tempfile
 
 SIZE = (240, 160)
+NO_WINDOW = getattr(subprocess, "CREATE_NO_WINDOW", 0)
 
 
 def probe(host):
@@ -36,7 +37,7 @@ $found | Sort-Object -Unique
     result = subprocess.run(
         ["ssh", "-o", "BatchMode=yes", "-o", "ConnectTimeout=5", host,
          "powershell.exe", "-NoProfile", "-EncodedCommand", encoded],
-        capture_output=True, text=True, timeout=15,
+        capture_output=True, text=True, timeout=15, creationflags=NO_WINDOW,
     )
     if result.returncode:
         raise RuntimeError(f"SSH mGBA probe failed on {host}: {result.stderr.strip()}")
@@ -71,7 +72,19 @@ def compare(capture, screenshot):
             "differing": differing, "max_channel_delta": max_delta, "first_difference": first}
 
 
-def headless_compare(capture, rom, steps):
+def ptrec_steps(path, frames=None):
+    sys.path.insert(0, str(Path(__file__).resolve().parents[4]))
+    from port.tools.ptrec_to_fcmr import spans
+    buttons = {4: "A", 2: "B", 8: "START", 0x100000: "SELECT", 16: "UP", 32: "DOWN",
+               64: "LEFT", 128: "RIGHT", 0x10000: "L", 0x20000: "R"}
+    steps = []
+    for start, end, (mask, *_) in spans(path, frames):
+        keys = "+".join(name for bit, name in buttons.items() if mask & bit)
+        steps.append(f"press:{keys}:{end-start}" if keys else f"run:{end-start}")
+    return steps
+
+
+def capture_frame(rom, steps, output, timeout=120):
     runner = shutil.which("gba-walk")
     if not runner:
         raise RuntimeError("gba-walk (headless mGBA screenshot helper) is unavailable")
@@ -81,8 +94,13 @@ def headless_compare(capture, rom, steps):
         shutil.copyfile(rom, local_rom)
         env = dict(os.environ, SDL_VIDEODRIVER="dummy", SDL_AUDIODRIVER="dummy")
         subprocess.run([runner, str(local_rom), str(out), *steps, "snap:oracle"],
-                       check=True, timeout=120, cwd=out, env=env)
-        return compare(capture, out / "oracle.png")
+                       check=True, timeout=timeout, cwd=out, env=env, creationflags=NO_WINDOW)
+        return shutil.copyfile(out / "oracle.png", output)
+
+
+def headless_compare(capture, rom, steps):
+    with tempfile.TemporaryDirectory() as folder:
+        return compare(capture, capture_frame(rom, steps, Path(folder) / "ref.png"))
 
 
 def main():
@@ -93,7 +111,11 @@ def main():
     parser.add_argument("--rom", type=Path, help="produce a PNG with local headless gba-walk")
     parser.add_argument("--step", action="append", default=[], metavar="STEP",
                         help="gba-walk step such as run:120 or press:START:2, repeatable")
+    parser.add_argument("--ptrec", type=Path)
+    parser.add_argument("--frames", type=int)
     args = parser.parse_args()
+    if args.ptrec and (args.step or not args.rom):
+        parser.error("--ptrec needs --rom and excludes --step")
     if args.capture and bool(args.screenshot) == bool(args.rom):
         parser.error("supply an mGBA screenshot or --rom with a capture")
     if not args.capture and (not args.probe or args.rom or args.screenshot):
@@ -107,6 +129,8 @@ def main():
                   "mGBA and gba-walk unavailable on PATH and in standard install folders"))
         if not args.capture:
             return 0
+        if args.ptrec:
+            args.step = ptrec_steps(args.ptrec, args.frames)
         result = (headless_compare(args.capture, args.rom, args.step or ["run:1"])
                   if args.rom else compare(args.capture, args.screenshot))
         print(json.dumps(result, indent=2))

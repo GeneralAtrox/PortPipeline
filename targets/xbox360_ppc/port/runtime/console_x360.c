@@ -18,20 +18,36 @@
 #include "scene_dump.h"
 #include "scene_host.h"
 #include "present.h"
-
+#include <d3d10.h>
 #include "xb_game.h"
 
-/* A replay's time limit at 2 frames a second: Too Human ran 12653 frames in 900 s headless on MAGNUS (14 a second), but only 2 to 4 a second in its first
+/* A replay's time limit at 2 frames a second: Too Human ran 12653 frames in 900 s headless on a test laptop (14 a second), but only 2 to 4 a second in its first
  * 90 s while it loads, and the limit is only a guard against a hang: --stop-at ends the run at its frame */
 /* No fixed-clock replay yet. The fixed clock moves a microsecond on every look at the time base from any guest thread, and Too Human runs some thirty
  * guest threads on host threads. In a dump's replay on it, the render thread's loader started the movie player 39 times in frame 2 until guest
  * memory ran out (likely its time-outs passing at once; not proven). A dump replays on the real clock instead and says so */
-const PortConsole port_console = {"xbox360", "Xbox 360", XB_GAME_NAME, "xbox360 kit 1", 1280u, 720u, 60u, PORT_CONSOLE_FCAP | PORT_CONSOLE_SPEED, 2u,
+const PortConsole port_console = {"xbox360", "Xbox 360", XB_GAME_NAME, "xbox360 kit 1", 1280u, 720u, 60u, PORT_CONSOLE_FCAP | PORT_CONSOLE_SPEED | PORT_CONSOLE_STEP_LITE | PORT_CONSOLE_STEP_REAL_CLOCK, 2u,
                                   "its guest threads run on the host's threads, so the fixed clock does not give the same run (on it the movie player "
                                   "started over and over in frame 2 until guest memory ran out)"};
 
 /* ---- run state ---- */
-u32 port_vblank_count(void) { return xb_frame_number(); }
+/* Only IPC counts blanks without a Swap. The presenter and the fallback clock hold gfx_lock. */
+static volatile LONG step_vb = -1;
+u32 port_vblank_count(void) { return step_vb < 0 ? xb_frame_number() : (u32)step_vb; }
+static int step_picture;
+void xb_step_blank(int shown)
+{
+    if (shown && !step_picture) {
+        /* The clock may read the last picture while the game draws the next one. */
+        ID3D10Multithread *mt = NULL;
+        if (!g_gfx.ctx || FAILED(ID3D11DeviceContext_QueryInterface(g_gfx.ctx, &IID_ID3D10Multithread, (void **)&mt)))
+            port_exit("no multithreaded step capture", 2);
+        ID3D10Multithread_SetMultithreadProtected(mt, TRUE);
+        ID3D10Multithread_Release(mt);
+        step_picture = 1;
+    }
+    InterlockedIncrement(&step_vb);
+}
 int port_extra_drawing(void) { return 0; }
 
 /* ---- the scene dump: guest memory is big-endian, so a scalar is handed over byte-reversed ---- */
@@ -80,7 +96,11 @@ void console_replay_args(struct Json *j, int after)
     else if (xb_display.width) json_f(j, " --internal-res %ux%u", xb_display.width, xb_display.height);
 }
 
-int console_capture_bmp(const char *path) { return xb_gpu_capture(path); }
+int console_capture_bmp(const char *path) { return (step_vb < 0 || step_picture) && xb_gpu_capture(path); }
+int console_capture_rgb(u8 *rgb, u32 w, u32 h) {
+    if (step_vb >= 0 && !step_picture) { memset(rgb, 0, 3u * w * h); return 1; }
+    return gfx_capture_rgb(rgb, w, h);
+}
 
 void console_view(PortView *v)
 {

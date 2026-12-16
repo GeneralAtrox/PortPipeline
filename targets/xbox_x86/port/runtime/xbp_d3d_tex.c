@@ -1,6 +1,6 @@
 /* D3D8's textures on the host (xbp_d3d.h): a texture's mip chain decoded from guest memory into a host texture, found
- * again by its Data, Format and Size words and its bytes' hash (checked once a frame, so a texture the title rewrites
- * is decoded again). Swizzled formats are read through the NV2A's Morton order, DXT1/3/5 go up as BC1/2/3, palette
+ * again by its Data, Format and Size words and its bytes' hash. Swizzled
+ * formats use Morton order, DXT1/3/5 go up as BC1/2/3, palette
  * textures through the stage's palette. A format not decoded here draws untextured (counted).
  *
  * Nearest existing: targets/gamecube_ppc/port/runtime/gc_gx_texcache.c (the GameCube's texture cache, its formats). */
@@ -271,8 +271,9 @@ void *xbp_tex_srv(u32 res, u32 stage)
         if (!c->srv) { victim = c; break; }
         if (!victim || (g_xd.frames - c->frame) > (g_xd.frames - victim->frame)) victim = c;
     }
-    if (e && (e->frame == g_xd.frames ||
-              (e->snapshot_bytes == bytes && !pal && !memcmp(e->snapshot, src, bytes)))) h = e->hash;
+    /* A title can stream successive pictures into a single allocation
+     * between draws. A frame number is only an eviction hint. */
+    if (e && e->snapshot_bytes == bytes && !pal && !memcmp(e->snapshot, src, bytes)) h = e->hash;
     else {
         h = hash_bytes(src, bytes, 0xCBF29CE484222325ull);
         if (pal) h = hash_bytes((const u8 *)pal, 1024u, h);
@@ -286,8 +287,7 @@ void *xbp_tex_srv(u32 res, u32 stage)
     }
 #endif
     if (e && e->hash == h) {
-        /* Reserve snapshots for textures reused across frames. */
-        if (!pal && !e->snapshot && e->frame != g_xd.frames) texture_snapshot(e, src, bytes);
+        if (!pal && !e->snapshot) texture_snapshot(e, src, bytes);
         e->frame = g_xd.frames;
         return e->srv;
     }

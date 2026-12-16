@@ -10,6 +10,7 @@
 #include "platform.h"
 #include "port_dispatch.h"
 #include "overlay.h"
+#include "dc_qa_snapshot.h"
 #include "game_log.h"
 #include "host.h"
 
@@ -166,6 +167,7 @@ static void put_jump(u32 at, PortFn to)
     s32 rel = (s32)((uintptr_t)to - ((uintptr_t)at + 5u));
     p[0] = 0xe9;
     memcpy(p + 1, &rel, 4);
+    dc_snapshot_patch(at, 5);
     make_executable(at, 5);
 }
 
@@ -215,6 +217,7 @@ void dispatch_thunks(u32 lo, u32 hi)
             p[1] = 0x0b;
             traps++;
         }
+        dc_snapshot_patch(t[i].addr, 2);
         make_executable(t[i].addr, 2);
     }
     FlushInstructionCache(GetCurrentProcess(), (void *)(uintptr_t)lo, hi - lo);

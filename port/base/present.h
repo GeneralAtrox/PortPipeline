@@ -137,6 +137,7 @@ int gfx_can_show(void);               /* 1 if the display would take a frame now
 void gfx_show_wait(void);             /* --present-thread: waits a moment for that */
 u64 gfx_last_present_us(void);         /* the last Present call's duration (runtime/frame_cost.c) */
 void gfx_lock_split(u64 *copy, u64 *present); /* the thread of in-between frames' copies and Presents so far, counter ticks */
+int gfx_capture_rgb(u8 *rgb, u32 w, u32 h); /* the frame sampled to w x h top-down RGB8; 0 on failure */
 void present_show(void);              /* the frame onto the window; a frame the display will not take is dropped */
 void gfx_present_nowait(int on);      /* --present-thread's thread is up: a Present that would wait is made again by it */
 int gfx_present_pending(void);        /* a frame whose Present would have waited is in the back buffer */

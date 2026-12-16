@@ -9,6 +9,8 @@
 #define FCAP_CAP (64u << 20)   /* the records of one frame at most: a frame of 3,000 draws is about 3 MB */
 
 int g_fcap_on;
+void (*fcap_draw_sink)(const char *members);
+void (*fcap_list_sink)(const char *kind);
 static char g_fdir[520];
 static char *g_buf;
 static size_t g_n, g_cap;
@@ -82,15 +84,19 @@ void fcap_rec(const char *fmt, ...)
     char line[8192];
     int k, m;
     va_list ap;
-    if (!g_fcap_on || g_truncated) return;
+    int stream = fcap_draw_sink && !strncmp(fmt, "\"k\":\"draw\",", 11);
+    if (!stream && (!g_fcap_on || g_truncated)) return;
     k = sprintf_s(line, sizeof line, "{\"n\":%u,", g_seq);
     va_start(ap, fmt);
     m = vsnprintf(line + k, sizeof line - (size_t)k - 3, fmt, ap);
     va_end(ap);
     if (m < 0 || (size_t)m >= sizeof line - (size_t)k - 3) {
-        g_truncated = 1;
+        if (stream) fcap_draw_sink(NULL);
+        if (g_fcap_on) g_truncated = 1;
         return;
     }
+    if (stream) fcap_draw_sink(line + k);
+    if (!g_fcap_on || g_truncated) return;
     k += m;
     line[k++] = '}', line[k++] = '\n', line[k] = 0;
     put(line, (size_t)k);
@@ -128,22 +134,23 @@ static void chunk(FILE *f, const char *type, const u8 *data, u32 n)
     fwrite(h, 1, 4, f);
 }
 
-int fcap_write_png(const char *path, unsigned w, unsigned h, const u8 *rgba, unsigned pitch)
+/* n: bytes a pixel, 3 (RGB) or 4 (RGBA) */
+static int write_png(const char *path, unsigned w, unsigned h, const u8 *px, unsigned pitch, unsigned n)
 {
     static const u8 sig[8] = {137, 80, 78, 71, 13, 10, 26, 10};
     size_t at = 0, done = 0;
     u8 ihdr[13], *z;
     u32 a = 1, b = 0;
     FILE *f = NULL;
-    if (!w || !h || !rgba || w > pitch / 4u) return 0;
-    size_t row = (size_t)w * 4 + 1;
+    if (!w || !h || !px || w > pitch / n) return 0;
+    size_t row = (size_t)w * n + 1;
     u64 raw = (u64)row * h, blocks = raw / 65535 + (raw % 65535 != 0);
     if (raw > 0xFFFFFFF0u || raw + blocks * 5 + 6 > 0xFFFFFFF0u) return 0;
     if ((z = (u8 *)malloc((size_t)(raw + blocks * 5 + 6))) == NULL) return 0;
     z[at++] = 0x78, z[at++] = 0x01;   /* zlib, stored blocks: sizes in MB is enough for a few pictures a capture */
     for (unsigned y = 0; y < h; y++)
         for (size_t x = 0; x < row; x++) {
-            u8 v = x ? rgba[(size_t)y * pitch + x - 1] : 0;   /* each row: filter 0, then its bytes */
+            u8 v = x ? px[(size_t)y * pitch + x - 1] : 0;   /* each row: filter 0, then its bytes */
             if (done % 65535 == 0) {
                 size_t len = raw - done < 65535 ? (size_t)(raw - done) : 65535;
                 z[at++] = (u8)(done + len == raw), z[at++] = (u8)len, z[at++] = (u8)(len >> 8), z[at++] = (u8)~len, z[at++] = (u8)(~len >> 8);
@@ -153,7 +160,7 @@ int fcap_write_png(const char *path, unsigned w, unsigned h, const u8 *rgba, uns
         }
     be32(z + at, b << 16 | a), at += 4;
     be32(ihdr, w), be32(ihdr + 4, h);
-    ihdr[8] = 8, ihdr[9] = 6, ihdr[10] = ihdr[11] = ihdr[12] = 0;
+    ihdr[8] = 8, ihdr[9] = n == 3 ? 2 : 6, ihdr[10] = ihdr[11] = ihdr[12] = 0;
     if (fopen_s(&f, path, "wb") || !f) {
         free(z);
         return 0;
@@ -165,6 +172,16 @@ int fcap_write_png(const char *path, unsigned w, unsigned h, const u8 *rgba, uns
     int ok = !ferror(f);
     free(z);
     return fclose(f) == 0 && ok;
+}
+
+int fcap_write_png(const char *path, unsigned w, unsigned h, const u8 *rgba, unsigned pitch)
+{
+    return write_png(path, w, h, rgba, pitch, 4);
+}
+
+int fcap_write_png_rgb(const char *path, unsigned w, unsigned h, const u8 *rgb, unsigned pitch)
+{
+    return write_png(path, w, h, rgb, pitch, 3);
 }
 
 static unsigned capture_limit(const char *key)

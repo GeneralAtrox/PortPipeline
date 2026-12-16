@@ -42,6 +42,12 @@ extern const Arm7Native arm7_driver_native; /* game.json aica_arm_native: tools/
 
 #include "dc_rewind_region.h"
 static Arm7 g_arm;
+void dc_snapshot_arm(u32 out[17])
+{
+    memcpy(out, g_arm.r, 15 * sizeof(u32));
+    out[15] = g_arm.next;
+    out[16] = g_arm.psr | g_arm.n << 31 | g_arm.z << 30 | g_arm.c << 29 | g_arm.v << 28;
+}
 static int g_running;           /* the ARM is out of reset */
 static u32 g_sci_pending, g_mci_pending;
 static u32 g_timer_div[3];      /* samples since the timer's last count */

@@ -129,16 +129,18 @@ void session_confirmed_pads(u32 vb, u32 present, HostPad pads[HOST_PADS], s8 sti
 
 void session_pad(HostPad *pad)
 {
-    u32 read = g_reads++;
+    /* Stamp the actual poll, including repeated reads in one blank. PORTREC1 replays by
+     * read index, while --qa-pad-route samples the same blank directly. */
+    u32 read = g_reads++, vb = session_input_vblank();
     if (playing() && read < session_play_reads) {
         PadEntry pe;
         while (session_play[PAD].at + sizeof pe <= session_play[PAD].n) {
             memcpy(&pe, session_play[PAD].p + session_play[PAD].at, sizeof pe);
             if (pe.read > read) break;
             session_take(PAD, sizeof pe);
-            if (pe.vblank != port_vblank_count() && !g_out_of_step++)
+            if (pe.vblank != vb && !g_out_of_step++)
                 port_log("session: replay out of step at pad read %u: recorded at vertical blank %u, now %u\n", read,
-                         pe.vblank, port_vblank_count());
+                         pe.vblank, vb);
             g_play_pad.buttons = pe.buttons;
             g_play_pad.l = pe.l;
             g_play_pad.r = pe.r;
@@ -152,9 +154,9 @@ void session_pad(HostPad *pad)
         port_log("session: the recording ends at pad read %u (vertical blank %u); %s from here\n", read,
                  port_vblank_count(), input_live() ? "live input" : "no input (--live-input on reads the real pads)");
     }
-    if (!g_session_replay) qa_trace_pad(pad, port_vblank_count());
+    if (!g_session_replay) qa_trace_pad(pad, vb);
     if (read == 0 || memcmp(pad, &g_last, sizeof g_last)) {
-        PadEntry e = {read, session_input_vblank(), pad->buttons, pad->l, pad->r, pad->x, pad->y};
+        PadEntry e = {read, vb, pad->buttons, pad->l, pad->r, pad->x, pad->y};
         session_put(&session_rec[PAD], &e, sizeof e);
         g_last = *pad;
     }

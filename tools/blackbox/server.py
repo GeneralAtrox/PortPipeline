@@ -1,5 +1,5 @@
 """Start llama-server hidden for the black-box runner and stop it cleanly.
-Nearest existing: tools/qa/magnus_vlm.py - this local CLI also owns the desktop task's marker files.
+Nearest existing: tools/qa/vlm_server.py - this local CLI also owns the desktop task's marker files.
 """
 import argparse
 import ctypes as c
@@ -13,7 +13,7 @@ from pathlib import Path
 import sys
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[2]))
-from tools.qa import magnus_vlm
+from tools.qa import vlm_server
 
 
 def interrupt(process):
@@ -64,13 +64,13 @@ def serve(command, port, seconds):
 def main(argv=None):
     parser = argparse.ArgumentParser(description=__doc__.splitlines()[0])
     parser.add_argument('--run-dir', default='.', help='folder for the logs and marker files')
-    magnus_vlm.server_options(parser, local=True)
-    parser.add_argument('--port', type=int, default=magnus_vlm.PORT)
+    vlm_server.server_options(parser, local=True)
+    parser.add_argument('--port', type=int, default=vlm_server.PORT)
     parser.add_argument('--seconds', type=int, default=1800)
     args = parser.parse_args(argv)
     args.local, args.remote_port = True, args.port
-    magnus_vlm.apply_preset(args)
-    command = magnus_vlm.server_command(args)
+    vlm_server.apply_preset(args)
+    command = vlm_server.server_command(args)
     if args.print_command:
         print(json.dumps(command))
         return command

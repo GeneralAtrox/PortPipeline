@@ -10,7 +10,7 @@ Defender kills such processes as Trojan:Win32/Commando.A!ml.
 
 | Tool | Does |
 |------|------|
-| `port/tools/perf.py segment --a BUILD --exe game.exe --out DIR --state FILE [--warmup N] [--signed-in] -- ARGS` | Every late frame and long tick of one stretch of play (a save state, or a replay from a blank) put down to its cause: the game's function (translated or interpreted), a wait, a kit part or the system, worst first, with a frame-time chart. MAGNUS or laptop2; the user's laptop only as `MAIN_LAPTOP_OK=final-timing`. docs/PERF_TOOLKIT.md. |
+| `port/tools/perf.py segment --a BUILD --exe game.exe --out DIR --state FILE [--warmup N] [--signed-in] -- ARGS` | Every late frame and long tick of one stretch of play (a save state, or a replay from a blank) put down to its cause: the game's function (translated or interpreted), a wait, a kit part or the system, worst first, with a frame-time chart. Runs on a test machine; the user's laptop only as `MAIN_LAPTOP_OK=final-timing`. docs/PERF_TOOLKIT.md. |
 | `port/tools/perf.py threads --a BUILD --exe EXE --run RUN_DIR/TAG --out DIR [--stretch NAME:V0:V1] [--verdicts FILE]` | Every sampled thread of one profiled run split per shown frame into translated code, call dispatch, system calls, graphics, waiting and the rest, with guest functions by self and inclusive time, the 80% function count against translator verdicts and the calls through the kit's lookup per tick (port/tools/perf_split.py). docs/PERF_TOOLKIT.md. |
 | `bounded.py SECONDS CMD...` | Runs CMD with a hard limit and kills its whole process tree (`taskkill /T /F`) on expiry, exit 124. Git Bash `timeout` leaves java.exe/python.exe grandchildren running. |
 | `watchdog.py --project DIR... [--workers N] [--minutes M]` | Polls the running servers each minute; exits 1 with `ACTION:` as soon as one is unreachable, usage-blocked, finished, short of workers or has its loop off. Always bounded. |
@@ -114,7 +114,7 @@ models, hardware and the ten-session proof are in [tools/qa/README.md](../tools/
 
 A local vision model plays a game window from screenshots alone, for builds with no hook to steer them. It opens
 windows and takes focus, so it runs on a test machine only. Setup, the guide format, models, hardware and the
-measured results are in [tools/blackbox/README.md](../tools/blackbox/README.md). `tools/qa/magnus_vlm.py` holds a
+measured results are in [tools/blackbox/README.md](../tools/blackbox/README.md). `tools/qa/vlm_server.py` holds a
 model server over ssh for the `tools/qa` explorers; its `erase_slots()` empties the server's slots between trials.
 
 ### Port captures and controls
@@ -365,7 +365,7 @@ editing it by hand.
 - `AutoOnboard/onboard_paths.py`: The kit's tool folders for one console, put on sys.path once at the start of an autoonboard.py run.
 - `AutoOnboard/onboard_press.py`: AutoOnboard: whether a press may leave out its machine stage.
 - `AutoOnboard/onboard_prove.py`: `onboard.py prove`: the three proofs an onboarded game's build gets before it goes live, in one command.
-- `AutoOnboard/onboard_remote.py`: Runs tools/AutoOnboard/autoonboard.py's build-box stages on laptop2 or MAGNUS in one ssh call: one script over stdin, a check that no -benchmark process runs ...
+- `AutoOnboard/onboard_remote.py`: Runs tools/AutoOnboard/autoonboard.py's build-box stages on a build machine in one ssh call: one script over stdin, a check that no -benchmark process runs ...
 - `AutoOnboard/onboard_s3results.py`: Results to the bucket, from the server (Game Monitor's "Put results in the bucket", off by default).
 - `AutoOnboard/onboard_safename.py`: The folder name a new game gets, and the check that a game's folder path is one the tools' batch files can take.
 - `AutoOnboard/onboard_sat.py`: The Saturn adapters of tools/AutoOnboard/autoonboard.py's stages (onboard_stages.STAGES): disc, extract, census, symbols and boot, each calling the existing ...
@@ -396,7 +396,7 @@ To deliver a kit update to the user's Game Monitor, move the ref it follows and 
 `follow` in the app's `GM_DATA/selfupdate.json` (default `refs/heads/join4`). Do not close the app, do not ask him to, and never
 run git or write files in his app folder (`.work/gm-save/wt`). If the app is open it applies the update by itself once nothing it
 started is running on this laptop (a step, an unpacking, a set-up, an agent working in its folder, its own background work; a
-job running detached on laptop2, MAGNUS or a server does not hold it, and chains, automatic runs and queues resume after the
+job running detached on another machine or a server does not hold it, and chains, automatic runs and queues resume after the
 restart): it fast-forwards, runs the self-check, restarts its server on the same port and the page reloads itself. If it is
 closed, the update is applied at its next start, before the page opens. A bad update (self-check fails, or the new server does not
 answer within 90 s) is rolled back to the previous commit and not tried again until the ref moves. An app folder with a

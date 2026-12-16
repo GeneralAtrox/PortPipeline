@@ -4,6 +4,7 @@
 #include "game_log.h"
 #include "host.h"
 #include "perf.h"
+#include "qa_step.h"
 #include "present.h"
 #include "present_cpu.h"
 #include "scene_dump.h"
@@ -92,6 +93,7 @@ void gba_host_frame(void)
         gba_video_post();
         scene_dump_poll(frame);
     }
+    qa_step_vblank(); /* --step-ipc: a step may end at this blank, rendered or not */
     if (!(frame % 60) && !session_replaying()) gba_save_flush(&gba_machine);
     if (s_limit && frame >= s_limit) port_exit("frame limit reached", PORT_EXIT_OK);
 

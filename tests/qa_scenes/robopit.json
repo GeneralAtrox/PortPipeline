@@ -1,0 +1,44 @@
+{
+  "game": "robopit",
+  "title": "Robo Pit",
+  "console": "saturn",
+  "scenes": [
+    {
+      "id": "title",
+      "frame": 1350,
+      "fast": true,
+      "world": false,
+      "input": "START@1050+4",
+      "seed_saves": "../../../../Integrations/SegaSaturn/Robopit/.work/coop-a2"
+    },
+    {
+      "id": "menu",
+      "frame": 1650,
+      "fast": false,
+      "world": false,
+      "input": "START@1050+4,START@1450+4,DOWN@1620+4,DOWN@1645+4",
+      "seed_saves": "../../../../Integrations/SegaSaturn/Robopit/.work/coop-a2"
+    },
+    {
+      "id": "level_1",
+      "frame": 4550,
+      "fast": false,
+      "world": true,
+      "input": "START@1050+4,START@1450+4,DOWN@1620+4,DOWN@1645+4,DOWN@1670+4,DOWN@1695+4,DOWN@1720+4,DOWN@1745+4,DOWN@1770+4,DOWN@1795+4,DOWN@1820+4,A@1870+5,A@2070+5,UP@2170+4,A@2230+5,A@2400+5,UP@2500+4,UP@2525+4,UP@2550+4,UP@2575+4,UP@2600+4,UP@2625+4,UP@2650+4,UP@2675+4,A@2750+5,DOWN@2850+4,A@2950+5,DOWN@3150+4,A@3200+5,RIGHT@3300+4,RIGHT@3360+4,B@3450+5,UP@3550+4,A@3650+5,DOWN@3800+4,DOWN@3850+4,UP@3900+4,A@4000+5,UP@4290+55,A@4301+7,A@4413+11,LEFT@4413+11,UP@4413+11,LEFT@4424+19,UP@4424+19,B@4443+11,LEFT@4443+11,UP@4443+11,LEFT@4454+19,UP@4454+19,A@4473+11,UP@4473+11,UP@4484+19,B@4503+11,UP@4503+11,UP@4514+19,A@4533+11,UP@4533+11,UP@4544+19",
+      "stems": [
+        "music",
+        "sfx",
+        "voices"
+      ],
+      "seed_saves": "../../../../Integrations/SegaSaturn/Robopit/.work/coop-a2"
+    },
+    {
+      "id": "arena",
+      "frame": 5300,
+      "fast": false,
+      "world": true,
+      "input": "START@1050+4,START@1450+4,DOWN@1620+4,DOWN@1645+4,DOWN@1670+4,DOWN@1695+4,DOWN@1720+4,DOWN@1745+4,DOWN@1770+4,DOWN@1795+4,DOWN@1820+4,A@1870+5,A@2070+5,UP@2170+4,A@2230+5,A@2400+5,UP@2500+4,UP@2525+4,UP@2550+4,UP@2575+4,UP@2600+4,UP@2625+4,UP@2650+4,UP@2675+4,A@2750+5,DOWN@2850+4,A@2950+5,DOWN@3150+4,A@3200+5,RIGHT@3300+4,RIGHT@3360+4,B@3450+5,UP@3550+4,A@3650+5,DOWN@3800+4,DOWN@3850+4,UP@3900+4,A@4000+5,UP@4290+55,A@4301+7,A@4413+11,LEFT@4413+11,UP@4413+11,LEFT@4424+19,UP@4424+19,B@4443+11,LEFT@4443+11,UP@4443+11,LEFT@4454+19,UP@4454+19,A@4473+11,UP@4473+11,UP@4484+19,B@4503+11,UP@4503+11,UP@4514+19,A@4533+11,UP@4533+11,UP@4544+19,B@4563+11,LEFT@4563+11,UP@4563+11,LEFT@4574+19,UP@4574+19,A@4593+11,LEFT@4593+11,UP@4593+11,LEFT@4604+19,UP@4604+19,B@4623+11,UP@4623+11,UP@4634+19,A@4653+11,UP@4653+11,UP@4664+19,B@4683+11,UP@4683+11,UP@4694+19,A@4713+7,A@4825+7,A@4937+7,A@5049+7,A@5161+7,A@5273+7",
+      "seed_saves": "../../../../Integrations/SegaSaturn/Robopit/.work/coop-a2"
+    }
+  ]
+}

@@ -9,7 +9,7 @@ and evidence report. Each game profile selects the transport that supplies scree
 | `step_ipc` | `blackbox_step.StepGame` serves RGB and pad input over a private named pipe. | Guest time stops. Only inputs and explicit waits advance it. |
 
 **Window jobs take focus.** Use a logged-in test desktop. `desktop.py` checks `BLACKBOX_HOST`
-(default `magnus`) against `COMPUTERNAME`. Step jobs bypass the desktop and window recorder.
+(no default; set it to the test machine's name) against `COMPUTERNAME`. Step jobs bypass the desktop and window recorder.
 Both use the same [QA modules](../qa/README.md) for visual comparison, RenderDoc and server commands.
 The historical benchmarks below report the original runs. The runner counts decisions without grading them.
 
@@ -37,16 +37,16 @@ Keep games, models and results outside the repository. Run everything from one f
 
 ### 1. Start the model server (one GPU)
 
-`server.py` runs the local desktop task with marker files. It shares `magnus_vlm.server_command`
+`server.py` runs the local desktop task with marker files. It shares `vlm_server.server_command`
 and presets with the SSH supervisor and four-stage runner. Use `--print-command` for the JSON argv.
 
 ```powershell
 py -3.12 <repo>\tools\blackbox\server.py --run-dir <run> --server <path to llama-server.exe>
-py -3.12 <repo>\tools\blackbox\server.py --preset alienware-volume --print-command
+py -3.12 <repo>\tools\blackbox\server.py --preset rtx5080-volume --print-command
 ```
 
 The default is two slots on port 11568 with 8192 context tokens and a 256-token image cap.
-`interactive` uses one slot. `alienware-volume` uses eight slots and 256–320 image tokens.
+`interactive` uses one slot. `rtx5080-volume` uses eight slots and 256–320 image tokens.
 
 - `--ctx-size` is shared by the slots. Give each slot 4096: `--ctx-size` = 4096 × `--parallel`.
 - `--cache-ram 0` stops the prompt cache churning (31 evictions in Round 4, none after).
@@ -246,7 +246,7 @@ With two slots, the device peaked at 6,262 MiB (about 6.1 GiB), including both g
 | Setting | Tokens for 320×240 | Used by |
 |---|---:|---|
 | cap 256, no minimum | about 80 | this tool: menus, cards, choosing a button |
-| minimum 256, cap 320 | 266 (19×14) | `tools/qa/magnus_vlm.py`: judging where things are on screen |
+| minimum 256, cap 320 | 266 (19×14) | `tools/qa/vlm_server.py`: judging where things are on screen |
 
 - Rounds 3 and 4 forced at least 1024 tokens (about 1,300 per prompt). Rounds 5 and 6 capped at 256
   with no minimum (about 400 per prompt). Prefill fell from 2,778 ms to about 710 ms per decision, with
@@ -290,7 +290,7 @@ More video memory buys slots, so more games at once. A faster GPU shortens readi
 
 ## Measured results
 
-Hardware: the machine called MAGNUS, one RTX 2080 with Max-Q design, 8,192 MiB, one `llama-server`.
+Hardware: a laptop with one RTX 2080 with Max-Q design, 8,192 MiB, one `llama-server`.
 
 ### Throughput, Rounds 3–6 (steady state)
 
@@ -310,15 +310,15 @@ Hardware: the machine called MAGNUS, one RTX 2080 with Max-Q design, 8,192 MiB, 
 
 Rounds 1 and 2 measured routes rather than throughput (about 6,230–6,490 MiB peak).
 
-### Alienware RTX 5080 Laptop (16 GiB) benchmarks (2026-12-16)
+### RTX 5080 Laptop (16 GiB) benchmarks (2026-12-16)
 
-Hardware: Alienware 18 Area-51 (`RTX 5080 Laptop GPU`, `16,303 MiB`), driver `621.24`, `llama.cpp b13265` CUDA 13.5, `-ngl 99 -fa on -ctk q8_0 -ctv q8_0`, 256–320 image tokens, reasoning off.
+Hardware: a laptop with an `RTX 5080 Laptop GPU` (`16,303 MiB`), driver `621.24`, `llama.cpp b13265` CUDA 13.5, `-ngl 99 -fa on -ctk q8_0 -ctv q8_0`, 256–320 image tokens, reasoning off.
 
 #### Overnight volume sweep (`Lumine 2 EN 9B Q4_K_M`, sticky `id_slot` KV cache)
 
-Recommended overnight setting: **`--parallel 8 --ctx-size 16384`** (`py -3.12 tools/qa/magnus_vlm.py --preset alienware-volume ...`; 480/480 plans valid, 34/34 layers on CUDA, peak `8,424 MiB`, VRAM returned to `1,780 MiB`).
+Recommended overnight setting: **`--parallel 8 --ctx-size 16384`** (`py -3.12 tools/qa/vlm_server.py --preset rtx5080-volume ...`; 480/480 plans valid, 34/34 layers on CUDA, peak `8,424 MiB`, VRAM returned to `1,780 MiB`).
 
-| Slots | Prod dec/min (39.7 tok) | Prod p95 s | Long dec/min (98 tok) | Long p95 s | Peak MiB | 5-min runs/h (with MAGNUS) |
+| Slots | Prod dec/min (39.7 tok) | Prod p95 s | Long dec/min (98 tok) | Long p95 s | Peak MiB | 5-min runs/h (with the RTX 2080 laptop) |
 |---:|---:|---:|---:|---:|---:|---:|
 | 1 | 56.3 | 1.26 | 29.9 | 2.45 | 8,101 | 27.9 (46.1) |
 | 2 | 78.3 | 1.79 | 43.1 | 3.19 | 8,216 | 38.8 (57.0) |
@@ -379,9 +379,9 @@ too: its step IPC runs "lite" (step, advance, read_ram, `pads`, `shot`; no save 
 - `coop_director.py` - stuck detection, a forced march, clone breaking, START blocked in play.
 - `blackbox_mapper.py` - `distill` saves the boot and menu route (`<game>_self_map.json` and a recording);
   `verify` replays it and compares the gate picture, with no model calls.
-- Model server: `tools/qa/magnus_vlm.py ... --parallel 1 --image-min-tokens 256`. A second `--endpoint` is asked
+- Model server: `tools/qa/vlm_server.py ... --parallel 1 --image-min-tokens 256`. A second `--endpoint` is asked
   too after `--hedge` seconds. `--mock scripted|clone|stuck` replaces the model with a seeded script.
-- Measured 2026-12-15 (Dynamite Cop, 4 players, 5 game minutes, MAGNUS): 249.5 s. Lumine2 mostly repeats its role
+- Measured 2026-12-15 (Dynamite Cop, 4 players, 5 game minutes, RTX 2080 laptop): 249.5 s. Lumine2 mostly repeats its role
   hints, so the play is far less varied than one call per player. Replies without JSON keys made every player copy
   the others; `--lookup-ngram-min` was lossless but slower.
 - `guides/dreamcast/DynamiteCop.json` - controls (X punch, B kick, A jump, Y special), rules (ignore the

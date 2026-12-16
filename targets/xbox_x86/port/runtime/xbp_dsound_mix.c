@@ -1,9 +1,14 @@
-/* Mix guest voices at 48 kHz stereo. A voice not
+/* DirectSound's buffers as voices (xbp_dsound.h): each playing buffer moves on by the machine's clock (xbp_now_ms,
+ * which fast forward and Game speed scale), and its samples - 8- or 16-bit PCM or Xbox ADPCM (IMA, 64 samples in 36
+ * bytes a channel), mono or stereo, at its own rate or SetFrequency's - are resampled to 48 kHz stereo, scaled by
+ * SetVolume and summed into the base's sound output (audio_out.h). The play cursor is where the voice is, so a title
+ * that waits on it (a movie's clock, a streaming loop refilling behind it) sees the console's pace. A voice not
  * looping stops at its end and goes back to the start; a looping one goes round its loop region. The device history
  * covers wall-clock stalls. Never race through guest voices to play that time a second time.
- * Windowless runs open no device.
+ * Windowless runs open no device unless explicitly testing SDL's dummy driver.
  *
  * Nearest existing: port/saturn/sat_audio.c (a console's mix put to the base's output). */
+#include <windows.h>
 #include <string.h>
 #include "xbp_dsound.h"
 #include "xbp_net.h"
@@ -11,7 +16,7 @@
 #include "audio_out.h"
 #include "audio_stems.h"
 #include "present.h"
-
+#include "qa_export.h"
 #define OUT_RATE 48000u
 #define CHUNK 2400u                    /* frames mixed at a time: 50 ms */
 #define QUEUE_MAX (QUEUE_TARGET + OUT_RATE / 40u) /* room for the next tick and device jitter */
@@ -48,6 +53,7 @@ int xds_pcm_open(const char *path)
 
 static void capture_pcm(u32 frames)
 {
+    if (qa_audio_on) qa_export_pcm(s_pcm, frames, OUT_RATE);
     if (s_pcm_file && fwrite(s_pcm, sizeof(s16) * 2u, frames, s_pcm_file) != frames)
         xbp_stop("audio_capture", "could not write mixed PCM", frames);
 }
@@ -127,10 +133,7 @@ void xds_play(XdsVoice *v, int looping)
 {
     if (!s_opened) {
         s_opened = 1;
-        if (!g_gfx.headless && (s_out = audio_out_open(OUT_RATE)) != NULL) {
-            audio_out_pull(s_out, need_pcm, NULL);
-            audio_out_start(s_out);
-        }
+        open_pcm();
         port_log("dsound: sound output %s (48 kHz stereo)\n", s_out             ? "open"
                                                               : g_gfx.headless ? "headless: no sound device"
                                                                                : "NOT open: voices move on silently");
@@ -310,7 +313,7 @@ static void mix(u32 n)
         if (s_v[i].obj && s_v[i].playing) live++, mix_voice(&s_v[i], n);
     if (!xbp_state_loading) s_mixed += n;
     if (!live) {
-        if (s_pcm_file && !xbp_state_loading) {
+        if ((s_pcm_file || qa_audio_on) && !xbp_state_loading) {
             memset(s_pcm, 0, sizeof(s16) * 2u * n);
             capture_pcm(n);
         }

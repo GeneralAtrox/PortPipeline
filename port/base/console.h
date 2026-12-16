@@ -43,6 +43,9 @@ enum {
                                        runtime/dc_state.c): a scene dump's state command takes the replay's time and says so */
     PORT_CONSOLE_STEP_SAFE = 64,   /* a presented frame is a state safe point, so --step-ipc may save and load there
                                       (base/qa_step.c): the N64 and Mega Drive kits only */
+    PORT_CONSOLE_STEP_LITE = 128,  /* --step-ipc may step, read and take pictures (no state load or checkpoint), as on a
+                                      STATE_REPLAY console, on one that keeps its own save states */
+    PORT_CONSOLE_STEP_REAL_CLOCK = 256, /* that stepping runs without --fixed-clock: the kit's fixed clock does not give a run */
 };
 
 extern const PortConsole port_console;
@@ -96,6 +99,9 @@ void console_scene_extra(struct Json *j);
 void console_replay_args(struct Json *j, int after);
 /* The frame as drawn, to a file (24-bit BMP); 0 on failure. */
 int console_capture_bmp(const char *path);
+/* The frame as drawn, sampled to w x h top-down RGB8 in memory (--step-ipc shot_rgb); 0 if it cannot. Optional: a kit
+ * without one is served from console_capture_bmp's file (qa_step.c). */
+int console_capture_rgb(u8 *rgb, u32 w, u32 h);
 
 /* How the frame is being shown (the dump's "output", "window" and "present" members, the play summary's size). */
 typedef struct PortView {

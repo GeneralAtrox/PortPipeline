@@ -19,7 +19,14 @@ static u32 to_byte(f32 v) { return !(v > 0.0f) ? 0u : v >= 1.0f ? 255u : (u32)(v
 
 u32 pvr_pack_argb(f32 a, f32 r, f32 g, f32 b) { return to_byte(a) << 24 | to_byte(r) << 16 | to_byte(g) << 8 | to_byte(b); }
 
-static u32 intensity(const f32 face[4], f32 i) { return pvr_pack_argb(face[0], face[1] * i, face[2] * i, face[3] * i); }
+/* TA §3.7.3.5: clamp face RGB at header decode and vertex intensity before multiplying. Alpha is unscaled. */
+static f32 clamp01(f32 v) { return !(v > 0.0f) ? 0.0f : v >= 1.0f ? 1.0f : v; }
+
+static u32 intensity(const f32 face[4], f32 i)
+{
+    i = clamp01(i);
+    return pvr_pack_argb(face[0], face[1] * i, face[2] * i, face[3] * i);
+}
 
 /* The vertex parameter type a polygon header selects (the TA's table: colour type, texture, 16-bit UV, two volumes). */
 u32 ta_vertex_type(u32 pcw)
@@ -54,7 +61,8 @@ static u32 isp_word(u32 pcw, u32 isp)
 
 static void read_face(f32 out[4], const u32 *w)
 {
-    for (u32 i = 0; i < 4u; i++) out[i] = wf(w[i]);
+    out[0] = wf(w[0]);
+    for (u32 i = 1; i < 4u; i++) out[i] = clamp01(wf(w[i]));
 }
 
 void ta_poly_header(Parse *p, const u32 *w, int sprite)

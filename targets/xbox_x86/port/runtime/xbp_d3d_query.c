@@ -1,5 +1,6 @@
 /* NV2A z-pass reports and the D3D8 visibility-test API share the host depth
- * buffer's occlusion counter. Readback is polled without stalling the GPU. */
+ * buffer's occlusion counter. Readback is polled without stalling the GPU.
+ * Nearest existing: port/base/pace.c supplies the yield for blocking checkpoint reads. */
 #define COBJMACROS
 #include <stdlib.h>
 #include <string.h>
@@ -97,7 +98,9 @@ static int read_counter(Visibility *v, int wait)
     gfx_lock();
     hr = ID3D11DeviceContext_GetData(g_gfx.ctx, (ID3D11Asynchronous *)v->counter, &samples, sizeof samples, 0);
     while (hr == S_FALSE && wait) {
-        SwitchToThread();
+#ifndef XBP_GPU_REPLAY
+        pace_nap_until(0, 0); /* An expired deadline yields once without sleeping. */
+#endif
         hr = ID3D11DeviceContext_GetData(g_gfx.ctx, (ID3D11Asynchronous *)v->counter, &samples, sizeof samples, 0);
     }
     gfx_unlock();
@@ -128,6 +131,8 @@ static int split_count(void)
     s_partial = part.pixels;
     return enable_count() && ok;
 }
+
+int xbp_query_counting(void) { return s_active != NULL; }
 
 void xbp_query_draw(double samples_per_pixel)
 {

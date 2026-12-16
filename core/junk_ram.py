@@ -303,6 +303,7 @@ def verdicts(meta, image, vecs, ids, ojunk, cjunk, unfit_, frame_lo, strict, hun
     The memory a vector starts from is the junk image (the plain image would start every unset byte at 0): a byte
     neither run wrote ends as it began, so the original's write of the junk a byte already held (a store-queue send
     sends the block's own bytes back) is no difference from a C that writes nothing there."""
+    from . import junk_scratch
     from .compare import compare_vector
     image = _padded(bytes(image))
     order = list(vecs)
@@ -316,8 +317,8 @@ def verdicts(meta, image, vecs, ids, ojunk, cjunk, unfit_, frame_lo, strict, hun
             skipped[unfit_[vid]] += 1
         else:
             judged += 1
-            o = dict(ojunk[vid], float_nan=_Every())
-            d = compare_vector(meta, image, vecs[vid], o, cjunk.get(vid), frame_lo, strict, [])
+            o = junk_scratch.without_scratch(dict(ojunk[vid], float_nan=_Every()))  # caller-saved fr0..fr11 are dead
+            d = compare_vector(meta, image, vecs[vid], o, junk_scratch.without_scratch(cjunk.get(vid)), frame_lo, strict, [])
             if d:
                 fails[vid] = d
     return fails, judged, skipped

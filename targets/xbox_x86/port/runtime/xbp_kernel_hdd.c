@@ -57,10 +57,12 @@ int xbp_hdd_isolate(const char *profile)
 }
 
 /* Switch only after restoring boot, when no title handles are live. */
+void xbp_io_new_disk(int private_disk);
 int xbp_net_disk(const char *profile)
 {
     static char local[MAX_PATH];
     static int prior;
+    xbp_io_new_disk(profile != NULL);
     if (profile) {
         strcpy_s(local, sizeof local, s_root);
         prior = isolated;

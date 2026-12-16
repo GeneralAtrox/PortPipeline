@@ -66,6 +66,8 @@ typedef struct XbpD3d {
     u32 color_vertex, diffuse_source, ambient_source, emissive_source;
     u32 presentation_interval;
     u32 table_fog[6]; /* D3DRS_FOGENABLE through D3DRS_RANGEFOGENABLE */
+    u32 scissor_count, scissor_exclusive; /* D3DDevice_SetScissors: Count 0 is off; Exclusive draws outside */
+    s32 scissor_rects[8][4];              /* D3DRECT x1 y1 x2 y2, render target pixels */
     struct { u32 size, min_size, sprite, scale, a, b, c, max_size; } point;
 } XbpD3d;
 extern XbpD3d g_xd;
@@ -112,15 +114,20 @@ static inline void xbp_target_size(u32 *w, u32 *h)
 }
 u32 xbp_surface_new(u32 w, u32 h, u32 fmt);
 /* xbp_d3d_state.c */
+/* --xbox-rt-viewport keep: SetRenderTarget leaves the viewport alone (the kit before 2026-12-15); the default resets it to
+ * the new target as the XDK does */
+extern int xbp_viewport_keep;
 int xbp_d3d_state_call(const char *name, XbCpu *c, u32 *ret);
 void xbp_d3d_state_init(void);
 void xbp_d3d_tss_sync(void);
+void xbp_restore_transforms(void);
 f32x xbp_fog_coordinate(const f32x *pos, f32x spec_alpha, f32x fog_coord);
 int xbp_d3d_simple_state(u32 method, u32 value);
 int xbp_query_call(const char *name, XbCpu *c, u32 *ret);
 int xbp_query_method(u32 method, u32 value);
 void xbp_query_poll(void);
 void xbp_query_draw(double samples_per_pixel);
+int xbp_query_counting(void);       /* 1 between a visibility test's Begin and End */
 int xbp_block_call(const char *name, XbCpu *c, u32 *ret);
 void xbp_block_sync_recording(void);
 void xbp_block_mark(const void *field, size_t size);
@@ -163,6 +170,33 @@ int xbp_d3d_vsh_call(const char *name, XbCpu *c, u32 *ret);                     
 int xbp_vsh_known(u32 handle);
 void xbp_vsh_draw(u32 prim, u32 first, u32 n, const u8 *up, u32 up_stride, const u16 *idx, u32 count);
 void xbp_gpu_present(void);
+/* xbp_d3d_scissor.c: the guest's scissors as host bands; the draw (ctx: ID3D11DeviceContext*) once per band */
+u32 xbp_scissor_bands(s32 out[][4], u32 cap, u32 w, u32 h);
+void xbp_scissor_draw(void *ctx, u32 indices, u32 first, float sx, float sy);
+/* xbp_d3d_passes.c: --dump-passes F (phangrade.gpu_passes.v1); rtv: the target's ID3D11RenderTargetView* */
+extern int g_xbp_passes_on;
+int xbp_passes_option(const char *arg, const char *value);
+void xbp_passes_clear(void *rtv, u32 flags, u32 argb);
+void xbp_passes_copy(u32 source, u32 dest);
+void xbp_passes_draw(void *rtv, int topo, const XbpHv *v, u32 nv, u32 ni, int pre);
+void xbp_passes_present(void);
+u32 xbp_passes_index(void);                       /* the open pass's pass_index, ~0u when none */
+u8 *xbp_passes_read(void *rtv, u32 *w, u32 *h);   /* a target's pixels as RGBA (malloc), NULL if not 8-bit RGBA */
+/* xbp_d3d_chan.c: --qa-channel-dump P[,P...] --qa-channel-dir DIR redraws listed passes on black in 7 shader taps */
+extern int g_xbp_chan_on;
+const char *xbp_chan_source(int program);         /* xbp_d3d_pipeline.h: the channel build of a draw shader */
+#ifdef XBP_GPU_REPLAY
+static inline int xbp_chan_option(const char *arg, const char *value) { (void)arg, (void)value; return 0; }
+static inline void xbp_chan_draw(int program, u32 indices, u32 first, float sx, float sy)
+{
+    (void)program, (void)indices, (void)first, (void)sx, (void)sy;
+}
+static inline void xbp_chan_flush(void) {}
+#else
+int xbp_chan_option(const char *arg, const char *value);
+void xbp_chan_draw(int program, u32 indices, u32 first, float sx, float sy);
+void xbp_chan_flush(void);
+#endif
 int xbp_gpu_copy_rects(u32 source, u32 rects, u32 count, u32 dest, u32 points);
 /* xbp_d3d_overlay.c */
 int xbp_overlay_call(const char *name, XbCpu *c, u32 *ret);
@@ -175,6 +209,7 @@ void *xbp_tex_srv(u32 res, u32 stage); /* ID3D11ShaderResourceView* of a texture
 void xbp_tex_new_frame(void);
 /* xbp_d3d_shot.c */
 int xbp_shot_option(const char *list);
+int xbp_shot_listed(void);          /* 1 with --shot-frames: its frames are drawn */
 void xbp_shot_frame(u32 frame);
 
 /* xbp_d3d_vsh.c's programs and constants (the GPU pack writes them, xbp_gpu_replay.c restores them) */
@@ -221,5 +256,14 @@ void xbp_pack_init(void);
 void xbp_pack_begin(u32 frame, int with_state);
 void xbp_pack_call(const char *name, const XbCpu *c);
 void xbp_pack_swap(u32 frames); /* at each Swap: ends the pack being written, or starts the wanted one */
+/* xbp_qa_snapshot.c: --qa-emit-snapshot VB:PATH (--qa-snapshot-frames K) writes a QASNAP01 Xbox GPU pack; the call
+ * hook runs before each D3D8 call is answered */
+#ifdef XBP_GPU_REPLAY
+static inline int xbp_qasnap_option(const char *key, const char *value) { (void)key, (void)value; return 0; }
+static inline void xbp_qasnap_call(const char *name, XbCpu *c) { (void)name, (void)c; }
+#else
+int xbp_qasnap_option(const char *key, const char *value);
+void xbp_qasnap_call(const char *name, XbCpu *c);
+#endif
 
 #endif

@@ -8,6 +8,18 @@
 #include "xbp_d3d_shader.h"
 #undef XBP_DRAW_PROGRAM
 #undef XBP_DRAW_SHADER
+/* --qa-channel-dump (xbp_d3d_chan.c): both shaders again with a channel tap, compiled only when that run asks */
+#define XBP_DRAW_CHANNEL
+#define XBP_DRAW_SHADER k_chan_main
+#include "xbp_d3d_shader.h"
+#undef XBP_DRAW_SHADER
+#define XBP_DRAW_SHADER k_chan_program
+#define XBP_DRAW_PROGRAM
+#include "xbp_d3d_shader.h"
+#undef XBP_DRAW_PROGRAM
+#undef XBP_DRAW_SHADER
+#undef XBP_DRAW_CHANNEL
+const char *xbp_chan_source(int program) { return program ? k_chan_program : k_chan_main; }
 
 static const char k_blit[] =
     "Texture2D t0 : register(t0); SamplerState s0 : register(s0);\n"

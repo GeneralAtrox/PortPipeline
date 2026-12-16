@@ -19,22 +19,11 @@
 #if __has_include("port_config.h")
 #include "port_config.h" /* game.json keys, key_ramp, arrows */
 #endif
-#ifndef PORT_ARROWS_STICK
-#define PORT_ARROWS_STICK 0
-#endif
+#include "input_kbm_layout.h" /* the kit's default keys (k_kit_keys), PORT_ARROWS_STICK */
 #ifndef PORT_KEY_RAMP
 #define PORT_KEY_RAMP 0
 #endif
 
-#if PORT_ARROWS_STICK
-#define ARROW_KEYS "UP=LSUP,DOWN=LSDOWN,LEFT=LSLEFT,RIGHT=LSRIGHT,"
-#else
-#define ARROW_KEYS "UP=UP+LSUP,DOWN=DOWN+LSDOWN,LEFT=LEFT+LSLEFT,RIGHT=RIGHT+LSRIGHT,"
-#endif
-/* The kit's layout: Z/X/A/S the face buttons, Enter Start, the arrows the d-pad and the stick, I/K/J/L the d-pad,
- * Q or Left Shift the L trigger and W or Space the R trigger, E/R LB/RB. */
-static const char k_kit_keys[] = "Z=A,X=B,A=X,S=Y,RETURN=START,KP_ENTER=START," ARROW_KEYS
-                                 "I=UP,K=DOWN,J=LEFT,L=RIGHT,Q=LT,W=RT,LSHIFT=LT,SPACE=RT,E=LB,R=RB";
 static const char *const k_mouse[] = {"MOUSELEFT", "MOUSERIGHT", "MOUSEMIDDLE", "WHEELUP", "WHEELDOWN", "MOUSEX1", "MOUSEX2"};
 enum { M_LEFT = -1, M_RIGHT = -2, M_MIDDLE = -3, M_WHEEL_UP = -4, M_WHEEL_DOWN = -5, M_X1 = -6, M_X2 = -7 };
 
@@ -135,7 +124,7 @@ static Source *add(const char *name, size_t len)
     memcpy(word, name, len), word[len] = 0;
     if ((s = find(word)) != NULL) return s;
     code = mouse_code(word);
-    if (!code) code = input_key_code(word);
+    if (!code) code = input_key_code(kbm_key_alias(word));
     for (unsigned i = 0; i < g_n; i++) if (code == g_src[i].code) return &g_src[i];
     if (!code || g_n >= MAX_SOURCES) {
         port_log("input: keyboard and mouse: no key called \"%s\"\n", word);

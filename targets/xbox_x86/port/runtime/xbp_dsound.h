@@ -19,6 +19,7 @@ typedef struct XdsSource {
     XdsVector pos, vel, axis;
     f32 minimum, maximum, outside;
     u32 inside_angle, outside_angle;
+    u32 mode;                  /* DS3DMODE_NORMAL 0, HEADRELATIVE 1, DISABLE 2 */
     f32 direct, room, room_rolloff;
     XdsCurve curve;
 } XdsSource;

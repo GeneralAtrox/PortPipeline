@@ -17,6 +17,7 @@
 namespace bar {
 
 // The look: flat and dark. Sizes are at 96 dpi and scaled by px().
+constexpr COLORREF kAmber = RGB(214, 158, 46);
 constexpr COLORREF kBg = RGB(22, 24, 28), kBgOff = RGB(30, 32, 36), kText = RGB(232, 234, 238), kDim = RGB(146, 152, 162),
                    kHover = RGB(44, 48, 56), kPress = RGB(56, 61, 71), kAccent = RGB(96, 142, 255), kRed = RGB(240, 84, 84),
                    kCloseRed = RGB(196, 43, 28), kLine = RGB(40, 43, 50), kMenuBg = RGB(30, 33, 38), kMenuLine = RGB(54, 58, 66),
@@ -42,12 +43,12 @@ void text(HDC dc, HFONT f, const std::wstring &s, RECT r, COLORREF c, UINT how);
 std::wstring plain(const wchar_t *text, std::wstring *keys, wchar_t *mnemonic);
 
 // The bar's parts. A menu title is its index in Layout::titles (0 and up).
-enum Part : int { kNone = -1, kMark = -2, kName = -3, kPillPart = -4, kCopy = -5, kMin = -6, kMax = -7, kClose = -8, kScrub = -9 };
+enum Part : int { kNone = -1, kMark = -2, kName = -3, kPillPart = -4, kCopy = -5, kMin = -6, kMax = -7, kClose = -8, kScrub = -9, kAgentPill = -10 };
 
 struct Layout {
     int w = 0, h = 0;
     unsigned dpi = 96;
-    RECT mark{}, name{}, pill{}, scrub{}, copy{}, min{}, max{}, close{};
+    RECT mark{}, name{}, pill{}, scrub{}, copy{}, min{}, max{}, close{}, agent{};
     bool copy_label = false;
     std::vector<RECT> titles;        // the menu titles, left to right
     std::vector<int> index;          // each title's position in the menu bar's HMENU
@@ -61,6 +62,8 @@ struct State {
     std::wstring title;
     wchar_t shown[32] = L"", game[32] = L""; // the frame-rate reading; empty: off
     bool slow = false;
+    int agent = 0;            // local agents (host_agent_menu.cpp): 0 none, 1 playing, 2 paused
+    wchar_t agent_text[32] = L"";
 };
 
 // Lays the bar out for a width (bar coordinates: 0,0 its top left) and draws it into dc.

@@ -44,6 +44,8 @@
     "    else if (mode == 1) r[8+s] = fetchTex(s, uv.xy / (uv.w == 0 ? 1 : uv.w));\n"
     "    else if (mode == 3) r[8+s] = sampleStage(s, uv.xyz);\n"
     "    else if (mode == 4) r[8+s] = saturate(uv);\n"
+    "    else if (mode == 5) { uint cmp = (psWord(42) >> (4*s)) & 15;\n" /* CLIPPLANE: PSCompareMode bit set kills >= 0 */
+    "      [unroll] for (uint q = 0; q < 4; q++) if (((cmp >> q) & 1) ? uv[q] >= 0 : uv[q] < 0) discard; }\n"
     "    else if (mode == 6 || mode == 7) {\n"
     "      float4 prior = r[8+dep]; float2 delta = signByte(prior.bgr).xy;\n"
     "      float4 bump = psBump[s];\n"
@@ -62,6 +64,9 @@
     "      if (mode == 9) r[8+s] = fetchTex(s, float2(dp[s-1], dp[s]));\n"
     "    }\n"
     "  }\n"
+#ifdef XBP_DRAW_CHANNEL
+    "  if (!chanHasR) chanR = float3(dp[1], dp[2], dp[3]);\n" /* no cube lookup: the dot-product normal N */
+#endif
     "  r[12].a = r[8].a; uint control = psWord(53);\n"
     "  for (uint k = 0; k < min(control & 255, 8); k++) {\n"
     "    r[1] = unpack(psWord(10 + ((control & 0x1000) ? k : 0)));\n"

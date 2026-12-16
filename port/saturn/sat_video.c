@@ -16,6 +16,7 @@
 #include "console.h"
 #include "game_log.h"
 #include "scene_dump.h"
+#include "sat_qa_snapshot.h"
 #include "play_stats.h"
 #include "work_count.h"
 #include "present_cpu.h"
@@ -45,7 +46,7 @@ int sat_video_headless(void) { return g_headless; }
 
 /* --dump-frames N,N,.. [--dump-dir DIR]: the picture at the first vertical blank at or after each N, as DIR/frame_NNNNNN.png
  * (what the scene dump's replay command asks for; the Dreamcast kit's names). --dump-ram on adds the work RAM there. */
-static u32 g_dump_at[16];
+static u32 g_dump_at[60];
 static unsigned g_dump_n, g_dump_next;
 static int g_dump_ram; /* --dump-ram on: each dump also writes DIR/ram_NNNNNN.bin, low then high work RAM (as the guest holds
                           them), for comparing a game's state between runs (a test aid) */
@@ -63,7 +64,7 @@ int sat_video_dump_option(const char *arg, const char *value)
         return 2;
     }
     if (!strcmp(arg, "--dump-frames")) {
-        for (const char *s = value; *s && g_dump_n < 16;) {
+        for (const char *s = value; *s && g_dump_n < _countof(g_dump_at);) {
             char *end;
             g_dump_at[g_dump_n++] = (u32)strtoul(s, &end, 10);
             s = *end == ',' ? end + 1 : end;
@@ -258,6 +259,7 @@ void sat_present(void)
     sat_sec = SAT_SEC_GAME;
     sat_perf_show(t2.QuadPart - t1.QuadPart);
     game_log_poll(sat_vblank_count());
+    if (sat_snapshot_path) sat_snapshot_poll(sat_vblank_count());
     scene_dump_poll(sat_vblank_count());
     if (own) play_stats_shown();
 }

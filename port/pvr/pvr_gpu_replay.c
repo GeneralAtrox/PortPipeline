@@ -7,6 +7,7 @@
 #include <stdlib.h>
 #include <string.h>
 #include "pvr_fcap.h"
+#include "pvr_chan.h"
 
 /* The TA parser takes 32-bit address ranges, as in the ordinary Dreamcast port build. */
 _Static_assert(sizeof(void *) == sizeof(u32), "build replay with the x86 toolchain");
@@ -219,11 +220,14 @@ int pvr_gpu_replay(int argc, char **argv)
             n = strtoul(arg, &end, 10);
             if (*arg < '0' || *arg > '9' || *end || errno) goto usage;
             g_pvr_max_draw = (u32)n;
+        } else if (i + 1 < argc && pvr_chan_option(argv[i], argv[i + 1])) {
+            pvr_chan_force(), i++;
         } else goto usage;
     }
     if (pack && *pack && out && *out) return draw_pack(pack, out, warp);
 usage:
-    fputs("usage: pvr_gpu_replay.exe --pack DIR --out DIR [--max-draw N] [--warp]\n", stderr);
+    fputs("usage: pvr_gpu_replay.exe --pack DIR --out DIR [--max-draw N] [--warp]\n"
+          "       [--qa-channel-dump LISTS --qa-channel-dir DIR]\n", stderr);
     return 2;
 }
 #else

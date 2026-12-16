@@ -13,7 +13,6 @@
 #include "mod_support.h"
 #include "session.h"
 #include "save_state.h"
-
 static int history;
 #if __has_include("rewind.h")
 #include "frame_diag.h"
@@ -33,12 +32,12 @@ static const ConsoleRewindOps xbox_history = {.safe = rewind_safe, .step_back = 
 #include "native_game.h"
 #include "xbp_dsound.h"
 #include "audio_stems.h"
+#include "qa_export.h"
 #include "xbp_hook.h"
 #include "xbp_local.h"
 #include "port_addon.h"
 #include "xbp_display.h"
 #include "xbp_net.h"
-
 char xbp_disc_digest[65];
 void (*xbp_addons_ready)(void);
 
@@ -124,6 +123,7 @@ void port_exit(const char *why, int code)
 {
     static LONG exiting;
     if (InterlockedExchange(&exiting, 1)) return;
+    if (qa_export_on && !code) code = qa_export_end(code);
     if (code != 4 && code != 3) { xbp_net_shutdown(); xbp_state_end(); xbp_rewind_shutdown(); }
     if (code != 4) port_addons_shutdown(); /* watchdog cannot interrupt guest callbacks */
     port_log("EXIT: %s after %u frames, %u ms (code %d)\n", why, s_frames, GetTickCount() - s_t0, code);
@@ -252,7 +252,8 @@ void xbp_tick_end(void)
 }
 
 typedef struct KitRun {
-    const char *iso, *log, *audio_pcm;
+    const char *media, *log, *audio_pcm;
+    int extracted;
     unsigned seconds;
     int rewind;
 } KitRun;
@@ -260,8 +261,10 @@ typedef struct KitRun {
 static int kit_option(const char *a, const char *v, KitRun *r)
 {
     if (!v) return 0;
-    if (!strcmp(a, "--iso") || !strcmp(a, "--image") || !strcmp(a, "--disc")) r->iso = v;
-    else if (!strcmp(a, "--log")) r->log = v;
+    if (!strcmp(a, "--root") || !strcmp(a, "--iso") || !strcmp(a, "--image") || !strcmp(a, "--disc")) {
+        r->media = v;
+        r->extracted = !strcmp(a, "--root");
+    } else if (!strcmp(a, "--log")) r->log = v;
     else if (!strcmp(a, "--seconds")) r->seconds = (unsigned)atoi(v);
     else if (!strcmp(a, "--fixed-clock")) host_set_fixed_clock(atoi(v) != 0);
     else if (!strcmp(a, "--xbox-deterministic")) xbp_deterministic_clock = atoi(v) != 0;
@@ -272,7 +275,9 @@ static int kit_option(const char *a, const char *v, KitRun *r)
     else if (!strcmp(a, "--rewind-test")) r->rewind = rw_test_option(v) ? 2 : -1;
     else if (!strcmp(a, "--shot-frames")) xbp_shot_option(v);
     else if (!strcmp(a, "--audio-pcm")) r->audio_pcm = v;
+    else if (!strcmp(a, "--xbox-rt-viewport")) xbp_viewport_keep = !strcmp(v, "keep");
     else if (!strcmp(a, "--fcap-pack")) return fcap_option(a, v);
+    else if (!strncmp(a, "--dump-passes", 13) || !strncmp(a, "--qa-", 5)) return xbp_passes_option(a, v);
     else return 0;
     return 2;
 }
@@ -299,6 +304,7 @@ int port_main(int argc, char **argv)
     host_set_args(argc, argv);
     for (int i = 1, used; i < argc; i += used) {
         const char *o = argv[i], *v = i + 1 < argc ? argv[i + 1] : NULL;
+        if ((used = qa_export_option(o, v)) != 0) { if (used < 0) return 2; continue; }
         if (!strcmp(o, "--headless") || !strncmp(o, "--lockstep", 10)) check = 1;
         if (!strcmp(o, "--xbox-display-audit")) { audit = 1; used = 1; continue; }
         if ((used = save_state_test_option(o, v)) != 0) { xbp_state_test = 1; continue; }
@@ -318,6 +324,7 @@ int port_main(int argc, char **argv)
     }
     if (audio_stems_finish() || port_addons_list_requested()) return 0;
     port_log_open(run.log);
+    if (qa_export_on) xbp_deterministic_clock = 1;
     if (xbp_deterministic_clock) {
         host_set_fixed_clock(1);
         *host_virt_ptr() = VIRT_HZ; /* keep 0 and 1 ms available as the wait sentinels */
@@ -326,22 +333,25 @@ int port_main(int argc, char **argv)
     host_phangrade_start();
     s_t0 = GetTickCount();
     port_speed_allow(!host_fixed_clock()); /* fast forward and Game speed: a play run on the real clock */
-    if (!run.iso) return port_media_fail(4, "Supply an Xbox disc image with --iso.");
+    if (!run.media) return port_media_fail(4, "Supply an Xbox disc with --iso or an extracted directory with --root.");
+    if (run.extracted) {
+        DWORD attr = port_file_attributes(run.media);
+        if (attr == INVALID_FILE_ATTRIBUTES || !(attr & FILE_ATTRIBUTE_DIRECTORY))
+            return port_media_fail(4, "Cannot open Xbox content directory %s.", run.media);
+    }
     if ((g_gfx.headless || host_fixed_clock()) && !g_gfx.aspect_set) { /* checks stay at the game's own shape */
         g_gfx.aspect_set = 1;
         g_gfx.aspect = 4.0f / 3.0f;
     }
     u8 *xbe;
     u32 size;
-    rc = xbp_verified_xbe(run.iso, &xbe, &size);
-    if (rc) {
-        free(xbe);
-        return rc;
-    }
+    rc = xbp_verified_xbe(run.media, &xbe, &size);
+    if (rc) { free(xbe); return rc; }
     if (!gfx_init_window_later()) return port_log("the base's Direct3D 11 device did not open\n"), 2;
     if (!xbp_mem_init() || !xbp_call_init()) return port_log("cannot set up guest memory or the call table\n"), 2;
     if ((rc = boot(xbe, size)) != 0) return rc;
     if (run.audio_pcm && !xds_pcm_open(run.audio_pcm)) return port_log("cannot open %s for PCM capture\n", run.audio_pcm), 2;
+    if (!qa_export_begin(QA_XBOX, run.media, xbp_mem, XBP_RAM_SIZE, NULL)) return 2;
     pack_game();
     /* --no-window is a silent play run. Check runs must also suppress explicit
      * CLI enables and recorded menu picks, which take priority over defaults. */

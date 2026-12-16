@@ -19,9 +19,9 @@ Both merge gates check each section’s source fingerprint. See [TOOLS.md](TOOLS
 - `refine.py` (372) Readable stage commands `main, addresses`
 - `xproject.py` (284) Reuse an earlier project's work in a new one `main, target_of`
 
-## core (202 files)
+## core (203 files)
 
-<!-- 6ce9c190d6f24b52 -->
+<!-- ef5c8b5d7fd033ff -->
 - `core/agent.py` (553) One agent attempt: build a sealed sandbox `run_attempt, ret_reg`
 - `core/agent_cli.py` (184) How one agent attempt's session starts with the claude preset `OutputCap, SpendMeter`
 - `core/check.py` (453) The official judge `build, run_check`
@@ -45,19 +45,19 @@ Both merge gates check each section’s source fingerprint. See [TOOLS.md](TOOLS
 <!-- 5e01dcf1b9791908 -->
 - `port/addons/lua_mods/addon.c` (143) One VM on the guest thread. `mod_option, mod_profile`
 
-## port/base (237 files)
+## port/base (253 files)
 
-<!-- 9f2d209127187a3b -->
+<!-- d667b1cbc71e3ac3 -->
 - `port/base/audio_out.c` (316) The sound output (audio_out.h) `audio_out_open, audio_out_steer`
 - `port/base/game_options.c` (207) Per-game options (console.h PortOption) `port_option_find, port_options_option`
 - `port/base/host_main.cpp` (184) The program's entry `main, option`
-- `port/base/host_menu.cpp` (376) Shared menus and shortcuts for the Phangrade title bar. `menu_attach, rewind_live_open`
-- `port/base/input.c` (356) Host input for players 1..8 `input_key_code, input_option`
+- `port/base/host_menu.cpp` (380) Shared menus and shortcuts for the Phangrade title bar. `menu_attach, rewind_live_open`
+- `port/base/input.c` (372) Host input for players 1..8 `input_key_code, input_option`
 - `port/base/perf.c` (400) The Core's sampler and per-frame record: see perf.h. `perf_thread_stack, perf_thread`
 - `port/base/port_addon.c` (245) Static tables and recorded menu picks follow game_options.c. `port_addon_register, port_addons_init`
 - `port/base/present.c` (399) Present the aspect-fitted frame with borders. `present_show, gfx_back_rtv`
-- `port/base/save_state.c` (316) Save states: the file (save_state.h). `save_state_provider, save_state_has_provider`
-- `port/base/session.c` (390) The session recording `session_option, session_put`
+- `port/base/save_state.c` (351) Save states: the file (save_state.h). `save_state_provider, save_state_has_provider`
+- `port/base/session.c` (392) The session recording `session_option, session_put`
 - `port/base/media/adx.c` (133) CRI ADX ADPCM, from the format's public descriptions `adx_open, adx_coefs`
 - `port/base/template/console_template.c` (157) A new console's side of the port base `port_main, port_vblank_count`
 - `port/base/tests/test_rewind.cpp` (286) From a scratch directory in an MSVC developer shell `main, session_replaying`
@@ -73,30 +73,30 @@ Both merge gates check each section’s source fingerprint. See [TOOLS.md](TOOLS
 <!-- 791e5b418731529b -->
 - `port/native/console_native.c` (238) The game-owned renderer mode's kit `port_main, port_vblank_count`
 
-## port/pvr (45 files)
+## port/pvr (47 files)
 
-<!-- 5fa4f66288351a07 -->
-- `port/pvr/pvr_draw.c` (374) Draws a scene into the frame target `pvr_render, pvr_render_buffered`
+<!-- f945743e6d0f9b90 -->
+- `port/pvr/pvr_draw.c` (394) Draws a scene into the frame target `pvr_render, pvr_render_buffered`
 - `port/pvr/pvr_tex.c` (380) Decoded textures, cached by what the texture unit reads `pvr_tex_option, pvr_tex_writes`
-- `port/pvr/tools/replay_host.c` (100) Standalone host for the PVR tool `main, host_window_open`
+- `port/pvr/tools/replay_host.c` (113) Standalone host for the PVR tool `main, rdc_pre_device_init`
 
-## port/runtime (107 files)
+## port/runtime (109 files)
 
-<!-- 230efdeeff0d592d -->
+<!-- 0810303de837d27f -->
 - `port/runtime/aica.c` (395) The AICA's voices and CD input (aica.h), mixed in software. `aica_next_frames, aica_limit_mix`
-- `port/runtime/console_dc.c` (237) The Dreamcast kit's side of the port base `MenuCheck, console_guest_ptr`
-- `port/runtime/dispatch.c` (297) Calls into guest code. `dispatch_count, dispatch_report`
+- `port/runtime/console_dc.c` (238) The Dreamcast kit's side of the port base `MenuCheck, console_guest_ptr`
+- `port/runtime/dispatch.c` (300) Calls into guest code. `dispatch_count, dispatch_report`
 - `port/runtime/guest_mem.c` (394) Guest RAM: one 16 MB shared section mapped at 0x8c000000 `guest_mem_init, dc_utlb_array`
-- `port/runtime/main.c` (380) Dreamcast port kit `port_main, port_exit`
+- `port/runtime/main.c` (396) Dreamcast port kit `port_main, port_exit`
 - `port/runtime/gfx/dc_draw.c` (127) The base owns frame and draw lifetimes. `dc_draw_copy, dc_draw_configure`
 - `port/runtime/tx/tx_rt.c` (396) Translator C in the port `TxWord, port_tx_u2f`
 
-## port/saturn (132 files)
+## port/saturn (134 files)
 
-<!-- 49acd3e859e8ada6 -->
+<!-- 0ab776644191811e -->
 - `port/saturn/sat_audio.c` (219) The sound out: the SCSP's mixed samples `sat_audio_silent, sat_audio_ahead`
 - `port/saturn/sat_input.c` (164) The control pad: the Saturn digital pad's 16 buttons `sat_pad_attach, console_actions`
-- `port/saturn/sat_main.c` (368) Saturn port kit: the machine's start-up `port_main, KitRun`
+- `port/saturn/sat_main.c` (372) Saturn port kit: the machine's start-up `port_main, KitRun`
 - `port/saturn/sat_mem.c` (377) The Saturn's SH-2 bus for translated code `sat_mem_init, sat_mem_cpu`
 - `port/saturn/sat_vdp1.c` (397) VDP1 rasterizes the list into its drawing framebuffer. `Pt, Draw`
 - `port/saturn/sat_vdp2.c` (362) VDP2: composes the picture from the scroll planes NBG0..NBG3 `Top, sat_v2_word_rgb`
@@ -116,11 +116,11 @@ Both merge gates check each section’s source fingerprint. See [TOOLS.md](TOOLS
 <!-- dccc378c1e604b63 -->
 - `port/shell/shell.c` (86) The empty game window
 
-## port/tools (130 files)
+## port/tools (131 files)
 
-<!-- 0ee1b2ecb8b4b975 -->
+<!-- a1040d25db812759 -->
 - `port/tools/build.py` (391) Generate, configure and build a game's port `run, main`
-- `port/tools/gen_port.py` (403) Generate a game's port files from its decomp workspace and… `main, defined_names`
+- `port/tools/gen_port.py` (378) Generate a game's port files from its decomp workspace and… `main, args_parse`
 - `port/tools/gen_saturn.py` (733) Saturn port generator `main, exit_regs`
 - `port/tools/nativiser.py` (400) The nativiser (docs/NATIVISER.md) `main, make_copy`
 - `port/tools/perf.py` (384) The Core's performance toolkit `main, run_exe`
@@ -146,9 +146,9 @@ Both merge gates check each section’s source fingerprint. See [TOOLS.md](TOOLS
 - `targets/dreamcast_sh4/translator/tools/regress.py` (154) Rerun DP's judge on every matched function of the Dreamcast… `main, judge`
 - `targets/dreamcast_sh4/xemu/xe_sq.c` (150) xemu's store queues `xe_sq_callee, xe_sq_entry`
 
-## targets/gamecube_ppc (179 files)
+## targets/gamecube_ppc (181 files)
 
-<!-- 74c3d2c4123e43c6 -->
+<!-- 978d8fbd42cee9a6 -->
 - `targets/gamecube_ppc/hooks.py` (275) GameCube PowerPC hooks `run_check, stamp_scope`
 - `targets/gamecube_ppc/translate.py` (99) DP's translator contract `main, summaries_ready`
 - `targets/gamecube_ppc/ghidra_scripts/TcCatalog.java` (167) Writes a JSON catalog of every function with difficulty features `TcCatalog, readString`
@@ -157,7 +157,7 @@ Both merge gates check each section’s source fingerprint. See [TOOLS.md](TOOLS
 - `targets/gamecube_ppc/match_include/gc_types.h` (19) Fixed-width types for original-style C compiled by CodeWarrior
 - `targets/gamecube_ppc/port/runtime/gc_gx_efb.c` (348) EFB copies `gx_efb_copy, gx_efb_clear`
 - `targets/gamecube_ppc/port/runtime/gc_gx_submit.c` (161) Track GX's immediate-context bindings and submit adjacent… `gx_submit_init, gx_submit_map`
-- `targets/gamecube_ppc/port/runtime/gc_main.c` (278) The kit's start-up `port_main, gc_state_main`
+- `targets/gamecube_ppc/port/runtime/gc_main.c` (287) The kit's start-up `port_main, gc_state_main`
 - `targets/gamecube_ppc/port/runtime/gc_mem.c` (299) Guest memory for the port form `gc_mem_init, gc_mem_dma`
 - `targets/gamecube_ppc/port/tools/gc_lua.py` (30) GameCube map selection and dependencies. `prepare`
 - `targets/gamecube_ppc/runtime/runner.c` (189) Test runner: executes the decompiled function on every vector… `main, thunk_args`
@@ -170,8 +170,8 @@ Both merge gates check each section’s source fingerprint. See [TOOLS.md](TOOLS
 
 ## targets/gba_arm7 (44 files)
 
-<!-- 0ba01c1be79ae9e4 -->
-- `targets/gba_arm7/port/runtime/gba_main.c` (275) gba main module `port_main, gba_host_frame`
+<!-- 88da90f9fa9f4717 -->
+- `targets/gba_arm7/port/runtime/gba_main.c` (277) gba main module `port_main, gba_host_frame`
 - `targets/gba_arm7/port/tools/gba_ppu_ref.py` (261) Render recorded GBA scanlines using NumPy layer masks and… `Scanline, half`
 - `targets/gba_arm7/tools/gba_sps_to_sav.py` (141) Convert GameShark Advance / Action Replay SharkPortSave `main, detect_rom_save`
 - `targets/gba_arm7/translator/gba_translate.py` (128) Translates a flat GBA ROM's ARM and Thumb code to portable C `translate, main`
@@ -226,7 +226,7 @@ Both merge gates check each section’s source fingerprint. See [TOOLS.md](TOOLS
 
 ## targets/xbox360_ppc (362 files)
 
-<!-- 7fb3ee2ecb28c3dd -->
+<!-- 0e54de0989405d08 -->
 - `targets/xbox360_ppc/hooks.py` (64) Xbox 360 hooks (core/target_hooks) `run_check, build_sandbox`
 - `targets/xbox360_ppc/translate.py` (90) DP's translator contract `main, summaries_ready`
 - `targets/xbox360_ppc/ghidra_scripts/TcCatalog.java` (178) Writes a JSON catalog of every function with difficulty features `TcCatalog, readString`
@@ -237,7 +237,7 @@ Both merge gates check each section’s source fingerprint. See [TOOLS.md](TOOLS
 - `targets/xbox360_ppc/port/games/renegade_ops/join.py` (105) Join translated Renegade Ops XEX workspaces before compiling the… `join, shader_bundle`
 - `targets/xbox360_ppc/port/games/too_human/xb_native_th.c` (148) Too Human: native rewrites of translated game functions. `fn_82a03608`
 - `targets/xbox360_ppc/port/games/viva_pinata/refresh_shaders.py` (36) Rebuild the paired Viva Pinata shader inputs for the cached-… `refresh`
-- `targets/xbox360_ppc/port/runtime/xb_main.c` (399) The kit's start-up `port_main, KitRun`
+- `targets/xbox360_ppc/port/runtime/xb_main.c` (399) Kit startup: --image IMAGE.bin --entry HEX `port_main, KitRun`
 - `targets/xbox360_ppc/port/runtime/xb_mem.c` (351) Guest memory: one 4 GB host reserve; the regions the game has… `xb_mem_init, xb_mem_readable`
 - `targets/xbox360_ppc/port/tests/run_xb_net.py` (90) Run a test-instrumented Xbox 360 title twice with isolated data… `main, fixture`
 - `targets/xbox360_ppc/port/tools/survey.py` (97) Survey of a loaded Xbox 360 image `survey, main`
@@ -250,9 +250,9 @@ Both merge gates check each section’s source fingerprint. See [TOOLS.md](TOOLS
 - `targets/xbox360_ppc/translator/xenontranslate/translate.py` (152) Xenon (Xbox 360) PowerPC machine code -> C `FunctionTranslator, translate_function`
 - `targets/xbox360_ppc/xemu/xe_fpu.c` (120) xemu (Xenon): the floating-point instructions `xe_lfs_bits, xe_exec_fpu`
 
-## targets/xbox_x86 (266 files)
+## targets/xbox_x86 (277 files)
 
-<!-- 742ec62d2e51bdaf -->
+<!-- 007f1a8dfa13608c -->
 - `targets/xbox_x86/hooks.py` (43) Original Xbox hooks `run_check, prepare`
 - `targets/xbox_x86/translate.py` (43) DP's translator contract `main`
 - `targets/xbox_x86/ghidra_scripts/XbFloat.java` (25) The xmm side of the slice judge's answer key `XbFloat`
@@ -269,8 +269,8 @@ Both merge gates check each section’s source fingerprint. See [TOOLS.md](TOOLS
 - `targets/xbox_x86/port/addons/pc_slai_content/build.py` (114) European v4 Phantom Crash add-ons and offline conversion of the… `generate, read`
 - `targets/xbox_x86/port/addons/phantomcrash_online_ui/build.py` (8) European v4 Phantom Crash: online play in the game's own menus. `generate`
 - `targets/xbox_x86/port/runtime/xbp_display.c` (180) Menu and command line share the same settings words. `xbp_display_register, xbp_display_option`
-- `targets/xbox_x86/port/runtime/xbp_dsound_mix.c` (396) Mix guest voices at 48 kHz stereo. `xds_pcm_open, xds_stems_begin`
-- `targets/xbox_x86/port/runtime/xbp_main.c` (389) Boot the XBE and pace the guest at Swap. `port_main, rw_main`
+- `targets/xbox_x86/port/runtime/xbp_dsound_mix.c` (399) DirectSound's buffers as voices `xds_pcm_open, xds_stems_begin`
+- `targets/xbox_x86/port/runtime/xbp_main.c` (399) Boot the XBE and pace the guest at Swap. `port_main, rw_main`
 - `targets/xbox_x86/port/tools/xbp_tx.py` (78) Translates every catalogue function of an original Xbox… `rev, translate_all`
 - `targets/xbox_x86/runtime/xb_x87.c` (373) The x87 instructions of translated original-Xbox code `xb_fpush, xb_fpop`
 - `targets/xbox_x86/runtime_rd/rd_rt.h` (7) rd rt interface
@@ -309,11 +309,11 @@ Both merge gates check each section’s source fingerprint. See [TOOLS.md](TOOLS
 - `tools/GameMonitor/app/server.py` (366) Game Monitor helper `main, H`
 - `tools/GameMonitor/app/web/main.js` (97) Game Monitor, slice 1: the shell (menu, routing, clicks). `route, draw`
 - `tools/GameMonitor/app/web/nativiser.js` (41) Game Monitor, slice 4: step 4 (Nativiser). `nativTop, nativSlow`
-- `tools/GameMonitor/live/gitssh.py` (10) ssh for git (GIT_SSH_COMMAND) when the remote is laptop2
+- `tools/GameMonitor/live/gitssh.py` (10) ssh for git (GIT_SSH_COMMAND) when the remote is another machine
 
-## tools/blackbox (19 files)
+## tools/blackbox (25 files)
 
-<!-- cafdde4e4c9d34f5 -->
+<!-- 6d0ca92cb612d747 -->
 - `tools/blackbox/blackbox_vlm.py` (163) Black-box VLM playtester `main, arguments`
 - `tools/blackbox/server.py` (82) Start llama-server hidden for the black-box runner and stop it… `serve, main`
 
@@ -332,9 +332,9 @@ Both merge gates check each section’s source fingerprint. See [TOOLS.md](TOOLS
 <!-- 60578039ec550834 -->
 - `tools/ghidra_tools/TcOverlay.java` (64) Load a Dreamcast overlay binary into an already-analyzed main-… `TcOverlay`
 
-## tools/qa (35 files)
+## tools/qa (41 files)
 
-<!-- 3665d5665c791568 -->
+<!-- b2faf1c9e1acd5a4 -->
 - `tools/qa/ref_xemu.py` (297) Stock xemu as the Original Xbox reference `main, StartupInfo`
 
 ## tools/tests (3 files)

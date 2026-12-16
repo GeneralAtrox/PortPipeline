@@ -104,12 +104,14 @@ void xbp_vsh_fill(const XbpVshBatch *job, XbpHv *dst, u32 count)
     /* Like s_out and the index remap, scratch belongs to the draw thread. */
     static VpColumn values[VP_VALUES];
     const VpPlan *p = vp_plan(s);
+    int attenuate = !p->writes_size && g_xd.point.scale == 1u;
+    f32x fallback = xbp_point_size(NULL, NULL);
     for (u32 j = 0; j < VP_GROUPS; j++) values[1].data[j] = _mm_set1_ps(1.f);
     for (u32 first = 0; first < count; first += VP_GROUPS * 4u) {
         u32 groups = (count - first + 3u) / 4u;
         if (groups > VP_GROUPS) groups = VP_GROUPS;
         for (u32 k = 0; k < 16; k++) {
-            if (!(p->inputs & (1u << k))) continue;
+            if (!(p->inputs & (1u << k)) && !(attenuate && k == 0)) continue;
             VpColumn *v = values + 2 + k * 4;
             for (u32 j = 0; j < groups; j++) {
                 VpQuad q;
@@ -142,7 +144,17 @@ void xbp_vsh_fill(const XbpVshBatch *job, XbpHv *dst, u32 count)
             u32 at = first + 4u * j;
             u32 lanes = count - at < 4u ? count - at : 4u;
             XbpHv packed[4];
-            for (u32 lane = 0; lane < lanes; lane++) place(vertex[lane], packed + lane, 1, job->viewport);
+            for (u32 lane = 0; lane < lanes; lane++) {
+                f32x size = fallback;
+                if (p->writes_size) size = values[p->out[6].x[0]].data[j].m128_f32[lane];
+                else if (attenuate) {
+                    f32x pos[3];
+                    for (u32 k = 0; k < 3; k++) pos[k] = values[2 + k].data[j].m128_f32[lane];
+                    size = xbp_point_size(pos, NULL);
+                }
+                vertex[lane][6][0] = size;
+                place(vertex[lane], packed + lane, 1, job->viewport);
+            }
             memcpy(dst + at, packed, sizeof *packed * lanes);
         }
     }

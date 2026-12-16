@@ -66,6 +66,7 @@ typedef struct XbpD3d {
     u32 color_vertex, diffuse_source, ambient_source, emissive_source;
     u32 presentation_interval;
     u32 table_fog[6]; /* D3DRS_FOGENABLE through D3DRS_RANGEFOGENABLE */
+    struct { u32 size, min_size, sprite, scale, a, b, c, max_size; } point;
 } XbpD3d;
 extern XbpD3d g_xd;
 /* Private texture IDs outside guest RAM. Never pass these to rd32. */
@@ -81,6 +82,7 @@ static inline u32 xbp_texture_size(u32 res)
 }
 static inline XbpLight *xbp_light(u32 i) { return i < 8u ? &g_xd.lights[i] : &g_xd.more_lights[i - 8u]; }
 void xbp_fixed_uv(f32x *uv, u32 stage, const f32x *pos, const u8 *normal);
+f32x xbp_point_size(const f32x *pos, const void *attribute);
 void xbp_fixed_prepare(void); /* once per draw, before xbp_fixed_uv, xbp_fvf_color or the fixed declaration path */
 u32 xbp_fvf_color(const f32x *pos, const u8 *normal, const u8 *diffuse, const u8 *specular);
 void xbp_restore_light_states(const u8 *mask);
@@ -137,7 +139,7 @@ typedef struct XbpHv {
     u32 c; /* D3DCOLOR, ARGB */
     f32x uv_extra[3][2], fog;
     u32 specular; /* D3DCOLOR, ARGB */
-    f32x tex_z[4], tex_q[4];
+    f32x tex_z[4], tex_q[4], point_size;
 } XbpHv;
 enum { XG_POINTS, XG_LINES, XG_TRIS };
 /* Optional synchronous vertex producer. Stream pointers live until submit

@@ -20,6 +20,28 @@ static void transform3(f32x *o, const f32x *v, const f32x *m, f32x w)
     for (u32 k = 0; k < 3u; k++) o[k] = v[0]*m[k] + v[1]*m[k+4] + v[2]*m[k+8] + w*m[k+12];
 }
 
+/* D3D8 point scale is in eye space. A pretransformed vertex already
+ * supplies pixels, as does a program writing oPts.x. Clamp in gs_points
+ * before converting Xbox pixels to internal-resolution pixels. */
+f32x xbp_point_size(const f32x *pos, const void *attribute)
+{
+    f32x size;
+    memcpy(&size, attribute ? attribute : &g_xd.point.size, sizeof size);
+    if (!attribute && !(size > 0)) size = 1.0f;
+    if (pos && g_xd.point.scale == 1u) {
+        f32x world[3], eye[3], a, b, c;
+        transform3(world, pos, g_xd.xf[6], 1);
+        transform3(eye, world, g_xd.xf[0], 1);
+        f32x d = sqrtf(dot3(eye, eye));
+        memcpy(&a, &g_xd.point.a, sizeof a);
+        memcpy(&b, &g_xd.point.b, sizeof b);
+        memcpy(&c, &g_xd.point.c, sizeof c);
+        f32x denom = a + d * (b + d * c);
+        if (denom > 0) size *= g_xd.vp[3] / sqrtf(denom);
+    }
+    return size;
+}
+
 /* What a draw's vertices share, made once per draw by xbp_fixed_prepare by
  * the same operations each vertex used to repeat: the world matrix's
  * cofactors and determinant sign, each enabled light's direction and spot

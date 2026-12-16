@@ -166,7 +166,7 @@ static void select_state(u8 *mask, u32 type)
         MARK(mask, xf); MARK(mask, vp); MARK(mask, vshader); MARK(mask, cull); MARK(mask, front);
         MARK(mask, constant_mode); MARK(mask, material); MARK(mask, lights); MARK(mask, lights_on); MARK(mask, ambient);
         MARK(mask, color_vertex); MARK(mask, diffuse_source); MARK(mask, ambient_source); MARK(mask, emissive_source);
-        MARK(mask, lighting); MARK(mask, lights_high); MARK(mask, more_lights);
+        MARK(mask, point); MARK(mask, lighting); MARK(mask, lights_high); MARK(mask, more_lights);
         memset(mask + offsetof(BlockState, constants), 1, sizeof g_xbp_vc);
     }
 }

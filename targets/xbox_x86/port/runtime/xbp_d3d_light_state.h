@@ -9,12 +9,15 @@ static const LightState light_states[] = {
     {92, &g_xd.table_fog[0]}, {93, &g_xd.table_fog[1]}, {94, &g_xd.table_fog[2]},
     {95, &g_xd.table_fog[3]}, {96, &g_xd.table_fog[4]}, {97, &g_xd.table_fog[5]},
     {102, &g_xd.lighting}, {105, &g_xd.color_vertex}, {111, &g_xd.diffuse_source},
-    {112, &g_xd.ambient_source}, {113, &g_xd.emissive_source}, {115, &g_xd.ambient}
+    {112, &g_xd.ambient_source}, {113, &g_xd.emissive_source}, {115, &g_xd.ambient},
+    {116, &g_xd.point.size}, {117, &g_xd.point.min_size}, {118, &g_xd.point.sprite},
+    {119, &g_xd.point.scale}, {120, &g_xd.point.a}, {121, &g_xd.point.b},
+    {122, &g_xd.point.c}, {123, &g_xd.point.max_size}
 };
 
 static u32 light_address(const LightState *state)
 {
-    return g_xd.ambient_guest - (115u - state->index) * 4u;
+    return g_xd.ambient_guest - 115u * 4u + state->index * 4u;
 }
 
 static void sync_light_states(void)

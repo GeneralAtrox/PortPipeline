@@ -1,10 +1,5 @@
-/* D3D8's draw calls (xbp_d3d.h): DrawVertices, DrawIndexedVertices, DrawVerticesUP and Begin/SetVertexData/End. Under
- * a fixed-function vertex shader (an FVF code) each vertex is read from stream 0 by its FVF layout and put in clip
- * space here - XYZ through World x View x Projection, XYZRHW from the back buffer's pixels (z in the depth buffer's
- * units, as the console takes it) - and the primitive becomes a host list of points, lines or triangles. Under a vertex
- * shader program xbp_d3d_vsh.c runs the program per vertex and hands its vertices back (xbp_d3d_submit).
- *
- * Nearest existing: targets/gamecube_ppc/port/runtime/gc_gx_vtx.c (the GameCube's vertex formats, on its own FIFO). */
+/* D3D8 draw calls. Transform stream 0 by its FVF layout or run the vertex
+ * program in xbp_d3d_vsh.c, then submit a host point, line or triangle list. */
 #include <windows.h>
 #include <math.h>
 #include <stdlib.h>
@@ -14,7 +9,7 @@
 #include "frame_capture.h"
 
 typedef struct Layout {
-    u32 normal;
+    u32 normal, point;
     u32 stride, pos_n, rhw, diff, spec, tex, tex_count, tex_sizes; /* diff, tex: byte offsets, or ~0u for none */
 } Layout;
 
@@ -31,7 +26,7 @@ static int fvf_layout(u32 fvf, u32 stride, Layout *l)
     else if (pos >= 0x006u && pos <= 0x00Cu) l->pos_n = 3, off = 12u + 4u * ((pos - 0x004u) / 2u);
     else return 0;
     if (fvf & 0x010u) l->normal = off, off += 12u;
-    if (fvf & 0x020u) off += 4u;  /* point size */
+    if (fvf & 0x020u) l->point = off, off += 4u;
     if (fvf & 0x040u) l->diff = off, off += 4u;
     if (fvf & 0x080u) l->spec = off, off += 4u;
     if (tc) l->tex = off;
@@ -78,6 +73,7 @@ static void xform(const Layout *l, const u8 *v, const f32x *m, XbpHv *o)
     } else {
         for (u32 k = 0; k < 4u; k++) o->p[k] = p[0] * m[k] + p[1] * m[4u + k] + p[2] * m[8u + k] + m[12u + k];
     }
+    o->point_size = xbp_point_size(l->rhw ? NULL : p, l->point ? v + l->point : NULL);
     if (!l->rhw && g_xd.lighting == 1u)
         o->c = xbp_fvf_color(p, l->normal ? v + l->normal : NULL, l->diff != ~0u ? v + l->diff : NULL,
                              l->spec != ~0u ? v + l->spec : NULL);
@@ -312,7 +308,7 @@ static int h_draw_indexed_up(XbCpu *c, u32 *r)
 typedef struct ImV {
     f32x p[4];
     u32 c;
-    f32x t[2];
+    f32x t[2], point;
 } ImV;
 static ImV s_im[4096], s_cur;
 static u32 s_im_n, s_im_prim;
@@ -333,6 +329,7 @@ static u32 pack(const f32x *f)
 static void vdata(u32 reg, const f32x *f)
 {
     if (reg == 3u) s_cur.c = pack(f);
+    else if (reg == 6u) s_cur.point = f[0];
     else if (reg == 9u) s_cur.t[0] = f[0], s_cur.t[1] = f[1];
     else if (reg == 0 || reg == 0xFFFFFFFFu) {
         memcpy(s_cur.p, f, sizeof s_cur.p);
@@ -368,8 +365,9 @@ static int h_end(XbCpu *c, u32 *r)
     (void)c;
     *r = 0;
     if (s_im_n && can_draw() && fvf_layout(g_xd.vshader, 0, &l)) {
-        u32 rhw = l.rhw;
+        u32 rhw = l.rhw, point = l.point;
         memset(&l, 0, sizeof l);
+        if (point) l.point = offsetof(ImV, point);
         l.stride = sizeof(ImV), l.pos_n = rhw ? 4u : 3u, l.rhw = rhw, l.diff = 16u, l.spec = ~0u, l.tex = 20u, l.tex_count = 1u;
         draw(s_im_prim, (const u8 *)s_im, s_im_n, &l, NULL, s_im_n);
     }

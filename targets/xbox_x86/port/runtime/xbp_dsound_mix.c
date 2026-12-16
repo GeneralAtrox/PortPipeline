@@ -1,11 +1,7 @@
-/* DirectSound's buffers as voices (xbp_dsound.h): each playing buffer moves on by the machine's clock (xbp_now_ms,
- * which fast forward and Game speed scale), and its samples - 8- or 16-bit PCM or Xbox ADPCM (IMA, 64 samples in 36
- * bytes a channel), mono or stereo, at its own rate or SetFrequency's - are resampled to 48 kHz stereo, scaled by
- * SetVolume and summed into the base's sound output (audio_out.h). The play cursor is where the voice is, so a title
- * that waits on it (a movie's clock, a streaming loop refilling behind it) sees the console's pace. A voice not
- * looping stops at its end and goes back to the start; a looping one goes round its loop region. What the device has
- * room for is heard (at most 200 ms queued); the rest of a long catch-up moves the voices on but is not queued.
- * A --headless or --no-window run opens no sound device: the mix still runs, so the counts and --audio-pcm are the same.
+/* Mix guest voices at 48 kHz stereo. A voice not
+ * looping stops at its end and goes back to the start; a looping one goes round its loop region. The device history
+ * covers wall-clock stalls. Never race through guest voices to play that time a second time.
+ * Windowless runs open no device.
  *
  * Nearest existing: port/saturn/sat_audio.c (a console's mix put to the base's output). */
 #include <string.h>
@@ -18,7 +14,7 @@
 
 #define OUT_RATE 48000u
 #define CHUNK 2400u                    /* frames mixed at a time: 50 ms */
-#define QUEUE_MAX (OUT_RATE / 5u)       /* cap catch-up at 200 ms of frames */
+#define QUEUE_MAX (QUEUE_TARGET + OUT_RATE / 40u) /* room for the next tick and device jitter */
 #define QUEUE_TARGET (OUT_RATE / 20u)   /* three display ticks of scheduling margin */
 
 void rw_listener(RwState *s);
@@ -31,6 +27,8 @@ static u64 s_t0, s_done, s_heard, s_dropped, s_loud, s_plays, s_mixed;
 static u32 s_peak, s_made, s_full;
 static s32 s_acc[CHUNK * 2u], s_send[CHUNK * 2u];
 static s16 s_pcm[CHUNK * 2u];
+
+#include "xbp_dsound_pad.h"
 
 static int stream, spatial, flat, effects;
 
@@ -129,7 +127,10 @@ void xds_play(XdsVoice *v, int looping)
 {
     if (!s_opened) {
         s_opened = 1;
-        if (!g_gfx.headless && (s_out = audio_out_open(OUT_RATE)) != NULL) audio_out_start(s_out);
+        if (!g_gfx.headless && (s_out = audio_out_open(OUT_RATE)) != NULL) {
+            audio_out_pull(s_out, need_pcm, NULL);
+            audio_out_start(s_out);
+        }
         port_log("dsound: sound output %s (48 kHz stereo)\n", s_out             ? "open"
                                                               : g_gfx.headless ? "headless: no sound device"
                                                                                : "NOT open: voices move on silently");
@@ -282,15 +283,20 @@ static void limit_pair(s32 *pair)
 static void queue_pcm(u32 n)
 {
     static const s16 silence[QUEUE_TARGET * 2u] = {0};
+    audio_out_lock(s_out, 1);
     u32 queued = audio_out_queued(s_out) / 4u;
-    if (!s_live && queued < QUEUE_TARGET) {
-        audio_out_put(s_out, silence, (QUEUE_TARGET - queued) * 4u);
-        queued = QUEUE_TARGET;
+    /* On startup or after a history fill, include both the remaining pad
+     * and the incoming block in the lead. Keep the crossfade in put_pcm. */
+    if ((!s_live || reserve.late) && queued + n < QUEUE_TARGET) {
+        audio_out_put(s_out, silence, (QUEUE_TARGET - queued - n) * 4u);
+        queued = QUEUE_TARGET - n;
     }
     audio_out_steer(s_out, queued, QUEUE_TARGET);
     u32 room = queued < QUEUE_MAX ? QUEUE_MAX - queued : 0;
     u32 take = n < room ? n : room;
-    if (take) audio_out_put(s_out, s_pcm, take * 4u);
+    if (take) put_pcm(take);
+    if (queued + take > reserve.peak_queued) reserve.peak_queued = queued + take;
+    audio_out_lock(s_out, 0);
     s_heard += take;
     s_dropped += n - take;
 }
@@ -308,7 +314,7 @@ static void mix(u32 n)
             memset(s_pcm, 0, sizeof(s16) * 2u * n);
             capture_pcm(n);
         }
-        if (s_out && s_live) audio_out_rest(s_out);
+        if (s_live) rest_pcm(0);
         s_level = 1.0f;
         s_live = 0;
         return;
@@ -340,9 +346,20 @@ void xds_pump(void)
         s_t0 = now ? now : 1u;
         return;
     }
-    due = (now - s_t0) * (OUT_RATE / 1000u) - s_done;
-    if (now < s_t0 || due < OUT_RATE / 200u) return; /* 5 ms at least */
-    for (; due; s_done += CHUNK < due ? CHUNK : due, due -= CHUNK < due ? CHUNK : due) mix(CHUNK < due ? CHUNK : (u32)due);
+    if (now < s_t0) return;
+    u64 elapsed = (now - s_t0) * (OUT_RATE / 1000u);
+    if (elapsed < s_done + OUT_RATE / 200u) return; /* 5 ms at least */
+    due = elapsed - s_done;
+    s_done = elapsed;
+    /* Only one queue's worth can have drained before history took over.
+     * Base this on guest time so save-state reconstruction advances the
+     * same cursors regardless of SDL callback timing or device presence. */
+    if (!xbp_deterministic_clock && due > QUEUE_TARGET) due = QUEUE_TARGET;
+    while (due) {
+        u32 n = due > CHUNK ? CHUNK : (u32)due;
+        mix(n);
+        due -= n;
+    }
 }
 
 void xds_mix_report(void)
@@ -351,17 +368,18 @@ void xds_mix_report(void)
         if (fclose(s_pcm_file)) port_log("dsound: PCM capture flush failed\n");
         s_pcm_file = NULL;
     }
+    report_pcm();
     u32 missing = 0, gaps = s_out ? audio_out_gaps(s_out, &missing) : 0;
     port_log("dsound mix: %u voices made, %llu plays; %.1f s mixed, %.1f s with sound (peak %u), %.1f s heard, %.1f s not "
-             "queued; output %s, %u gaps\n", s_made, s_plays, (double)s_mixed / OUT_RATE, (double)s_loud / OUT_RATE, s_peak,
-             (double)s_heard / OUT_RATE, (double)s_dropped / OUT_RATE, s_out ? "open" : g_gfx.headless ? "headless: no sound device" : "none", gaps);
+             "queued; output %s, %u gaps (%u us)\n", s_made, s_plays, (double)s_mixed / OUT_RATE, (double)s_loud / OUT_RATE, s_peak,
+             (double)s_heard / OUT_RATE, (double)s_dropped / OUT_RATE, s_out ? "open" : g_gfx.headless ? "headless: no sound device" : "none", gaps, missing);
 }
 
 /* A slot transfer may take longer than the output queue. Treat it as a
  * deliberate pause, then prime from the next mix instead of draining dry. */
 void xbp_audio_pause(void)
 {
-    if (s_out) audio_out_rest(s_out);
+    rest_pcm(0);
     s_live = 0;
 }
 
@@ -370,7 +388,7 @@ void rw_audio(RwState *s)
     rw_listener(s);
     RW(s_v); rw_streams(s); RW(s_t0); RW(s_done); RW(s_level);
     if (s->load) {
-        if (s_out) audio_out_clear(s_out);
+        rest_pcm(1);
         s_live = 0; /* prime the device from the restored cursors */
     }
 }

@@ -250,9 +250,9 @@ Both merge gates check each section’s source fingerprint. See [TOOLS.md](TOOLS
 - `targets/xbox360_ppc/translator/xenontranslate/translate.py` (152) Xenon (Xbox 360) PowerPC machine code -> C `FunctionTranslator, translate_function`
 - `targets/xbox360_ppc/xemu/xe_fpu.c` (120) xemu (Xenon): the floating-point instructions `xe_lfs_bits, xe_exec_fpu`
 
-## targets/xbox_x86 (264 files)
+## targets/xbox_x86 (266 files)
 
-<!-- ee2a055d35fe17fe -->
+<!-- 30b77e37524b426a -->
 - `targets/xbox_x86/hooks.py` (43) Original Xbox hooks `run_check, prepare`
 - `targets/xbox_x86/translate.py` (43) DP's translator contract `main`
 - `targets/xbox_x86/ghidra_scripts/XbFloat.java` (25) The xmm side of the slice judge's answer key `XbFloat`
@@ -269,8 +269,8 @@ Both merge gates check each section’s source fingerprint. See [TOOLS.md](TOOLS
 - `targets/xbox_x86/port/addons/pc_slai_content/build.py` (114) European v4 Phantom Crash add-ons and offline conversion of the… `generate, read`
 - `targets/xbox_x86/port/addons/phantomcrash_online_ui/build.py` (8) European v4 Phantom Crash: online play in the game's own menus. `generate`
 - `targets/xbox_x86/port/runtime/xbp_display.c` (180) Menu and command line share the same settings words. `xbp_display_register, xbp_display_option`
-- `targets/xbox_x86/port/runtime/xbp_dsound_mix.c` (378) DirectSound's buffers as voices `xds_pcm_open, xds_stems_begin`
-- `targets/xbox_x86/port/runtime/xbp_main.c` (383) The kit's start-up `port_main, rw_main`
+- `targets/xbox_x86/port/runtime/xbp_dsound_mix.c` (396) Mix guest voices at 48 kHz stereo. `xds_pcm_open, xds_stems_begin`
+- `targets/xbox_x86/port/runtime/xbp_main.c` (389) Boot the XBE and pace the guest at Swap. `port_main, rw_main`
 - `targets/xbox_x86/port/tools/xbp_tx.py` (78) Translates every catalogue function of an original Xbox… `rev, translate_all`
 - `targets/xbox_x86/runtime/xb_x87.c` (373) The x87 instructions of translated original-Xbox code `xb_fpush, xb_fpop`
 - `targets/xbox_x86/runtime_rd/rd_rt.h` (7) rd rt interface

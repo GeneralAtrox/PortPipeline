@@ -36,7 +36,7 @@ typedef struct DrawConstants {
     f32 tf[4], fog_color[4], fog_params[4], blend_alpha[4];
     u32 stages[4][8];
     u32 ps_words[XBP_PS_DEF_WORDS], bump[4][4];
-    f32 ps_scale[4][4];
+    f32 ps_scale[4][4], points[4];
 } DrawConstants;
 static DrawConstants s_constants;
 static int s_constants_valid;
@@ -131,9 +131,11 @@ static int slot(u32 *keys, void **objs, u32 key)
 #include "xbp_d3d_blend.h"
 #include "xbp_d3d_depth.h"
 
-static ID3D11RasterizerState *raster_state(void)
+static ID3D11RasterizerState *raster_state(int points)
 {
-    u32 cull = g_xd.cull == 0x900u ? 1u : g_xd.cull == 0x901u ? 2u : 0, wire = g_xd.fill == 0x1B01u, key = cull | wire << 2;
+    u32 cull = g_xd.cull == 0x900u ? 1u : g_xd.cull == 0x901u ? 2u : 0, wire = g_xd.fill == 0x1B01u;
+    if (points) cull = wire = 0;
+    u32 key = cull | wire << 2;
     int i = slot(s_rkey, (void **)s_rs, key);
     D3D11_RASTERIZER_DESC d;
     if (i >= 0) return s_rs[i];
@@ -157,51 +159,29 @@ static void *map(ID3D11Buffer *b, u32 *pos, u32 n, u32 cap)
     return m.pData;
 }
 
-static int update_constants(const u32 *program, u32 kind, u32 textures, XbpTexInfo tex[4])
+#include "xbp_d3d_constants.h"
+#include <d3dcompiler.h>
+
+/* The base compiles vertex/pixel pairs. Compile the point expansion stage on first use. */
+static ID3D11GeometryShader *point_shader(void)
 {
-    D3D11_MAPPED_SUBRESOURCE m;
-    u32 tf = g_xd.tfactor, fog = g_xd.fog.color;
-    DrawConstants vals = {
-        {kind, (g_xd.simple[0] & 1u) ? g_xd.simple[0xF] & 7u : 7u, g_xd.simple[0x10] & 255u, textures},
-        {((tf >> 16) & 255u) / 255.0f, ((tf >> 8) & 255u) / 255.0f, (tf & 255u) / 255.0f, (tf >> 24) / 255.0f},
-        {(fog & 255u) / 255.0f, ((fog >> 8) & 255u) / 255.0f, ((fog >> 16) & 255u) / 255.0f, 0},
-        {g_xd.fog.params[0], g_xd.fog.params[1], (f32)g_xd.fog.mode, (f32)g_xd.fog.enable},
-        {(g_xd.simple[BLEND_COLOR] >> 24u) / 255.0f},
-        {{0}}, {0}, {{0}}, {{0}}
-    };
-    /* Table modes use projected W for depth. The SDK supplies start/end
-     * or density, while raw NV097 fog methods already carry coefficients. */
-    const u32 *table = g_xd.table_fog;
-    if (table[0] == 1u && table[1] - 1u < 3u) {
-        memcpy(vals.fog_params, table + 2, 2 * sizeof(f32));
-        if (table[1] != 3u) memcpy(vals.fog_params, table + 4, sizeof(f32));
-        vals.fog_params[2] = (f32)table[1];
-        vals.fog_params[3] = 2.0f;
-    }
-    if (program) {
-        memcpy(vals.ps_words, program, sizeof vals.ps_words);
-        for (u32 i = 0; i < 18u; i++) {
-            u32 word = i < 16u ? 10u + i : 43u + (i - 16u);
-            u32 mapping = program[57u + i / 8u] >> (4u * (i % 8u)) & 15u;
-            if (mapping < 8u && (g_xd.ps_written & (1u << mapping))) vals.ps_words[word] = g_xd.ps_const[mapping];
-        }
-    }
-    for (u32 stage = 0; stage < 4u; stage++) {
-        const u32 *st = g_xd.tss[stage];
-        u32 words[] = {st[12], st[14], st[15], st[13], st[16], st[18], st[19], (st[17] & 255u) | ((st[20] & 15u) << 8)};
-        memcpy(vals.stages[stage], words, sizeof words);
-        memcpy(vals.bump[stage], st + 22u, sizeof vals.bump[stage]);
-        vals.ps_scale[stage][0] = tex[stage].w ? 1.0f / (f32)tex[stage].w : 1.0f;
-        vals.ps_scale[stage][1] = tex[stage].h ? 1.0f / (f32)tex[stage].h : 1.0f;
-        memcpy(vals.ps_scale[stage] + 2u, st + 26u, 2u * sizeof(u32));
-    }
-    if (s_constants_valid && !memcmp(&vals, &s_constants, sizeof vals)) return 1;
-    if (FAILED(ID3D11DeviceContext_Map(g_gfx.ctx, (ID3D11Resource *)s_cb, 0, D3D11_MAP_WRITE_DISCARD, 0, &m))) return 0;
-    memcpy(m.pData, &vals, sizeof vals);
-    ID3D11DeviceContext_Unmap(g_gfx.ctx, (ID3D11Resource *)s_cb, 0);
-    s_constants = vals;
-    s_constants_valid = 1;
-    return 1;
+    static ID3D11GeometryShader *shader;
+    static int tried;
+    if (tried) return shader;
+    tried = 1;
+    HMODULE dll = LoadLibraryW(L"d3dcompiler_47.dll");
+    pD3DCompile fn = dll ? (pD3DCompile)(void *)GetProcAddress(dll, "D3DCompile") : NULL;
+    ID3DBlob *code = NULL, *err = NULL;
+    HRESULT hr = fn ? fn(k_main, strlen(k_main), "xbp_points", NULL, NULL, "gs_points", "gs_5_0", 0, 0, &code, &err) : E_FAIL;
+    if (SUCCEEDED(hr))
+        hr = ID3D11Device_CreateGeometryShader(g_gfx.dev, ID3D10Blob_GetBufferPointer(code),
+                                              ID3D10Blob_GetBufferSize(code), NULL, &shader);
+    if (FAILED(hr)) port_log("d3d: gs_points failed (%08lx): %s\n", (unsigned long)hr,
+                             err ? (const char *)ID3D10Blob_GetBufferPointer(err) : "");
+    if (err) ID3D10Blob_Release(err);
+    if (code) ID3D10Blob_Release(code);
+    if (dll) FreeLibrary(dll);
+    return shader;
 }
 
 void xbp_gpu_draw(int topo, const XbpHv *v, u32 nv, const u32 *idx, u32 ni, int pre, const XbpVshBatch *job)
@@ -210,7 +190,8 @@ void xbp_gpu_draw(int topo, const XbpHv *v, u32 nv, const u32 *idx, u32 ni, int 
                                                    D3D11_PRIMITIVE_TOPOLOGY_TRIANGLELIST};
     ID3D11DeviceContext *c = g_gfx.ctx;
     const u32 *program = xbp_ps_definition(g_xd.pshader);
-    u32 textures = 0, slots = program ? 4u : 1u, depth_sample = 0;
+    int sprite = topo == XG_POINTS && g_xd.point.sprite == 1u;
+    u32 textures = 0, slots = program || sprite ? 4u : 1u, depth_sample = 0;
     int composite = 0;
     ID3D11PixelShader *ps;
     ID3D11ShaderResourceView *srv[8] = {NULL}, *none[8] = {NULL};
@@ -268,7 +249,7 @@ void xbp_gpu_draw(int topo, const XbpHv *v, u32 nv, const u32 *idx, u32 ni, int 
     if (scene) widen_projection((XbpHv *)pv + vbase, v, nv, pre);
     for (u32 i = 0; i < slots; i++) {
         samp[i] = sampler(g_xd.tss[i][0], g_xd.tss[i][1], g_xd.tss[i][5]);
-        if (program || !ti[i].w) continue;
+        if (sprite || program || !ti[i].w) continue;
         XbpHv *o = (XbpHv *)pv + vbase;
         for (u32 k = 0; k < nv; k++) {
             f32x *uv = i ? o[k].uv_extra[i - 1u] : o[k].uv;
@@ -285,10 +266,6 @@ void xbp_gpu_draw(int topo, const XbpHv *v, u32 nv, const u32 *idx, u32 ni, int 
     for (u32 k = 0; k < ni; k++) ((u32 *)pi)[ibase + k] = idx[k] + vbase;
     ID3D11DeviceContext_Unmap(c, (ID3D11Resource *)s_ib, 0);
     s_vpos += nv, s_ipos += ni;
-    if (!update_constants(program, kind, textures, ti)) {
-        gfx_unlock();
-        return;
-    }
     if (pre) {
         u32 w, h;
         xbp_target_size(&w, &h);
@@ -304,6 +281,13 @@ void xbp_gpu_draw(int topo, const XbpHv *v, u32 nv, const u32 *idx, u32 ni, int 
     if (full) scale_view(&vp);
     int fitted = wide && !scene && !composite && !covers_screen(v, nv, textures != 0);
     if (fitted) fit_ui(&vp);
+    ID3D11GeometryShader *expand = topo == XG_POINTS ? point_shader() : NULL;
+    float width = full && expand ? (float)s_height / (float)s_h : 1.0f;
+    if (sprite) textures |= 0x100u; /* generated coordinates, even at native resolution */
+    if (!update_constants(program, kind, textures, ti, expand ? &vp : NULL, width)) {
+        gfx_unlock();
+        return;
+    }
     xbp_query_draw(full ? query_density(scene || fitted) : 1.0);
     dsv = depth_target();
     if (rtv != s_bound_rtv || dsv != s_bound_dsv) {
@@ -315,7 +299,7 @@ void xbp_gpu_draw(int topo, const XbpHv *v, u32 nv, const u32 *idx, u32 ni, int 
     blend_factor(factor);
     ID3D11DeviceContext_OMSetBlendState(c, blend_state(), factor, 0xFFFFFFFFu);
     ID3D11DeviceContext_OMSetDepthStencilState(c, depth_state(), g_xd.simple[0x1A] & 255u);
-    ID3D11DeviceContext_RSSetState(c, raster_state());
+    ID3D11DeviceContext_RSSetState(c, raster_state(expand != NULL));
     ID3D11DeviceContext_RSSetViewports(c, 1, &vp);
     ID3D11DeviceContext_IASetPrimitiveTopology(c, tp[topo]);
     if (!s_draw_pipeline_bound) {
@@ -333,7 +317,12 @@ void xbp_gpu_draw(int topo, const XbpHv *v, u32 nv, const u32 *idx, u32 ni, int 
         memcpy(s_bound_srv, srv, sizeof srv);
     }
     ID3D11DeviceContext_PSSetSamplers(c, 0, slots, samp);
+    if (expand) {
+        ID3D11DeviceContext_GSSetShader(c, expand, NULL, 0);
+        ID3D11DeviceContext_GSSetConstantBuffers(c, 0, 1, &s_cb);
+    }
     ID3D11DeviceContext_DrawIndexed(c, ni, ibase, 0);
+    if (expand) ID3D11DeviceContext_GSSetShader(c, NULL, NULL, 0);
     gfx_unlock();
 }
 

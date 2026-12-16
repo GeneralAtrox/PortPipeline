@@ -1,13 +1,5 @@
-/* The kit's start-up, called by the base's entry (base/host_main.cpp): --iso DISC with the log (--log) and the base's
- * options. It reads default.xbe from the disc, loads it as the console's loader would (xbp_xbe.c), sets up the kernel's
- * processor block, main thread and TLS, and runs the XBE's entry point as the boot thread (xbp_thread.c). --seconds N ends
- * the run after N seconds whatever the title is doing (0 or none: never, a play run); --shot-frames N,N,... saves those
- * frames as PNGs in a shots folder beside the log (xbp_d3d_shot.c). The log ends with what stopped
- * the run and the report: functions touched, kernel and library calls, memory, files, device registers.
- * --fcap-pack DIR:FRAME records that frame draw by draw (frame_capture.h, xbp_d3d_fcap.c). The machine's clock
- * (xbp_now_ms) runs through the base's fast forward and Game speed (port_speed_clock), so the title's own waits follow them.
- *
- * Nearest existing: targets/gamecube_ppc/port/runtime/gc_main.c (the same shape for a DOL on a GameCube disc). */
+/* Boot the XBE and pace the guest at Swap. Rewind and modal host work
+ * rebase the clock without advancing guest deadlines or audio cursors. */
 #include <windows.h>
 #include <stdlib.h>
 #include <string.h>
@@ -169,14 +161,25 @@ static DWORD WINAPI watchdog(LPVOID p)
     return 0;
 }
 
-/* Pace scanout, not the host refresh rate. The high bit permits a late
- * swap to go straight through. Never accumulate credit across a load.
- * Fixed-clock checks and state reconstruction already have their own clock. */
-/* Most of the wait is the guest's own (xbp_thread_pace): the other threads run in it, as on the console, where a
- * loader that hands its work to the presenting thread otherwise moved once a time slice (MechAssault's first boot,
- * 2026-12-14: three minutes for 44 MB). It stops a millisecond short of the slot on the machine's clock, which a
- * save state records, so reconstruction repeats it; the host nap below lands on the slot. */
-static u64 s_pace_ms;
+/* Other guest threads run until one millisecond before the slot.
+ * The host nap covers the remainder outside the recorded guest clock. */
+static u64 s_pace_ms, s_last_swap, host_start, host_system;
+/* Scrub blocks in scene_dump_poll, Pause in the present pump. Exclude
+ * prolonged host waits from the guest clock and the next frame gap. */
+static void host_boundary(int begin)
+{
+    if (host_fixed_clock() || xbp_state_loading || xbp_net_active()) { host_start = 0; return; }
+    u64 now = rw_clock_ms(), system = rw_clock_system();
+    if (!begin && host_start && system > host_system + 1000000u) { /* 100 ms */
+        port_log("xbox: resuming after %llu ms in host UI at frame %u\n", (system - host_system) / 10000u, s_frames);
+        play_stats_restart();
+        xbp_audio_pause();
+        xbp_state_resume(host_start, host_system);
+        s_last_swap = 0;
+    }
+    host_start = begin ? now : 0, host_system = system;
+}
+
 static void pace_guest(u32 blanks)
 {
     u64 now = xbp_now_ms(), wake = s_pace_ms + (1000u * blanks) / 60u - 1u;
@@ -186,23 +189,22 @@ static void pace_guest(u32 blanks)
 
 static void pace_swap(void)
 {
-    static u64 last;
     static PortSpeedClock clock;
     u32 interval = g_xd.presentation_interval & 0x7FFFFFFFu;
     u32 blanks = interval == 2u ? 2u : interval == 4u ? 3u : interval == 8u ? 4u : 1u;
     s_swap_blanks = blanks;
     if (!host_fixed_clock() && !xbp_net_active()) pace_guest(blanks);
     if (host_fixed_clock() || xbp_state_loading || xbp_net_active()) {
-        last = 0;
+        s_last_swap = 0;
         if (!g_gfx.headless && !xbp_state_loading && xbp_net_seat() == 0) xbp_net_pace(blanks);
         return;
     }
     for (;;) {
         u32 speed = port_speed();
-        if (speed == PORT_SPEED_FREE) { last = 0; return; }
+        if (speed == PORT_SPEED_FREE) { s_last_swap = 0; return; }
         u64 now = (u64)port_speed_clock(&clock, (s64)host_ticks(1000000u), speed);
-        u64 due = last + (1000000u * blanks + 59u) / 60u;
-        if (!last || now >= due) { last = now; return; }
+        u64 due = s_last_swap + (1000000u * blanks + 59u) / 60u;
+        if (!s_last_swap || now >= due) { s_last_swap = now; return; }
         u32 pct = speed > 1u ? speed * 100u : port_game_speed_paced();
         u64 wait = (due - now) * 100u / (pct ? pct : 1u);
         pace_nap_until(host_ticks(1000000u) + (wait > 10000u ? 10000u : wait), 0);
@@ -213,6 +215,7 @@ void xbp_make_end(void)
 {
     play_stats_wait(1);
     pace_swap();
+    host_boundary(1);
 }
 
 void xbp_tick_end(void)
@@ -221,6 +224,7 @@ void xbp_tick_end(void)
     if (!s_swap_blanks) xbp_make_end();
     u32 blanks = s_swap_blanks;
     s_swap_blanks = 0;
+    host_boundary(0);
     play_stats_shown();
     xbp_disc_io_poll();
     if (!xbp_state_loading) {
@@ -229,8 +233,10 @@ void xbp_tick_end(void)
         int tag, index;
         while (pg_native_menu_take(&tag, &index))
             if (!port_addons_pick(tag, index) && xbp_local.pick) xbp_local.pick(tag, index);
+        host_boundary(1);
         scene_dump_poll(frame);
         fcap_poll_frame(frame);
+        host_boundary(0);
     }
     if (host_fixed_clock())
         for (u32 i = 0; i < blanks; i++) host_virt_to_tick();

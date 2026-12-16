@@ -213,6 +213,7 @@ static void run(const XbpVsh *s, f32x v[16][4], f32x out[13][4], int viewport)
 {
     f32x r[16][4], a[4], b[4], c[4], m[4], l[4];
     s32 a0 = 0;
+    out[6][0] = xbp_point_size(v[0], NULL);
     memset(r, 0, sizeof r);
     for (u32 i = 0; i < s->n; i++) {
         const u32 *ins = s->code[i];
@@ -268,6 +269,7 @@ static void place(f32x out[13][4], XbpHv *o, int programmed, int viewport)
     for (u32 s = 1; s < 4u; s++) memcpy(o->uv_extra[s - 1u], out[9u + s], sizeof o->uv_extra[0]);
     o->specular = pack(out[4]);
     o->fog = out[5][0];
+    o->point_size = out[6][0];
 }
 void xbp_vsh_push_vertex(const XbpVsh *program, f32x v[16][4], const f32x *matrix, int composite, XbpHv *out)
 {
@@ -286,6 +288,7 @@ void xbp_vsh_push_vertex(const XbpVsh *program, f32x v[16][4], const f32x *matri
         memcpy(outputs[3], v[3], sizeof outputs[3]);
         memcpy(outputs[4], v[4], sizeof outputs[4]);
         for (u32 s = 0; s < 4u; s++) memcpy(outputs[9u + s], v[9u + s], sizeof outputs[9]);
+        outputs[6][0] = xbp_point_size(v[0], v[6][0] > 0 ? v[6] : NULL);
         outputs[5][0] = xbp_fog_coordinate(v[0], v[4][3], v[5][0]);
     }
     place(outputs, out, program || composite, 0);
@@ -355,6 +358,7 @@ void xbp_vsh_draw(u32 prim, u32 first, u32 n, const u8 *up, u32 up_stride, const
         else {
             for (u32 k = 0; k < 4u; k++) out[0][k] = v[0][0] * wvp[k] + v[0][1] * wvp[4u + k] + v[0][2] * wvp[8u + k] + wvp[12u + k];
             fixed_vertex(s, v, out);
+            out[6][0] = xbp_point_size(v[0], s->in[6].used ? v[6] : NULL);
             out[5][0] = xbp_fog_coordinate(v[0], v[4][3], v[5][0]);
         }
         place(out, &s_out[i], s->n != 0, viewport);

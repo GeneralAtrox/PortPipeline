@@ -59,6 +59,26 @@ static int dr_raster(const char *label, int height)
     return dr_strip.pixels != NULL;
 }
 
+#include "host.h"
+#include "input_priv.h"
+
+/* The host counts any binding, including Shift on its own, as keyboard
+ * activity. Remember the last deliberate choice even after key release. */
+static int dr_prompt_style(void)
+{
+    static int style = -1;
+    if (!pad_keyboard_last()) return style = pad_style() == 2 ? 2 : -1;
+    if (!input_live() || !g_dev_n) return style = 0;
+    if (!style || input_kbm_menu_is_open()) return style;
+    /* Use the host's last sample. A released shortcut leaves the host's
+     * keyboard flag set, but no game action that would justify a switch. */
+    if (SDL_GetModState() & (SDL_KMOD_SHIFT | SDL_KMOD_CTRL | SDL_KMOD_ALT | SDL_KMOD_GUI)) return style;
+    HostPad pad;
+    if (port_pad_player(0, &pad) &&
+        ((pad.buttons & ~(HOST_PAD_SHARE | HOST_PAD_GUIDE)) || pad.x || pad.y || pad.l || pad.r)) style = 0;
+    return style;
+}
+
 static const char *dr_prompt(void)
 {
     static const char *const labels[][3] = {
@@ -80,7 +100,7 @@ static const char *dr_prompt(void)
     if (row == 3 && xbp_net_active()) return NULL;
     /* An Xbox pad (or any pad not PlayStation) already matches the game's own prompts: no strip. Keys show only
      * after the keyboard was used, so nothing covers the intro movies for a player holding a controller. */
-    int style = pad_keyboard_last() ? 0 : pad_style() == 2 ? 2 : -1;
+    int style = dr_prompt_style();
     if (style < 0) return NULL;
     if (!style && !port_addon_enabled("deathrow_desktop")) {
         if (row == 1) return labels[1][1];

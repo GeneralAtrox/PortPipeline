@@ -109,15 +109,22 @@ void xb_call(XbCpu *cpu, u32 target)
         }
 #endif
     }
+
+    /* Start a round with the poller at priority 1, then block it before the
+     * new priority-0 worker has had a turn. Only that worker can finish the wait. */
+    xbp_thread_new(0, 2, 0, 0, 0, 0);
+    xbp_thread_yield(XBP_Y_YIELD, 0, 0);
+    assert(completed == 2);
+    while (completed < 4) xbp_thread_yield(XBP_Y_WAIT, 0, 1);
 }
 
 int main(void)
 {
     xbp_threads_run(1);
 #ifdef RW_FIBERS
-    assert(visits == 2 && s_ended == 2 && s_boosts == 3);
+    assert(visits == 2 && s_ended == 3 && s_boosts == 3);
 #else
-    assert(s_ended == 2 && s_boosts == 2);
+    assert(s_ended == 3 && s_boosts == 2);
 #endif
     return 0;
 }

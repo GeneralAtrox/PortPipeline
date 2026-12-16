@@ -21,7 +21,8 @@
 int xbp_replay_device(int warp);
 
 /* gpu_pack_v1 snapshots are also read by xbp_gpu_ref.py. */
-_Static_assert(sizeof(XbpD3d) == 8748u && offsetof(XbpD3d, presentation_interval) == 8720u &&
+_Static_assert(sizeof(XbpD3d) == 8780u && offsetof(XbpD3d, point) == 8748u &&
+               offsetof(XbpD3d, presentation_interval) == 8720u &&
                 offsetof(XbpD3d, color_vertex) == 8704u &&
                offsetof(XbpD3d, switched) == 8656u && offsetof(XbpD3d, lighting) == 2824u &&
                offsetof(XbpD3d, material) == 1912u && offsetof(XbpD3d, ps_const) == 1876u &&
@@ -97,7 +98,8 @@ static int take(Cur *c, void *out, size_t n)
 
 static int restore(Cur *c, const u32 *h)
 {
-    if (h[6] && h[6] != sizeof g_xd && h[6] != offsetof(XbpD3d, presentation_interval) &&
+    if (h[6] && h[6] != sizeof g_xd && h[6] != offsetof(XbpD3d, point) &&
+        h[6] != offsetof(XbpD3d, presentation_interval) &&
         h[6] != offsetof(XbpD3d, color_vertex) &&
         h[6] != offsetof(XbpD3d, switched) && h[6] != offsetof(XbpD3d, lighting) &&
         h[6] != offsetof(XbpD3d, ambient_guest) && h[6] != offsetof(XbpD3d, material) && h[6] != offsetof(XbpD3d, ps_const) && h[6] != offsetof(XbpD3d, tss_guest) &&

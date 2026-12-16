@@ -16,7 +16,7 @@ typedef struct VpStep {
 } VpStep;
 
 typedef struct VpPlan {
-    u32 n, code[INSN_MAX][4], count, inputs;
+    u32 n, code[INSN_MAX][4], count, inputs, writes_size;
     VpRefs out[13];
     VpStep steps[VP_VALUES];
 } VpPlan;
@@ -62,7 +62,7 @@ static void vp_compile(VpPlan *p, const XbpVsh *s)
     u16 address = 0;
     p->n = s->n;
     memcpy(p->code, s->code, s->n * sizeof s->code[0]);
-    p->count = 0;
+    p->count = p->writes_size = 0;
     memset(p->out, 0, sizeof p->out);
     p->out[3] = vp_ref(1);
     p->out[10].x[3] = 1;
@@ -100,6 +100,7 @@ static void vp_compile(VpPlan *p, const XbpVsh *s)
         u32 at = F(3, 3, 8);
         if (at < 13) {
             VpRefs value = F(3, 2, 1) ? l : m;
+            if (at == 6 && F(3, 15, 1)) p->writes_size = 1;
             vp_assign(&p->out[at], value, F(3, 12, 4));
             if (!at) vp_assign(&r[12], value, F(3, 12, 4));
         }
@@ -107,6 +108,7 @@ static void vp_compile(VpPlan *p, const XbpVsh *s)
     }
     /* Trace only dependencies of fields consumed by place(). */
     u8 live[VP_VALUES] = {0};
+    live[p->out[6].x[0]] = 1; /* oPts.x */
     for (u32 i = 0; i < 13; i++)
         if (i == 0 || i == 3 || i == 4 || i == 5 || i >= 9)
             for (u32 k = 0; k < (i == 5 ? 1u : 4u); k++) live[p->out[i].x[k]] = 1;

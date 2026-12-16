@@ -1,0 +1,130 @@
+{
+ "game": "soulcalibur",
+ "title": "SoulCalibur (Dreamcast)",
+ "console": "dreamcast",
+ "schema": "s is the scene, a is the action (one input for ONE player).",
+ "frame_size": [
+  320,
+  240
+ ],
+ "camera": {
+  "enabled": false
+ },
+ "controls": {
+  "buttons": [
+   "WAIT",
+   "START",
+   "A",
+   "B",
+   "X",
+   "Y",
+   "UP",
+   "DOWN",
+   "LEFT",
+   "RIGHT"
+  ],
+  "prompts": [
+   "Dreamcast pad. X = horizontal slash, Y = vertical slash, B = kick, A = guard. LEFT/RIGHT walk. In menus A confirms. Never press START during play: it pauses the game. WAIT presses nothing."
+  ]
+ },
+ "actions": {
+  "WAIT": [],
+  "START": [
+   "START"
+  ],
+  "A": [
+   "A"
+  ],
+  "B": [
+   "B"
+  ],
+  "X": [
+   "X"
+  ],
+  "Y": [
+   "Y"
+  ],
+  "UP": [
+   "UP"
+  ],
+  "DOWN": [
+   "DOWN"
+  ],
+  "LEFT": [
+   "LEFT"
+  ],
+  "RIGHT": [
+   "RIGHT"
+  ]
+ },
+ "frames": {
+  "move": 22,
+  "attack": 8,
+  "jump": 12,
+  "menu": 6,
+  "settle": 6
+ },
+ "steps": [
+  {
+   "id": "menus",
+   "goal": "Press START to reach the main menu; A selects Arcade and the fighter."
+  },
+  {
+   "id": "play",
+   "goal": "Arcade mode: walk to the opponent and attack (X, Y, B); guard with A."
+  }
+ ],
+ "rules": "Do not walk off the ring edge. Skip replays with A. Press START on Continue.",
+ "coop": {
+  "image": {
+   "play": [
+    320,
+    240
+   ],
+   "menu": [
+    256,
+    192
+   ]
+  },
+  "hud": {
+   "columns": 1,
+   "height": 70
+  },
+  "roles": [
+   {
+    "name": "P1",
+    "text": "You are Player 1. Follow the rules.",
+    "temperature": 0.2,
+    "seed": 101
+   },
+   {
+    "name": "P2",
+    "text": "You are Player 2. Follow the rules.",
+    "temperature": 0.4,
+    "seed": 202
+   },
+   {
+    "name": "P3",
+    "text": "You are Player 3. Follow the rules.",
+    "temperature": 0.6000000000000001,
+    "seed": 303
+   },
+   {
+    "name": "P4",
+    "text": "You are Player 4. Follow the rules.",
+    "temperature": 0.8,
+    "seed": 404
+   }
+  ],
+  "launch": [],
+  "boot": {
+   "until": 2998,
+   "in_play": true,
+   "pads": [
+    "START@173+9,START@257+9,START@341+9,START@428+12,START@515+9,START@599+9,START@683+9,START@767+9,START@851+9,START@935+9,START@1019+9,START@1103+9,START@1187+9,START@1271+9,START@1355+9,A@1439+7,A@1509+7,A@2462+7,A@2562+7,A@2830+7"
+   ],
+   "input": "START@173+9,START@257+9,START@341+9,START@428+12,START@515+9,START@599+9,START@683+9,START@767+9,START@851+9,START@935+9,START@1019+9,START@1103+9,START@1187+9,START@1271+9,START@1355+9,A@1439+7,A@1509+7,A@2462+7,A@2562+7,A@2830+7",
+   "note": "Absolute vblanks of a --fixed-clock run from boot, add-ons off; replayed headless on the 2026-12-16 build to this point. Every press is 1 vblank after the live step run: the original build reads pads one later."
+  }
+ }
+}

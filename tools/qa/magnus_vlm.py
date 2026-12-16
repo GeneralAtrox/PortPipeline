@@ -12,6 +12,7 @@ py -3.12 tools/qa/magnus_vlm.py --server llama-server.exe --model M.gguf --mmpro
 import argparse
 import base64
 import json
+import os
 import queue
 import subprocess
 import sys
@@ -70,7 +71,43 @@ print('server exited %s' % died if died is not None else 'released', 'gpu memory
 '''
 
 
+MODEL, MMPROJ = 'Lumine2-EN.Q4_K_M.gguf', 'Lumine2-EN.mmproj-Q8_0.gguf'
+PORT = 11568
+PRESETS = {
+    'default': dict(parallel=2, ctx_size=8192, image_min_tokens=0, image_max_tokens=256),
+    'interactive': dict(parallel=1, ctx_size=4096, image_min_tokens=0, image_max_tokens=256),
+    'alienware-volume': dict(parallel=8, ctx_size=16384, image_min_tokens=256, image_max_tokens=320),
+}
+
+
+def server_options(parser, local=False):
+    parser.add_argument('--server', default=os.environ.get('LLAMA_SERVER', 'llama-server'))
+    parser.add_argument('--model', default=MODEL, help='path on the server machine')
+    parser.add_argument('--mmproj', default=MMPROJ, help='path on the server machine')
+    parser.add_argument('--preset', choices=sorted(PRESETS), default='default' if local else None)
+    parser.add_argument('--parallel', type=int, help='server slots (preset default)')
+    parser.add_argument('--ctx-size', type=int, help='shared by the slots (preset default)')
+    parser.add_argument('--image-min-tokens', type=int, help='0 leaves it to the server (preset default)')
+    parser.add_argument('--image-max-tokens', type=int, help='(preset default)')
+    parser.add_argument('--lookup-ngram-min', type=int, default=0, help='lossless prompt-lookup drafting; 0 is off')
+    parser.add_argument('--draft-max', type=int, default=8)
+    parser.add_argument('--alias', default='lumine2-en')
+    parser.add_argument('--print-command', action='store_true', help='print JSON argv without starting a server')
+
+
+def apply_preset(args):
+    defaults = PRESETS[args.preset] if args.preset else dict(
+        parallel=2, ctx_size=4096, image_min_tokens=256, image_max_tokens=320)
+    for name, value in defaults.items():
+        if getattr(args, name) is None:
+            setattr(args, name, value)
+    if args.preset == 'alienware-volume':
+        args.local = True
+
+
 def server_command(a):
+    if a.parallel < 1:
+        raise ValueError('parallel must be positive')
     low, high = getattr(a, "image_min_tokens", 256), getattr(a, "image_max_tokens", 320)
     ctx = max(a.ctx_size, 2048 * a.parallel)  # llama-server splits the context between the slots
     cmd = [a.server, "--host", "127.0.0.1", "--port", str(a.remote_port), "-m", a.model, "--mmproj", a.mmproj,
@@ -78,6 +115,10 @@ def server_command(a):
            "--cache-type-v", "q8_0", "--cont-batching", "--slots", "--flash-attn", "on", "--fit", "off",
            "--reasoning", "off", "--alias", a.alias, "-b", "1024", "-ub", "512", "--cache-ram", "0", "--no-webui",
            "--slot-save-path", "."]  # slot actions need one, even erase, which writes nothing there
+    lookup = getattr(a, "lookup_ngram_min", 0)
+    if lookup:  # prompt-lookup drafting: the same tokens, fewer decode steps; keys and input names repeat
+        cmd += ["--spec-type", "ngram-simple", "--spec-ngram-simple-size-n", str(lookup),
+                "--spec-ngram-simple-size-m", str(getattr(a, "draft_max", 8))]
     cmd += ["--image-min-tokens", str(low)] if low else []
     cmd += ["--image-max-tokens", str(high)] if high else []
     return ([sys.executable if a.local else "python"] if a.server.endswith(".py") else []) + cmd
@@ -177,26 +218,23 @@ class Server:
 
 def main(argv=None):
     parser = argparse.ArgumentParser(description=__doc__.splitlines()[0])
-    for key in ("server", "model", "mmproj"):
-        parser.add_argument("--" + key, required=True, help="path on the machine that runs the server")
+    server_options(parser)
     parser.add_argument("--host", default="magnus", help="ssh host name")
     parser.add_argument("--local", action="store_true", help="run the supervisor on this machine")
     parser.add_argument("--port", type=int, default=18558, help="local forwarded port")
-    parser.add_argument("--remote-port", type=int, default=11558)
-    parser.add_argument("--parallel", type=int, default=2)
-    parser.add_argument("--ctx-size", type=int, default=4096,
-                        help="shared by the slots; raised to 2048 per slot when smaller")
-    parser.add_argument("--image-min-tokens", type=int, default=256,
-                        help="floor per image; 0 leaves the model's. Keep it under the cap: a 320x240 frame "
-                             "needs 266 tokens (19x14) for 2D grounding, which a floor equal to the cap refuses")
-    parser.add_argument("--image-max-tokens", type=int, default=320, help="cap per image; 0 leaves the model's")
-    parser.add_argument("--alias", default="lumine2-en")
+    parser.add_argument("--remote-port", type=int, help="server port (11568 for named presets, otherwise 11558)")
     parser.add_argument("--log", help="server log on the server's machine (default: none kept)")
     parser.add_argument("--silence", type=int, default=60, help="seconds without a heartbeat before it stops")
     parser.add_argument("--load-timeout", type=int, default=240)
     parser.add_argument("--ttl", type=int, default=3600, help="longest the server is held, in seconds")
     parser.add_argument("command", nargs="*", help="run while the server is up")
     a = parser.parse_args(argv)
+    apply_preset(a)
+    if a.remote_port is None:
+        a.remote_port = PORT if a.preset else 11558
+    if a.print_command:
+        print(json.dumps(server_command(a)))
+        return 0
     with Server(a):
         if not a.command:
             try:

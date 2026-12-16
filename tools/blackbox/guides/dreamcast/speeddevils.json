@@ -1,0 +1,148 @@
+{
+ "game": "speeddevils",
+ "title": "Speed Devils (Dreamcast)",
+ "console": "dreamcast",
+ "schema": "s is the scene, a is the action (one input for ONE player).",
+ "frame_size": [
+  320,
+  240
+ ],
+ "camera": {
+  "enabled": false
+ },
+ "controls": {
+  "buttons": [
+   "WAIT",
+   "START",
+   "A",
+   "B",
+   "X",
+   "Y",
+   "UP",
+   "DOWN",
+   "LEFT",
+   "RIGHT",
+   "RT",
+   "RT_LEFT",
+   "RT_RIGHT",
+   "LT"
+  ],
+  "prompts": [
+   "Dreamcast pad. LEFT/RIGHT steer, DOWN brake. RT = accelerate (hold it), LT = reverse. Never press START during play: it pauses the game. WAIT presses nothing."
+  ]
+ },
+ "actions": {
+  "WAIT": [],
+  "START": [
+   "START"
+  ],
+  "A": [
+   "A"
+  ],
+  "B": [
+   "B"
+  ],
+  "X": [
+   "X"
+  ],
+  "Y": [
+   "Y"
+  ],
+  "UP": [
+   "UP"
+  ],
+  "DOWN": [
+   "DOWN"
+  ],
+  "LEFT": [
+   "LEFT"
+  ],
+  "RIGHT": [
+   "RIGHT"
+  ],
+  "RT": [
+   "RT"
+  ],
+  "RT_LEFT": [
+   "RT",
+   "LEFT"
+  ],
+  "RT_RIGHT": [
+   "RT",
+   "RIGHT"
+  ],
+  "LT": [
+   "LT"
+  ]
+ },
+ "frames": {
+  "move": 22,
+  "attack": 8,
+  "jump": 12,
+  "menu": 6,
+  "settle": 6
+ },
+ "steps": [
+  {
+   "id": "menus",
+   "goal": "A confirms car, track and race restart. Wait during loading."
+  },
+  {
+   "id": "play",
+   "goal": "Race: stay on the road and finish the lap."
+  }
+ ],
+ "rules": "Steer back to the road after a crash.",
+ "coop": {
+  "image": {
+   "play": [
+    320,
+    240
+   ],
+   "menu": [
+    256,
+    192
+   ]
+  },
+  "hud": {
+   "columns": 1,
+   "height": 70
+  },
+  "roles": [
+   {
+    "name": "P1",
+    "text": "You are Player 1. Follow the rules.",
+    "temperature": 0.2,
+    "seed": 101
+   },
+   {
+    "name": "P2",
+    "text": "You are Player 2. Follow the rules.",
+    "temperature": 0.4,
+    "seed": 202
+   },
+   {
+    "name": "P3",
+    "text": "You are Player 3. Follow the rules.",
+    "temperature": 0.6000000000000001,
+    "seed": 303
+   },
+   {
+    "name": "P4",
+    "text": "You are Player 4. Follow the rules.",
+    "temperature": 0.8,
+    "seed": 404
+   }
+  ],
+  "launch": [],
+  "boot": {
+   "until": 6129,
+   "in_play": true,
+   "pads": [
+    "START@525+66,START@759+24,START@933+18,START@1255+18,START@1423+18,START@1591+18,START@1759+18,START@1927+18,START@2095+18,A@2263+18,A@2431+18,A@2599+18,A@2767+18,A@2935+18,A@3491+14,A@3863+14,A@4777+14,A@5113+14,A@5181+14,A@5249+14,A@5317+14,A@5385+14,A@5453+14,A@5689+14,A@5757+14,A@5993+14,A@6061+14"
+   ],
+   "input": "START@525+66,START@759+24,START@933+18,START@1255+18,START@1423+18,START@1591+18,START@1759+18,START@1927+18,START@2095+18,A@2263+18,A@2431+18,A@2599+18,A@2767+18,A@2935+18,A@3491+14,A@3863+14,A@4777+14,A@5113+14,A@5181+14,A@5249+14,A@5317+14,A@5385+14,A@5453+14,A@5689+14,A@5757+14,A@5993+14,A@6061+14",
+   "note": "Absolute vblanks of a --fixed-clock run from boot, add-ons off; replayed headless on the 2026-12-16 build to this point. Every press is 1 vblank after the live step run: the original build reads pads one later."
+  }
+ }
+}

@@ -1,0 +1,156 @@
+{
+ "game": "fullauto",
+ "title": "Full Auto (Xbox 360)",
+ "console": "xbox360",
+ "schema": "s is the scene, a is the action (one input for ONE player).",
+ "frame_size": [
+  384,
+  216
+ ],
+ "camera": {
+  "enabled": false
+ },
+ "controls": {
+  "buttons": [
+   "WAIT",
+   "START",
+   "A",
+   "B",
+   "X",
+   "Y",
+   "UP",
+   "DOWN",
+   "LEFT",
+   "RIGHT",
+   "RT",
+   "LT",
+   "LSLEFT",
+   "LSRIGHT",
+   "RT_LSLEFT",
+   "RT_LSRIGHT"
+  ],
+  "prompts": [
+   "Xbox 360 pad. A confirms, B backs out. RT = accelerate, LT = brake and reverse, left stick steers. Never press START during play: it pauses the game. WAIT presses nothing."
+  ]
+ },
+ "actions": {
+  "WAIT": [],
+  "START": [
+   "START"
+  ],
+  "A": [
+   "A"
+  ],
+  "B": [
+   "B"
+  ],
+  "X": [
+   "X"
+  ],
+  "Y": [
+   "Y"
+  ],
+  "UP": [
+   "UP"
+  ],
+  "DOWN": [
+   "DOWN"
+  ],
+  "LEFT": [
+   "LEFT"
+  ],
+  "RIGHT": [
+   "RIGHT"
+  ],
+  "RT": [
+   "RT"
+  ],
+  "LT": [
+   "LT"
+  ],
+  "LSLEFT": [
+   "LSLEFT"
+  ],
+  "LSRIGHT": [
+   "LSRIGHT"
+  ],
+  "RT_LSLEFT": [
+   "RT",
+   "LSLEFT"
+  ],
+  "RT_LSRIGHT": [
+   "RT",
+   "LSRIGHT"
+  ]
+ },
+ "frames": {
+  "move": 22,
+  "attack": 8,
+  "jump": 12,
+  "menu": 6,
+  "settle": 6
+ },
+ "steps": [
+  {
+   "id": "menus",
+   "goal": "START past the notices, then A through Arcade Races, track, car and weapons."
+  },
+  {
+   "id": "play",
+   "goal": "Point-to-point race: drive along the green chevrons and wreck rivals."
+  }
+ ],
+ "rules": "Reverse out when stuck.",
+ "coop": {
+  "image": {
+   "play": [
+    320,
+    240
+   ],
+   "menu": [
+    256,
+    192
+   ]
+  },
+  "hud": {
+   "columns": 1,
+   "height": 70
+  },
+  "roles": [
+   {
+    "name": "P1",
+    "text": "You are Player 1. Follow the rules.",
+    "temperature": 0.2,
+    "seed": 101
+   },
+   {
+    "name": "P2",
+    "text": "You are Player 2. Follow the rules.",
+    "temperature": 0.4,
+    "seed": 202
+   },
+   {
+    "name": "P3",
+    "text": "You are Player 3. Follow the rules.",
+    "temperature": 0.6000000000000001,
+    "seed": 303
+   },
+   {
+    "name": "P4",
+    "text": "You are Player 4. Follow the rules.",
+    "temperature": 0.8,
+    "seed": 404
+   }
+  ],
+  "launch": [],
+  "boot": {
+   "until": 3420,
+   "in_play": true,
+   "pads": [
+    "START@830+5,START@1150+5,START@1320+5,START@1510+5,A@1810+5,A@2380+5,A@2540+5,A@2710+5,A@3240+5,A@3410+5"
+   ],
+   "input": "START@830+5,START@1150+5,START@1320+5,START@1510+5,A@1810+5,A@2380+5,A@2540+5,A@2710+5,A@3240+5,A@3410+5",
+   "note": "Absolute vblanks of a --fixed-clock run from boot, add-ons off; replayed headless on the 2026-12-16 build to this point."
+  }
+ }
+}

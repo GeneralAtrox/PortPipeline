@@ -1,0 +1,130 @@
+{
+ "game": "blastchamber",
+ "title": "Blast Chamber (Saturn)",
+ "console": "saturn",
+ "schema": "s is the scene, a is the action (one input for ONE player).",
+ "frame_size": [
+  320,
+  240
+ ],
+ "camera": {
+  "enabled": false
+ },
+ "controls": {
+  "buttons": [
+   "WAIT",
+   "START",
+   "A",
+   "B",
+   "C",
+   "UP",
+   "DOWN",
+   "LEFT",
+   "RIGHT",
+   "RB"
+  ],
+  "prompts": [
+   "Saturn pad. A = JUMP, B = action, directions run. RB rotates the chamber in menus and play. Never press START during play: it pauses the game. WAIT presses nothing."
+  ]
+ },
+ "actions": {
+  "WAIT": [],
+  "START": [
+   "START"
+  ],
+  "A": [
+   "A"
+  ],
+  "B": [
+   "B"
+  ],
+  "C": [
+   "C"
+  ],
+  "UP": [
+   "UP"
+  ],
+  "DOWN": [
+   "DOWN"
+  ],
+  "LEFT": [
+   "LEFT"
+  ],
+  "RIGHT": [
+   "RIGHT"
+  ],
+  "RB": [
+   "RB"
+  ]
+ },
+ "frames": {
+  "move": 22,
+  "attack": 8,
+  "jump": 12,
+  "menu": 6,
+  "settle": 6
+ },
+ "steps": [
+  {
+   "id": "menus",
+   "goal": "START on the title, pick Solo Training with the D-pad and A, START to play."
+  },
+  {
+   "id": "play",
+   "goal": "Kindergarten training: run and jump to the golden ball before the timer ends."
+  }
+ ],
+ "rules": "Jump (A) while running towards a platform.",
+ "coop": {
+  "image": {
+   "play": [
+    320,
+    240
+   ],
+   "menu": [
+    256,
+    192
+   ]
+  },
+  "hud": {
+   "columns": 1,
+   "height": 70
+  },
+  "roles": [
+   {
+    "name": "P1",
+    "text": "You are Player 1. Follow the rules.",
+    "temperature": 0.2,
+    "seed": 101
+   },
+   {
+    "name": "P2",
+    "text": "You are Player 2. Follow the rules.",
+    "temperature": 0.4,
+    "seed": 202
+   },
+   {
+    "name": "P3",
+    "text": "You are Player 3. Follow the rules.",
+    "temperature": 0.6000000000000001,
+    "seed": 303
+   },
+   {
+    "name": "P4",
+    "text": "You are Player 4. Follow the rules.",
+    "temperature": 0.8,
+    "seed": 404
+   }
+  ],
+  "launch": [],
+  "boot": {
+   "until": 2862,
+   "in_play": true,
+   "pads": [
+    "START@340+12,A@424+12,RB@508+12,START@592+12,A@676+12,RB@760+12,START@844+12,A@928+12,RB@1012+12,START@1096+12,A@1180+12,DOWN@1250+6,DOWN@1290+6,DOWN@1330+6,DOWN@1370+6,A@1450+8,START@1600+10,A@2751+7"
+   ],
+   "input": "START@340+12,A@424+12,RB@508+12,START@592+12,A@676+12,RB@760+12,START@844+12,A@928+12,RB@1012+12,START@1096+12,A@1180+12,DOWN@1250+6,DOWN@1290+6,DOWN@1330+6,DOWN@1370+6,A@1450+8,START@1600+10,A@2751+7",
+   "note": "Absolute vblanks of a --fixed-clock run from boot, add-ons off; replayed headless on the 2026-12-16 build to this point."
+  }
+ }
+}

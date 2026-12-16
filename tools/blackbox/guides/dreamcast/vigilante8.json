@@ -1,0 +1,164 @@
+{
+ "game": "vigilante8",
+ "title": "Vigilante 8: 2nd Offense (Dreamcast)",
+ "console": "dreamcast",
+ "schema": "s is the scene, a is the action (one input for ONE player).",
+ "frame_size": [
+  320,
+  240
+ ],
+ "camera": {
+  "enabled": false
+ },
+ "controls": {
+  "buttons": [
+   "WAIT",
+   "START",
+   "A",
+   "B",
+   "X",
+   "Y",
+   "UP",
+   "DOWN",
+   "LEFT",
+   "RIGHT",
+   "RT",
+   "LT",
+   "LSUP",
+   "LSDOWN",
+   "LSLEFT",
+   "LSRIGHT",
+   "RT_LSLEFT",
+   "RT_LSRIGHT"
+  ],
+  "prompts": [
+   "Dreamcast pad. A and X fire weapons; LEFT/RIGHT on the D-pad. Drive with the left stick and the RT and LT triggers. Never press START during play: it pauses the game. WAIT presses nothing."
+  ]
+ },
+ "actions": {
+  "WAIT": [],
+  "START": [
+   "START"
+  ],
+  "A": [
+   "A"
+  ],
+  "B": [
+   "B"
+  ],
+  "X": [
+   "X"
+  ],
+  "Y": [
+   "Y"
+  ],
+  "UP": [
+   "UP"
+  ],
+  "DOWN": [
+   "DOWN"
+  ],
+  "LEFT": [
+   "LEFT"
+  ],
+  "RIGHT": [
+   "RIGHT"
+  ],
+  "RT": [
+   "RT"
+  ],
+  "LT": [
+   "LT"
+  ],
+  "LSUP": [
+   "LSUP"
+  ],
+  "LSDOWN": [
+   "LSDOWN"
+  ],
+  "LSLEFT": [
+   "LSLEFT"
+  ],
+  "LSRIGHT": [
+   "LSRIGHT"
+  ],
+  "RT_LSLEFT": [
+   "RT",
+   "LSLEFT"
+  ],
+  "RT_LSRIGHT": [
+   "RT",
+   "LSRIGHT"
+  ]
+ },
+ "frames": {
+  "move": 22,
+  "attack": 8,
+  "jump": 12,
+  "menu": 6,
+  "settle": 6
+ },
+ "steps": [
+  {
+   "id": "menus",
+   "goal": "START on the title, then 1 Player and confirm each screen with A. The logos and attract movie are long: wait."
+  },
+  {
+   "id": "play",
+   "goal": "Arcade: drive to the enemies and fire."
+  }
+ ],
+ "rules": "Fire when an enemy is ahead.",
+ "coop": {
+  "image": {
+   "play": [
+    320,
+    240
+   ],
+   "menu": [
+    256,
+    192
+   ]
+  },
+  "hud": {
+   "columns": 1,
+   "height": 70
+  },
+  "roles": [
+   {
+    "name": "P1",
+    "text": "You are Player 1. Follow the rules.",
+    "temperature": 0.2,
+    "seed": 101
+   },
+   {
+    "name": "P2",
+    "text": "You are Player 2. Follow the rules.",
+    "temperature": 0.4,
+    "seed": 202
+   },
+   {
+    "name": "P3",
+    "text": "You are Player 3. Follow the rules.",
+    "temperature": 0.6000000000000001,
+    "seed": 303
+   },
+   {
+    "name": "P4",
+    "text": "You are Player 4. Follow the rules.",
+    "temperature": 0.8,
+    "seed": 404
+   }
+  ],
+  "launch": [],
+  "boot": {
+   "until": 8156,
+   "in_play": true,
+   "pads": [
+    "START@437+436,START@1309+198,START@3489+194,START@5501+238,START@7057+13,START@7113+7,START@7163+12,START@7218+7,START@7293+7,START@7344+8,START@7403+7,START@7453+7,START@7503+7,START@7578+9,START@7631+7,START@7706+7,A@7789+7,A@7864+7,A@7914+7,A@7989+7,A@8102+11"
+   ],
+   "input": "START@437+436,START@1309+198,START@3489+194,START@5501+238,START@7057+13,START@7113+7,START@7163+12,START@7218+7,START@7293+7,START@7344+8,START@7403+7,START@7453+7,START@7503+7,START@7578+9,START@7631+7,START@7706+7,A@7789+7,A@7864+7,A@7914+7,A@7989+7,A@8102+11",
+   "note": "Absolute vblanks of a --fixed-clock run from boot, add-ons off; replayed headless on the 2026-12-16 build to this point."
+  }
+ }
+}

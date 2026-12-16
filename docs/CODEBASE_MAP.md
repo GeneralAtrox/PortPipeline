@@ -116,9 +116,9 @@ Both merge gates check each section’s source fingerprint. See [TOOLS.md](TOOLS
 <!-- dccc378c1e604b63 -->
 - `port/shell/shell.c` (86) The empty game window
 
-## port/tools (129 files)
+## port/tools (130 files)
 
-<!-- 66d5d9d0dd14c5a8 -->
+<!-- 0ee1b2ecb8b4b975 -->
 - `port/tools/build.py` (391) Generate, configure and build a game's port `run, main`
 - `port/tools/gen_port.py` (403) Generate a game's port files from its decomp workspace and… `main, defined_names`
 - `port/tools/gen_saturn.py` (733) Saturn port generator `main, exit_regs`
@@ -281,7 +281,7 @@ Both merge gates check each section’s source fingerprint. See [TOOLS.md](TOOLS
 
 ## tools (168 files)
 
-<!-- f5e58bde959d99ea -->
+<!-- b1fdf13dfd26dc10 -->
 - `tools/doctor.py` (39) Workspace consistency check `main`
 - `tools/game_setup.py` (399) One command from a Dreamcast `main, sha256`
 - `tools/gen_codebase_map.py` (228) Locate source definitions and generate the tracked codebase… `main, sources`
@@ -311,11 +311,11 @@ Both merge gates check each section’s source fingerprint. See [TOOLS.md](TOOLS
 - `tools/GameMonitor/app/web/nativiser.js` (41) Game Monitor, slice 4: step 4 (Nativiser). `nativTop, nativSlow`
 - `tools/GameMonitor/live/gitssh.py` (10) ssh for git (GIT_SSH_COMMAND) when the remote is laptop2
 
-## tools/blackbox (11 files)
+## tools/blackbox (19 files)
 
-<!-- 92ef138d12e1643c -->
-- `tools/blackbox/blackbox_vlm.py` (105) Black-box VLM playtester `main, write`
-- `tools/blackbox/server.py` (104) Start llama-server hidden for the black-box runner and stop it… `serve, main`
+<!-- cafdde4e4c9d34f5 -->
+- `tools/blackbox/blackbox_vlm.py` (163) Black-box VLM playtester `main, arguments`
+- `tools/blackbox/server.py` (82) Start llama-server hidden for the black-box runner and stop it… `serve, main`
 
 ## tools/design_discover (6 files)
 
@@ -332,10 +332,10 @@ Both merge gates check each section’s source fingerprint. See [TOOLS.md](TOOLS
 <!-- 60578039ec550834 -->
 - `tools/ghidra_tools/TcOverlay.java` (64) Load a Dreamcast overlay binary into an already-analyzed main-… `TcOverlay`
 
-## tools/qa (20 files)
+## tools/qa (31 files)
 
-<!-- 1786bb62463379ae -->
-- `tools/qa/vlm_pool.py` (249) Many headless explorers sharing one local VLM server. `main, Beam`
+<!-- f23622a7989b774c -->
+- `tools/qa/ref_xemu.py` (297) Stock xemu as the Original Xbox reference `main, StartupInfo`
 
 ## tools/tests (3 files)
 

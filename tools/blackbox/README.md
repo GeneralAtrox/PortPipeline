@@ -1,22 +1,21 @@
 # Black-box VLM playtester
 
-A local vision model plays a game window from screenshots alone. It needs no hook in the game: the
-runner captures the window, asks `llama-server` for one button, and presses it. Use it to smoke-test
-menus and early play on builds you cannot instrument. For our own ports, which can be frozen and
-stepped, use `tools/qa/vlm_explore.py`.
+`blackbox_vlm.py` uses one decision loop (`blackbox_session.Session`), endpoint pool, loop guard
+and evidence report. Each game profile selects the transport that supplies screenshots and inputs.
 
-It counts decisions and records what happened. **It does not score how good the decisions are.**
+| Transport | Capture and input | While the model thinks |
+|---|---|---|
+| `window` (default) | `blackbox_win.GameWindow` uses PrintWindow and keyboard events. Unmodified N64Recomp works here. | The game runs unless `--freeze-think` is set. |
+| `step_ipc` | `blackbox_step.StepGame` serves RGB and pad input over a private named pipe. | Guest time stops. Only inputs and explicit waits advance it. |
 
-**It opens game windows and takes keyboard focus.** Run it on a test machine only, never on the PC
-someone is working on. `desktop.py` refuses to load unless `COMPUTERNAME` matches `BLACKBOX_HOST`
-(default `magnus`).
-
-This copy was repackaged from the benchmark scripts after Round 6. It has **not** yet been run live on
-a GPU. The figures below come from the benchmark's own copies.
+**Window jobs take focus.** Use a logged-in test desktop. `desktop.py` checks `BLACKBOX_HOST`
+(default `magnus`) against `COMPUTERNAME`. Step jobs bypass the desktop and window recorder.
+Both use the same [QA modules](../qa/README.md) for visual comparison, RenderDoc and server commands.
+The historical benchmarks below report the original runs. The runner counts decisions without grading them.
 
 ## Setup
 
-- Windows, with a logged-in desktop session.
+- Windows. Only window jobs require an interactive desktop.
 - A llama.cpp `llama-server` recent enough for `--cont-batching`, `--slots`, `--flash-attn on`,
   `--fit`, `--reasoning` and `--image-max-tokens`.
 - Python 3.12 with `Pillow`, `numpy` and `psutil`. `nvidia-smi` for the memory log (optional).
@@ -38,22 +37,16 @@ Keep games, models and results outside the repository. Run everything from one f
 
 ### 1. Start the model server (one GPU)
 
-`server.py` starts it hidden and stops it cleanly:
+`server.py` runs the local desktop task with marker files. It shares `magnus_vlm.server_command`
+and presets with the SSH supervisor and four-stage runner. Use `--print-command` for the JSON argv.
 
 ```powershell
-py -3.12 server.py --run-dir <run> --server <path to llama-server.exe>
+py -3.12 <repo>\tools\blackbox\server.py --run-dir <run> --server <path to llama-server.exe>
+py -3.12 <repo>\tools\blackbox\server.py --preset alienware-volume --print-command
 ```
 
-The command it runs, with its defaults:
-
-```text
-llama-server --host 127.0.0.1 --port 11568 --no-webui
-  -m Lumine2-EN.Q4_K_M.gguf --mmproj Lumine2-EN.mmproj-Q8_0.gguf
-  -ngl 99 --parallel 2 --cont-batching --ctx-size 8192
-  --cache-type-k q8_0 --cache-type-v q8_0 --flash-attn on -b 1024 -ub 512
-  --cache-ram 0 --fit off --reasoning off --alias lumine2-en
-  --image-max-tokens 256 --slots --slot-save-path .
-```
+The default is two slots on port 11568 with 8192 context tokens and a 256-token image cap.
+`interactive` uses one slot. `alienware-volume` uses eight slots and 256–320 image tokens.
 
 - `--ctx-size` is shared by the slots. Give each slot 4096: `--ctx-size` = 4096 × `--parallel`.
 - `--cache-ram 0` stops the prompt cache churning (31 evictions in Round 4, none after).
@@ -72,7 +65,7 @@ plays from a cold start. Trial 2 first replays the game's self-map.
 | Flag | Default | Meaning |
 |---|---|---|
 | `--parallel K` | 2 | Each server's `--parallel`. It must match the server. |
-| `--sessions N` | one per slot, at most 4 | Game windows at once. |
+| `--sessions N` | one per slot, at most 4 | Concurrent jobs. |
 | `--endpoint URL` | `http://127.0.0.1:11568` | Repeatable: least loaded healthy server, with failover. |
 | `--erase-slots` | off | Empty every server slot first, for timed trials. |
 | `--console NAME` | guide's `console` or `n64` | Console profile override (`n64`, `dreamcast`, `saturn`, `gamecube`, `gba`, `genesis`, `xbox`, `xbox360`, `pc`). |
@@ -82,6 +75,14 @@ plays from a cold start. Trial 2 first replays the game's self-map.
 | `--input foreground\|post` | foreground | `post` sends keys without focus. Some games ignore them. |
 | `--freeze-think` | off | Suspend the game while the model thinks. |
 | `--no-guard` | off | No transition skip and no loop breaking (baseline). |
+| `--macro-steps N` | 2 | One to three actions per play decision. Menus use one. |
+| `--no-lookahead` | off | Disable planning during the last action. Stepped jobs always disable it. |
+| `--camera-nudge` | guide | Pan every fourth play decision if camera keys exist. |
+| `--save-self-map` | off | Also save `GAME_self_map.json` when Trial 1 reaches play. |
+| `--self-map FILE` | `GAME_self_map.json` | Replay this map before Trial 2. |
+| `--ref-dir DIR` | off | Match evidence images to exported references. `--ref-emu` selects a subfolder and `--window N` searches ±N frames (default 2). |
+| `--rdc` | off | Launch under RenderDoc for F12 capture or inspect the profile's in-process capture. `--rdc-cmd` selects renderdoccmd. |
+| `--rdc-input FILE` | off | Inspect an existing RDC, capture directory or XML file after the job. |
 
 `--freeze-think`, `--input post` and a second endpoint have not been used in any timed round.
 
@@ -142,17 +143,39 @@ Settings resolve in order (later overrides earlier):
 | `env` | none | Extra environment variables, filled the same way. |
 | `play_button` | `[0.88, 0.93]` | The launcher's Play button, as fractions of its window. `null`: no launcher. |
 
-The runner refuses to click a Play button that is not lit (ROM not accepted). A game that can skip its
-launcher, as the later rounds did:
+### CLI capabilities
+
+Add a `capabilities` object to a console profile or game guide. Game values override individual
+console defaults. Omitted switches stay off. The [recomp CLI guide](RECOMP_TESTING_CLI_GUIDE.md)
+defines the flags and pipe format. For a build supporting the full contract, add these fields to a guide.
 
 ```json
-"launch": {"exe": "DonkeyKong64/DonkeyKong64.exe", "play_button": null,
-           "args": ["--skip-launcher", "--internal-scale", "1",
-                    "--state-dir", "{state}", "--rom", "{run}/dk64.z64"],
-           "env": {"SDL_RENDER_DRIVER": "vulkan"}}
+{
+  "capabilities": {
+    "transport": "step_ipc", "skip_launcher": true, "rom_arg": true,
+    "data_dir": true, "settings_none": true, "no_dialog": true,
+    "fixed_clock": true, "retail_parity": true, "load_state": true,
+    "save_state": true, "audio_dump": true, "dump_hashes": true, "rdc_frame": true
+  },
+  "launch": {
+    "exe": "Demo/Demo.exe", "rom": "{run}/demo.z64",
+    "load_state": "{run}/intro.state", "rdc_frame": 120,
+    "args": ["--headless", "--live-input", "off"]
+  }
+}
 ```
 
-The `launch` block is new in this copy (the rounds used one-off scripts for it).
+- `step_ipc: true` also selects the pipe. The runner supplies the pipe name. Use `launch.protocol`
+  set to `port` for the kit's older wire format and specify its flags in `launch.args`.
+  Stepping uses 60 blanks/s unless the guide sets `vblank_hz`. `--attach` requires `window`.
+- `rom_arg: true` emits `--rom` for each `launch.rom` string or list item, including `slot=path`.
+  A flag string such as `"--iso"` changes its name. `skip_launcher` disables the Play click.
+  Without capabilities the original N64 launch and lit-button check still apply.
+- `load_state` and `rdc_frame` need values in `launch`. The capture directory defaults to the job folder.
+  `data_dir`, `save_state`, `audio_dump` and `dump_hashes` default to `data/`, `save.state`,
+  `mix.wav` and `frames.txt` there. Override paths in `launch`. Explicit `args` take precedence.
+- `settings_none` emits `--settings none`. `no_dialog`, `fixed_clock` and `retail_parity` emit
+  their corresponding switches. Use `{run}` for inputs relative to the run folder.
 
 ## Self-map
 
@@ -164,16 +187,28 @@ A self-map is a recorded route to replay before the model takes over (`<game>_se
             {"origin": 2, "action": "A", "hold": 0.11, "replay_s": 7.25}]}
 ```
 
-`replay_s` is seconds after Play (or after launch with no launcher). `origin` is the decision it came
-from. Every trial 1 writes `<game>_candidate.json` with each input's `sent` time. To make a self-map,
-keep the inputs you want, rename `sent` to `replay_s` and add `settle_s`. Replay corrects nothing: if
-the game is slower than when recorded, later keys land on the wrong screen.
+Trial 1 writes `LABEL_self_map.json` with the inputs before the first play decision.
+Trial 2 requires a map that reached play. `replay_s` measures seconds from launch or Play on
+windows and elapsed guest time on the pipe. Window replay can drift with load times.
+
+### Offline comparison and GPU triage
+
+```powershell
+py -3.12 <repo>\tools\qa\ref_compare.py --native sf_p1 --ref-dir refs --window 2 --out diff
+py -3.12 <repo>\tools\qa\rdc_inspect.py --exe Demo/Demo.exe --out trace
+py -3.12 <repo>\tools\qa\rdc_inspect.py --rdc-input frame.xml --out trace
+```
+
+`visual_diff.json` lists offsets, unmatched frames and 8×6 error grids. Warnings and failures
+get a Reference | Game | 4x Heatmap sheet. `passes.json` groups draws, targets, viewports and
+scissors. External capture waits for F12 and exit. The VLM flags use these same functions and
+link results or report errors in `summary.json`.
 
 ## How it works
 
 - **Capture** (`blackbox_win.py`): `PrintWindow` reads each window's own picture, so windows may cover
   one another. It passed on fully overlapping Direct3D 12 and Vulkan windows. Frames go to the model
-  at 320×240. A minimised window cannot be captured.
+  at the profile size. A minimised window cannot be captured.
 - **Transition skip**: black (over 90%), flat, fading or mostly-moving frames are not sent, at most 12
   in a row. Motion does not count during `play`.
 - **Loop breaking** (`cycle_guard.py`): finds repeated actions at returning screens, loops of up to 8
@@ -189,7 +224,7 @@ the game is slower than when recorded, later keys land on the wrong screen.
 ### Outputs
 
 Each `<label>/` holds `run.json`, `actions.jsonl` (prompt, reply, latency, override), `d###.png` (the
-exact frames sent), `f####.png` and `frames.jsonl` (about 4 a second), `gpu.jsonl` and `game.log`.
+exact frames sent), `f####.png` and `frames.jsonl` (about 4/s on windows, by vblank on the pipe), `gpu.jsonl` and `game.log` (windows).
 `<first label>_pool.json` holds the pool counts.
 
 The frames are large: Round 6's run folder was 8.15 GB. Keep the verdict and a few frames, then delete
@@ -197,7 +232,7 @@ the rest. **Never commit frames, storyboards, ROMs or recordings.**
 
 ## Models
 
-**Tested: Lumine 2 EN 9B, `Q4_K_M`, with the `Q8_0` projector.** It is the only model measured.
+**Default: Lumine 2 EN 9B, `Q4_K_M`, with the `Q8_0` projector.** Measured head-to-head against Lumine Q8, Qwen3-VL 8B Q4, and Gemma 3 12B Q4 on RTX 5080 Laptop (see [Measured results](#measured-results)).
 
 | File | SHA-256 |
 |---|---|
@@ -238,7 +273,7 @@ More video memory buys slots, so more games at once. A faster GPU shortens readi
 | GPU | Start with | Status |
 |---|---|---|
 | RTX 2080 Max-Q laptop, 8 GiB | 2 slots, 2 windows | **Measured**: 0.948 decisions/s |
-| RTX 5080 Laptop, 16 GiB | 4 slots, 4 windows | Estimate, not run |
+| RTX 5080 Laptop, 16 GiB | 8 slots (`--ctx-size 16384`) | **Measured**: 94.1 prod decisions/min (1.57/s, 8.4 GiB) |
 | RTX 4090 desktop, 24 GiB | 6 slots, 6 windows | Estimate, not run |
 | RTX 5090 desktop, 32 GiB | 6 or more | Estimate, not run |
 
@@ -275,6 +310,36 @@ Hardware: the machine called MAGNUS, one RTX 2080 with Max-Q design, 8,192 MiB, 
 
 Rounds 1 and 2 measured routes rather than throughput (about 6,230–6,490 MiB peak).
 
+### Alienware RTX 5080 Laptop (16 GiB) benchmarks (2026-12-16)
+
+Hardware: Alienware 18 Area-51 (`RTX 5080 Laptop GPU`, `16,303 MiB`), driver `621.24`, `llama.cpp b13265` CUDA 13.5, `-ngl 99 -fa on -ctk q8_0 -ctv q8_0`, 256–320 image tokens, reasoning off.
+
+#### Overnight volume sweep (`Lumine 2 EN 9B Q4_K_M`, sticky `id_slot` KV cache)
+
+Recommended overnight setting: **`--parallel 8 --ctx-size 16384`** (`py -3.12 tools/qa/magnus_vlm.py --preset alienware-volume ...`; 480/480 plans valid, 34/34 layers on CUDA, peak `8,424 MiB`, VRAM returned to `1,780 MiB`).
+
+| Slots | Prod dec/min (39.7 tok) | Prod p95 s | Long dec/min (98 tok) | Long p95 s | Peak MiB | 5-min runs/h (with MAGNUS) |
+|---:|---:|---:|---:|---:|---:|---:|
+| 1 | 56.3 | 1.26 | 29.9 | 2.45 | 8,101 | 27.9 (46.1) |
+| 2 | 78.3 | 1.79 | 43.1 | 3.19 | 8,216 | 38.8 (57.0) |
+| 4 | 87.7 | 3.11 | 47.2 | 5.82 | 8,683 | 43.5 (61.7) |
+| 6 | 90.3 | 4.92 | 53.6 | 8.23 | 8,668 | 44.8 (63.0) |
+| **8** | **94.1** | **6.60** | **55.1** | **9.98** | **8,424** | **46.7 (64.9)** |
+
+#### Single-slot speed & accuracy head-to-head (`--parallel 1`, 4 real QA frames)
+
+12 timed requests per model across Dynamite Cop menu OCR + combat and Deathrow duplicate-portrait + upper-half glare defect frames (no thermal throttling during interactive runs; VRAM returned to `1,429 MiB`).
+
+| Model | p50 ms | p95 ms | Decode tok/s | Image ms | Peak MiB | Batch req/min | Score /10 |
+|---|---:|---:|---:|---:|---:|---:|---:|
+| **Lumine 2 EN 9B Q4_K_M** | **1,310** | **2,170** | 99.3 | 270 | **8,288** | 44.4 | **5.5** |
+| Lumine 2 EN 9B Q8_0 | 1,536 | 3,465 | 68.8 | 249 | 11,150 | 19.7* | 5.0 |
+| Qwen3-VL 8B Instruct Q4_K_M | 1,327 | 2,316 | **104.0** | 367 | 9,159 | **46.3** | 3.0 |
+| Gemma 3 12B IT Q4_K_M | 1,835 | 3,329 | 69.6 | **156** | 10,804 | 19.9* | 2.2 |
+
+- **Takeaways:** `Lumine 2 EN 9B Q4_K_M` wins interactive QA and is the best default for both gameplay and overnight volume (Q8 added no defect detections; `*` Gemma and Lumine Q8 hit thermal slowdown in uninterrupted consecutive batch tests).
+- **Defect-detection limit:** Only the Lumine variants spotted mirrored team portraits; **every** model missed the smaller center portrait clone and upper-half glare. Local 7B–12B VLMs drive gameplay well, but cannot independently clear frames of visual defects without paused emulator diffs and collage inspection.
+
 ### Games, and how far each got
 
 | Game | Furthest point | With what help |
@@ -286,13 +351,38 @@ Rounds 1 and 2 measured routes rather than throughput (about 6,230–6,490 MiB p
 | Donkey Kong 64, loop guard | **1 of 1** pause/resume loop broken | Same forced-repeat instruction. |
 | Pokémon Stadium 2 | Poké Cup tiers and Rental Only highlighted; no battle | Guide cards. Used as the third window in Round 6. |
 | Majora's Mask | Name entry, 16.8 s; no file made | Guide with `WAIT` removed. |
-| Star Fox 64 | Launcher only | ROM refused: needs USA 1.1. |
-| Ocarina of Time | Launcher only | ROM refused: needs USA 1.0, had 1.2. |
-| Yoshi's Story | Launcher only | ROM refused: European copy, needs USA. |
-| Zelda 64 Time Unraveled | Not launched | Needs Ocarina of Time 1.0. |
+| Star Fox 64 | Live flight in Mission 1, Corneria (Former Army Base). The hit counter stayed at `000`. | USA Rev 1 verified. The first run stopped at the prologue. A 90-decision run with a START reminder reached flight, then kept pressing UP. |
+| Ocarina of Time | Live play in Link's house after Navi woke him. Link walked from the bed to the lower wall and stayed inside. | Retail USA 1.0 verified. An A/START guide opened File 3 after a Copy menu loop. A thin vertical line appeared on the right during the opening narration and fades. |
+| Yoshi's Story | Live play as green Yoshi in Page 1, Treasure Hunt. Paused, resumed and paused again. | USA ROM verified. Story Mode guide, 45 decisions. |
+| Zelda 64 Time Unraveled | Both launches stalled visually at “Preparing game” with a full bar and “Majora's Mask: Ready”. No gameplay was visible. | Both USA 1.0 ROMs verified. The game logged Ocarina of Time activation and recorded the name A. The screen stayed on the dialog through 155 decisions and 32 more after relaunch. |
 | Hey You, Pikachu! | Not tested | No binary published. |
 
 The forced-repeat runs prove the guard fires in a live game. They do not show how often the model
 loops by itself. One known false positive: it flagged A during the Donkey Kong 64 intro movie.
 
 The full reports and frames are with the benchmark run, outside this repository.
+
+## Several players on one headless port (`blackbox_coop.py`)
+
+For our own ports that have `--step-ipc`, a team of VLM players can share one frozen screen instead of one window
+each. No window opens, nothing reboots from frame 0, and a Dreamcast game (`PORT_CONSOLE_STATE_REPLAY`) works
+too: its step IPC runs "lite" (step, advance, read_ram, `pads`, `shot`; no save states).
+
+- `blackbox_step.py` - `StepGame`: one `port.exe --headless --fixed-clock 1 --step-ipc`, pads for players 1..4 held
+  between steps, the picture in memory (`shot_rgb`, no files), a watchdog that stops only its own process tree.
+- `blackbox_coop.py` - the runner. One joint model call per plan answers every player at once: three inputs each
+  (~2.5 s) in play, one tap outside it. The system prompt is static and the server slot sticky (`id_slot`), so it
+  stays cached. The next call goes out while the plan still runs. No video: `timeline_collage.png`, `rounds.jsonl`,
+  `session.ptrec.gz` and `summary.json` (~4 MB for 5 game minutes).
+- `coop_macro.py`, `coop_hud.py` - plays the plans; a CPU check ends one early on a Continue countdown (START at
+  once), a dark screen, a cut with the HUD gone, or a frozen picture.
+- `coop_director.py` - stuck detection, a forced march, clone breaking, START blocked in play.
+- `blackbox_mapper.py` - `distill` saves the boot and menu route (`<game>_self_map.json` and a recording);
+  `verify` replays it and compares the gate picture, with no model calls.
+- Model server: `tools/qa/magnus_vlm.py ... --parallel 1 --image-min-tokens 256`. A second `--endpoint` is asked
+  too after `--hedge` seconds. `--mock scripted|clone|stuck` replaces the model with a seeded script.
+- Measured 2026-12-15 (Dynamite Cop, 4 players, 5 game minutes, MAGNUS): 249.5 s. Lumine2 mostly repeats its role
+  hints, so the play is far less varied than one call per player. Replies without JSON keys made every player copy
+  the others; `--lookup-ngram-min` was lossless but slower.
+- `guides/dreamcast/DynamiteCop.json` - controls (X punch, B kick, A jump, Y special), rules (ignore the
+  "PRESS START / CREDIT(S)" banner), roles, the add-ons to switch on and the boot script to 3-player play.

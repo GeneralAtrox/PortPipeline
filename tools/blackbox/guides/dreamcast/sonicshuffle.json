@@ -1,0 +1,122 @@
+{
+ "game": "sonicshuffle",
+ "title": "Sonic Shuffle (Dreamcast)",
+ "console": "dreamcast",
+ "schema": "s is the scene, a is the action (one input for ONE player).",
+ "frame_size": [
+  320,
+  240
+ ],
+ "camera": {
+  "enabled": false
+ },
+ "controls": {
+  "buttons": [
+   "WAIT",
+   "START",
+   "A",
+   "B",
+   "UP",
+   "DOWN",
+   "LEFT",
+   "RIGHT"
+  ],
+  "prompts": [
+   "Dreamcast pad. A confirms and picks cards, B backs out, directions choose. Never press START during play: it pauses the game. WAIT presses nothing."
+  ]
+ },
+ "actions": {
+  "WAIT": [],
+  "START": [
+   "START"
+  ],
+  "A": [
+   "A"
+  ],
+  "B": [
+   "B"
+  ],
+  "UP": [
+   "UP"
+  ],
+  "DOWN": [
+   "DOWN"
+  ],
+  "LEFT": [
+   "LEFT"
+  ],
+  "RIGHT": [
+   "RIGHT"
+  ]
+ },
+ "frames": {
+  "move": 22,
+  "attack": 8,
+  "jump": 12,
+  "menu": 6,
+  "settle": 6
+ },
+ "steps": [
+  {
+   "id": "menus",
+   "goal": "Title, save prompt (decline), Versus, characters, rules, then the board. A confirms."
+  },
+  {
+   "id": "play",
+   "goal": "Board game: pick a card with A, choose a path with the directions, take part in battles."
+  }
+ ],
+ "rules": "When a choice is on screen press A.",
+ "coop": {
+  "image": {
+   "play": [
+    320,
+    240
+   ],
+   "menu": [
+    256,
+    192
+   ]
+  },
+  "hud": {
+   "columns": 1,
+   "height": 70
+  },
+  "roles": [
+   {
+    "name": "P1",
+    "text": "You are Player 1. Follow the rules.",
+    "temperature": 0.2,
+    "seed": 101
+   },
+   {
+    "name": "P2",
+    "text": "You are Player 2. Follow the rules.",
+    "temperature": 0.4,
+    "seed": 202
+   },
+   {
+    "name": "P3",
+    "text": "You are Player 3. Follow the rules.",
+    "temperature": 0.6000000000000001,
+    "seed": 303
+   },
+   {
+    "name": "P4",
+    "text": "You are Player 4. Follow the rules.",
+    "temperature": 0.8,
+    "seed": 404
+   }
+  ],
+  "launch": [],
+  "boot": {
+   "until": 12134,
+   "in_play": true,
+   "pads": [
+    "START@284+14,START@384+14,START@484+14,START@634+14,START@734+14,START@834+14,START@934+14,START@1034+14,START@1134+14,A@1234+14,START@1334+14,START@1484+14,START@1634+14,A@1784+14,A@1934+14,A@2034+14,A@2134+14,A@2234+14,DOWN@2334+14,A@2434+14,A@2534+14,B@2634+14,B@2734+14,B@2834+14,B@2934+14,B@3034+14,B@3134+14,B@3234+14,START@3534+14,START@3634+14,START@3734+14,DOWN@3834+14,UP@3934+8,A@4034+8,A@4134+8,A@4284+8,A@4384+8,A@4484+8,A@4584+8,A@4684+8,A@4784+8,A@4884+8,A@4984+8,A@5134+8,A@5234+8,A@5334+8,A@5434+8,A@5534+8,A@5634+8,A@5784+8,A@5884+8,A@5984+8,A@6084+8,A@6184+8,A@6284+8,A@6384+8,A@6484+8,A@6584+8,A@6684+8,A@6784+8,A@6884+8,A@7034+8,A@7134+8,A@7234+8,A@7334+8,A@7434+8,A@7534+8,A@7634+8,A@7784+8,A@7884+8,A@7984+8,A@8084+8,A@8184+8,A@8284+8,A@8434+8,A@8584+8,A@8684+8,A@8784+8,A@8884+8,A@8984+8,A@9084+8,A@9184+8,A@9284+8,A@9384+8,A@9484+8,A@9584+8,A@9684+8,A@9784+8,A@9884+8,A@9984+8,A@10084+8,A@10184+8,A@10284+8,A@10384+8,A@10484+8,A@10584+8,A@10684+8,A@10784+8,A@10884+8,A@10984+8,A@11084+8,A@11184+8,A@11284+8,A@11384+8,A@11484+8,A@11584+8,A@11684+8,A@11834+8,A@11934+8,A@12034+8"
+   ],
+   "input": "START@284+14,START@384+14,START@484+14,START@634+14,START@734+14,START@834+14,START@934+14,START@1034+14,START@1134+14,A@1234+14,START@1334+14,START@1484+14,START@1634+14,A@1784+14,A@1934+14,A@2034+14,A@2134+14,A@2234+14,DOWN@2334+14,A@2434+14,A@2534+14,B@2634+14,B@2734+14,B@2834+14,B@2934+14,B@3034+14,B@3134+14,B@3234+14,START@3534+14,START@3634+14,START@3734+14,DOWN@3834+14,UP@3934+8,A@4034+8,A@4134+8,A@4284+8,A@4384+8,A@4484+8,A@4584+8,A@4684+8,A@4784+8,A@4884+8,A@4984+8,A@5134+8,A@5234+8,A@5334+8,A@5434+8,A@5534+8,A@5634+8,A@5784+8,A@5884+8,A@5984+8,A@6084+8,A@6184+8,A@6284+8,A@6384+8,A@6484+8,A@6584+8,A@6684+8,A@6784+8,A@6884+8,A@7034+8,A@7134+8,A@7234+8,A@7334+8,A@7434+8,A@7534+8,A@7634+8,A@7784+8,A@7884+8,A@7984+8,A@8084+8,A@8184+8,A@8284+8,A@8434+8,A@8584+8,A@8684+8,A@8784+8,A@8884+8,A@8984+8,A@9084+8,A@9184+8,A@9284+8,A@9384+8,A@9484+8,A@9584+8,A@9684+8,A@9784+8,A@9884+8,A@9984+8,A@10084+8,A@10184+8,A@10284+8,A@10384+8,A@10484+8,A@10584+8,A@10684+8,A@10784+8,A@10884+8,A@10984+8,A@11084+8,A@11184+8,A@11284+8,A@11384+8,A@11484+8,A@11584+8,A@11684+8,A@11834+8,A@11934+8,A@12034+8",
+   "note": "Absolute vblanks of a --fixed-clock run from boot, add-ons off; replayed headless on the 2026-12-16 build to this point."
+  }
+ }
+}

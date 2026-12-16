@@ -27,6 +27,18 @@ from PIL import Image, ImageGrab
 
 from blackbox_freeze import INPUT_LOCK, thaw_foreground
 
+
+def arguments(argv=None):
+    parser = argparse.ArgumentParser(description=__doc__.splitlines()[0])
+    parser.add_argument('--run-dir', default='.', help='folder holding the games, guides/ and the outputs')
+    parser.add_argument('--seconds', type=int, default=1800, help='the loop ends itself after this long')
+    return parser.parse_args(argv)
+
+
+# Let argparse print help before enforcing the interactive test host.
+if __name__ == '__main__':
+    cli_args = arguments()
+
 HERE = Path(__file__).resolve().parent
 HOST = os.environ.get('BLACKBOX_HOST', 'magnus').lower()
 assert os.environ['COMPUTERNAME'].lower() == HOST, f'game windows open on {HOST} only (BLACKBOX_HOST)'
@@ -51,17 +63,11 @@ def guide_launch(game):
 def launch(game, spec=None, out=None):
     """Start one game from the run folder. {run} and {state} are filled into args and env."""
     spec = guide_launch(game) if spec is None else spec
-    run = Path.cwd()
-    exe = run / spec.get('exe', f'{game}/{game}.exe')
-    state = Path(out or run, 'state').resolve()
-
-    def fill(text):
-        if '{state}' in text:
-            state.mkdir(exist_ok=True)
-        return text.replace('{run}', str(run)).replace('{state}', str(state))
-
-    command = [str(exe)] + [fill(word) for word in spec.get('args', [])]
-    env = dict(os.environ, **{key: fill(value) for key, value in spec.get('env', {}).items()})
+    from blackbox_profiles import launch_values
+    exe = Path.cwd() / spec.get('exe', f'{game}/{game}.exe')
+    args, overrides = launch_values(spec, out)
+    command = [str(exe), *args]
+    env = dict(os.environ, **overrides)
     log = Path(out, 'game.log') if out else Path(game + '.log')
     with open(log, 'ab') as stream:
         return sp.Popen(command, cwd=exe.parent, env=env, stdout=stream, stderr=stream,
@@ -258,11 +264,7 @@ def command_loop(seconds):
         close(proc)
 
 
-def main(argv=None):
-    parser = argparse.ArgumentParser(description=__doc__.splitlines()[0])
-    parser.add_argument('--run-dir', default='.', help='folder holding the games, guides/ and the outputs')
-    parser.add_argument('--seconds', type=int, default=1800, help='the loop ends itself after this long')
-    args = parser.parse_args(argv)
+def main(args):
     os.chdir(args.run_dir)
     with open('desktop.log', 'w', buffering=1) as log:
         sys.stdout = sys.stderr = log
@@ -270,4 +272,4 @@ def main(argv=None):
 
 
 if __name__ == '__main__':
-    main()
+    main(cli_args)

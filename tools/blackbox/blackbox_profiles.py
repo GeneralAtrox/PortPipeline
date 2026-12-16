@@ -21,6 +21,7 @@ VK_NAMES = {
     'LSHIFT': 0xA0, 'RSHIFT': 0xA1, 'LCTRL': 0xA2, 'RCTRL': 0xA3,
     'LALT': 0xA4, 'RALT': 0xA5,
     **{f'F{n}': 0x6F + n for n in range(1, 13)},
+    **{f'NUM{n}': 0x60 + n for n in range(10)},  # VK_NUMPAD0..9
 }
 
 CONSOLE_ALIASES = {
@@ -41,8 +42,16 @@ CONSOLE_ALIASES = {
     'windows': 'pc',
 }
 
+CAPABILITIES = dict.fromkeys((
+    'skip_launcher', 'rom_arg', 'load_state', 'save_state', 'audio_dump', 'fixed_clock',
+    'step_ipc', 'rdc_frame', 'retail_parity', 'data_dir', 'settings_none', 'no_dialog', 'dump_hashes',
+), False)
+CAPABILITIES['transport'] = 'window'
+
 DEFAULT_HOLD = {'tap': 0.11, 'menu': 0.15, 'play': 0.35}
 WASD = {'UP': 'W', 'DOWN': 'S', 'LEFT': 'A', 'RIGHT': 'D'}
+# The right stick (camera) is the kit's numpad 4/6/8/2 (port/base/input_kbm_layout.h).
+CAM = {'CAM_LEFT': 'NUM4', 'CAM_RIGHT': 'NUM6', 'CAM_UP': 'NUM8', 'CAM_DOWN': 'NUM2'}
 
 CONSOLE_PROFILES = {
     'n64': {
@@ -55,6 +64,7 @@ CONSOLE_PROFILES = {
             'START': 'ENTER', 'A': 'X', 'B': 'Z',
             'C_UP': 'I', 'C_DOWN': 'K', 'C_LEFT': 'J', 'C_RIGHT': 'L',
             'L': 'Q', 'R': 'E', 'Z': 'LSHIFT',
+            'CAM_LEFT': 'J', 'CAM_RIGHT': 'L', 'CAM_UP': 'I', 'CAM_DOWN': 'K',
         },
         'tap_buttons': ['START', 'A', 'B', 'L', 'R', 'Z', 'C_UP', 'C_DOWN', 'C_LEFT', 'C_RIGHT'],
         'hold': dict(DEFAULT_HOLD),
@@ -68,7 +78,8 @@ CONSOLE_PROFILES = {
         'system_role': 'Play the Dreamcast game from the current screenshot.',
         'frame_size': [320, 240],
         'play_button': None,
-        'keys': {**WASD, 'START': 'ENTER', 'A': 'Z', 'B': 'X', 'X': 'C', 'Y': 'V', 'L': 'Q', 'R': 'E'},
+        'keys': {**WASD, 'START': 'ENTER', 'A': 'Z', 'B': 'X', 'X': 'C', 'Y': 'V', 'L': 'Q', 'R': 'E',
+                 'CAM_LEFT': 'Q', 'CAM_RIGHT': 'E'},
         'tap_buttons': ['START', 'A', 'B', 'X', 'Y', 'L', 'R'],
         'hold': dict(DEFAULT_HOLD),
         'controls': {
@@ -85,6 +96,7 @@ CONSOLE_PROFILES = {
             **WASD,
             'START': 'ENTER', 'A': 'Z', 'B': 'X', 'C': 'C',
             'X': 'J', 'Y': 'K', 'Z': 'L', 'L': 'Q', 'R': 'E',
+            'CAM_LEFT': 'Q', 'CAM_RIGHT': 'E',
         },
         'tap_buttons': ['START', 'A', 'B', 'C', 'X', 'Y', 'Z', 'L', 'R'],
         'hold': dict(DEFAULT_HOLD),
@@ -103,6 +115,7 @@ CONSOLE_PROFILES = {
             'START': 'ENTER', 'A': 'X', 'B': 'Z', 'X': 'C', 'Y': 'V',
             'Z': 'LSHIFT', 'L': 'Q', 'R': 'E',
             'C_UP': 'I', 'C_DOWN': 'K', 'C_LEFT': 'J', 'C_RIGHT': 'L',
+            **CAM,
         },
         'tap_buttons': ['START', 'A', 'B', 'X', 'Y', 'Z', 'L', 'R', 'C_UP', 'C_DOWN', 'C_LEFT', 'C_RIGHT'],
         'hold': dict(DEFAULT_HOLD),
@@ -146,6 +159,7 @@ CONSOLE_PROFILES = {
             **WASD,
             'START': 'ENTER', 'BACK': 'BACKSPACE', 'A': 'X', 'B': 'Z', 'X': 'C', 'Y': 'V',
             'BLACK': 'J', 'WHITE': 'K', 'LT': 'Q', 'RT': 'E',
+            **CAM,
         },
         'tap_buttons': ['START', 'BACK', 'A', 'B', 'X', 'Y', 'BLACK', 'WHITE', 'LT', 'RT'],
         'hold': dict(DEFAULT_HOLD),
@@ -163,6 +177,7 @@ CONSOLE_PROFILES = {
             **WASD,
             'START': 'ENTER', 'BACK': 'BACKSPACE', 'A': 'X', 'B': 'Z', 'X': 'C', 'Y': 'V',
             'LB': 'Q', 'RB': 'E', 'LT': 'J', 'RT': 'K',
+            **CAM,
         },
         'tap_buttons': ['START', 'BACK', 'A', 'B', 'X', 'Y', 'LB', 'RB', 'LT', 'RT'],
         'hold': dict(DEFAULT_HOLD),
@@ -181,6 +196,7 @@ CONSOLE_PROFILES = {
             'CONFIRM': 'ENTER', 'CANCEL': 'ESC', 'START': 'ENTER', 'A': 'ENTER', 'B': 'ESC',
             'SPACE': 'SPACE', 'TAB': 'TAB', 'SHIFT': 'LSHIFT',
             'E': 'E', 'F': 'F', 'Q': 'Q', 'R': 'R',
+            **CAM,
         },
         'tap_buttons': ['CONFIRM', 'CANCEL', 'START', 'A', 'B', 'SPACE', 'TAB', 'E', 'F', 'Q', 'R'],
         'hold': dict(DEFAULT_HOLD),
@@ -231,17 +247,14 @@ def load_console_profile(name, run_dir=None):
 
     profile = copy.deepcopy(CONSOLE_PROFILES.get(console, CONSOLE_PROFILES['pc']))
     profile['console'] = console
+    profile['capabilities'] = CAPABILITIES.copy()
     if custom_path.exists():
         extra = json.loads(custom_path.read_text(encoding='utf-8-sig'))
         for field in ('label', 'system_role', 'frame_size', 'play_button', 'tap_buttons'):
             if field in extra:
                 profile[field] = copy.deepcopy(extra[field])
-        if 'keys' in extra:
-            profile['keys'].update(extra['keys'])
-        if 'hold' in extra:
-            profile['hold'].update(extra['hold'])
-        if 'controls' in extra:
-            profile['controls'].update(extra['controls'])
+        for field in ('keys', 'hold', 'controls', 'capabilities'):
+            profile[field].update(extra.get(field, {}))
     profile['keys'] = resolve_keys(profile['keys'])
     profile['frame_size'] = tuple(profile['frame_size'])
     profile['play_button'] = tuple(profile['play_button']) if profile['play_button'] is not None else None
@@ -284,39 +297,81 @@ def resolve_route(route, console=None, run_dir=None):
     controls.update({k: v for k, v in game_controls.items() if k not in ('keys', 'hold', 'tap_buttons')})
     merged['controls'] = controls
 
-    keys = dict(profile['keys'])
-    if 'keys' in game_controls:
-        keys.update(resolve_keys(game_controls['keys']))
-    elif 'keys' in merged:
-        keys.update(resolve_keys(merged['keys']))
-
-    tap_buttons = set(profile['tap_buttons'])
-    if 'tap_buttons' in game_controls:
-        tap_buttons = set(game_controls['tap_buttons'])
-
-    hold = dict(profile['hold'])
-    if 'hold' in game_controls:
-        hold.update(game_controls['hold'])
-
-    frame_size = tuple(merged['frame_size']) if 'frame_size' in merged else profile['frame_size']
-    system_role = merged.get('system_role', profile['system_role'])
-    play_button = profile['play_button']
-    if 'launch' in merged and 'play_button' in merged['launch']:
-        pb = merged['launch']['play_button']
-        play_button = tuple(pb) if pb is not None else None
-
+    profile['keys'].update(resolve_keys(game_controls.get('keys', merged.get('keys', {}))))
+    profile['hold'].update(game_controls.get('hold', {}))
+    profile['tap_buttons'] = set(game_controls.get('tap_buttons', profile['tap_buttons']))
+    profile['frame_size'] = tuple(merged.get('frame_size', profile['frame_size']))
+    profile['system_role'] = merged.get('system_role', profile['system_role'])
+    caps = profile['capabilities']
+    overrides = merged.get('capabilities', {})
+    if 'transport' in overrides:
+        caps['step_ipc'] = False
+    caps.update(overrides)
+    for key, value in caps.items():
+        if key == 'transport' or (key == 'rom_arg' and isinstance(value, str) and value.startswith('--')):
+            continue
+        if key not in CAPABILITIES or not isinstance(value, bool):
+            raise ValueError(f'invalid capability {key}={value!r}')
+    if caps['transport'] not in ('window', 'step_ipc'):
+        raise ValueError('capabilities.transport must be window or step_ipc')
+    if caps.get('step_ipc'):
+        caps['transport'] = 'step_ipc'
+    button = merged.get('launch', {}).get('play_button', profile['play_button'])
+    profile['play_button'] = tuple(button) if button and not caps.get('skip_launcher') else None
     merged['console'] = profile['console']
-    merged['_profile'] = {
-        'console': profile['console'],
-        'label': profile['label'],
-        'system_role': system_role,
-        'frame_size': frame_size,
-        'play_button': play_button,
-        'keys': keys,
-        'tap_buttons': tap_buttons,
-        'hold': hold,
-    }
+    merged['capabilities'] = caps
+    merged['_profile'] = profile
     return merged
+
+
+def build_launch_args(profile, guide, out, pipe=None):
+    """Only offer declared flags. Explicit launch.args override generated options."""
+    spec = guide.get('launch', {})
+    caps = {**profile.get('capabilities', {}), **guide.get('capabilities', {})}
+    args = list(spec.get('args', []))
+    supplied = {arg.split('=', 1)[0] for arg in args}
+    generated = []
+    out = Path(out).resolve()
+    if caps.get('rom_arg'):
+        flag = caps['rom_arg'] if isinstance(caps['rom_arg'], str) else '--rom'
+        rom = spec.get('rom', guide.get('rom'))
+        if flag not in supplied and rom:
+            for item in rom if isinstance(rom, list) else [rom]:
+                generated.extend([flag, str(item)])
+    for key in ('skip_launcher', 'no_dialog', 'fixed_clock', 'retail_parity', 'settings_none'):
+        flag = '--settings' if key == 'settings_none' else '--' + key.replace('_', '-')
+        if caps.get(key) and flag not in supplied:
+            generated.extend([flag, 'none'] if key == 'settings_none' else [flag])
+    defaults = dict(data_dir=out / 'data', load_state=None, save_state=out / 'save.state',
+                    audio_dump=out / 'mix.wav', dump_hashes=out / 'frames.txt', rdc_frame=None)
+    for key, default in defaults.items():
+        flag = '--' + key.replace('_', '-')
+        if not caps.get(key) or flag in supplied:
+            continue
+        value = spec.get(key, guide.get(key, default))
+        if value is not None:
+            generated.extend([flag, str(value)])
+            if key == 'rdc_frame' and '--rdc-out' not in supplied:
+                generated.extend(['--rdc-out', str(out)])
+    if caps.get('transport') == 'step_ipc' or caps.get('step_ipc'):
+        if not pipe or '--step-ipc' in supplied:
+            raise ValueError('the runner must supply a unique step pipe')
+        generated.extend(['--step-ipc', str(pipe)])
+    return generated + args
+
+
+def launch_values(spec, out):
+    """Resolve run-relative placeholders for both transports."""
+    run = Path.cwd()
+    state = Path(out or run, 'state').resolve()
+
+    def fill(text):
+        if '{state}' in text:
+            state.mkdir(exist_ok=True)
+        return text.replace('{run}', str(run)).replace('{state}', str(state))
+
+    return ([fill(word) for word in spec.get('args', [])],
+            {key: fill(value) for key, value in spec.get('env', {}).items()})
 
 
 def load_game_route(game, console=None, run_dir=None):

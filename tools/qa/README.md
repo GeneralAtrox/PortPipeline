@@ -1,28 +1,38 @@
 # Native-port QA suite
 
-Automated playtesting **for Phangrade's native ports**: builds we compile ourselves, which can run
-headless on a fixed clock, be stopped between frames, have their memory read and replay a recording
-exactly.
+The native sweeps and [black-box runner](../blackbox/README.md) share model presets,
+reference comparison and GPU triage. `blackbox_vlm.py` runs the same screenshot-based
+session over a real window or `StepGame`. Its console and game profiles declare supported
+[CLI flags and pipe protocol](../blackbox/RECOMP_TESTING_CLI_GUIDE.md). Native co-op
+and the boot mapper also use `StepGame`. The N64 explorer below adds RAM watches,
+checkpoint backtracking and route search.
 
-For a build we cannot instrument (someone else's recompilation, an executable with a window and no
-IPC), use [`tools/blackbox`](../blackbox/README.md) instead.
+## Four-stage runs
 
-| | This suite (`tools/qa`) | Black-box (`tools/blackbox`) |
-|---|---|---|
-| Target | our native ports | external windowed builds |
-| Sees | the port's frame and guest RAM | a screenshot of a window |
-| Acts | pad input over a named pipe | keystrokes |
-| Clock | frozen while the model thinks | runs in real time |
-| Windows and focus | none, headless | opens windows, takes focus: test machine only |
-| Proof | a recording that replays without the model | frames and a decision log |
+```powershell
+py -3.12 tools/qa/run_4stage.py --game all --dry-run
+py -3.12 tools/qa/run_4stage.py --game <slug> --stages 1,2,3,4 --minutes 5 --vlm-preset alienware-volume
+```
 
-There are two halves: the **all-levels sweep** (no model) and the **autonomous explorer** (a local
-vision model steers).
+`--game` accepts a library key, scene slug or `all` for installed Dreamcast, Saturn, GameCube,
+GBA, Xbox and Xbox 360 games. Stage 0 checks freshness and skips prior passes unless `--force` is set.
+
+1. Distil and verify the boot route, or run the Xbox 360 guide script.
+2. Sweep levels against emulator references and triage flagged checkpoints.
+3. Play solo with add-ons off and check logs and recorded audio on replay.
+4. Play co-op with add-ons on, repeat the gates and check declared Dreamcast or Xbox network peers.
+
+Stages 3 and 4 share one local server. Set `LLAMA_SERVER`, `VLM_MODEL` and `VLM_MMPROJ`,
+or supply `--endpoint URL` for fallback. `--dry-run` prints commands without launching them.
+The default output folder `.work/qa4/` contains `qa_4stage_summary.json` and `QA_4STAGE_REPORT.md`.
+Exit 1 indicates failure and 2 indicates blocked checks when none failed.
 
 ## Files
 
 | File | Does |
 |---|---|
+| `ref_compare.py` | Score one native image against `--reference` or `--checkpoint`, or match a `--native` folder to `--ref-dir` within `--window N`. |
+| `rdc_inspect.py` | Triage a checkpoint, capture an external `--exe` or extract `passes.json` from `--rdc-input` XML/RDC. |
 | `level_census.py` | Finds a disc's 3D level files from their vertex data, offline. |
 | `level_containers.py`, `level_vertices.py`, `level_x360.py` | Its unpackers and vertex detector. |
 | `level_finder.py` | Decides how each level is forced, and writes the sweep manifest. |
@@ -33,7 +43,7 @@ vision model steers).
 | `vlm_pool.py` | Many sessions on one model server: fanout or beam. |
 | `vlm_workers.py`, `vlm_endpoint.py`, `vlm_step.py` | The request queue, endpoints, port processes and step backends. |
 | `vlm_steer.py`, `cycle_guard.py` | The ten fixed steering profiles and the loop breaker. |
-| `magnus_vlm.py` | Holds a `llama-server` for one job, on this machine or over ssh. |
+| `magnus_vlm.py` | Owns server commands and presets for both runners. Holds a local or SSH server for one job. |
 | `playtest_summary.py` | One report of a run for the agent that acts on it. |
 | `n64_build.py`, `n64_parallel.py`, `save_fuzz.py` | N64 QA builds, the second N64 reference, bad-save cases. |
 

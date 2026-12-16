@@ -1,0 +1,146 @@
+{
+ "game": "robopit",
+ "title": "Robo Pit (Saturn)",
+ "console": "saturn",
+ "schema": "s is the scene, a is the action (one input for ONE player).",
+ "frame_size": [
+  320,
+  240
+ ],
+ "camera": {
+  "enabled": false
+ },
+ "controls": {
+  "buttons": [
+   "WAIT",
+   "START",
+   "A",
+   "B",
+   "C",
+   "UP",
+   "DOWN",
+   "LEFT",
+   "RIGHT",
+   "UP_LEFT",
+   "UP_RIGHT",
+   "DOWN_LEFT",
+   "DOWN_RIGHT"
+  ],
+  "prompts": [
+   "Saturn pad. A = left arm, B = right arm, UP forward, LEFT/RIGHT turn. Never press START during play: it pauses the game. WAIT presses nothing."
+  ]
+ },
+ "actions": {
+  "WAIT": [],
+  "START": [
+   "START"
+  ],
+  "A": [
+   "A"
+  ],
+  "B": [
+   "B"
+  ],
+  "C": [
+   "C"
+  ],
+  "UP": [
+   "UP"
+  ],
+  "DOWN": [
+   "DOWN"
+  ],
+  "LEFT": [
+   "LEFT"
+  ],
+  "RIGHT": [
+   "RIGHT"
+  ],
+  "UP_LEFT": [
+   "UP",
+   "LEFT"
+  ],
+  "UP_RIGHT": [
+   "UP",
+   "RIGHT"
+  ],
+  "DOWN_LEFT": [
+   "DOWN",
+   "LEFT"
+  ],
+  "DOWN_RIGHT": [
+   "DOWN",
+   "RIGHT"
+  ]
+ },
+ "frames": {
+  "move": 22,
+  "attack": 8,
+  "jump": 12,
+  "menu": 6,
+  "settle": 6
+ },
+ "steps": [
+  {
+   "id": "menus",
+   "goal": "START, load the robot from system memory, FIGHT, pick the enemy, FIGHT."
+  },
+  {
+   "id": "play",
+   "goal": "Manual Fight: close in, face the opponent and punch with A and B."
+  }
+ ],
+ "rules": "Turn back when the arena edge warns. Choose FIGHT, not AUTO FIGHT: auto ignores the pad.",
+ "coop": {
+  "image": {
+   "play": [
+    320,
+    240
+   ],
+   "menu": [
+    256,
+    192
+   ]
+  },
+  "hud": {
+   "columns": 1,
+   "height": 70
+  },
+  "roles": [
+   {
+    "name": "P1",
+    "text": "You are Player 1. Follow the rules.",
+    "temperature": 0.2,
+    "seed": 101
+   },
+   {
+    "name": "P2",
+    "text": "You are Player 2. Follow the rules.",
+    "temperature": 0.4,
+    "seed": 202
+   },
+   {
+    "name": "P3",
+    "text": "You are Player 3. Follow the rules.",
+    "temperature": 0.6000000000000001,
+    "seed": 303
+   },
+   {
+    "name": "P4",
+    "text": "You are Player 4. Follow the rules.",
+    "temperature": 0.8,
+    "seed": 404
+   }
+  ],
+  "launch": [],
+  "boot": {
+   "until": 4412,
+   "in_play": true,
+   "pads": [
+    "START@1050+4,START@1450+4,DOWN@1620+4,DOWN@1645+4,DOWN@1670+4,DOWN@1695+4,DOWN@1720+4,DOWN@1745+4,DOWN@1770+4,DOWN@1795+4,DOWN@1820+4,A@1870+5,A@2070+5,UP@2170+4,A@2230+5,A@2400+5,UP@2500+4,UP@2525+4,UP@2550+4,UP@2575+4,UP@2600+4,UP@2625+4,UP@2650+4,UP@2675+4,A@2750+5,DOWN@2850+4,A@2950+5,DOWN@3150+4,A@3200+5,RIGHT@3300+4,RIGHT@3360+4,B@3450+5,UP@3550+4,A@3650+5,DOWN@3800+4,DOWN@3850+4,UP@3900+4,A@4000+5,UP@4290+55,A@4301+7"
+   ],
+   "input": "START@1050+4,START@1450+4,DOWN@1620+4,DOWN@1645+4,DOWN@1670+4,DOWN@1695+4,DOWN@1720+4,DOWN@1745+4,DOWN@1770+4,DOWN@1795+4,DOWN@1820+4,A@1870+5,A@2070+5,UP@2170+4,A@2230+5,A@2400+5,UP@2500+4,UP@2525+4,UP@2550+4,UP@2575+4,UP@2600+4,UP@2625+4,UP@2650+4,UP@2675+4,A@2750+5,DOWN@2850+4,A@2950+5,DOWN@3150+4,A@3200+5,RIGHT@3300+4,RIGHT@3360+4,B@3450+5,UP@3550+4,A@3650+5,DOWN@3800+4,DOWN@3850+4,UP@3900+4,A@4000+5,UP@4290+55,A@4301+7",
+   "note": "Absolute vblanks of a --fixed-clock run from boot, add-ons off; replayed headless on the 2026-12-16 build to this point."
+  }
+ }
+}

@@ -2,9 +2,13 @@
 Nearest existing: tools/launcher_check.ps1 - reads a launcher's controls; it captures and sends nothing.
 """
 import ctypes
+import threading
 import time
+from contextlib import contextmanager
 from ctypes import wintypes
 
+import numpy as np
+import psutil
 from PIL import Image
 
 from blackbox_freeze import INPUT_LOCK
@@ -108,3 +112,138 @@ def post_key(hwnd, action, hold, keys=None):
     PostMessageW(hwnd, WM_KEYDOWN, virtual, 1 | scan << 16)
     time.sleep(hold)
     PostMessageW(hwnd, WM_KEYUP, virtual, 1 | scan << 16 | 0xC0000000)
+
+
+FRESH = 0.12                 # a capture this recent is reused, not taken again
+
+
+class AttachedProc:
+    """Minimal Popen-compatible wrapper around an already-running process."""
+
+    def __init__(self, pid):
+        self.pid = int(pid)
+        self._proc = psutil.Process(self.pid)
+
+    def poll(self):
+        return None if self._proc.is_running() and self._proc.status() != psutil.STATUS_ZOMBIE else 0
+
+
+def find_attached(desktop, spec):
+    """Attach to an already-running game by PID or process/window-title substring."""
+    target = str(spec).strip()
+    if target.isdigit():
+        proc = AttachedProc(int(target))
+        if not desktop.windows(proc):
+            raise RuntimeError(f'attached pid {proc.pid} has no visible window')
+        return proc
+    needle = target.lower()
+    for p in psutil.process_iter(['pid', 'name']):
+        try:
+            proc = AttachedProc(p.info['pid'])
+        except psutil.Error:
+            continue
+        name = (p.info.get('name') or '').lower()
+        wins = desktop.windows(proc)
+        if not wins:
+            continue
+        if needle in name or any(needle in desktop.title(h).lower() for h in wins):
+            return proc
+    raise RuntimeError(f'no running game window matched {spec!r}')
+
+
+class Window:
+    """A live window can reuse a frame from the evidence thread."""
+    clock = staticmethod(time.perf_counter)
+    pause = staticmethod(time.sleep)
+
+    def __init__(self):
+        self.lock = threading.Lock()
+        self.is_frozen = False
+        self.frame = None           # (perf_counter at capture start, image)
+        self.reused = 0             # captures taken from another thread's frame
+
+    def grab(self, since=None):
+        """A frame, or None while frozen (capturing a frozen window would hang).
+
+        With `since`, another thread's capture is reused if it began at or after
+        that time and is at most FRESH seconds old."""
+        with self.lock:
+            if self.is_frozen:
+                return None
+            stamp = time.perf_counter()
+            if since is not None and self.frame is not None:
+                taken, image = self.frame
+                if taken >= since and stamp - taken <= FRESH:
+                    self.reused += 1
+                    return image
+            image = self._grab()
+            image.info['taken'] = stamp
+            self.frame = (stamp, image)
+            return image
+
+    def describe(self):
+        return {}
+
+    @contextmanager
+    def think(self, freezer):
+        if freezer is None:
+            yield
+            return
+        with self.lock:           # waits for any capture in progress
+            self.is_frozen = True
+        try:
+            with freezer.frozen(self.pids()):
+                yield
+        finally:
+            self.is_frozen = False
+
+
+class GameWindow(Window):
+    def __init__(self, desktop, proc, input_mode, frame_size=(320, 240), keys=None):
+        super().__init__()
+        self.desktop = desktop
+        self.proc = proc
+        self.input_mode = input_mode
+        self.frame_size = tuple(frame_size)
+        self.keys = dict(KEYS if keys is None else keys)
+        self.latest = {}
+
+    def hwnd(self):
+        found = self.desktop.windows(self.proc)
+        if not found:
+            raise RuntimeError(f'no window, exit code {self.proc.poll()}')
+        return found[0]
+
+    def _grab(self):
+        return window_image(self.hwnd()).resize(self.frame_size, Image.Resampling.LANCZOS)
+
+    def describe(self):
+        return dict(self.latest)
+
+    def send(self, action, hold):
+        if action == 'WAIT':
+            time.sleep(hold)
+        elif self.input_mode == 'post':
+            post_key(self.hwnd(), action, hold, keys=self.keys)
+        else:
+            with INPUT_LOCK:
+                self.desktop.key(self.proc, self.keys[action], hold)
+
+    def pids(self):
+        children = psutil.Process(self.proc.pid).children(recursive=True)
+        return [self.proc.pid] + [child.pid for child in children]
+
+    def alive(self):
+        return self.proc.poll() is None
+
+
+def press_play(desktop, proc, window, out, button):
+    """Click the launcher's Play button, refusing a greyed-out one (no ROM accepted)."""
+    launcher = window_image(window.hwnd())
+    launcher.save(out / 'launcher.png')
+    x, y = int(button[0] * 100), int(button[1] * 100)
+    pixels = np.array(launcher.resize((100, 100))).astype(float)[y - 2:y + 2, x - 8:x + 8]
+    if (pixels[:, :, 0] - pixels[:, :, 2]).mean() < 50:
+        raise RuntimeError('Play not enabled. Verify ROM in launcher first.')
+    with INPUT_LOCK:
+        desktop.click(proc, *button)

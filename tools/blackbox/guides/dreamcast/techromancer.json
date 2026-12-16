@@ -1,0 +1,130 @@
+{
+ "game": "techromancer",
+ "title": "Tech Romancer (Dreamcast)",
+ "console": "dreamcast",
+ "schema": "s is the scene, a is the action (one input for ONE player).",
+ "frame_size": [
+  320,
+  240
+ ],
+ "camera": {
+  "enabled": false
+ },
+ "controls": {
+  "buttons": [
+   "WAIT",
+   "START",
+   "A",
+   "B",
+   "X",
+   "Y",
+   "UP",
+   "DOWN",
+   "LEFT",
+   "RIGHT"
+  ],
+  "prompts": [
+   "Dreamcast pad. X = attack, A = guard/confirm, B = attack, Y = special. LEFT/RIGHT walk, UP jumps. Never press START during play: it pauses the game. WAIT presses nothing."
+  ]
+ },
+ "actions": {
+  "WAIT": [],
+  "START": [
+   "START"
+  ],
+  "A": [
+   "A"
+  ],
+  "B": [
+   "B"
+  ],
+  "X": [
+   "X"
+  ],
+  "Y": [
+   "Y"
+  ],
+  "UP": [
+   "UP"
+  ],
+  "DOWN": [
+   "DOWN"
+  ],
+  "LEFT": [
+   "LEFT"
+  ],
+  "RIGHT": [
+   "RIGHT"
+  ]
+ },
+ "frames": {
+  "move": 22,
+  "attack": 8,
+  "jump": 12,
+  "menu": 6,
+  "settle": 6
+ },
+ "steps": [
+  {
+   "id": "menus",
+   "goal": "A selects Arrange, the mech and Story mode. Wait through the story scenes."
+  },
+  {
+   "id": "play",
+   "goal": "Story mode: walk to the enemy robot and attack; use the special when the gauge is full."
+  }
+ ],
+ "rules": "On Continue press START.",
+ "coop": {
+  "image": {
+   "play": [
+    320,
+    240
+   ],
+   "menu": [
+    256,
+    192
+   ]
+  },
+  "hud": {
+   "columns": 1,
+   "height": 70
+  },
+  "roles": [
+   {
+    "name": "P1",
+    "text": "You are Player 1. Follow the rules.",
+    "temperature": 0.2,
+    "seed": 101
+   },
+   {
+    "name": "P2",
+    "text": "You are Player 2. Follow the rules.",
+    "temperature": 0.4,
+    "seed": 202
+   },
+   {
+    "name": "P3",
+    "text": "You are Player 3. Follow the rules.",
+    "temperature": 0.6000000000000001,
+    "seed": 303
+   },
+   {
+    "name": "P4",
+    "text": "You are Player 4. Follow the rules.",
+    "temperature": 0.8,
+    "seed": 404
+   }
+  ],
+  "launch": [],
+  "boot": {
+   "until": 5815,
+   "in_play": true,
+   "pads": [
+    "START@285+14,START@415+14,START@675+14,START@805+14,START@935+14,START@1195+14,START@1325+14,START@1585+14,START@1845+14,START@2041+14,START@2171+14,START@2301+14,START@2497+14,A@3797+14,A@3993+14,A@4189+14,A@4319+14,A@4449+14,A@4579+14,A@4775+14,A@4905+14,A@5035+14,A@5165+14,A@5295+14,A@5425+14,A@5555+14,A@5685+14"
+   ],
+   "input": "START@285+14,START@415+14,START@675+14,START@805+14,START@935+14,START@1195+14,START@1325+14,START@1585+14,START@1845+14,START@2041+14,START@2171+14,START@2301+14,START@2497+14,A@3797+14,A@3993+14,A@4189+14,A@4319+14,A@4449+14,A@4579+14,A@4775+14,A@4905+14,A@5035+14,A@5165+14,A@5295+14,A@5425+14,A@5555+14,A@5685+14",
+   "note": "Absolute vblanks of a --fixed-clock run from boot, add-ons off; replayed headless on the 2026-12-16 build to this point."
+  }
+ }
+}

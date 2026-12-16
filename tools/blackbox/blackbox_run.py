@@ -1,4 +1,4 @@
-"""One job (game, trial, label) on a real game window. `desktop` is desktop.py (test machine only).
+"""One job (game, trial, label) using the profile's window or StepGame transport.
 Nearest existing: tools/qa_sweep.py - headless captures of our own ports; this plays any window.
 """
 import json
@@ -9,15 +9,13 @@ import traceback
 from pathlib import Path
 
 import numpy as np
-import psutil
-from PIL import Image
 
-import blackbox_win as win
-from blackbox_profiles import load_game_route
-from blackbox_session import Session, Window
+from blackbox_profiles import build_launch_args, launch_values, load_game_route
+from blackbox_step import StepGame, StepWindow
+from blackbox_report import ScreenWatch, write_reports
+from blackbox_session import MACRO, PAIR_GAP, Session
 
 now = time.perf_counter
-PLAY_BUTTON = (.88, .93)     # the recompiled games' launcher, as fractions of its window
 
 
 def write(path, data):
@@ -29,112 +27,48 @@ def emit(stream, data):
     stream.flush()
 
 
-class AttachedProc:
-    """Minimal Popen-compatible wrapper around an already-running process."""
-
-    def __init__(self, pid):
-        self.pid = int(pid)
-        self._proc = psutil.Process(self.pid)
-
-    def poll(self):
-        return None if self._proc.is_running() and self._proc.status() != psutil.STATUS_ZOMBIE else 0
-
-
-def find_attached(desktop, spec):
-    """Attach to an already-running game by PID or process/window-title substring."""
-    target = str(spec).strip()
-    if target.isdigit():
-        proc = AttachedProc(int(target))
-        if not desktop.windows(proc):
-            raise RuntimeError(f'attached pid {proc.pid} has no visible window')
-        return proc
-    needle = target.lower()
-    for p in psutil.process_iter(['pid', 'name']):
-        try:
-            proc = AttachedProc(p.info['pid'])
-        except psutil.Error:
-            continue
-        name = (p.info.get('name') or '').lower()
-        wins = desktop.windows(proc)
-        if not wins:
-            continue
-        if needle in name or any(needle in desktop.title(h).lower() for h in wins):
-            return proc
-    raise RuntimeError(f'no running game window matched {spec!r}')
-
-
-class GameWindow(Window):
-    def __init__(self, desktop, proc, input_mode, frame_size=(320, 240), keys=None):
-        super().__init__()
-        self.desktop = desktop
-        self.proc = proc
-        self.input_mode = input_mode
-        self.frame_size = tuple(frame_size)
-        self.keys = dict(win.KEYS if keys is None else keys)
-        self.latest = {}
-
-    def hwnd(self):
-        found = self.desktop.windows(self.proc)
-        if not found:
-            raise RuntimeError(f'no window, exit code {self.proc.poll()}')
-        return found[0]
-
-    def _grab(self):
-        return win.window_image(self.hwnd()).resize(self.frame_size, Image.Resampling.LANCZOS)
-
-    def describe(self):
-        return dict(self.latest)
-
-    def send(self, action, hold):
-        if action == 'WAIT':
-            time.sleep(hold)
-        elif self.input_mode == 'post':
-            win.post_key(self.hwnd(), action, hold, keys=self.keys)
-        else:
-            with win.INPUT_LOCK:
-                self.desktop.key(self.proc, self.keys[action], hold)
-
-    def pids(self):
-        children = psutil.Process(self.proc.pid).children(recursive=True)
-        return [self.proc.pid] + [child.pid for child in children]
-
-    def alive(self):
-        return self.proc.poll() is None
-
-
 class Recorder(threading.Thread):
-    """Saves evidence frames about four times a second; pauses while the game is frozen."""
+    """Saves evidence frames about four times a second; pauses while the game is frozen. A ScreenWatch, if given,
+    sees every frame for the screen-state, stall and hang record."""
 
-    def __init__(self, window, out, base, errors):
+    def __init__(self, window, out, base, errors, watch=None):
         super().__init__(daemon=True)
-        self.window, self.out, self.base, self.errors = window, out, base, errors
+        self.window, self.out, self.base, self.errors, self.watch = window, out, base, errors, watch
         self.stopped = threading.Event()
         self.count = 0
+        self.previous = None
+
+    def save(self, image, seconds, frame=None):
+        luma = np.array(image.convert('L'), dtype=np.float32)
+        diff = float(np.abs(luma - self.previous).mean()) if self.previous is not None else None
+        self.previous = luma
+        index = self.count if frame is None else frame
+        name = f'f{index:04}.png'
+        image.save(self.out / name, compress_level=2)
+        record = dict(frame=name, s=seconds, diff=diff, black=bool((luma < 12).mean() > .985))
+        if frame is None:
+            record['title'] = self.window.desktop.title(self.window.hwnd())
+        else:
+            record['vblank'] = frame
+        if self.watch:
+            record.update(self.watch.observe(image, seconds))
+        with (self.out / 'frames.jsonl').open('a') as log:
+            emit(log, record)
+        self.window.latest = record
+        self.count += 1
 
     def run(self):
-        previous = None
-        with (self.out / 'frames.jsonl').open('w') as log:
-            while not self.stopped.is_set():
-                stamp = now()
-                try:
-                    image = self.window.grab()
-                    if image is not None:
-                        luma = np.array(image.convert('L'), dtype=np.float32)
-                        diff = float(np.abs(luma - previous).mean()) if previous is not None else None
-                        previous = luma
-                        name = f'f{self.count:04}.png'
-                        image.save(self.out / name, compress_level=2)
-                        record = dict(frame=name, s=now() - self.base, diff=diff,
-                                      black=bool((luma < 12).mean() > .985),
-                                      title=self.window.desktop.title(self.window.hwnd()))
-                        emit(log, record)
-                        self.window.latest = record
-                        self.count += 1
-                except Exception as error:
-                    self.errors.append([now() - self.base, str(error)])
-                    if not self.window.alive():
-                        return
-                self.stopped.wait(max(.01, .25 - (now() - stamp)))
+        while not self.stopped.is_set():
+            stamp = now()
+            try:
+                image = self.window.grab()
+                if image is not None:
+                    self.save(image, now() - self.base)
+            except Exception as error:
+                self.errors.append([now() - self.base, str(error)])
+                if not self.window.alive():
+                    return
+            self.stopped.wait(max(.01, .25 - (now() - stamp)))
 
 
 def gpu_meter(out, start):
@@ -142,7 +76,7 @@ def gpu_meter(out, start):
     try:
         meter = sp.Popen(['nvidia-smi', '--query-gpu=memory.used', '--format=csv,noheader,nounits',
                           '-lms', '100'], stdout=sp.PIPE, text=True,
-                         creationflags=sp.CREATE_NO_WINDOW)
+                         creationflags=getattr(sp, "CREATE_NO_WINDOW", 0))
     except OSError:
         return None
 
@@ -156,14 +90,19 @@ def gpu_meter(out, start):
     return meter
 
 
-def replay(window, recorder, mapping, log, base):
+def replay(window, mapping, log, base):
     for act in mapping['inputs']:
-        time.sleep(max(0, base + act['replay_s'] - now()))
-        sent = now() - base
+        window.pause(max(0, base + act['replay_s'] - window.clock()))
+        sent = window.clock() - base
         window.send(act['action'], act['hold'])
         emit(log, dict(source='replay', action=act['action'], sent=sent, hold=act['hold'],
                        origin=act['origin'], frame=window.latest.get('frame')))
-    time.sleep(mapping['settle_s'])
+    if 'gate_s' in mapping and isinstance(window, StepWindow):
+        # The first decision will sample a pair ending at the recorded gameplay frame.
+        gap = round(PAIR_GAP * window.hz) / window.hz
+        window.pause(mapping['gate_s'] - window.clock() - gap)
+    else:
+        window.pause(mapping['settle_s'])
 
 
 def wait_for_picture(window, base):
@@ -173,84 +112,110 @@ def wait_for_picture(window, base):
         time.sleep(.05)
 
 
-def press_play(desktop, proc, window, out, button):
-    """Click the launcher's Play button, refusing a greyed-out one (no ROM accepted)."""
-    launcher = win.window_image(window.hwnd())
-    launcher.save(out / 'launcher.png')
-    x, y = int(button[0] * 100), int(button[1] * 100)
-    pixels = np.array(launcher.resize((100, 100))).astype(float)[y - 2:y + 2, x - 8:x + 8]
-    if (pixels[:, :, 0] - pixels[:, :, 2]).mean() < 50:
-        raise RuntimeError('Play not enabled. Verify ROM in launcher first.')
-    with win.INPUT_LOCK:
-        desktop.click(proc, *button)
-
-
 def run_job(desktop, game, trial, label, pool, freezer=None, guard=True,
             input_mode='foreground', max_decisions=45, max_seconds=120, candidate=None,
-            console=None, attach=None):
+            console=None, attach=None, slot=None, macro=None, lookahead=True, camera=False,
+            save_self_map=False, self_map=None, capture=None):
+    """Trial 1 plays from cold boot and distils <label>_self_map.json (and <game>_self_map.json with
+    save_self_map); Trial 2 replays self_map (default <game>_self_map.json) into play with no VLM call."""
     out = Path(label)
     out.mkdir()
     route = load_game_route(game, console=console)
     profile = route['_profile']
+    transport = profile['capabilities']['transport']
+    stepped = transport == 'step_ipc'
+    if stepped:
+        freezer, lookahead, input_mode = None, False, transport
     errors = []
-    meta = dict(game=game, console=profile['console'], trial=trial,
+    meta = dict(game=game, transport=transport, console=profile['console'], trial=trial,
                 utc=time.strftime('%Y-%m-%dT%H:%M:%SZ', time.gmtime()),
                 errors=errors, input=input_mode, freeze_think=freezer is not None, guard=guard,
                 frame_size=list(profile['frame_size']),
-                endpoints=[e.url for e in pool.endpoints])
+                endpoints=[e.url for e in pool.endpoints], slot=slot,
+                macro=MACRO if macro is None else macro, lookahead=lookahead and freezer is None,
+                camera=bool(camera or route.get('camera', {}).get('enabled')))
+    watch = ScreenWatch()
     start = base = now()
-    proc = recorder = session = None
+    proc = recorder = session = step = None
     attached = False
     meter = gpu_meter(out, start)
     try:
         spec = route.get('launch', {})
         attach_target = attach if attach is not None else spec.get('attach')
-        if attach_target is not None:
-            proc = find_attached(desktop, attach_target)
-            attached = True
-            button = None
+        exe = spec.get('exe', f'{game}/{game}.exe')
+
+        def launch(pipe=None):
+            args = build_launch_args(profile, route, out, pipe)
+            env = spec.get('env', {})
+            if stepped:
+                args, env = launch_values(dict(spec, args=args), out)
+            command = [exe, *args]
+            if capture and not any(a.split('=', 1)[0] == '--rdc-frame' for a in args):
+                command = capture(exe, out, args)
+            return command, env
+
+        if stepped:
+            if attach_target is not None:
+                raise ValueError('--attach requires window transport')
+
+            step = StepGame(exe, out, players=1, launch=launch, protocol=spec.get('protocol', 'guide'))
+            step.start()
+            proc = step.proc
+            base = 0
+            window = StepWindow(step, route)
+            recorder = Recorder(window, out, base, errors, watch)
+            window.record = recorder.save
         else:
-            button = profile['play_button']
-            proc = desktop.launch(game, spec, out)
-        meta['pid'] = proc.pid
-        meta['attached'] = attached
-        window = GameWindow(desktop, proc, input_mode,
-                            frame_size=profile['frame_size'], keys=profile['keys'])
-        if button:
-            time.sleep(3)
-            press_play(desktop, proc, window, out, button)
-            base = now()
-        meta['launch_to_play'] = base - start
-        recorder = Recorder(window, out, base, errors)
-        recorder.start()
+            import blackbox_win as win
+            if desktop is None:
+                import desktop
+            if attach_target is not None:
+                proc = win.find_attached(desktop, attach_target)
+                attached = True
+            else:
+                command, env = launch()
+                proc = desktop.launch(game, dict(spec, exe=command[0], args=command[1:], env=env), out)
+            window = win.GameWindow(desktop, proc, input_mode, profile['frame_size'], profile['keys'])
+            if not attached and profile['play_button']:
+                time.sleep(3)
+                win.press_play(desktop, proc, window, out, profile['play_button'])
+                base = now()
+            recorder = Recorder(window, out, base, errors, watch)
+            recorder.start()
+        meta.update(pid=proc.pid, attached=attached, launch_to_play=now() - start)
         with (out / 'actions.jsonl').open('w') as log:
             if trial == 2:
-                mapping = json.loads(Path(game + '_self_map.json').read_text())
-                assert mapping['game'] == game
+                mapping = json.loads(Path(self_map or game + '_self_map.json').read_text())
+                assert mapping['game'] == game and mapping.get('reached_play', True), 'self-map never reached play'
+                meta['self_map'] = dict(file=self_map or game + '_self_map.json', inputs=len(mapping['inputs']))
                 route['map'] = mapping
-                replay(window, recorder, mapping, log, base)
+                replay(window, mapping, log, base)
+            elif stepped:
+                window.pause(1 / window.hz)
             else:
                 wait_for_picture(window, base)
-            session = Session(label, window, route, pool, freezer=freezer, guard=guard, out=out)
+            session = Session(label, window, route, pool, clock=window.clock, freezer=freezer, guard=guard, out=out, slot=slot,
+                              macro=macro, lookahead=lookahead, camera=meta['camera'], watch=watch)
             session.start = base
 
             def report(record):
                 emit(log, record)
                 print(label, record['i'], round(record['sent'], 2), record['scene'],
-                      record['action'], round(record['latency_ms']),
+                      ' '.join(record['plan']), round(record['latency_ms']),
                       'nudge' if record['nudged'] else '', record.get('frame'), flush=True)
 
             session.run(max_decisions, max_seconds, emit=report)
-        time.sleep(.8)
+        if not stepped:
+            time.sleep(.8)
     except Exception:
         meta['exception'] = traceback.format_exc()
         traceback.print_exc()
     finally:
-        if recorder:
+        if recorder and recorder.is_alive():
             recorder.stopped.set()
             recorder.join(3)
         history = session.history if session else []
-        meta.update(duration=now() - base, decisions=len(history),
+        meta.update(duration=now() - (start if stepped else base), decisions=len(history),
                     skipped_frames=len(session.skipped) if session else 0,
                     nudges=sum(r['nudged'] for r in history),
                     reused_frames=session.window.reused if session else 0,
@@ -258,12 +223,20 @@ def run_job(desktop, game, trial, label, pool, freezer=None, guard=True,
         if meter:
             meter.terminate()
             meter.wait()
-        if not attached:
+        if step:
+            step.close()
+        elif proc and not attached:
             desktop.close(proc)
         meta['exit_after_close'] = proc.poll() if proc else None
         write(out / 'run.json', meta)
         if trial == 1:
             write(candidate or game + '_candidate.json', dict(game=game, trial=label, inputs=[
-                dict(origin=r['i'], action=r['action'], sent=r['sent'], hold=r['hold'],
-                     frame=r.get('frame')) for r in history]))
+                dict(origin=r['i'], action=s['action'], sent=s['sent'], hold=s['hold'], frame=r.get('frame'))
+                for r in history for s in r.get('steps', [r]) if 'sent' in s]))
+        try:
+            meta['summary'] = write_reports(out, game, label, meta, history, watch,
+                                            session.stats if session else {}, save_self_map)
+        except Exception:
+            meta['report_error'] = traceback.format_exc()
+            traceback.print_exc()
     return meta

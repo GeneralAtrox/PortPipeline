@@ -1,0 +1,158 @@
+{
+ "game": "spawn",
+ "title": "Spawn: In the Demon's Hand (Dreamcast)",
+ "console": "dreamcast",
+ "schema": "s is the scene, a is the action (one input for ONE player).",
+ "frame_size": [
+  320,
+  240
+ ],
+ "camera": {
+  "enabled": false
+ },
+ "controls": {
+  "buttons": [
+   "WAIT",
+   "START",
+   "A",
+   "B",
+   "X",
+   "Y",
+   "UP",
+   "DOWN",
+   "LEFT",
+   "RIGHT",
+   "UP_LEFT",
+   "UP_RIGHT",
+   "DOWN_LEFT",
+   "DOWN_RIGHT",
+   "LT",
+   "RT"
+  ],
+  "prompts": [
+   "Dreamcast pad. X = attack, B = jump/shoot, Y = change weapon, A = action. Directions move. LT and RT turn and lock on. Never press START during play: it pauses the game. WAIT presses nothing."
+  ]
+ },
+ "actions": {
+  "WAIT": [],
+  "START": [
+   "START"
+  ],
+  "A": [
+   "A"
+  ],
+  "B": [
+   "B"
+  ],
+  "X": [
+   "X"
+  ],
+  "Y": [
+   "Y"
+  ],
+  "UP": [
+   "UP"
+  ],
+  "DOWN": [
+   "DOWN"
+  ],
+  "LEFT": [
+   "LEFT"
+  ],
+  "RIGHT": [
+   "RIGHT"
+  ],
+  "UP_LEFT": [
+   "UP",
+   "LEFT"
+  ],
+  "UP_RIGHT": [
+   "UP",
+   "RIGHT"
+  ],
+  "DOWN_LEFT": [
+   "DOWN",
+   "LEFT"
+  ],
+  "DOWN_RIGHT": [
+   "DOWN",
+   "RIGHT"
+  ],
+  "LT": [
+   "LT"
+  ],
+  "RT": [
+   "RT"
+  ]
+ },
+ "frames": {
+  "move": 22,
+  "attack": 8,
+  "jump": 12,
+  "menu": 6,
+  "settle": 6
+ },
+ "steps": [
+  {
+   "id": "menus",
+   "goal": "Confirm the default choices with A to enter the fight."
+  },
+  {
+   "id": "play",
+   "goal": "Battle Royal: find the other fighters and attack; collect weapons."
+  }
+ ],
+ "rules": "Keep moving, do not stand against a wall.",
+ "coop": {
+  "image": {
+   "play": [
+    320,
+    240
+   ],
+   "menu": [
+    256,
+    192
+   ]
+  },
+  "hud": {
+   "columns": 1,
+   "height": 70
+  },
+  "roles": [
+   {
+    "name": "P1",
+    "text": "You are Player 1. Follow the rules.",
+    "temperature": 0.2,
+    "seed": 101
+   },
+   {
+    "name": "P2",
+    "text": "You are Player 2. Follow the rules.",
+    "temperature": 0.4,
+    "seed": 202
+   },
+   {
+    "name": "P3",
+    "text": "You are Player 3. Follow the rules.",
+    "temperature": 0.6000000000000001,
+    "seed": 303
+   },
+   {
+    "name": "P4",
+    "text": "You are Player 4. Follow the rules.",
+    "temperature": 0.8,
+    "seed": 404
+   }
+  ],
+  "launch": [],
+  "boot": {
+   "until": 7543,
+   "in_play": true,
+   "pads": [
+    "START@381+9,START@525+9,START@609+9,DOWN@2241+7,START@2341+7,START@2514+9,A@2584+8,DOWN@2653+7,A@2721+7,DOWN@2789+7,DOWN@2857+7,RIGHT@2925+7,DOWN@2993+7,DOWN@3061+7,START@3497+7,START@3797+7,START@3997+7,START@4097+7,START@4297+7,START@4397+7,START@4497+7,START@4597+7,START@4665+7,START@4765+7,A@4833+7,START@4933+7,START@5001+7,START@5101+7,START@5201+7,UP@5301+7,UP@5369+7,UP@5437+7,A@5505+7,UP@5573+7,UP@5641+7,A@5809+7,A@5877+7,A@5945+7,A@6013+7,A@6317+7,A@6385+7,A@6921+7,A@6989+7,A@7293+7,A@7475+7"
+   ],
+   "input": "START@381+9,START@525+9,START@609+9,DOWN@2241+7,START@2341+7,START@2514+9,A@2584+8,DOWN@2653+7,A@2721+7,DOWN@2789+7,DOWN@2857+7,RIGHT@2925+7,DOWN@2993+7,DOWN@3061+7,START@3497+7,START@3797+7,START@3997+7,START@4097+7,START@4297+7,START@4397+7,START@4497+7,START@4597+7,START@4665+7,START@4765+7,A@4833+7,START@4933+7,START@5001+7,START@5101+7,START@5201+7,UP@5301+7,UP@5369+7,UP@5437+7,A@5505+7,UP@5573+7,UP@5641+7,A@5809+7,A@5877+7,A@5945+7,A@6013+7,A@6317+7,A@6385+7,A@6921+7,A@6989+7,A@7293+7,A@7475+7",
+   "note": "Absolute vblanks of a --fixed-clock run from boot, add-ons off; replayed headless on the 2026-12-16 build to this point."
+  }
+ }
+}

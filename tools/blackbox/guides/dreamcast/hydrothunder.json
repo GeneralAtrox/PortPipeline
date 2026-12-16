@@ -1,0 +1,141 @@
+{
+ "game": "hydrothunder",
+ "title": "Hydro Thunder (Dreamcast)",
+ "console": "dreamcast",
+ "schema": "s is the scene, a is the action (one input for ONE player).",
+ "frame_size": [
+  320,
+  240
+ ],
+ "camera": {
+  "enabled": false
+ },
+ "controls": {
+  "buttons": [
+   "WAIT",
+   "START",
+   "A",
+   "B",
+   "UP",
+   "DOWN",
+   "LEFT",
+   "RIGHT",
+   "RT",
+   "RT_LEFT",
+   "RT_RIGHT",
+   "RT_A"
+  ],
+  "prompts": [
+   "Dreamcast pad. LEFT/RIGHT steer, A = turbo boost. RT = throttle: hold it to move. Never press START during play: it pauses the game. WAIT presses nothing."
+  ]
+ },
+ "actions": {
+  "WAIT": [],
+  "START": [
+   "START"
+  ],
+  "A": [
+   "A"
+  ],
+  "B": [
+   "B"
+  ],
+  "UP": [
+   "UP"
+  ],
+  "DOWN": [
+   "DOWN"
+  ],
+  "LEFT": [
+   "LEFT"
+  ],
+  "RIGHT": [
+   "RIGHT"
+  ],
+  "RT": [
+   "RT"
+  ],
+  "RT_LEFT": [
+   "RT",
+   "LEFT"
+  ],
+  "RT_RIGHT": [
+   "RT",
+   "RIGHT"
+  ],
+  "RT_A": [
+   "RT",
+   "A"
+  ]
+ },
+ "frames": {
+  "move": 22,
+  "attack": 8,
+  "jump": 12,
+  "menu": 6,
+  "settle": 6
+ },
+ "steps": [
+  {
+   "id": "menus",
+   "goal": "A confirms the track and boat. START leaves the title and time-up screens."
+  },
+  {
+   "id": "play",
+   "goal": "Race the boat: stay on the water lane, collect blue and red boost crates."
+  }
+ ],
+ "rules": "Keep off the walls. Use A when the boost gauge is full.",
+ "coop": {
+  "image": {
+   "play": [
+    320,
+    240
+   ],
+   "menu": [
+    256,
+    192
+   ]
+  },
+  "hud": {
+   "columns": 1,
+   "height": 70
+  },
+  "roles": [
+   {
+    "name": "P1",
+    "text": "You are Player 1. Follow the rules.",
+    "temperature": 0.2,
+    "seed": 101
+   },
+   {
+    "name": "P2",
+    "text": "You are Player 2. Follow the rules.",
+    "temperature": 0.4,
+    "seed": 202
+   },
+   {
+    "name": "P3",
+    "text": "You are Player 3. Follow the rules.",
+    "temperature": 0.6000000000000001,
+    "seed": 303
+   },
+   {
+    "name": "P4",
+    "text": "You are Player 4. Follow the rules.",
+    "temperature": 0.8,
+    "seed": 404
+   }
+  ],
+  "launch": [],
+  "boot": {
+   "until": 2411,
+   "in_play": true,
+   "pads": [
+    "START@369+45,A@567+14,START@835+14,START@1035+14,START@1135+14,DOWN@1235+14,START@1403+14,DOWN@1503+14,DOWN@1603+14,A@1703+14,START@1771+14,START@2007+14,START@2107+14,A@2207+14"
+   ],
+   "input": "START@369+45,A@567+14,START@835+14,START@1035+14,START@1135+14,DOWN@1235+14,START@1403+14,DOWN@1503+14,DOWN@1603+14,A@1703+14,START@1771+14,START@2007+14,START@2107+14,A@2207+14",
+   "note": "Absolute vblanks of a --fixed-clock run from boot, add-ons off; replayed headless on the 2026-12-16 build to this point."
+  }
+ }
+}

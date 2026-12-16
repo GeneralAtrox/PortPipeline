@@ -1,0 +1,142 @@
+{
+ "game": "gigawing",
+ "title": "Giga Wing (Dreamcast)",
+ "console": "dreamcast",
+ "schema": "s is the scene, a is the action (one input for ONE player).",
+ "frame_size": [
+  320,
+  240
+ ],
+ "camera": {
+  "enabled": false
+ },
+ "controls": {
+  "buttons": [
+   "WAIT",
+   "START",
+   "A",
+   "B",
+   "UP",
+   "DOWN",
+   "LEFT",
+   "RIGHT",
+   "UP_LEFT",
+   "UP_RIGHT",
+   "DOWN_LEFT",
+   "DOWN_RIGHT"
+  ],
+  "prompts": [
+   "Dreamcast pad. A = shoot (hold for the reflect barrier), B = bomb. Directions fly the ship. Never press START during play: it pauses the game. WAIT presses nothing."
+  ]
+ },
+ "actions": {
+  "WAIT": [],
+  "START": [
+   "START"
+  ],
+  "A": [
+   "A"
+  ],
+  "B": [
+   "B"
+  ],
+  "UP": [
+   "UP"
+  ],
+  "DOWN": [
+   "DOWN"
+  ],
+  "LEFT": [
+   "LEFT"
+  ],
+  "RIGHT": [
+   "RIGHT"
+  ],
+  "UP_LEFT": [
+   "UP",
+   "LEFT"
+  ],
+  "UP_RIGHT": [
+   "UP",
+   "RIGHT"
+  ],
+  "DOWN_LEFT": [
+   "DOWN",
+   "LEFT"
+  ],
+  "DOWN_RIGHT": [
+   "DOWN",
+   "RIGHT"
+  ]
+ },
+ "frames": {
+  "move": 22,
+  "attack": 8,
+  "jump": 12,
+  "menu": 6,
+  "settle": 6
+ },
+ "steps": [
+  {
+   "id": "menus",
+   "goal": "START leaves the logos; A selects Arcade and the fighter."
+  },
+  {
+   "id": "play",
+   "goal": "Vertical shooter: dodge bullets, shoot enemies, collect medals."
+  }
+ ],
+ "rules": "Keep shooting and keep low on the screen. On the score prompt press START.",
+ "coop": {
+  "image": {
+   "play": [
+    320,
+    240
+   ],
+   "menu": [
+    256,
+    192
+   ]
+  },
+  "hud": {
+   "columns": 1,
+   "height": 70
+  },
+  "roles": [
+   {
+    "name": "P1",
+    "text": "You are Player 1. Follow the rules.",
+    "temperature": 0.2,
+    "seed": 101
+   },
+   {
+    "name": "P2",
+    "text": "You are Player 2. Follow the rules.",
+    "temperature": 0.4,
+    "seed": 202
+   },
+   {
+    "name": "P3",
+    "text": "You are Player 3. Follow the rules.",
+    "temperature": 0.6000000000000001,
+    "seed": 303
+   },
+   {
+    "name": "P4",
+    "text": "You are Player 4. Follow the rules.",
+    "temperature": 0.8,
+    "seed": 404
+   }
+  ],
+  "launch": [],
+  "boot": {
+   "until": 2592,
+   "in_play": true,
+   "pads": [
+    "START@245+7,START@311+7,START@409+7,START@671+7,START@769+7,START@834+7,START@964+7,START@1030+7,START@1128+7,START@1226+7,START@1291+7,START@1421+7,START@1551+7,START@1616+7,A@1746+7,START@1811+7,START@1876+7,START@2007+7,START@2072+7,A@2527+7"
+   ],
+   "input": "START@245+7,START@311+7,START@409+7,START@671+7,START@769+7,START@834+7,START@964+7,START@1030+7,START@1128+7,START@1226+7,START@1291+7,START@1421+7,START@1551+7,START@1616+7,A@1746+7,START@1811+7,START@1876+7,START@2007+7,START@2072+7,A@2527+7",
+   "note": "Absolute vblanks of a --fixed-clock run from boot, add-ons off; replayed headless on the 2026-12-16 build to this point. Every press is 1 vblank after the live step run: the original build reads pads one later."
+  }
+ }
+}

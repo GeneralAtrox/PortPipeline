@@ -1,0 +1,130 @@
+{
+ "game": "soulcalibur4",
+ "title": "Soulcalibur IV (Xbox 360)",
+ "console": "xbox360",
+ "schema": "s is the scene, a is the action (one input for ONE player).",
+ "frame_size": [
+  384,
+  216
+ ],
+ "camera": {
+  "enabled": false
+ },
+ "controls": {
+  "buttons": [
+   "WAIT",
+   "START",
+   "A",
+   "B",
+   "X",
+   "Y",
+   "UP",
+   "DOWN",
+   "LEFT",
+   "RIGHT"
+  ],
+  "prompts": [
+   "Xbox 360 pad. X = horizontal slash, Y = vertical slash, B = kick, A = guard/confirm. LEFT/RIGHT walk. Never press START during play: it pauses the game. WAIT presses nothing."
+  ]
+ },
+ "actions": {
+  "WAIT": [],
+  "START": [
+   "START"
+  ],
+  "A": [
+   "A"
+  ],
+  "B": [
+   "B"
+  ],
+  "X": [
+   "X"
+  ],
+  "Y": [
+   "Y"
+  ],
+  "UP": [
+   "UP"
+  ],
+  "DOWN": [
+   "DOWN"
+  ],
+  "LEFT": [
+   "LEFT"
+  ],
+  "RIGHT": [
+   "RIGHT"
+  ]
+ },
+ "frames": {
+  "move": 22,
+  "attack": 8,
+  "jump": 12,
+  "menu": 6,
+  "settle": 6
+ },
+ "steps": [
+  {
+   "id": "menus",
+   "goal": "START, accept the save, Versus Modes, Standard Versus, pick both fighters and the stage with A."
+  },
+  {
+   "id": "play",
+   "goal": "Standard Versus: walk to the opponent and attack."
+  }
+ ],
+ "rules": "Press A on result and rematch screens.",
+ "coop": {
+  "image": {
+   "play": [
+    320,
+    240
+   ],
+   "menu": [
+    256,
+    192
+   ]
+  },
+  "hud": {
+   "columns": 1,
+   "height": 70
+  },
+  "roles": [
+   {
+    "name": "P1",
+    "text": "You are Player 1. Follow the rules.",
+    "temperature": 0.2,
+    "seed": 101
+   },
+   {
+    "name": "P2",
+    "text": "You are Player 2. Follow the rules.",
+    "temperature": 0.4,
+    "seed": 202
+   },
+   {
+    "name": "P3",
+    "text": "You are Player 3. Follow the rules.",
+    "temperature": 0.6000000000000001,
+    "seed": 303
+   },
+   {
+    "name": "P4",
+    "text": "You are Player 4. Follow the rules.",
+    "temperature": 0.8,
+    "seed": 404
+   }
+  ],
+  "launch": [],
+  "boot": {
+   "until": 6300,
+   "in_play": true,
+   "pads": [
+    "START@350+6,START@580+6,START@1050+6,START@1580+6,START@1870+6,START@2070+6,A@2260+6,A@2400+6,DOWN@2500+6,A@2560+6,A@2830+6,LEFT@3030+6,A@3080+6,A@3510+6,A@3690+6,A@3900+6,A@4110+6,A@4320+6,A@4550+6,A@4800+6,RIGHT@5040+5,A@5151+5,A@5243+5,A@5335+5,A@5427+5,A@5519+5,A@5611+5,A@5703+5,A@5795+5,A@5887+5,A@5979+5,A@6071+5,A@6211+5"
+   ],
+   "input": "START@350+6,START@580+6,START@1050+6,START@1580+6,START@1870+6,START@2070+6,A@2260+6,A@2400+6,DOWN@2500+6,A@2560+6,A@2830+6,LEFT@3030+6,A@3080+6,A@3510+6,A@3690+6,A@3900+6,A@4110+6,A@4320+6,A@4550+6,A@4800+6,RIGHT@5040+5,A@5151+5,A@5243+5,A@5335+5,A@5427+5,A@5519+5,A@5611+5,A@5703+5,A@5795+5,A@5887+5,A@5979+5,A@6071+5,A@6211+5",
+   "note": "Absolute vblanks of a --fixed-clock run from boot, add-ons off; replayed headless on the 2026-12-16 build to this point."
+  }
+ }
+}

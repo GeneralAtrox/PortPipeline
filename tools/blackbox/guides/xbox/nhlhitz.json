@@ -1,0 +1,190 @@
+{
+ "game": "nhlhitz",
+ "title": "NHL Hitz 2003 (Xbox)",
+ "console": "xbox",
+ "schema": "s is the scene, a is the action (one input for ONE player).",
+ "frame_size": [
+  320,
+  240
+ ],
+ "camera": {
+  "enabled": false
+ },
+ "controls": {
+  "buttons": [
+   "WAIT",
+   "START",
+   "A",
+   "B",
+   "X",
+   "Y",
+   "UP",
+   "DOWN",
+   "LEFT",
+   "RIGHT",
+   "UP_LEFT",
+   "UP_RIGHT",
+   "DOWN_LEFT",
+   "DOWN_RIGHT",
+   "LSUP",
+   "LSDOWN",
+   "LSLEFT",
+   "LSRIGHT",
+   "RT",
+   "RT_LSUP",
+   "RT_LSDOWN",
+   "RT_LSLEFT",
+   "RT_LSRIGHT"
+  ],
+  "prompts": [
+   "Xbox pad. A = pass/switch, B = check, X = shoot, Y = special. Directions skate. Skate with the left stick; RT = turbo. Never press START during play: it pauses the game. WAIT presses nothing."
+  ]
+ },
+ "actions": {
+  "WAIT": [],
+  "START": [
+   "START"
+  ],
+  "A": [
+   "A"
+  ],
+  "B": [
+   "B"
+  ],
+  "X": [
+   "X"
+  ],
+  "Y": [
+   "Y"
+  ],
+  "UP": [
+   "UP"
+  ],
+  "DOWN": [
+   "DOWN"
+  ],
+  "LEFT": [
+   "LEFT"
+  ],
+  "RIGHT": [
+   "RIGHT"
+  ],
+  "UP_LEFT": [
+   "UP",
+   "LEFT"
+  ],
+  "UP_RIGHT": [
+   "UP",
+   "RIGHT"
+  ],
+  "DOWN_LEFT": [
+   "DOWN",
+   "LEFT"
+  ],
+  "DOWN_RIGHT": [
+   "DOWN",
+   "RIGHT"
+  ],
+  "LSUP": [
+   "LSUP"
+  ],
+  "LSDOWN": [
+   "LSDOWN"
+  ],
+  "LSLEFT": [
+   "LSLEFT"
+  ],
+  "LSRIGHT": [
+   "LSRIGHT"
+  ],
+  "RT": [
+   "RT"
+  ],
+  "RT_LSUP": [
+   "RT",
+   "LSUP"
+  ],
+  "RT_LSDOWN": [
+   "RT",
+   "LSDOWN"
+  ],
+  "RT_LSLEFT": [
+   "RT",
+   "LSLEFT"
+  ],
+  "RT_LSRIGHT": [
+   "RT",
+   "LSRIGHT"
+  ]
+ },
+ "frames": {
+  "move": 22,
+  "attack": 8,
+  "jump": 12,
+  "menu": 6,
+  "settle": 6
+ },
+ "steps": [
+  {
+   "id": "menus",
+   "goal": "Get through logos, title and menus. A or START confirms."
+  },
+  {
+   "id": "play",
+   "goal": "Find the skater with the blue player 1 circle, chase the puck and skate at the goal."
+  }
+ ],
+ "rules": "On a face-off, replay or menu press A.",
+ "coop": {
+  "image": {
+   "play": [
+    320,
+    240
+   ],
+   "menu": [
+    256,
+    192
+   ]
+  },
+  "hud": {
+   "columns": 1,
+   "height": 70
+  },
+  "roles": [
+   {
+    "name": "P1",
+    "text": "You are Player 1. Follow the rules.",
+    "temperature": 0.2,
+    "seed": 101
+   },
+   {
+    "name": "P2",
+    "text": "You are Player 2. Follow the rules.",
+    "temperature": 0.4,
+    "seed": 202
+   },
+   {
+    "name": "P3",
+    "text": "You are Player 3. Follow the rules.",
+    "temperature": 0.6000000000000001,
+    "seed": 303
+   },
+   {
+    "name": "P4",
+    "text": "You are Player 4. Follow the rules.",
+    "temperature": 0.8,
+    "seed": 404
+   }
+  ],
+  "launch": [],
+  "boot": {
+   "until": 4720,
+   "in_play": true,
+   "pads": [
+    "START@100+3,START@200+3,START@300+3,START@400+3,START@500+3,START@600+3,START@700+3,START@800+3,START@900+3,START@1000+3,START@1100+3,START@1200+3,START@1300+3,START@1400+3,START@1500+3,START@1600+3,START@1700+3,START@1800+3,START@1900+3,START@2000+3,LSUP@2180+3,UP@2180+3,A@2330+3,A@2510+3,A@2690+3,A@2870+3,A@3050+3,A@3230+3,A@3410+3,A@3590+3,A@3770+3,A@3950+3,A@4130+3,A@4310+3,A@4490+3"
+   ],
+   "input": "START@100+3,START@200+3,START@300+3,START@400+3,START@500+3,START@600+3,START@700+3,START@800+3,START@900+3,START@1000+3,START@1100+3,START@1200+3,START@1300+3,START@1400+3,START@1500+3,START@1600+3,START@1700+3,START@1800+3,START@1900+3,START@2000+3,LSUP@2180+3,UP@2180+3,A@2330+3,A@2510+3,A@2690+3,A@2870+3,A@3050+3,A@3230+3,A@3410+3,A@3590+3,A@3770+3,A@3950+3,A@4130+3,A@4310+3,A@4490+3",
+   "note": "Absolute vblanks of the step run of 2026-12-16 (--xbox-deterministic)."
+  }
+ }
+}

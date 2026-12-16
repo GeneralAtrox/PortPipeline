@@ -1,0 +1,162 @@
+{
+ "game": "vivapinata",
+ "title": "Viva Pi\u00f1ata (Xbox 360)",
+ "console": "xbox360",
+ "schema": "s is the scene, a is the action (one input for ONE player).",
+ "frame_size": [
+  384,
+  216
+ ],
+ "camera": {
+  "enabled": true
+ },
+ "controls": {
+  "buttons": [
+   "WAIT",
+   "START",
+   "A",
+   "B",
+   "X",
+   "Y",
+   "UP",
+   "DOWN",
+   "LEFT",
+   "RIGHT",
+   "LSUP",
+   "LSDOWN",
+   "LSLEFT",
+   "LSRIGHT",
+   "CAM_UP",
+   "CAM_DOWN",
+   "CAM_LEFT",
+   "CAM_RIGHT"
+  ],
+  "prompts": [
+   "Xbox 360 pad. A confirms, B backs out. The left stick moves the garden cursor, CAM_ actions turn the camera. Never press START during play: it pauses the game. WAIT presses nothing."
+  ]
+ },
+ "actions": {
+  "WAIT": [],
+  "START": [
+   "START"
+  ],
+  "A": [
+   "A"
+  ],
+  "B": [
+   "B"
+  ],
+  "X": [
+   "X"
+  ],
+  "Y": [
+   "Y"
+  ],
+  "UP": [
+   "UP"
+  ],
+  "DOWN": [
+   "DOWN"
+  ],
+  "LEFT": [
+   "LEFT"
+  ],
+  "RIGHT": [
+   "RIGHT"
+  ],
+  "LSUP": [
+   "LSUP"
+  ],
+  "LSDOWN": [
+   "LSDOWN"
+  ],
+  "LSLEFT": [
+   "LSLEFT"
+  ],
+  "LSRIGHT": [
+   "LSRIGHT"
+  ],
+  "CAM_UP": [
+   "CAM_UP"
+  ],
+  "CAM_DOWN": [
+   "CAM_DOWN"
+  ],
+  "CAM_LEFT": [
+   "CAM_LEFT"
+  ],
+  "CAM_RIGHT": [
+   "CAM_RIGHT"
+  ]
+ },
+ "frames": {
+  "move": 22,
+  "attack": 8,
+  "jump": 12,
+  "menu": 6,
+  "settle": 6
+ },
+ "steps": [
+  {
+   "id": "menus",
+   "goal": "START, A past the notices, Play a Garden, Load Garden, Enter Garden. Needs the saved garden."
+  },
+  {
+   "id": "play",
+   "goal": "Open the saved garden and look around."
+  }
+ ],
+ "rules": "Do not quit the garden.",
+ "coop": {
+  "image": {
+   "play": [
+    320,
+    240
+   ],
+   "menu": [
+    256,
+    192
+   ]
+  },
+  "hud": {
+   "columns": 1,
+   "height": 70
+  },
+  "roles": [
+   {
+    "name": "P1",
+    "text": "You are Player 1. Follow the rules.",
+    "temperature": 0.2,
+    "seed": 101
+   },
+   {
+    "name": "P2",
+    "text": "You are Player 2. Follow the rules.",
+    "temperature": 0.4,
+    "seed": 202
+   },
+   {
+    "name": "P3",
+    "text": "You are Player 3. Follow the rules.",
+    "temperature": 0.6000000000000001,
+    "seed": 303
+   },
+   {
+    "name": "P4",
+    "text": "You are Player 4. Follow the rules.",
+    "temperature": 0.8,
+    "seed": 404
+   }
+  ],
+  "launch": [],
+  "boot": {
+   "until": 2010,
+   "in_play": true,
+   "pads": [
+    "START@105+5,START@175+5,START@270+6,START@357+5,A@385+6,A@432+6,A@490+6,UP@590+12,A@670+6,LSDOWN@810+33,A@960+6,A@1160+6,A@1330+6,A@1520+6,A@1710+6,A@1850+6"
+   ],
+   "input": "START@105+5,START@175+5,START@270+6,START@357+5,A@385+6,A@432+6,A@490+6,UP@590+12,A@670+6,LSDOWN@810+33,A@960+6,A@1160+6,A@1330+6,A@1520+6,A@1710+6,A@1850+6",
+   "note": "Absolute vblanks of a --fixed-clock run from boot, add-ons off; replayed headless on the 2026-12-16 build to this point. Real clock (--fixed-clock 0) with a copy of the saved garden."
+  }
+ }
+}

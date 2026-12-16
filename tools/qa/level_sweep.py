@@ -9,6 +9,11 @@ Emulator comparison: --emu-dir DIR (DIR/<level id>.png; two folders vote, tools/
 
 usage: py -3.12 tools/qa/level_sweep.py <slug> [--manifest FILE] [--out DIR] [--only ID] [--wide]
        [--emu-dir DIR] [--emu-cmd CMD] [--timeout S]
+       [--save-checkpoints] [--ref-compare off|sample|all] [--triage-on-flag passes,rdc]
+
+Set reference options in the manifest or per level, e.g. "reference": {"xemu":
+{"vm": "path/to/vm", "snapshot": "pre", "start_frame": 700}}. Without a
+start_frame the snapshot must already be at the requested frame.
 
 Nearest existing: tools/qa_sweep.py - runs a game's named scenes; this runs one scene once for each forced level
 with the same Runner.
@@ -16,6 +21,7 @@ with the same Runner.
 import argparse
 import json
 from pathlib import Path
+import shutil
 import subprocess
 import sys
 import uuid
@@ -26,6 +32,7 @@ sys.path.insert(0, str(Path(__file__).resolve().parent))
 import level_finder
 from port.tools import audio_oracle, motion_check
 from tools import qa_gates, qa_sweep
+from tools.qa import level_collage, rdc_inspect, ref_backends, ref_compare
 
 ROOT = level_finder.ROOT
 FLAT = 6.0        # luma standard deviation (0-255) under which a picture is black or one colour
@@ -75,12 +82,120 @@ def compare(args, level, picture, folder, sample, frame):
     from tools.qa import dual_oracle  # it loads the N64 oracle's modules: only when there is a picture to compare
     if len(refs) > 1:
         vote = dual_oracle.classify(picture, refs[0], refs[1], "visual")
-        return dict(status=vote["status"], notes=vote["notes"])
+        return dict(status=vote["status"], notes=vote["notes"], reference=str(refs[0]))
     agree, metrics = dual_oracle.frames_agree(picture, refs[0], dual_oracle.VISUAL)
-    return dict(status="PASS" if agree else "MISMATCH", metrics=metrics)
+    return dict(status="PASS" if agree else "MISMATCH", metrics=metrics, reference=str(refs[0]))
+
+
+def bundle(runner, manifest, level, checkpoint, row):
+    capture = runner.out / "capture"
+    scene, game = runner.scene, runner.game
+    frame = runner.frame
+    state, rec, pack = checkpoint/"slot1.state", checkpoint/"session.ptrec", checkpoint/"gpupack"
+    slot = capture/"states/slot1.state"
+    if slot.is_file():
+        shutil.move(slot, state)
+    recording = next((capture/"scene").glob("*.ptrec"), None)
+    if recording:
+        shutil.move(recording, rec)
+    elif scene.get("replay"):
+        shutil.copyfile(ROOT/scene["replay"], rec)
+    console = ref_backends.CONSOLES.get(runner.console, runner.console)
+    missing = []
+    if console == "xbox360_ppc":
+        raw = capture / f"fcap_{frame-1:05d}"
+        if (raw/"frame.jsonl").is_file():
+            sys.path.insert(0, str(ROOT / "targets/xbox360_ppc/port/tools"))
+            import xb_gpu_pack
+            xb_gpu_pack.build(raw, pack, game["game"], level["id"], frame)
+    if not state.exists() and console not in ("gba_arm7", "xbox360_ppc"):
+        missing.append("slot1.state")
+    if not rec.exists():
+        missing.append("session.ptrec")
+    if console in ("saturn_sh2", "gamecube_ppc", "xbox360_ppc") and not (pack/"manifest.json").is_file():
+        missing.append("gpupack/manifest.json")
+    source = runner.paths["source"]
+    if console == "xbox360_ppc" and "game_dir" in runner.paths:
+        source = runner.paths["game_dir"] / "default.xex"
+    meta = dict(schema="phangrade.stage1_checkpoint.v1", slug=game["game"], console=console,
+                title=game.get("title", game["game"]), level_id=level["id"], level_index=level["index"],
+                source_asset=level["source_asset"], source=str(source), capture_frame=frame,
+                pre_state_frame=max(1, frame-2) if state.exists() else None,
+                pre_state_file=state.name if state.exists() else None, ptrec_file=rec.name if rec.exists() else None,
+                gpupack_dir=pack.name if any(pack.iterdir()) else None, missing=missing,
+                native_exe=str(runner.paths["exe"]), input_script=scene.get("input", ""),
+                native_args=json.loads((capture/"command.json").read_text(encoding="utf-8"))[1:],
+                pads=scene.get("pads", game.get("pads", [])), ares_frame=scene.get("ares", {}).get("frame", frame),
+                forcing=dict(mode=manifest["mode"], vfs_swaps=level["vfs_rules"], ram_writes=level["ram_rules"]),
+                sync_anchors=level.get("sync_anchors", []))
+    for config in (game, scene, manifest, level):
+        for key, value in (config.get("reference") or {}).items():
+            if key in ("xemu", "dolphin", "flycast", "mednafen", "xenia", "forcing"):
+                meta.setdefault(key, {}).update(value)
+    if console == "xbox_x86":
+        meta.setdefault("xemu", {}).setdefault("vm", str(runner.out.parent / "xemu-vm"))
+    if state.exists():
+        with state.open("rb") as stream:
+            header = stream.read(264)
+        if len(header) == 264 and header[:8] == b"PGSTATE\0":
+            meta["pre_state_frame"] = int.from_bytes(header[260:264], "little")
+    route = checkpoint / "route_meta.json"
+    route.write_text(json.dumps(meta, indent=2), encoding="utf-8")
+    row["checkpoint"] = route.relative_to(runner.out.parent).as_posix()
+    if missing:
+        row["issues"].append("INCOMPLETE_CHECKPOINT")
+        row["missing"] = missing
+    return route
+
+
+def triage(runner, route, actions, row):
+    """Hand a flagged level to tools/qa/rdc_inspect.py (native pass deltas, .rdc and reference); its passes.json."""
+    out = runner.out / "triage"
+    result = rdc_inspect.triage(route, out, actions, timeout=runner.timeout)
+    native = result["native"]
+    capture = native.get("capture")
+    row["triage"] = dict(mode=native.get("mode"), passes=native.get("passes"), rdc=[capture["rdc"]] if capture else [],
+                         errors=result["errors"], summary=str(out / "rdc_summary.json"))
+    return Path(native["passes"]) if native.get("passes") else None
+
+
+def diagnose(args, drivers, level, runner, row, picture, route, selected):
+    out = runner.out / "ref"
+    reference = row.get("emulator", {}).get("reference")
+    if selected:
+        try:
+            reference = ref_compare.reference_from_checkpoint(route, out, picture, drivers)
+        except ref_backends.ERRORS as exc:
+            row["issues"].append("REFERENCE_UNAVAILABLE")
+            row["reference_error"] = str(exc)
+            reference = None
+    if reference:
+        try:
+            doc = ref_compare.compare_files(picture, reference, out, level["id"], checkpoint=route if selected else None)
+            row["diff_sheet"] = (out/"diff_sheet.png").relative_to(args.out).as_posix()
+            row["ref_compare"] = doc
+            if selected and doc["status"] == "FAIL":
+                row["issues"].extend(doc["defect_tags"])
+            if selected and doc["status"] == "WARN":
+                row["warnings"] = doc["defect_tags"]
+        except ref_backends.ERRORS as exc:
+            row["issues"].append("REFERENCE_ERROR")
+            row["reference_error"] = str(exc)
+    if args.triage_on_flag != "none" and (row["issues"] or row.get("warnings")):
+        try:
+            passes = triage(runner, route, args.triage_on_flag, row)
+            if passes and row.get("ref_compare"):
+                row["ref_compare"] = ref_compare.compare_files(picture, reference, out, level["id"], passes, checkpoint=route if selected else None)
+        except (*ref_backends.ERRORS, *rdc_inspect.ERRORS) as exc:
+            row["triage_error"] = str(exc)
 
 
 def sweep(args, manifest, game, paths):
+    with ref_backends.Backends(args.timeout) as drivers:
+        return run_levels(args, manifest, game, paths, drivers)
+
+
+def run_levels(args, manifest, game, paths, drivers):
     scene = level_finder.scene_of(game, manifest["base_scene"], manifest["capture_frame"])
     chosen = [x for x in manifest["levels"] if not args.only or x["id"] in args.only]
     rows, first = [], None
@@ -90,10 +205,16 @@ def sweep(args, manifest, game, paths):
         row = dict(id=level["id"], index=level["index"], source_asset=level["source_asset"], issues=[], metrics={})
         try:
             runner = qa_sweep.Runner(game, scene, paths, folder, args.timeout, level_finder.rule_args(folder, level))
-            runner.run("capture")
+            checkpoint = None
+            if args.save_checkpoints:
+                checkpoint = folder / "checkpoint"
+                (checkpoint / "gpupack").mkdir(parents=True)
+            runner.run("capture", checkpoint=checkpoint)
+            route = bundle(runner, manifest, level, checkpoint, row) if checkpoint else None
             picture = qa_gates.frames(runner, "capture")[runner.frame - runner.first]
             row["picture"] = picture.relative_to(args.out).as_posix()
-            row["issues"], row["metrics"] = gates(runner, picture, args.wide)
+            issues, row["metrics"] = gates(runner, picture, args.wide)
+            row["issues"].extend(issues)
             seen = level_finder.thumb(picture)
             if first is None:
                 first = level, seen
@@ -107,16 +228,19 @@ def sweep(args, manifest, game, paths):
                 row["emulator"] = emulator
                 if emulator["status"] != "PASS":
                     row["issues"].append("EMULATOR_" + emulator["status"])
+            selected = args.ref_compare == "all" or (args.ref_compare == "sample" and n in (0, len(chosen)//2, len(chosen)-1))
+            diagnose(args, drivers, level, runner, row, picture, route, selected)
         except TimeoutError as e:
             row["issues"].append("TIMEOUT")
             row["error"] = str(e)
-        except (ValueError, OSError, subprocess.SubprocessError) as e:
+        except ref_backends.ERRORS as e:
             row["issues"].append("CRASH_OR_NO_CAPTURE")
             row["error"] = str(e)
-        row["status"] = "FAIL" if row["issues"] else "PASS"
+        row["status"] = "FAIL" if row["issues"] else "WARN" if row.get("warnings") else "PASS"
         rows.append(row)
-        print(row["id"], row["status"], " ".join(row["issues"]), flush=True)
+        print(row["id"], row["status"], " ".join(row["issues"] + row.get("warnings", [])), flush=True)
         write(args.out, manifest, rows)
+    level_collage.sweep_collage(args.out, rows, game.get("title", game["game"]))
     return rows
 
 
@@ -128,8 +252,14 @@ def write(out, manifest, rows):
              f'{passed} of {len(rows)} levels pass; forcing: {manifest["mode"]}, scene {manifest["base_scene"]}.', "",
              "| Level | File | Result | Issues | Picture |", "|---|---|---|---|---|"]
     for r in rows:
-        issues = ", ".join(r["issues"]) or (f'variant of {r["variant_of"]}' if "variant_of" in r else "")
+        issues = ", ".join(r["issues"] + r.get("warnings", [])) or (f'variant of {r["variant_of"]}' if "variant_of" in r else "")
         picture = f'[frame]({r["picture"]})' if "picture" in r else ""
+        if r.get("checkpoint"):
+            picture += f' [checkpoint]({r["checkpoint"]})'
+        if r.get("diff_sheet"):
+            picture += f' [diff]({r["diff_sheet"]})'
+        for p in r.get("ref_compare", {}).get("culprit_passes", []):
+            issues += f' pass {p["pass_index"]} draws {p["draw_range"]} IoU {p["iou_with_error_mask"]}'
         lines.append(f'| {r["id"]} | {r["source_asset"]} | {r["status"]} | {issues} | {picture} |')
     (out / "LEVEL_SWEEP.md").write_text("\n".join(lines) + "\n", encoding="utf-8")
 
@@ -144,7 +274,13 @@ def main(argv=None):
     parser.add_argument("--emu-dir", action="append", type=Path, default=[])
     parser.add_argument("--emu-cmd")
     parser.add_argument("--timeout", type=int, default=240, help="seconds per run")
+    parser.add_argument("--save-checkpoints", action="store_true")
+    parser.add_argument("--ref-compare", choices=("off", "sample", "all"), default="off")
+    parser.add_argument("--triage-on-flag", choices=("none", "passes", "rdc", "passes,rdc"))
     args = parser.parse_args(argv)
+    if args.triage_on_flag is None:
+        args.triage_on_flag = "none" if args.ref_compare == "off" else "passes,rdc"
+    args.save_checkpoints |= args.ref_compare != "off" or args.triage_on_flag != "none"
     manifest = args.manifest or level_finder.WORK / f"{args.slug}_levels.json"
     manifest = json.loads(manifest.read_text(encoding="utf-8"))
     if manifest["status"] != "ready":

@@ -1,0 +1,170 @@
+{
+ "game": "mechassault",
+ "title": "MechAssault (Xbox)",
+ "console": "xbox",
+ "schema": "s is the scene, a is the action (one input for ONE player).",
+ "frame_size": [
+  320,
+  240
+ ],
+ "camera": {
+  "enabled": true
+ },
+ "controls": {
+  "buttons": [
+   "WAIT",
+   "START",
+   "A",
+   "B",
+   "X",
+   "Y",
+   "UP",
+   "DOWN",
+   "LEFT",
+   "RIGHT",
+   "LSUP",
+   "LSDOWN",
+   "LSLEFT",
+   "LSRIGHT",
+   "CAM_UP",
+   "CAM_DOWN",
+   "CAM_LEFT",
+   "CAM_RIGHT",
+   "LT",
+   "RT"
+  ],
+  "prompts": [
+   "Xbox pad. A = jump jets, Y = action. Left stick moves, CAM_ actions (right stick) turn, LT and RT fire. Never press START during play: it pauses the game. WAIT presses nothing."
+  ]
+ },
+ "actions": {
+  "WAIT": [],
+  "START": [
+   "START"
+  ],
+  "A": [
+   "A"
+  ],
+  "B": [
+   "B"
+  ],
+  "X": [
+   "X"
+  ],
+  "Y": [
+   "Y"
+  ],
+  "UP": [
+   "UP"
+  ],
+  "DOWN": [
+   "DOWN"
+  ],
+  "LEFT": [
+   "LEFT"
+  ],
+  "RIGHT": [
+   "RIGHT"
+  ],
+  "LSUP": [
+   "LSUP"
+  ],
+  "LSDOWN": [
+   "LSDOWN"
+  ],
+  "LSLEFT": [
+   "LSLEFT"
+  ],
+  "LSRIGHT": [
+   "LSRIGHT"
+  ],
+  "CAM_UP": [
+   "CAM_UP"
+  ],
+  "CAM_DOWN": [
+   "CAM_DOWN"
+  ],
+  "CAM_LEFT": [
+   "CAM_LEFT"
+  ],
+  "CAM_RIGHT": [
+   "CAM_RIGHT"
+  ],
+  "LT": [
+   "LT"
+  ],
+  "RT": [
+   "RT"
+  ]
+ },
+ "frames": {
+  "move": 22,
+  "attack": 8,
+  "jump": 12,
+  "menu": 6,
+  "settle": 6
+ },
+ "steps": [
+  {
+   "id": "menus",
+   "goal": "START on the title, A through profile, campaign and mission. Needs the seeded saves."
+  },
+  {
+   "id": "play",
+   "goal": "Campaign: follow the yellow waypoint and fire at enemies."
+  }
+ ],
+ "rules": "Press A on briefings and prompts.",
+ "coop": {
+  "image": {
+   "play": [
+    320,
+    240
+   ],
+   "menu": [
+    256,
+    192
+   ]
+  },
+  "hud": {
+   "columns": 1,
+   "height": 70
+  },
+  "roles": [
+   {
+    "name": "P1",
+    "text": "You are Player 1. Follow the rules.",
+    "temperature": 0.2,
+    "seed": 101
+   },
+   {
+    "name": "P2",
+    "text": "You are Player 2. Follow the rules.",
+    "temperature": 0.4,
+    "seed": 202
+   },
+   {
+    "name": "P3",
+    "text": "You are Player 3. Follow the rules.",
+    "temperature": 0.6000000000000001,
+    "seed": 303
+   },
+   {
+    "name": "P4",
+    "text": "You are Player 4. Follow the rules.",
+    "temperature": 0.8,
+    "seed": 404
+   }
+  ],
+  "launch": [],
+  "boot": {
+   "until": 3910,
+   "in_play": true,
+   "pads": [
+    "START@300+6,START@1000+6,A@1100+6,START@1200+6,A@1350+6,A@1500+6,START@1650+6,A@1800+6,A@3540+3,A@3750+3,A@3900+3"
+   ],
+   "input": "START@300+6,START@1000+6,A@1100+6,START@1200+6,A@1350+6,A@1500+6,START@1650+6,A@1800+6,A@3540+3,A@3750+3,A@3900+3",
+   "note": "Absolute vblanks of the step run of 2026-12-16 from a copied save (--xbox-deterministic)."
+  }
+ }
+}

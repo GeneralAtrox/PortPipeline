@@ -37,6 +37,8 @@ def resolve(game):
              for key in ("exe", "source")}
     if "image" in entry:
         paths["image"] = entry["root"] / entry["image"]
+    if "gameDir" in entry:
+        paths["game_dir"] = entry["root"] / entry["gameDir"]
     # QA builds (tools/qa/n64_build.py, relink_build.py) carry the boundary probe.
     built, name = ROOT/".work/qa-builds"/game["console"]/slug, paths["exe"].name
     if (built/name).is_file():
@@ -83,12 +85,14 @@ class Runner:
         wide, stem = opts.get("wide"), opts.get("stem")
         audit = xbox and (wide or role or stem)
         save_dir = opts.get("save_dir")
+        checkpoint = opts.get("checkpoint")
+        record = checkpoint or opts.get("checkpoint_state") or opts.get("reload") or opts.get("seed") or "--state-save" in self.extra_args
         cmd = [self.paths["asan" if opts.get("asan") else "exe"]]
         if cmd[0].suffix == ".py":
             cmd.insert(0, sys.executable)
         cmd += ["--no-window" if audit else "--headless", "--no-dialog", "--live-input", "off",
-                "--settings", "none", "--record", "on" if opts.get("reload") or opts.get("seed") else "off", "--data-directory", folder, "--log",
-                folder/"run.log", "--present", "tick", "--iso" if xbox or gc else "--disc",
+                "--settings", "none", "--record", "on" if record else "off", "--data-directory", folder, "--log",
+                folder/"run.log", "--present", "tick", "--iso" if xbox or gc else "--rom" if c == "gba" else "--disc",
                 self.paths["source"]]
         if xbox:
             cmd += ["--xbox-deterministic", "1"]
@@ -103,11 +107,21 @@ class Runner:
             cmd += ["--fixed-clock", "1"]
         if "image" in self.paths:
             cmd += ["--image", self.paths["image"]]
+        if c == "xbox360":
+            entry = LIB.get(self.game.get("catalogue", self.game["game"]), {})
+            if "entry" in entry:
+                cmd += ["--entry", entry["entry"]]
         if c == "saturn":
             cmd += ["--fallback", "on", "--save", (save_dir or folder)/"save.bin"]
         elif save_dir and not n64:
             cmd += ["--save-dir", save_dir]
-        if opts.get("restore"):
+        if opts.get("checkpoint_state"):
+            cmd += ["--state-keep-vblank", "--state-load", f"1:{opts['checkpoint_state']}"]
+            if s.get("input"):
+                cmd += ["--input", s["input"]]
+            for pad in s.get("pads", self.game.get("pads", [])):
+                cmd += ["--pad", pad]
+        elif opts.get("restore"):
             cmd += ["--state-load", f"1:{self.out/'seed/states/slot1.state'}"]
         elif "replay" in s or "state" in s:
             if "replay" in s:
@@ -141,20 +155,30 @@ class Runner:
                 cmd += ["--net-port", port, "--stop-at", str(n)]
                 cmd += ["--net", "host", "--net-wait", "1"] if role == "host" else ["--net", "127.0.0.1"]
         else:
-            cmd += ["--frames" if n64 else "--stop-at", str(self.first+11 if n64 else self.stop),
+            stop = n + 1 if opts.get("checkpoint_state") else self.first+11 if n64 else self.stop
+            cmd += ["--frames" if n64 or c == "gba" else "--stop-at", str(stop),
                     "--play-summary", "on"]
             if not wide:
                 cmd += ["--audio-pcm" if xbox else "--wav" if n64 or c == "saturn" else "--audio-dump",
                         folder/self.audio]
-            if not stem:
+            if not stem and not opts.get("checkpoint_state"):
                 frames = range(self.first, self.first+12)
                 if n64:
                     for i in frames:
                         cmd += ["--shot", f"{i},shots/frame_{i:06}.png"]
+                elif c == "gba":
+                    cmd += ["--gba-frame-dump", folder/"frames.rgba"]
                 elif xbox or gc:
                     cmd += ["--shot-frames", ",".join(map(str, frames))]
                 else:
                     cmd += ["--dump-frames", ",".join(map(str, frames)), "--dump-dir", folder/"shots"]
+        if checkpoint:
+            if c not in ("gba", "xbox360"):
+                cmd += ["--state-save", f"{max(1, n-2)}:1"]
+            cmd += ["--scene-dump-at", str(n), "--scene-state", "off", "--scene-dir", folder/"scene"]
+            if c in ("gamecube", "xbox", "gba", "dreamcast", "n64"):
+                at = max(1, n-1) if xbox else n
+                cmd += ["--fcap-pack", f"{checkpoint / 'gpupack'}:{at}"]
         if opts.get("reload"):
             cmd += ["--state-save", f"{max(1, n-90)}:1", "--state-load", f"{n}:1"]
         if opts.get("seed"):
@@ -175,6 +199,20 @@ class Runner:
         if "seed_saves" in self.scene and not opts.get("save_dir"):  # a writable copy per run
             shutil.copytree(ROOT/self.scene["seed_saves"], folder/"saves")
             opts["save_dir"] = folder/"saves"
+        if "game_dir" in self.paths:
+            env.update(XB_GAME_DIR=str(self.paths["game_dir"]), XB_SAVE_DIR=str(folder/"saves"))
+        if opts.get("checkpoint"):
+            pack = str(opts["checkpoint"] / "gpupack")
+            if self.console == "xbox":
+                env.update(XBP_WRITE_GPUPACK=pack, XBP_GPUPACK_FRAME=str(self.frame))
+            elif self.console == "dreamcast":
+                env["PVR_WRITE_GPUPACK"] = pack
+            elif self.console == "saturn":
+                env.update(SAT_WRITE_GPUPACK=pack, SAT_GPUPACK_VB=str(self.frame))
+            elif self.console == "gamecube":
+                env.update(GC_WRITE_GPUPACK=pack, GC_GPUPACK_FRAME=str(self.frame))
+            elif self.console == "xbox360":
+                env.update(XB_FCAP_DIR=str(folder), XB_FCAP_AT=str(self.frame-1))
         cmd = self.command(folder, **opts)
         (folder/"command.json").write_text(json.dumps(cmd, indent=2), encoding="utf-8")
         with (folder/"stdout.log").open("wb") as log:
@@ -230,6 +268,16 @@ class Runner:
         if opts.get("reload"):
             observe_loads()
             return samples
+        if self.console == "gba" and (self.out/name/"frames.rgba").exists():
+            from PIL import Image
+            raw = self.out/name/"frames.rgba"
+            size = 240 * 160 * 4
+            with raw.open("rb") as stream:
+                stream.seek((self.first - 1) * size)
+                for i in range(self.first, self.first + 12):
+                    image = Image.frombytes("RGBA", (240, 160), stream.read(size))
+                    image.save(self.out/name/"shots"/f"frame_{i:06d}.png")
+            raw.unlink()
         peak["temp_files"] = sum(p.is_file() for p in self.temp.rglob("*"))
         log = self.log(name)
         for key, value in re.findall(r"\b(vram_bytes|live_objects)=(\d+)", log):
@@ -273,7 +321,7 @@ def sweep(args, game, scene):
     row = dict(game=slug, console=game["console"], scene=sid, frame=scene["frame"],
                evidence=folder.relative_to(args.out).as_posix())
     paths = resolve(game)
-    missing = [f"Missing {k} {p}" for k, p in paths.items() if k != "asan" and not p.is_file()]
+    missing = [f"Missing {k} {p}" for k, p in paths.items() if k != "asan" and not (p.is_dir() if k == "game_dir" else p.is_file())]
     if missing:
         return dict(row, status="SKIP", gates={"capture": dict(status="SKIP", missing=missing)})
     try:

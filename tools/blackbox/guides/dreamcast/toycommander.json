@@ -1,0 +1,170 @@
+{
+ "game": "toycommander",
+ "title": "Toy Commander (Dreamcast)",
+ "console": "dreamcast",
+ "schema": "s is the scene, a is the action (one input for ONE player).",
+ "frame_size": [
+  320,
+  240
+ ],
+ "camera": {
+  "enabled": false
+ },
+ "controls": {
+  "buttons": [
+   "WAIT",
+   "START",
+   "A",
+   "B",
+   "X",
+   "Y",
+   "UP",
+   "DOWN",
+   "LEFT",
+   "RIGHT",
+   "RT",
+   "LSUP",
+   "LSDOWN",
+   "LSLEFT",
+   "LSRIGHT",
+   "RT_LSUP",
+   "RT_LSDOWN",
+   "RT_LSLEFT",
+   "RT_LSRIGHT"
+  ],
+  "prompts": [
+   "Dreamcast pad. A = fire. Directions are the D-pad. Fly with the left stick (LSUP and so on); RT = throttle. Never press START during play: it pauses the game. WAIT presses nothing."
+  ]
+ },
+ "actions": {
+  "WAIT": [],
+  "START": [
+   "START"
+  ],
+  "A": [
+   "A"
+  ],
+  "B": [
+   "B"
+  ],
+  "X": [
+   "X"
+  ],
+  "Y": [
+   "Y"
+  ],
+  "UP": [
+   "UP"
+  ],
+  "DOWN": [
+   "DOWN"
+  ],
+  "LEFT": [
+   "LEFT"
+  ],
+  "RIGHT": [
+   "RIGHT"
+  ],
+  "RT": [
+   "RT"
+  ],
+  "LSUP": [
+   "LSUP"
+  ],
+  "LSDOWN": [
+   "LSDOWN"
+  ],
+  "LSLEFT": [
+   "LSLEFT"
+  ],
+  "LSRIGHT": [
+   "LSRIGHT"
+  ],
+  "RT_LSUP": [
+   "RT",
+   "LSUP"
+  ],
+  "RT_LSDOWN": [
+   "RT",
+   "LSDOWN"
+  ],
+  "RT_LSLEFT": [
+   "RT",
+   "LSLEFT"
+  ],
+  "RT_LSRIGHT": [
+   "RT",
+   "LSRIGHT"
+  ]
+ },
+ "frames": {
+  "move": 22,
+  "attack": 8,
+  "jump": 12,
+  "menu": 6,
+  "settle": 6
+ },
+ "steps": [
+  {
+   "id": "menus",
+   "goal": "New game, enter a name (A, then END), One player, then confirm the training card with A."
+  },
+  {
+   "id": "play",
+   "goal": "Training in the kitchen: fly the plane and shoot targets."
+  }
+ ],
+ "rules": "Keep away from the ceiling and walls.",
+ "coop": {
+  "image": {
+   "play": [
+    320,
+    240
+   ],
+   "menu": [
+    256,
+    192
+   ]
+  },
+  "hud": {
+   "columns": 1,
+   "height": 70
+  },
+  "roles": [
+   {
+    "name": "P1",
+    "text": "You are Player 1. Follow the rules.",
+    "temperature": 0.2,
+    "seed": 101
+   },
+   {
+    "name": "P2",
+    "text": "You are Player 2. Follow the rules.",
+    "temperature": 0.4,
+    "seed": 202
+   },
+   {
+    "name": "P3",
+    "text": "You are Player 3. Follow the rules.",
+    "temperature": 0.6000000000000001,
+    "seed": 303
+   },
+   {
+    "name": "P4",
+    "text": "You are Player 4. Follow the rules.",
+    "temperature": 0.8,
+    "seed": 404
+   }
+  ],
+  "launch": [],
+  "boot": {
+   "until": 1995,
+   "in_play": true,
+   "pads": [
+    "START@271+8,START@322+7,START@522+7,START@572+7,START@672+7,A@822+7,A@922+7,A@1022+7,A@1097+7,A@1172+7,A@1247+7,A@1297+7,A@1347+12,A@1495+14,A@1595+14,A@1695+14,A@1795+14,A@1895+14"
+   ],
+   "input": "START@271+8,START@322+7,START@522+7,START@572+7,START@672+7,A@822+7,A@922+7,A@1022+7,A@1097+7,A@1172+7,A@1247+7,A@1297+7,A@1347+12,A@1495+14,A@1595+14,A@1695+14,A@1795+14,A@1895+14",
+   "note": "Absolute vblanks of a --fixed-clock run from boot, add-ons off; replayed headless on the 2026-12-16 build to this point. The text route of the original-build replay."
+  }
+ }
+}

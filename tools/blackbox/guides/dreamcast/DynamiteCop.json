@@ -1,0 +1,186 @@
+{
+ "game": "DynamiteCop",
+ "title": "Dynamite Cop (Dreamcast)",
+ "console": "dreamcast",
+ "schema": "s is the scene, a is the action (one input for ONE player).",
+ "frame_size": [
+  320,
+  240
+ ],
+ "controls": {
+  "buttons": [
+   "WAIT",
+   "START",
+   "A",
+   "B",
+   "X",
+   "Y",
+   "UP",
+   "DOWN",
+   "LEFT",
+   "RIGHT",
+   "UP_LEFT",
+   "UP_RIGHT",
+   "DOWN_LEFT",
+   "DOWN_RIGHT",
+   "LEFT_X",
+   "RIGHT_X",
+   "LEFT_B",
+   "RIGHT_B",
+   "A_B"
+  ],
+  "prompts": [
+   "Dreamcast pad. X = PUNCH, B = KICK, A = JUMP, Y = SPECIAL (uses a bomb/special, costs health; use when swarmed). UP/DOWN/LEFT/RIGHT walk in the room (the lane runs into the screen with UP, out with DOWN). LEFT_X, RIGHT_X, LEFT_B, RIGHT_B walk that way while attacking. A_B is a jump kick. In menus A confirms and B backs out; START confirms on title and select screens. Never press START during play: it pauses the game for everybody. WAIT presses nothing."
+  ]
+ },
+ "actions": {
+  "WAIT": [],
+  "START": [
+   "START"
+  ],
+  "A": [
+   "A"
+  ],
+  "B": [
+   "B"
+  ],
+  "X": [
+   "X"
+  ],
+  "Y": [
+   "Y"
+  ],
+  "UP": [
+   "UP"
+  ],
+  "DOWN": [
+   "DOWN"
+  ],
+  "LEFT": [
+   "LEFT"
+  ],
+  "RIGHT": [
+   "RIGHT"
+  ],
+  "UP_LEFT": [
+   "UP",
+   "LEFT"
+  ],
+  "UP_RIGHT": [
+   "UP",
+   "RIGHT"
+  ],
+  "DOWN_LEFT": [
+   "DOWN",
+   "LEFT"
+  ],
+  "DOWN_RIGHT": [
+   "DOWN",
+   "RIGHT"
+  ],
+  "LEFT_X": [
+   "LEFT",
+   "X"
+  ],
+  "RIGHT_X": [
+   "RIGHT",
+   "X"
+  ],
+  "LEFT_B": [
+   "LEFT",
+   "B"
+  ],
+  "RIGHT_B": [
+   "RIGHT",
+   "B"
+  ],
+  "A_B": [
+   "A",
+   "B"
+  ]
+ },
+ "frames": {
+  "move": 22,
+  "attack": 8,
+  "jump": 12,
+  "special": 10,
+  "menu": 6,
+  "settle": 6
+ },
+ "steps": [
+  {
+   "id": "menus",
+   "goal": "Get through logos, title, mission and character select. Press A or START to confirm. Ignore any 'PRESS START' and 'CREDIT(S)' text: it is only the arcade join banner, not an instruction."
+  },
+  {
+   "id": "play",
+   "goal": "Fight. Walk to the nearest enemy and punch (X) or kick (B). Jump (A) over hits. When no enemy is visible walk RIGHT toward the exit arrow or the next room. Pick up weapons by walking over them. Complete any on-screen button prompt (quick-time event) at once with the button it shows."
+  }
+ ],
+ "rules": "The words 'PRESS START' and 'CREDIT(S) 9' on the screen are the arcade join banner for players who are not playing. IGNORE them: never press START for them during play. Goals in order: stay alive, hit enemies (score and enemy health bars change), clear each room, then move to the next area. Do not stand still. If the picture has not changed for several decisions, walk in another direction. Cooperate with your team: you are one of several players on one screen. Each player has a role; do what your role says, do not copy what the others do.",
+ "coop": {
+  "image": {
+   "play": [320, 240],
+   "menu": [256, 192]
+  },
+  "hud": {
+   "columns": 4,
+   "height": 70
+  },
+  "roles": [
+   {
+    "name": "P1 front brawler",
+    "text": "You are Player 1, the point brawler. Close the distance toward the nearest visible enemy (LEFT or RIGHT) and combo it (LEFT_X, RIGHT_X, X, B).",
+    "temperature": 0.2,
+    "seed": 101
+   },
+   {
+    "name": "P2 flanker",
+    "text": "You are Player 2, the upper-lane flanker. Step UP_LEFT or UP_RIGHT to attack enemies on the upper half of the floor.",
+    "temperature": 0.5,
+    "seed": 202
+   },
+   {
+    "name": "P3 jumper",
+    "text": "You are Player 3, the lower-lane sweeper. Sweep DOWN_LEFT or DOWN_RIGHT with jump kicks (A_B) and pick up weapons and health.",
+    "temperature": 0.8,
+    "seed": 303
+   },
+   {
+    "name": "P4 scout",
+    "text": "You are Player 4, the finisher and scout. Hunt stragglers on either side of the screen; walk toward the exit arrow ONLY when no enemies remain.",
+    "temperature": 0.9,
+    "seed": 404
+   }
+  ],
+  "boot": {
+   "until": 5200,
+   "in_play": true,
+   "pads": [
+    "START@350+8,A@500+8,START@650+8,A@800+8,START@950+8,A@1100+8,START@1250+8,A@1400+8,A@1550+8,A@1700+8,A@1850+8,A@2000+8,START@2150+8,A@2300+8,A@2450+8,A@2600+8,A@2880+8",
+    "START@1450+8,START@1590+8,RIGHT@1650+8,A@1750+8,A@1900+8,A@2050+8,A@2200+8,A@2370+8,A@2620+8,START@2640+8,RIGHT@2736+8,A@2948+8",
+    "START@1480+8,START@1600+8,LEFT@1630+6,RIGHT@1670+6,A@1720+8,A@1910+8,A@2250+8,START@2688+8,RIGHT@2784+8,RIGHT@2832+8,A@3016+8"
+   ],
+   "note": "Absolute vblanks of a --fixed-clock run from boot with the dynamitecop_3p, detonator_pack and unlock_showdown add-ons on: title ~1625, menu ~2250, Player Select ~2600. P2/P3 press START to join, RIGHT to move to a card, A to confirm (Bruno, Cindy, Eddie). Mission Select then starts by itself. Parachute intro and the deck cutscene run to ~5100, so the model starts at 5200, in play."
+  },
+  "boot_4p": {
+   "until": 3500,
+   "in_play": true,
+   "pads": [
+    "START@350+8,A@500+8,START@650+8,A@800+8,START@950+8,A@1100+8,START@1250+8,A@1400+8,A@1550+8,A@1700+8,A@1850+8,A@2000+8,START@2150+8,A@2300+8,A@2450+8,A@2600+8,A@2750+8,START@2850+8",
+    "START@1450+8,START@1590+8,RIGHT@1650+8,A@1750+8,A@1900+8,A@2050+8,A@2200+8,A@2370+8,A@2620+8",
+    "START@1500+8,A@1820+8",
+    "START@1530+8,LEFT@1590+8,A@1840+8"
+   ],
+   "note": "Four players (Bruno, Jean, Eddie, Cindy): all join on Player Select, the mission starts by itself, the deck is playable from 3500. Waiting to 5200 leaves P1 and P2 idle long enough to die."
+  },
+  "launch": [
+   "--addon",
+   "dynamitecop_3p",
+   "--addon",
+   "detonator_pack",
+   "--addon",
+   "unlock_showdown"
+  ]
+ }
+}

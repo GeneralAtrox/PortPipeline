@@ -3,7 +3,7 @@
 Flycast is used as a tool only: this script starts the workbench build of Flycast (build-research-runtime) as a
 separate process, drives it through its loopback control socket (JSON lines) and reads the SQLite recording it
 writes. No Flycast code is used or copied; the socket protocol and the table layout are read from its docs
-(docs/workbench/Workbench.md). The executable is --flycast, else config.local.json "flycast".
+(docs/workbench/Workbench.md). The executable is --flycast, or the configured Flycast executable.
 
     python tools/emu_capture.py --game <the game's port folder> --frames 300,900,1500,2100
         [--out DIR] [--seconds 240] [--around 2] [--flycast EXE]
@@ -25,18 +25,14 @@ How it works:
    state; the render count is read from that recording while it runs.
 2. A little before each wanted frame the recording switches to one that stores each presented frame (RGB24 from
    the renderer, at `rend.Resolution` 480 = 640x480), then back to the cheap one.
-3. The frames are written as `emu_NNNNNN.png` into --out, and Flycast is closed (taskkill /T if it does not exit).
+3. The frames are written as `emu_NNNNNN.png` into --out, and Flycast is closed by its process handle.
 
 The whole run is bounded by --seconds; nothing is left running.
 
 Input: the control socket has no input command, so menus and missions are reached by replaying a pad recording.
-Record one by playing (Flycast's own MapleRecord; the run ends when the window is closed, or at --seconds):
-
-    python tools/emu_capture.py --game ... --record C:/runs/tc_mission1.fcmr --seconds 900
-
-then pass --replay C:/runs/tc_mission1.fcmr to a capture run: the same inputs arrive at the same emulator ticks
-(a run that diverges from the recording stops). Pair the replay's frames with the port's by a game word (--watch),
-since the port's scripted input is not the recording's.
+Generate a same-disc Maple timing template with --record FILE --seconds N.
+Windows capture and recording run on a private desktop. Pass --replay FILE
+to replay the recorded transactions. Input conversion uses ptrec_to_fcmr.py.
 """
 import argparse
 import base64
@@ -121,14 +117,20 @@ def launch(exe, disc, port, token, db, maple=None):
         entries += [f"research:WorkbenchRecord={quote(str(db))}", "research:WorkbenchBuses=pvr-present"]
     if maple is not None:
         entries.append(f"research:{maple[0]}={quote(str(maple[1]))}")
-    flags = subprocess.CREATE_NEW_PROCESS_GROUP if sys.platform == "win32" else 0
-    return subprocess.Popen([str(exe), "-config", ",".join(entries), str(disc)], cwd=str(exe.parent),
-                            creationflags=flags, stdin=subprocess.DEVNULL, stdout=subprocess.DEVNULL,
-                            stderr=subprocess.DEVNULL)
+    argv = [str(exe), "-config", ",".join(entries), str(disc)]
+    if sys.platform == "win32":
+        sys.path.insert(0, str(PIPELINE))
+        from tools.qa.ref_xemu import HiddenProcess
+        return HiddenProcess(argv, exe.parent)
+    return subprocess.Popen(argv, cwd=str(exe.parent), stdin=subprocess.DEVNULL,
+                            stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
 
 
 def kill_tree(proc):
     if proc.poll() is not None:
+        return
+    if hasattr(proc, "stop"):  # HiddenProcess. lockstep also passes a regular Popen here.
+        proc.stop(0)
         return
     if sys.platform == "win32":
         subprocess.run(["taskkill", "/PID", str(proc.pid), "/T", "/F"], stdout=subprocess.DEVNULL,
@@ -239,8 +241,7 @@ def wait(cond, what, proc, deadline, step=0.05):
 
 
 def record(exe, disc, path, seconds):
-    """Flycast with MapleRecord until its window is closed or the bound; then a clean exit, which finalizes the
-    trace."""
+    """Finalize a Maple timing template at exit or the time bound."""
     path.parent.mkdir(parents=True, exist_ok=True)
     deadline = time.monotonic() + seconds
     port, token = free_port(), secrets.token_hex(16)
@@ -248,7 +249,7 @@ def record(exe, disc, path, seconds):
     ctl = Control(port, token)
     try:
         connect(ctl, proc, deadline)
-        print(f"emu: recording the pad input to {path}; close Flycast's window to finish (at most {seconds:.0f} s)")
+        print(f"emu: recording the pad input to {path}; up to {seconds:.0f} s")
         while proc.poll() is None and time.monotonic() < deadline:
             time.sleep(0.5)
     except (TimeoutError, RuntimeError, ConnectionError) as e:
@@ -272,7 +273,8 @@ def record(exe, disc, path, seconds):
 
 def main():
     ap = argparse.ArgumentParser(description=__doc__.split("\n")[0])
-    ap.add_argument("--game", required=True, help="the game's port folder (with game.json)")
+    ap.add_argument("--disc", type=pathlib.Path, help="direct disc path instead of --game")
+    ap.add_argument("--game", help="the game's port folder (with game.json)")
     ap.add_argument("--frames", help="port frame numbers, comma separated")
     ap.add_argument("--watch", help="instead of frames: a guest u32 address (hex) that the targets are values of")
     ap.add_argument("--values", help="with --watch: the values to capture at, comma separated (a port run's "
@@ -284,21 +286,27 @@ def main():
                                                          "(emu_wVALUE.ram; the port's --dump-ram 1 is its pair)")
     ap.add_argument("--at-pc", help="with --ram: dump when the instruction at this PC (hex) completes with the "
                                     "watched word equal to the value, e.g. kmRender's entry, where the port dumps")
-    ap.add_argument("--flycast", help="the workbench Flycast executable (default: config.local.json \"flycast\")")
-    ap.add_argument("--record", help="play and record the pad input to this .fcmr file (no capture)")
+    ap.add_argument("--flycast", help="override the configured workbench Flycast executable")
+    ap.add_argument("--record", help="record a Maple timing template to this .fcmr file (no capture)")
     ap.add_argument("--replay", help="replay this .fcmr recording's input while capturing")
     a = ap.parse_args()
     if not a.flycast:
         sys.path.insert(0, str(PIPELINE))
         from core import toolcfg  # noqa: E402  (no imports from the rest of core)
-        a.flycast = toolcfg.need(toolcfg.load(PIPELINE), "flycast")
+        configured = toolcfg.load(PIPELINE).get("flycast")
+        local = "Tools/Emulators/FlycastRedux/build-research-runtime/Release/flycast.exe"
+        a.flycast = configured if configured and pathlib.Path(configured).is_file() else next(
+            (p / local for p in PIPELINE.parents if (p / local).is_file()), None)
+        if not a.flycast:
+            ap.error("give --flycast or configure a workbench executable")
     if not a.record and bool(a.frames) == bool(a.watch and a.values):
         raise SystemExit("give --frames, or --watch ADDR with --values (or --record FILE)")
     if a.replay and not pathlib.Path(a.replay).is_file():
         raise SystemExit(f"no recording {a.replay}")
 
-    game = load_game(pathlib.Path(a.game))
-    disc = pathlib.Path(game["disc"])
+    if not a.game and not (a.disc and (a.out or a.record)):
+        ap.error("give --game or --disc with --out or --record")
+    disc = a.disc.resolve() if a.disc else pathlib.Path(load_game(pathlib.Path(a.game))["disc"])
     exe = pathlib.Path(a.flycast)
     if a.record:
         return record(exe, disc, pathlib.Path(a.record).resolve(), a.seconds)

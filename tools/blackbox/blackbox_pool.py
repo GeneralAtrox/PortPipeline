@@ -3,12 +3,14 @@ Nearest existing: tools/qa/vlm_workers.py - a future-based pool for port explore
 
 Per endpoint: at most K+1 requests in flight, persistent keep-alive connections, health and
 least-loaded routing. Across windows: deficit-fair priority queue. Identical requests
-(same frame and prompt) are answered once, by SHA-256.
+(same frame and prompt) are answered once, by SHA-256. A hedged request stays on the first
+endpoint (its slot keeps the prompt cached) and goes to a second one only when that is slow.
 """
 import copy
 import hashlib
 import http.client
 import json
+import queue
 import threading
 import time
 from collections import OrderedDict
@@ -68,7 +70,7 @@ class VlmEndpointPool:
         self.clock = 0.0
         self.seq = 0
         self.cv = threading.Condition()
-        self.stats = dict(requests=0, cache_hits=0, coalesced=0, retries=0)
+        self.stats = dict(requests=0, cache_hits=0, coalesced=0, retries=0, hedged=0, hedge_wins=0)
 
     def slots(self):
         """Requests the pool keeps in flight: each endpoint's slots and one waiting behind them."""
@@ -128,7 +130,7 @@ class VlmEndpointPool:
             endpoint.retry_at = time.monotonic() + min(30.0, 0.5 * 2 ** endpoint.failures)
 
     # ---- scheduling ----
-    def _acquire(self, session, priority, avoid, deadline):
+    def _acquire(self, session, priority, avoid, deadline, prefer=None):
         with self.cv:
             # A session that was idle cannot bank more than one request of credit.
             self.service[session] = max(self.service.get(session, 0.0), self.clock - 1.0)
@@ -142,7 +144,7 @@ class VlmEndpointPool:
                     free = [e for e in self.endpoints if e.usable(now)]
                     if now < deadline and first is ticket and free:
                         others = [e for e in free if e not in avoid]
-                        chosen = min(others or free, key=Endpoint.load)
+                        chosen = prefer if prefer in (others or free) else min(others or free, key=Endpoint.load)
                         chosen.in_flight += 1
                         self.clock = max(self.clock, self.service[session])
                         self.service[session] += 1.0
@@ -208,12 +210,14 @@ class VlmEndpointPool:
                 endpoint.idle.append(conn)
             return response.status, data
 
-    def _send(self, session, priority, body, parse, deadline):
-        tried = []
+    def _send(self, session, priority, body, parse, deadline, avoid=(), prefer=None, picked=None):
+        tried = list(avoid)
         last = None
         for attempt in range(self.attempts):
             queued = time.monotonic()
-            endpoint = self._acquire(session, priority, tried, deadline)
+            endpoint = self._acquire(session, priority, tried, deadline, prefer)
+            if picked is not None:
+                picked.append(endpoint)
             start = time.monotonic()
             ok = False
             try:
@@ -240,8 +244,48 @@ class VlmEndpointPool:
                 self.stats['retries'] += 1
         raise PoolError(f'request failed on every attempt: {last!r}')
 
+    def _hedged(self, session, priority, body, parse, deadline, hedge):
+        """The first endpoint gets the request; if it has not answered after hedge seconds another gets it too, and
+        the first good answer wins (the slower one is left to finish)."""
+        results, picked = queue.Queue(), []
+        primary = self.endpoints[0]
+        payload = json.loads(body)
+        if 'id_slot' in payload:            # the named slot is the primary's: elsewhere it is another run's
+            payload['id_slot'] = -1
+        spare = json.dumps(payload).encode()
+        with self.cv:                       # still busy with a stalled request: do not queue behind it
+            first = primary if not primary.in_flight else None
+
+        def go(name, avoid, prefer):
+            try:
+                sent_body = body if prefer is primary else spare
+                results.put((True, self._send(name, priority, sent_body, parse, deadline, avoid, prefer, picked)))
+            except Exception as error:
+                results.put((False, error))
+
+        threading.Thread(target=go, args=(session, (), first), daemon=True).start()
+        sent, got = 1, None
+        try:
+            got = results.get(timeout=hedge)
+        except queue.Empty:
+            with self.cv:
+                self.stats['hedged'] += 1
+            threading.Thread(target=go, args=(session + '~hedge', tuple(picked), None), daemon=True).start()
+            sent = 2
+        for _ in range(sent):
+            if got is None:
+                got = results.get(timeout=max(.1, deadline - time.monotonic()) + 1)
+            ok, value = got
+            if ok:
+                if sent == 2 and value[1]['endpoint'] != primary.url:
+                    with self.cv:
+                        self.stats['hedge_wins'] += 1
+                return value
+            got = None
+        raise PoolError(f'hedged request failed on every endpoint: {value!r}')
+
     # ---- public ----
-    def ask(self, session, payload, parse=None, priority=1):
+    def ask(self, session, payload, parse=None, priority=1, hedge=None):
         """Returns (parsed reply, info). parse() may raise; bad replies are never cached."""
         # Never sort keys: the server writes its answer in the schema's property order.
         deadline = time.monotonic() + self.timeout * 2
@@ -267,7 +311,10 @@ class VlmEndpointPool:
             if not other.wait(remaining):
                 raise PoolError('timed out waiting for an identical request')
         try:
-            value, info = self._send(session, priority, body, parse, deadline)
+            if hedge and len(self.endpoints) > 1:
+                value, info = self._hedged(session, priority, body, parse, deadline, hedge)
+            else:
+                value, info = self._send(session, priority, body, parse, deadline)
             with self.cv:
                 self.stats['requests'] += 1
                 if cacheable:

@@ -24,7 +24,7 @@ typedef struct SoundSnapshot {
 } SoundSnapshot;
 typedef struct FrameInfo {
     u32 frame, vb, w, h, sw, reads;
-    int visual_only; /* guest counter restarted, so vb no longer identifies a checkpoint */
+    int visual_only; /* online or from an earlier timeline, never a checkpoint */
     u64 log_offset, time_ms;
     PlaySnapshot play;
     LockSnapshot lock;
@@ -44,6 +44,7 @@ void frame_diag_truncate(u32 vb);
 void frame_diag_json(struct Json *j, int age, const char *bmp);
 const FrameInfo *frame_history(int age, const u32 **rgba);
 int frame_history_count(void);
+void frame_history_hold(int on); /* keep the selected F6 timeline stable during live play */
 size_t frame_history_bytes(void);
 int frame_history_save(int age, const char *bmp, const char *rec, const char *header, int *recorded);
 void frame_history_fields(int age);

@@ -48,14 +48,21 @@ const char *on_off(bool on) { return on ? "on" : "off"; }
 // File > Restart: the game again on this run's own command line (host_online.cpp's start_again), less a scripted
 // --menu-pick (it would pick again); this run then ends, by its window's close or, with none, port_exit, so its recording
 // and game log close cleanly before the new run (which waits for this one: PORT_RESUME_WAIT) opens its own. Offered in a
-// play run, greyed in a replay or a check run (the fixed clock). Nothing is asked: the base cannot know whether the game
+// play run, including a fixed-clock room, greyed in a replay or check. Nothing is asked: the base cannot know whether the game
 // holds unsaved progress. No shortcut: any free key may be one of the game's (Input > Keyboard and mouse).
-int restart_offered() { return !session_replaying() && !host_fixed_clock(); }
+int restart_offered() { return !session_replaying() && (!host_fixed_clock() || host::online_locked()); }
 int restart_get() { return 0; }
 void restart_set(int)
 {
     void *hwnd = host_window_hwnd();
-    if (host::start_again(hwnd, {L"--menu-pick"}, {}, "File > Restart") && !hwnd) port_exit("File > Restart: the game started again", 0);
+    std::vector<std::wstring> drop{L"--menu-pick"}, add;
+    if (host::online_locked()) {
+        // Normal shutdown sends Leave and closes the adapter. The child waits
+        // for that shutdown, then overrides even a saved room for this run.
+        drop.insert(drop.end(), {L"--net*", L"--online-note"});
+        add = {L"--net", L"off"};
+    }
+    if (host::start_again(hwnd, drop, add, "File > Restart") && !hwnd) port_exit("File > Restart: the game started again", 0);
 }
 const PortMenuItem k_file[] = {{"File", "&Restart", PORT_MENU_COMMAND, nullptr, restart_get, restart_set, nullptr, nullptr, 0u,
                                 restart_offered, 0}};

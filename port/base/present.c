@@ -1,9 +1,5 @@
-/* The frame target and presenting it. The frame is the chosen shape (gfx_aspect.c: 4:3, 16:9, 21:9, any W:H, or the
- * window's own) as large as the output allows (4:3 on a 2560x1600 screen: 2133x1600); presenting clears the back
- * buffer to the border colour and copies the frame into its middle (pillarbox or letterbox), then presents with the swap chain's sync interval 0, with tearing where allowed (--vsync
- * on: 1). Headless runs only count the frame. With --ssaa K the renderer draws into a K-times larger target whose
- * mips are built after each render; mip log2(K) is then exactly frame-sized, the box-filtered average of K x K
- * samples, and is copied into the frame. */
+/* Present the aspect-fitted frame with borders. For --ssaa K, resolve
+ * mip log2(K) of the larger draw target into the frame before copying. */
 #include <string.h>
 #include "present.h"
 #include "netplay_ui.h"
@@ -13,6 +9,7 @@
 #include "base.h"
 #include "show_count.h"
 #include "frame_diag.h"
+#include "rewind.h"
 #include "audio_stems.h"
 static ID3D11RenderTargetView *g_back_rtv;
 ID3D11RenderTargetView *gfx_back_rtv(void) { return g_back_rtv; }
@@ -20,17 +17,13 @@ static u32 g_border = 0xff000000u;
 void gfx_set_border(u32 argb) { g_border = argb; }
 u32 gfx_border(void) { return g_border; }
 
-/* The frame's shape. Not chosen (--aspect, the menu): a game that supports a wider view (game.json "widescreen")
- * follows the window in a play run, and everything else is 4:3, as is every check (headless or on the fixed clock:
- * regress goldens, lockstep, emulator comparisons). The game's own culling widens by port_widescreen() and
- * port_tallscreen(), which are 1 at 4:3. */
+/* Default to the window for widescreen play and 4:3 for fixed-clock or headless checks. */
 f32 gfx_aspect(void)
 {
     if (g_gfx.aspect_set) return g_gfx.aspect;
     return console_widens() && !g_gfx.headless && !host_fixed_clock() ? 0.0f : 4.0f / 3.0f;
 }
 
-/* The menu's and the settings file's choice, taking effect at once. */
 int gfx_set_aspect(const char *text)
 {
     f32 r;
@@ -41,7 +34,6 @@ int gfx_set_aspect(const char *text)
     return 1;
 }
 
-/* The shape in use, in the settings file's words. */
 const char *gfx_aspect_text(void)
 {
     static char buf[16];
@@ -121,6 +113,7 @@ void gfx_resolve(void)
                                               (ID3D11Resource *)g_gfx.draw, ssaa_mip(), NULL);
 }
 
+void gfx_present_resume(void);
 int gfx_resize(unsigned out_w, unsigned out_h)
 {
     D3D11_TEXTURE2D_DESC d;
@@ -136,6 +129,7 @@ int gfx_resize(unsigned out_w, unsigned out_h)
             return 0;
         }
         if (!create_back_rtv()) return 0;
+        gfx_present_resume();
     }
     g_gfx.out_w = out_w;
     g_gfx.out_h = out_h;
@@ -189,10 +183,7 @@ int gfx_can_show(void) { return show_count_take(g_gfx.latency, 0); }
 /* --present-thread: waits a moment for the display to take a frame, holding no lock. */
 void gfx_show_wait(void) { u64 b = perf_timer_begin(); show_count_take(g_gfx.latency, 2), perf_timer_end(PERF_T_SHOW_WAIT, b); }
 
-/* The last resort, and the log's word for it. A frame is dropped only because presenting it would block; if the
- * display has taken none for a whole second in a window that is not hidden, something lost the counts (see
- * show_count.c: that stopped the picture for good while the game ran on), and one blocked Present a second is better
- * than no picture. The log could not tell that state from a hang or a slow game before: this line is how it shows. */
+/* One forced Present per second recovers a lost latency count (show_count.c). */
 static LONGLONG g_present_at;
 static int show_overdue(void)
 {
@@ -210,6 +201,8 @@ static int show_overdue(void)
 }
 
 static double g_fps;
+static LONGLONG g_rate_start;
+static u32 g_rate_frames;
 static int g_nowait;          /* gfx_present_nowait */
 static unsigned g_would_wait; /* Presents that would have waited, made again with the lock let go */
 static unsigned g_fallbacks;  /* pending frames presented the old way after PENDING_MAX_MS, holding gfx_lock */
@@ -217,10 +210,7 @@ static LONGLONG g_fallback_held; /* their time in Present (and --present-stall-u
 
 double gfx_presented_fps(void) { return g_fps; }
 
-/* The frame-rate readout in the log (full screen has no title bar to count in): every 5 s of real time, the frames
- * presented per second, the longest gap between two, where a stutter shows, and the longest Present itself: when it is
- * near the gap, the driver or the graphics card held the frame, not the game. The performance counter is read
- * directly: host_ticks would move the virtual clock. */
+/* QPC keeps measurement independent of the guest's virtual clock. */
 static LONGLONG g_present_worst, g_present_last;
 
 /* --present-cost (runtime/frame_cost.c): how long the last Present call took, in microseconds. */
@@ -234,15 +224,20 @@ u64 gfx_last_present_us(void)
 static LONGLONG g_split_copy, g_split_present;
 void gfx_lock_split(u64 *copy, u64 *present) { *copy = (u64)g_split_copy, *present = (u64)g_split_present; }
 
-static void note_presented(void)
+static void note_presented(LARGE_INTEGER now, LARGE_INTEGER freq)
 {
-    static LARGE_INTEGER freq, start, last;
+    static LARGE_INTEGER start, last;
     static LONGLONG worst;
     static u32 shown;
-    LARGE_INTEGER now;
-    QueryPerformanceCounter(&now);
-    if (!freq.QuadPart) {
-        QueryPerformanceFrequency(&freq);
+    /* The live readout follows the new focus interval. The five-second
+     * log and cumulative diagnostics still include every transition. */
+    if (!g_rate_start) g_rate_start = now.QuadPart, g_rate_frames = 0;
+    else ++g_rate_frames;
+    if (now.QuadPart - g_rate_start >= (g_fps ? freq.QuadPart : freq.QuadPart / 4)) {
+        g_fps = g_rate_frames * (double)freq.QuadPart / (double)(now.QuadPart - g_rate_start);
+        g_rate_start = now.QuadPart, g_rate_frames = 0;
+    }
+    if (!start.QuadPart) {
         start = last = now;
         return;
     }
@@ -251,7 +246,6 @@ static void note_presented(void)
     shown++;
     if (now.QuadPart - start.QuadPart < 5 * freq.QuadPart) return;
     double secs = (double)(now.QuadPart - start.QuadPart) / (double)freq.QuadPart;
-    g_fps = shown / secs;
     port_log("gfx: %.1f frames a second presented over %.1f s, longest gap %.1f ms (%ux%u %s, vsync %s, longest Present %.1f ms, vblank %u)\n",
              shown / secs, secs, (double)worst * 1000.0 / (double)freq.QuadPart, g_gfx.out_w, g_gfx.out_h,
              host_window_state(), g_gfx.vsync ? "on" : "off", (double)g_present_worst * 1000.0 / (double)freq.QuadPart,
@@ -274,27 +268,29 @@ static void note_presented(void)
     fb0 = g_fallbacks, fbh0 = g_fallback_held;
 }
 
-/* --present-nowait (on by default) with --present-thread and vsync (gfx_present_nowait(1): the thread of in-between frames),
- * or vsync on or off (2: the thread that shows a CPU console's frames, present_cpu.c; the user's laptop, 2026-11-20, Dragon
- * Force, vsync off, a 1920x1344 window: every Present blocked up to 7.1 ms, a refresh, and the game's thread waited 346 times
- * in 5 s, 1.5 s in all, for the lock it was made under): a Present that would wait for the display (a buffer to
- * draw into, its next refresh) comes back at once instead (DXGI_PRESENT_DO_NOT_WAIT); the frame stays in the back buffer
- * and the thread of in-between frames presents it again holding no lock between tries (gfx_present_retry). On the user's
- * laptop (2026-11-13, 144 Hz) each such Present waited up to a refresh, 7 ms, holding gfx_lock on that thread, every
- * frame; the game's thread waited 400-700 times in 5 s for it, 1.7-4.5 s in all, and ran 300-480 ticks in 10 s, not 600.
- * Now it waits at most for the copy into the back buffer. A frame still not taken after PENDING_MAX_MS is presented
- * the old way. --present-stall-us N stands for a slow display: a wait of N us, or with no wait, that long refused. */
+/* Retry a busy back buffer without holding gfx_lock between tries. Mode
+ * 1 applies to vsync, 2 also to unsynced flips. Fall back after 250 ms. */
 #define PENDING_MAX_MS 250
-static int g_pending;
+static int g_pending, g_occluded;
 static LONGLONG g_pending_at;
 void gfx_present_nowait(int on) { g_nowait = on; }
 int gfx_present_pending(void) { return g_pending; }
 
+/* Discard the old back-buffer retry, keeping its unused latency count.
+ * A focus gap must not make the first fresh flip a blocking fallback. */
+void gfx_present_resume(void)
+{
+    gfx_lock();
+    g_pending = g_occluded = 0;
+    g_present_at = g_pending_at = g_rate_start = 0;
+    g_fps = 0;
+    gfx_unlock();
+}
+
 static void present_made(void)
 {
-    static int occluded;
     LARGE_INTEGER before, after, f;
-    int test = occluded;
+    int test = g_occluded;
     int nowait, fallback;
     UINT flags = !g_gfx.vsync && g_gfx.tearing ? DXGI_PRESENT_ALLOW_TEARING : 0u;
     HRESULT hr;
@@ -322,18 +318,17 @@ static void present_made(void)
     }
     g_pending = 0;
     if (fallback) g_fallbacks++, g_fallback_held += after.QuadPart - before.QuadPart;
-    /* a test present queues no frame, so no count comes back for it: the one held is kept, or a hidden window would
-     * use up both and show nothing once it could be seen again */
-    if (!test) show_count_used(g_gfx.latency), gfx_note_shown();
-    g_present_at = after.QuadPart;
     g_present_last = after.QuadPart - before.QuadPart;
     if (g_present_last > g_present_worst) g_present_worst = g_present_last;
     if (FAILED(hr)) port_exit("the display device was lost", 4);
-    if ((hr == DXGI_STATUS_OCCLUDED) != occluded) {
-        occluded = hr == DXGI_STATUS_OCCLUDED;
-        port_log("gfx: the window is %s\n", occluded ? "hidden: frames are not presented" : "visible again");
+    if ((hr == DXGI_STATUS_OCCLUDED) != g_occluded) {
+        g_occluded = hr == DXGI_STATUS_OCCLUDED;
+        port_log("gfx: the window is %s\n", g_occluded ? "hidden: frames are not presented" : "visible again");
     }
-    if (!occluded) note_presented();
+    if (test || g_occluded) return; /* no queued frame, keep the latency count */
+    show_count_used(g_gfx.latency), gfx_note_shown();
+    g_present_at = after.QuadPart;
+    note_presented(after, f);
     host_window_frame();
 }
 
@@ -345,6 +340,10 @@ int gfx_present_retry(void)
     if (g_pending && g_gfx.swap) present_made();
     gfx_unlock();
     return g_pending;
+}
+void rewind_live_paused(void)
+{
+    if (g_back_rtv && gfx_can_show()) rewind_live_present(), present_made();
 }
 static void show_inner(void)
 {
@@ -371,6 +370,7 @@ static void show_inner(void)
                                               (ID3D11Resource *)g_gfx.frame, 0, NULL);
     console_present_over(back);
     np_ui_present();
+    rewind_live_present();
     ID3D11Resource_Release(back);
     if (QueryPerformanceCounter(&c1) && gfx_on_present_thread()) g_split_copy += c1.QuadPart - c0.QuadPart;
     present_made();
@@ -380,6 +380,7 @@ void present_show(void) { show_inner(); }
 void gfx_shutdown(void)
 {
     gfx_lock(); /* kept to the end of the process: the thread that shows in-between frames draws no more */
+    rewind_live_close();
     np_ui_shutdown();
     if (g_gfx.dropped) port_log("gfx: %u frame(s) dropped in all\n", g_gfx.dropped);
     unsigned n;
@@ -394,7 +395,5 @@ void gfx_shutdown(void)
     if (g_gfx.swap) IDXGISwapChain1_Release(g_gfx.swap);
     if (g_gfx.ctx) ID3D11DeviceContext_Release(g_gfx.ctx);
     if (g_gfx.dev) ID3D11Device_Release(g_gfx.dev);
-    g_gfx.swap = NULL;
-    g_gfx.ctx = NULL;
-    g_gfx.dev = NULL;
+    g_gfx.swap = NULL, g_gfx.ctx = NULL, g_gfx.dev = NULL;
 }

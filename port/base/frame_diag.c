@@ -30,7 +30,7 @@ static size_t allocated;
 static Meta pending[3];
 static FrameInfo live;
 static unsigned head, used, vhead, vused;
-static int cpu, posted;
+static int cpu, posted, held;
 static u64 draws;
 
 static Sample *at(int age)
@@ -41,6 +41,7 @@ static Sample *at(int age)
 
 size_t frame_history_bytes(void) { return allocated; }
 int frame_history_count(void) { return (int)vused; }
+void frame_history_hold(int on) { held = on; }
 
 const FrameInfo *frame_history(int age, const u32 **rgba)
 {
@@ -67,7 +68,7 @@ void frame_diag_reset(void)
 {
     used = vused = head = vhead = 0;
     live = (FrameInfo){0};
-    posted = 0;
+    posted = held = 0;
     frame_gpu_reset();
 }
 
@@ -146,6 +147,8 @@ void frame_diag_cpu(const u32 *rgb, u32 w, u32 h, u32 sw)
 static void stamp(Meta *m)
 {
     m->info = live;
+    /* A staged readback can finish after the room has closed. */
+    m->info.visual_only = host_online_locked() != NULL;
     m->clock_ms = live.time_ms;
     m->clock_source = console_rewind_ops ? console_rewind_ops->clock_ms : NULL;
     if (rewind_available(0)) {
@@ -183,6 +186,7 @@ void frame_diag_poll(u32 frame)
         vused = 0;
         return;
     }
+    if (held) return;
     /* A mode switch can restart the provider clock. Bridge that boundary
      * with guest ticks, then keep measuring from the new clock's origin.
      * The raw clock travels with its sample, including after a rewind. */
@@ -190,9 +194,9 @@ void frame_diag_poll(u32 frame)
         const Meta *prev = &at(0)->meta;
         u32 hz = port_console.tick_hz ? port_console.tick_hz : 60u;
         u64 delta;
-        if (next.meta.info.vb < prev->info.vb || prev->info.visual_only) {
-            /* Restores truncate explicitly. A device counter restart must
-             * not turn an older screenshot into a seek on the new clock. */
+        if (next.meta.info.vb < prev->info.vb || next.meta.info.visual_only != prev->info.visual_only) {
+            /* Cross each room or clock boundary once. Consecutive online
+             * frames still use their timestamps for the 10 Hz sampler. */
             for (int i = 0; i < (int)vused && !at(i)->meta.info.visual_only; ++i)
                 at(i)->meta.info.visual_only = 1;
             delta = 1000 / SCRUB_HZ;

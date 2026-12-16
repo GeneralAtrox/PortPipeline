@@ -21,6 +21,8 @@
 #include "host_place.h"
 #include "controls.hpp"
 #include "audio_stems.h"
+namespace host { bool pause_locked(); }
+extern "C" void gfx_present_resume(void);
 namespace {
 int base_w() { return port_console.native_w && port_console.native_h ? static_cast<int>(port_console.native_w) : 640; }
 int base_h() { return port_console.native_w && port_console.native_h ? static_cast<int>(port_console.native_h) : 480; }
@@ -82,7 +84,7 @@ void place_window(bool restore = false)
 {
     HWND hwnd = static_cast<HWND>(host_window_hwnd());
     if (hwnd && IsZoomed(hwnd)) { if (!restore) return; ShowWindow(hwnd, SW_RESTORE); }
-    int cw, ch, w = 0, h = 0;
+    int cw, ch, x, y, w = 0, h = 0;
     for (int pass = 0; pass < 2; pass++) {
         chrome_size(hwnd, &cw, &ch);
         client_size(work_area(hwnd), cw, ch, &w, &h);
@@ -90,7 +92,6 @@ void place_window(bool restore = false)
         SDL_SyncWindow(g_window);
     }
     chrome_size(hwnd, &cw, &ch);
-    int x, y;
     place_origin(work_area(hwnd), w + cw, h + ch, &x, &y);
     if (hwnd) SetWindowPos(hwnd, nullptr, x, y, 0, 0, SWP_NOSIZE | SWP_NOZORDER | SWP_NOACTIVATE);
     else SDL_SetWindowPosition(g_window, x, y);
@@ -137,14 +138,16 @@ void handle(const SDL_Event &e)
         game_log_line("window: close requested (the user closed the window)");
         port_exit("the window was closed", 0);
         break;
-    case SDL_EVENT_WINDOW_MINIMIZED: game_log_line("window: minimized"); break;
-    case SDL_EVENT_WINDOW_RESTORED: game_log_line("window: restored"); break;
+    case SDL_EVENT_WINDOW_MINIMIZED: game_log_line("window: minimized"); gfx_present_resume(); break;
+    case SDL_EVENT_WINDOW_RESTORED: game_log_line("window: restored"); gfx_present_resume(); break;
     case SDL_EVENT_WINDOW_PIXEL_SIZE_CHANGED:
         if (e.window.data1 > 0 && e.window.data2 > 0) {
-            port_log("host: output %dx%d\n", e.window.data1, e.window.data2);
-            game_log_line("window: resized, output %dx%d", e.window.data1, e.window.data2);
+            auto w = static_cast<unsigned>(e.window.data1), h = static_cast<unsigned>(e.window.data2);
             gfx_lock();
-            host::output_resize(static_cast<unsigned>(e.window.data1), static_cast<unsigned>(e.window.data2));
+            if (!g_gfx.frame || w != g_gfx.client_w || h != g_gfx.client_h) {
+                game_log_line("window: resized, output %ux%u", w, h);
+                host::output_resize(w, h);
+            }
             gfx_unlock();
         }
         break;
@@ -154,6 +157,7 @@ void handle(const SDL_Event &e)
     case SDL_EVENT_MOUSE_BUTTON_DOWN: case SDL_EVENT_MOUSE_BUTTON_UP: case SDL_EVENT_MOUSE_MOTION: case SDL_EVENT_MOUSE_WHEEL:
     case SDL_EVENT_TEXT_INPUT: host::mouse_event(e); break; // the mouse, and the game's typing (host_mouse.cpp)
     case SDL_EVENT_WINDOW_FOCUS_LOST:
+        gfx_present_resume();
         input_kbm_focus_lost(), controls::release();
         host::mouse_capture_sync(); // lets go of the pointer
         port_log("host: window lost the focus (the keyboard is not read)\n");
@@ -163,6 +167,7 @@ void handle(const SDL_Event &e)
         sync_pause();
         break;
     case SDL_EVENT_WINDOW_FOCUS_GAINED:
+        gfx_present_resume();
         port_log("host: window focused\n");
         input_kbm_focus_gained();
         host::mouse_capture_sync();
@@ -181,7 +186,7 @@ namespace host {
 bool manual_pause() { return g_manual; }
 void toggle_pause()
 {
-    if (!g_manual && online_locked()) return;
+    if (!g_manual && pause_locked()) return;
     g_manual = !g_manual;
     sync_pause();
 }
@@ -234,29 +239,23 @@ extern "C" int host_window_option(const char *arg, const char *value)
                                                           : nullptr;
     if (pref) return *pref = on_off(value), 2;
     if (std::strcmp(arg, "--window")) return 0;
-    if (!std::strcmp(value, "full")) {
-        g_windowed = false;
-        return 2;
-    }
+    if (!std::strcmp(value, "full")) return g_windowed = false, 2;
     char *end;
     long n = std::strtol(value, &end, 10);
     bool fit = !std::strcmp(value, "fit"), scale = (*end == 'x' || *end == 'X') && !end[1] && n >= 1 && n <= 16;
-    int w = 0, h = 0;
-    if (!fit && !scale && !parse_size(value, &w, &h)) return 0;
+    if (fit || scale) g_win_w = g_win_h = 0;
+    else if (!parse_size(value, &g_win_w, &g_win_h)) return 0;
     g_fit = fit;
     g_scale = scale ? static_cast<int>(n) : 0;
-    g_win_w = w;
-    g_win_h = h;
     g_windowed = true;
     return 2;
 }
 extern "C" int host_window_open(const char *title, unsigned *w, unsigned *h, int *fullscreen)
 {
     host_app_identity(title); // the game's name for the taskbar and the window class (host_app_name.cpp)
-    // the gamepad keeps working while another window has the focus (a launcher, a second screen); SDL reads it released
-    SDL_SetHint(SDL_HINT_JOYSTICK_ALLOW_BACKGROUND_EVENTS, input_live() ? "1" : "0");
-    // a run that plays by itself (runtime/gfx/gfx_live.c) never takes the focus from what the user is doing
+    // Automated runs neither take focus nor read background input.
     const bool take_focus = input_live() != 0;
+    SDL_SetHint(SDL_HINT_JOYSTICK_ALLOW_BACKGROUND_EVENTS, take_focus ? "1" : "0");
     SDL_SetHint(SDL_HINT_WINDOW_ACTIVATE_WHEN_SHOWN, take_focus ? "1" : "0");
     if (!SDL_Init(SDL_INIT_VIDEO)) {
         port_log("host: SDL_Init failed: %s\n", SDL_GetError());
@@ -264,8 +263,7 @@ extern "C" int host_window_open(const char *title, unsigned *w, unsigned *h, int
     }
     const SDL_DisplayMode *mode = SDL_GetDesktopDisplayMode(SDL_GetPrimaryDisplay());
     if (!g_win_w && !g_scale) g_fit = true; // full screen leaves for the fit window
-    // the size it is created at is a first guess (the chrome is not known yet); place_window settles it
-    int first_w = 0, first_h = 0;
+    int first_w = 0, first_h = 0; // place_window settles the size once the chrome is known
     client_size(work_area(nullptr), 0, 0, &first_w, &first_h);
     g_title = title;
     g_window = SDL_CreateWindow(title, first_w, first_h, SDL_WINDOW_HIGH_PIXEL_DENSITY | SDL_WINDOW_RESIZABLE |
@@ -279,18 +277,15 @@ extern "C" int host_window_open(const char *title, unsigned *w, unsigned *h, int
     host::menu_attach(host_window_hwnd());
     host::menu_show(g_windowed);
     if (g_windowed) place_window(); // the client area under the bar, the whole window inside the work area
-    // to the front with the focus, for the keyboard (not for a run that plays by itself: raising takes the foreground)
     if (take_focus && !SDL_RaiseWindow(g_window)) port_log("host: could not raise the window: %s\n", SDL_GetError());
-    int pw = 0, ph = 0;
-    SDL_GetWindowSizeInPixels(g_window, &pw, &ph);
-    *w = static_cast<unsigned>(pw);
-    *h = static_cast<unsigned>(ph);
+    SDL_GetWindowSizeInPixels(g_window, &first_w, &first_h);
+    *w = static_cast<unsigned>(first_w), *h = static_cast<unsigned>(first_h);
     *fullscreen = !g_windowed;
     host::resolution_apply();
     g_count_start = SDL_GetTicks();
     if (mode)
         port_log("gfx: desktop %dx%d @ %.2f Hz, %s %dx%d\n", mode->w, mode->h, static_cast<double>(mode->refresh_rate),
-                 g_windowed ? "window" : "full screen", pw, ph);
+                 g_windowed ? "window" : "full screen", first_w, first_h);
     return 1;
 }
 extern "C" void *host_window_hwnd(void)
@@ -309,11 +304,7 @@ static void frame_counter(void)
     g_count_start = now;
     g_count_blanks = blanks;
 }
-extern "C" void host_window_frame(void)
-{
-    g_frames++;
-    if (!gfx_on_present_thread()) frame_counter();
-}
+extern "C" void host_window_frame(void) { ++g_frames; if (!gfx_on_present_thread()) frame_counter(); }
 extern "C" const char *host_window_state(void)
 {
     if (!g_window) return "no window";
@@ -348,7 +339,7 @@ static void pump_events()
     while (SDL_PollEvent(&e)) {
         if (g_axis_hz && e.type == SDL_EVENT_GAMEPAD_AXIS_MOTION && !e.gaxis.which && ++g_received % g_axis_hz == 0)
             port_log("input stress: axis event %u\n", g_received);
-        if (np_ui_event(&e)) continue;
+        if (rewind_live_event(&e) || np_ui_event(&e)) continue;
         host::bar_event(&e);
         handle(e);
     }
@@ -376,7 +367,10 @@ static void run_modal(Overlay mode, const char *shot = nullptr)
     if (audio_stem_preview() < 0) audio_hold(AUDIO_OVERLAY, 0);
 }
 extern "C" void np_ui_modal(const char *shot) { run_modal(Overlay::Online, shot); }
-extern "C" void rewind_modal(const char *shot) { run_modal(Overlay::Scrub, shot); }
+extern "C" void rewind_modal(const char *shot) {
+    if (!shot && host::online_locked()) rewind_live_open();
+    else run_modal(Overlay::Scrub, shot);
+}
 
 extern "C" void gfx_pump(void)
 {
@@ -388,16 +382,16 @@ extern "C" void gfx_pump(void)
     frame_counter();
     if (audio_stem_preview() < 0) host::modal_pump(pump_events);
     for (;;) {
+        rewind_live_update();
         np_ui_status(g_window);
         if (np_ui_wanted() && !np_ui_playing()) run_modal(Overlay::Online);
         if (host::controls_wanted()) run_modal(Overlay::Controls);
         if (level_edit_wanted()) run_modal(Overlay::Editor);
-        if (g_manual && (host::online_locked() || rewind_scrub_paused())) host::toggle_pause();
+        if (g_manual && (host::pause_locked() || rewind_scrub_paused())) host::toggle_pause();
         host::mouse_capture_sync();
         host::fullscreen_pump(SDL_GetWindowID(g_window));
         if (!g_paused) break;
-        // Pump the bar directly so menu timers cannot lend the game a tick.
-        SDL_WaitEventTimeout(nullptr, 32);
+        SDL_WaitEventTimeout(nullptr, 32); // pump directly so menu timers cannot lend the game a tick
         pump_events();
     }
 }

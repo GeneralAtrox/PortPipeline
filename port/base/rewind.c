@@ -13,7 +13,6 @@
 #include "host.h"
 #include "frame_diag.h"
 
-const char *host_online_locked(void);
 void host_notice(const char *utf8);
 const ConsoleRewindOps *console_rewind_ops;
 
@@ -91,7 +90,10 @@ int rewind_supported(void)
 
 int rewind_available(int gameplay)
 {
-    if (host_fixed_clock() || session_replaying() || host_online_locked()) return 0;
+    if (session_replaying()) return 0;
+    /* Live rollback rooms run the guest on a fixed clock too. */
+    if (host_online_locked()) return !gameplay;
+    if (host_fixed_clock()) return 0;
     return !gameplay || (rewind_enabled() && rewind_supported());
 }
 

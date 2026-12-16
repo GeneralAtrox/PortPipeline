@@ -45,17 +45,17 @@ Both merge gates check each section’s source fingerprint. See [TOOLS.md](TOOLS
 <!-- 5e01dcf1b9791908 -->
 - `port/addons/lua_mods/addon.c` (143) One VM on the guest thread. `mod_option, mod_profile`
 
-## port/base (235 files)
+## port/base (237 files)
 
-<!-- 500985e99fdac58a -->
+<!-- 9f2d209127187a3b -->
 - `port/base/audio_out.c` (316) The sound output (audio_out.h) `audio_out_open, audio_out_steer`
 - `port/base/game_options.c` (207) Per-game options (console.h PortOption) `port_option_find, port_options_option`
 - `port/base/host_main.cpp` (184) The program's entry `main, option`
-- `port/base/host_menu.cpp` (195) Shared menus and shortcuts for the Phangrade title bar. `menu_attach, wide`
+- `port/base/host_menu.cpp` (376) Shared menus and shortcuts for the Phangrade title bar. `menu_attach, rewind_live_open`
 - `port/base/input.c` (356) Host input for players 1..8 `input_key_code, input_option`
 - `port/base/perf.c` (400) The Core's sampler and per-frame record: see perf.h. `perf_thread_stack, perf_thread`
 - `port/base/port_addon.c` (245) Static tables and recorded menu picks follow game_options.c. `port_addon_register, port_addons_init`
-- `port/base/present.c` (400) The frame target and presenting it. `present_show, gfx_back_rtv`
+- `port/base/present.c` (399) Present the aspect-fitted frame with borders. `present_show, gfx_back_rtv`
 - `port/base/save_state.c` (316) Save states: the file (save_state.h). `save_state_provider, save_state_has_provider`
 - `port/base/session.c` (390) The session recording `session_option, session_put`
 - `port/base/media/adx.c` (133) CRI ADX ADPCM, from the format's public descriptions `adx_open, adx_coefs`
@@ -252,7 +252,7 @@ Both merge gates check each section’s source fingerprint. See [TOOLS.md](TOOLS
 
 ## targets/xbox_x86 (264 files)
 
-<!-- 8349bf05f344b99a -->
+<!-- ee2a055d35fe17fe -->
 - `targets/xbox_x86/hooks.py` (43) Original Xbox hooks `run_check, prepare`
 - `targets/xbox_x86/translate.py` (43) DP's translator contract `main`
 - `targets/xbox_x86/ghidra_scripts/XbFloat.java` (25) The xmm side of the slice judge's answer key `XbFloat`
@@ -332,9 +332,9 @@ Both merge gates check each section’s source fingerprint. See [TOOLS.md](TOOLS
 <!-- 60578039ec550834 -->
 - `tools/ghidra_tools/TcOverlay.java` (64) Load a Dreamcast overlay binary into an already-analyzed main-… `TcOverlay`
 
-## tools/qa (31 files)
+## tools/qa (35 files)
 
-<!-- f23622a7989b774c -->
+<!-- 3665d5665c791568 -->
 - `tools/qa/ref_xemu.py` (297) Stock xemu as the Original Xbox reference `main, StartupInfo`
 
 ## tools/tests (3 files)

@@ -252,7 +252,7 @@ Both merge gates check each section’s source fingerprint. See [TOOLS.md](TOOLS
 
 ## targets/xbox_x86 (266 files)
 
-<!-- 30b77e37524b426a -->
+<!-- 742ec62d2e51bdaf -->
 - `targets/xbox_x86/hooks.py` (43) Original Xbox hooks `run_check, prepare`
 - `targets/xbox_x86/translate.py` (43) DP's translator contract `main`
 - `targets/xbox_x86/ghidra_scripts/XbFloat.java` (25) The xmm side of the slice judge's answer key `XbFloat`

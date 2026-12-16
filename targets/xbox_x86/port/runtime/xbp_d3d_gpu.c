@@ -210,7 +210,8 @@ void xbp_gpu_draw(int topo, const XbpHv *v, u32 nv, const u32 *idx, u32 ni, int 
     while (!program && slots < 4u && g_xd.tss[slots][12] > 1u) slots++;
     for (u32 i = 0; i < slots; i++) {
         u32 mode = program ? (program[54] >> (5u * i)) & 31u : 1u;
-        if (mode != 1u && mode != 3u && mode != 6u && mode != 7u && mode != 9u && mode != 14u) continue;
+        if (mode != 1u && mode != 3u && mode != 6u && mode != 7u && mode != 9u && mode != 14u &&
+            !(i == 3u && mode == 0x0Cu)) continue;
         srv[i] = offscreen_srv(g_xd.tex[i], &composite);
         if (!srv[i] && (srv[i] = depth_srv(g_xd.tex[i])) != NULL) depth_sample = 1;
         if (!srv[i]) srv[i] = (ID3D11ShaderResourceView *)xbp_tex_srv(g_xd.tex[i], i);

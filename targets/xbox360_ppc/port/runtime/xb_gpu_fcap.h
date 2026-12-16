@@ -3,7 +3,7 @@
  * Off, every entry point returns at its test of g_fcap_on. */
 #include "frame_capture.h"
 #include "pass_dump.h"
-static unsigned s_fcap_after;   /* the chosen draw being recorded (XB_FCAP_DRAWS / XB_FCAP_PS), ~0u none: set below */
+static unsigned s_fcap_after = ~0u;   /* the chosen draw being recorded (XB_FCAP_DRAWS / XB_FCAP_PS), ~0u none */
 
 /* A small number for a host texture, so the records name targets and textures by the same id through the frame */
 static unsigned fcap_id(const XbHostTex *t)
@@ -32,6 +32,7 @@ static const char *fcap_guest_fmt(int f)
 }
 
 #include "xb_gpu_fcap_img.h"
+#include "xb_gpu_fcap_rig.h"
 
 /* Keep the actual resource alive across target switches. The host wrapper can
  * be reused before the next draw closes the previous pass. */
@@ -177,7 +178,7 @@ void xb_fcap_draw(unsigned prim, unsigned nverts, unsigned nattr, const char *wh
              "\"alpha_test\":{\"on\":%u,\"ref\":%u,\"func\":%u},\"z\":{\"on\":%u,\"func\":%u,\"write\":%u},\"stencil\":{\"on\":%u,\"two_sided\":%u,\"ops\":[%u,%u,%u,%u],\"ref\":%u,\"mask\":\"%x\",\"write\":\"%x\",\"ccw\":[%u,%u,%u,%u]},\"depth_word\":\"%x\",\"colour_mask_word\":\"%x\",\"colour_control_word\":\"%x\",\"mode_control_word\":\"%x\",\"cull\":\"%x\",\"rs304\":\"%x\","
              "\"rt0\":{\"id\":%u,\"w\":%u,\"h\":%u,\"guest_fmt\":%d,\"exp_bias\":%d,\"clamp\":%g},\"rt1\":%u,\"depth\":{\"id\":%u,\"w\":%u,\"h\":%u,\"host_on\":%d},"
              "\"viewport\":[%g,%g,%g,%g,%g,%g],\"host_viewport\":[%g,%g,%g,%g,%g,%g],\"textures\":[%s],\"stream0\":{\"kit\":\"%08x\",\"device\":\"%08x\",\"device_bytes\":%u,\"stride\":%u,\"fetch_stride\":%u,\"streams0_9\":\"%08x %08x %08x %08x %08x %08x %08x %08x %08x %08x %08x %08x %08x %08x %08x %08x %08x %08x %08x %08x\"},"
-             "\"scissor\":{\"host_on\":%d,\"host_rect\":[%ld,%ld,%ld,%ld],\"guest_states\":\"%s\"},\"vs_c0_3\":[%g,%g,%g,%g,%g,%g,%g,%g,%g,%g,%g,%g,%g,%g,%g,%g],\"ps_c0_3\":[%g,%g,%g,%g,%g,%g,%g,%g,%g,%g,%g,%g,%g,%g,%g,%g]",
+             "\"scissor\":{\"host_on\":%d,\"host_rect\":[%ld,%ld,%ld,%ld],\"guest_states\":\"%s\"},\"vs_c0_3\":[%g,%g,%g,%g,%g,%g,%g,%g,%g,%g,%g,%g,%g,%g,%g,%g],\"ps_c0_3\":[%g,%g,%g,%g,%g,%g,%g,%g,%g,%g,%g,%g,%g,%g,%g,%g]%s",
              why ? "false" : "true", why ? why : "", prim, nverts, nattr, s_vs_addr, s_ps_addr, vsd && vsd->hlsl, psd && psd->hlsl, vsd && vsd->code_len, psd && psd->code_len,
              vsd && vsd->why ? vsd->why : vsd ? "" : "not in the table", psd && psd->why ? psd->why : (s_ps_addr && !psd) ? "not in the table" : "", uh,
              xb_rs(60), xb_rs(72), xb_rs(76), xb_rs(80), xb_rs(64), xb_rs(84), xb_rs(88), xb_rs(92), xb_rs(212),
@@ -196,7 +197,7 @@ void xb_fcap_draw(unsigned prim, unsigned nverts, unsigned nattr, const char *wh
              (double)vc[0], (double)vc[1], (double)vc[2], (double)vc[3], (double)vc[4], (double)vc[5], (double)vc[6], (double)vc[7],
              (double)vc[8], (double)vc[9], (double)vc[10], (double)vc[11], (double)vc[12], (double)vc[13], (double)vc[14], (double)vc[15],
              (double)pc[0], (double)pc[1], (double)pc[2], (double)pc[3], (double)pc[4], (double)pc[5], (double)pc[6], (double)pc[7],
-             (double)pc[8], (double)pc[9], (double)pc[10], (double)pc[11], (double)pc[12], (double)pc[13], (double)pc[14], (double)pc[15]);
+             (double)pc[8], (double)pc[9], (double)pc[10], (double)pc[11], (double)pc[12], (double)pc[13], (double)pc[14], (double)pc[15], xb_fcap_rig(vsd));
     memset(s_fcap_s0, 0, sizeof s_fcap_s0), memset(s_fcap_slots, 0, sizeof s_fcap_slots);
 }
 
@@ -204,7 +205,6 @@ void xb_fcap_draw(unsigned prim, unsigned nverts, unsigned nattr, const char *wh
  * converted vertices and its vertex constants as draw_<n>.bin, and render target 0 after it as after_<n>.png: which draws make a shape and what
  * their vertices hold. draw_<n>.bin: the words "XBDV", vertices, inputs; then vertices * inputs float4s (the shader's inputs in its fetch order),
  * the 256 vertex constants, the viewport (x, y, w, h, zmin, zmax) and the game's size, then the 256 pixel constants, then the eight boolean constant words */
-static unsigned s_fcap_after = ~0u;
 
 static int fcap_chosen(unsigned n)
 {

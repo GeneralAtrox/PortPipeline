@@ -1,0 +1,135 @@
+{
+  "schema": "phangrade.mp_mandate/1",
+  "description": "The user's standing multiplayer mandate: how each port plays online. Machine-readable; QA gates read it.",
+  "modes": {
+    "own_screen": {
+      "requires": {
+        "camera": "per_seat_fullscreen",
+        "hud": "full_1p_hud_per_seat",
+        "split_screen": false,
+        "wing_mirrors": false,
+        "post_process_crop_or_zoom": false,
+        "lockstep_hash_parity_pct": 100,
+        "online_scrub": {
+          "enabled": "always",
+          "mode": "read_only",
+          "placement": "bottom_bar"
+        }
+      }
+    },
+    "couch_coop": {
+      "requires": {
+        "camera": "shared_fixed",
+        "menu_gating": "watch_host_navigate",
+        "game_extra_options": "host_only",
+        "drop_in": "tap_start",
+        "lockstep_hash_parity_pct": 100,
+        "online_scrub": {
+          "enabled": "always",
+          "mode": "read_only",
+          "placement": "bottom_bar"
+        }
+      }
+    }
+  },
+  "titles": {
+    "vigilante8": {
+      "mode": "own_screen",
+      "verified": true,
+      "native_independent_session": true,
+      "join_at_will": true,
+      "own_screen_vs": true
+    },
+    "deathrow": {
+      "mode": "own_screen",
+      "verified": true,
+      "native_independent_session": true,
+      "join_at_will": true,
+      "own_screen_vs": true
+    },
+    "kameo": {
+      "mode": "own_screen",
+      "verified": false,
+      "native_independent_session": true,
+      "join_at_will": true,
+      "own_screen_vs": true
+    },
+    "mechassault": {
+      "mode": "own_screen",
+      "verified": true,
+      "native_independent_session": true,
+      "join_at_will": true,
+      "own_screen_vs": true
+    },
+    "phantom": {
+      "mode": "own_screen",
+      "verified": true,
+      "native_independent_session": true,
+      "join_at_will": true,
+      "own_screen_vs": true
+    },
+    "toycommander": {
+      "mode": "own_screen",
+      "verified": true
+    },
+    "spawn": {
+      "mode": "own_screen",
+      "verified": true
+    },
+    "robopit": {
+      "mode": "own_screen",
+      "verified": true
+    },
+    "toohuman": {
+      "mode": "own_screen",
+      "verified": false
+    },
+    "fullauto": {
+      "mode": "own_screen",
+      "verified": false
+    },
+    "hydrothunder": {
+      "mode": "own_screen",
+      "verified": false
+    },
+    "lodoss": {
+      "mode": "own_screen",
+      "verified": false
+    },
+    "penpen": {
+      "mode": "own_screen",
+      "verified": false
+    },
+    "speeddevils": {
+      "mode": "own_screen",
+      "verified": false
+    },
+    "vivapinata": {
+      "mode": "own_screen",
+      "verified": false
+    },
+    "dynamitecop": {
+      "mode": "couch_coop"
+    },
+    "nhlhitz": {
+      "mode": "couch_coop"
+    },
+    "powerstone2": {
+      "mode": "couch_coop",
+      "multiplayer_adventure": true,
+      "shared_loot_own_saves": true
+    },
+    "saturnbomberman": {
+      "mode": "couch_coop"
+    },
+    "blastchamber": {
+      "mode": "couch_coop"
+    },
+    "gigawing": {
+      "mode": "couch_coop"
+    },
+    "soulcalibur": {
+      "mode": "couch_coop"
+    }
+  }
+}

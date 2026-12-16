@@ -6,6 +6,7 @@
 #include "pvr_fcap.h"
 #include "platform.h"
 #include "pass_dump.h"
+#include "rig_probe.h"
 
 int g_pvr_pack_pending = 1;
 int g_pvr_capture_request, g_pvr_capture_ok, g_pvr_fcap_scene;
@@ -187,15 +188,23 @@ void pvr_capture_skip(const char *reason, int expected)
              g_list, g_scene_pass, escaped, expected ? "true" : "false");
 }
 
-static u32 bounds(const PvrScene *s, const PvrBatch *b, double box[4])
+/* The batch's vertices on the target: their box, the rig probe of its triangles (port/base/rig_probe.h, 1/w is the
+ * vertex's z) and its non-finite vertices, all of them (returned) and by position and by texture coordinates apart. */
+static u32 bounds(const PvrScene *s, const PvrBatch *b, double box[4], RigTris *rig, u32 *pos_bad, u32 *uv_bad)
 {
     u32 bad = 0, n = 0;
     double ox = g_gfx.draw_w / 2.0, oy = g_gfx.draw_h / 2.0;
     double sx = ox / (320.0 * port_widescreen()), sy = oy / (240.0 * port_tallscreen());
+    RigVtx tri[3];
+    rig_tris_begin(rig, g_gfx.draw_w, g_gfx.draw_h);
+    *pos_bad = *uv_bad = 0;
     for (u32 i = 0; i < b->count; i++) {
         const PvrVtx *v = &s->vtx[b->first + i];
         double x = ox + (v->x - 320.0) * sx, y = oy + (v->y - 240.0) * sy;
-        if (!(isfinite(x) && isfinite(y) && isfinite(v->z) && isfinite(v->u) && isfinite(v->v))) bad++;
+        int pos = isfinite(x) && isfinite(y) && isfinite(v->z), uv = isfinite(v->u) && isfinite(v->v);
+        bad += !(pos && uv), *pos_bad += !pos, *uv_bad += !uv;
+        tri[i % 3u].x = (float)x, tri[i % 3u].y = (float)y, tri[i % 3u].inv_w = v->z;
+        if (i % 3u == 2u) rig_tris_add(rig, &tri[0], &tri[1], &tri[2]);
         if (!(isfinite(x) && isfinite(y))) continue;
         if (!n++ || x < box[0]) box[0] = x;
         if (n == 1 || y < box[1]) box[1] = y;
@@ -203,6 +212,19 @@ static u32 bounds(const PvrScene *s, const PvrBatch *b, double box[4])
         if (n == 1 || y > box[3]) box[3] = y;
     }
     return bad;
+}
+
+/* The texture's bytes in video memory are all zero: a textured draw reading memory nothing has written */
+static int texture_zero(const PvrBatch *b)
+{
+    u32 w = 8u << ((b->tsp >> 3) & 7u), h = 8u << (b->tsp & 7u);
+    u32 start = ((b->tcw & 0x1fffffu) << 3) & (PVRX_VRAM_SIZE - 1u);
+    u32 n = pvr_texture_bytes(b->tcw, w, h, g_pvr_drawn->stride);
+    const u8 *vram = pvr_vram();
+    if (!vram || !n || n > PVRX_VRAM_SIZE) return 0;
+    for (u32 i = 0; i < n; i++)
+        if (vram[(start + i) & (PVRX_VRAM_SIZE - 1u)]) return 0;
+    return 1;
 }
 
 int pvr_capture_draw(const PvrScene *s, const PvrBatch *b, int textured, int autosort)
@@ -216,8 +238,9 @@ int pvr_capture_draw(const PvrScene *s, const PvrBatch *b, int textured, int aut
     static const char *const dst[] = {"zero", "one", "src_color", "inv_src_color", "src_alpha", "inv_src_alpha", "dst_alpha", "inv_dst_alpha"};
     static const char *const sa[] = {"zero", "one", "dst_alpha", "inv_dst_alpha", "src_alpha", "inv_src_alpha", "dst_alpha", "inv_dst_alpha"};
     static const char *const da[] = {"zero", "one", "src_alpha", "inv_src_alpha", "src_alpha", "inv_src_alpha", "dst_alpha", "inv_dst_alpha"};
-    char tex[320] = "";
-    u32 index = (u32)(b - s->batch), bad, mode = pvr_depth_mode(b->list, b->isp, autosort);
+    char tex[320] = "", rig[600] = ",";
+    RigTris tris;
+    u32 index = (u32)(b - s->batch), bad, pos_bad, uv_bad, mode = pvr_depth_mode(b->list, b->isp, autosort);
     u32 fallback[4] = {b->flags, b->isp, b->tsp, b->tcw};
     int trans = b->list == PVRX_LIST_TRANSLUCENT, punch = b->list == PVRX_LIST_PUNCH;
     u32 sf = trans ? b->tsp >> 29 : 1u, df = trans ? (b->tsp >> 26) & 7u : 0u;
@@ -225,7 +248,8 @@ int pvr_capture_draw(const PvrScene *s, const PvrBatch *b, int textured, int aut
     if (!capture_attempt()) return 0;
     if (pd.pass) list_draw(b, autosort);
     if (textured) pvr_capture_texture(tex, sizeof tex, b);
-    bad = bounds(s, b, box);
+    bad = bounds(s, b, box, &tris, &pos_bad, &uv_bad);
+    if (!rig_json_fmt(rig + 1, sizeof rig - 1, &tris, NULL, rig_depth_flat(&tris))) rig[0] = 0;
     ID3D11DeviceContext_RSGetScissorRects(g_gfx.ctx, &nclip, &clip);
     fcap_rec("\"k\":\"draw\",\"pass_id\":%u,\"scene_pass\":%u,\"draw\":%u,\"prim\":\"triangle_list\",\"vtx_count\":%u,"
              "\"target\":{\"w\":%u,\"h\":%u,\"fmt\":\"RGBA8\"},\"viewport\":[0,0,%u,%u,0,1],\"scissor\":[%ld,%ld,%ld,%ld],"
@@ -233,13 +257,14 @@ int pvr_capture_draw(const PvrScene *s, const PvrBatch *b, int textured, int aut
              "\"src_a\":\"%s\",\"dst_a\":\"%s\",\"op_a\":\"add\",\"logic_op\":\"none\",\"write_mask\":%u,\"autosort\":%s},"
              "\"depth\":{\"enable\":true,\"func\":\"%s\",\"write\":%s,\"bias\":0},"
              "\"alpha_test\":{\"enable\":%s,\"func\":\"greater_equal\",\"ref\":1},\"cull\":\"%s\",\"prog_hash\":\"%08x\",\"textures\":[%s],"
-             "\"bbox_px\":[%.8g,%.8g,%.8g,%.8g],\"nan_inf\":%u",
+             "\"bbox_px\":[%.8g,%.8g,%.8g,%.8g],\"nan_inf\":%u,\"pos_nan_inf\":%u,\"uv_nan_inf\":%u%s%s",
              b->list, g_scene_pass, g_attempts, b->count, g_gfx.draw_w, g_gfx.draw_h, g_gfx.draw_w, g_gfx.draw_h,
              clip.left, clip.top, clip.right, clip.bottom, trans ? "true" : "false", src[sf], dst[df], sa[sf], da[df],
              b->list == PVRX_LIST_OPAQUE_MOD || b->list == PVRX_LIST_TRANS_MOD ? 0u : 15u, autosort ? "true" : "false",
              depth[g_pvr_debug & PVR_DBG_NODEPTH ? 7u : mode], !trans && !(b->isp & (1u << 26)) ? "true" : "false",
              punch ? "true" : "false", cull[g_pvr_debug & PVR_DBG_NOCULL ? 0u : b->isp >> 27 & 3u],
-             index < g_mode_n && g_modes[index] ? g_modes[index] : mode_hash(fallback), tex, box[0], box[1], box[2], box[3], bad);
+             index < g_mode_n && g_modes[index] ? g_modes[index] : mode_hash(fallback), tex, box[0], box[1], box[2], box[3], bad,
+             pos_bad, uv_bad, textured ? texture_zero(b) ? ",\"tex_zero\":true" : ",\"tex_zero\":false" : "", rig);
     return 1;
 }
 

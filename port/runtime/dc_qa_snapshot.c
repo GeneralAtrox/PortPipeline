@@ -4,6 +4,7 @@
 #include <stdlib.h>
 #include <string.h>
 #include "pvr_fcap.h"
+#include "dc_qa_lists.h"
 #include "dc_qa_snapshot.h"
 #include "dc_rewind_memory.h"
 #include "qa_snapshot.h"
@@ -112,13 +113,31 @@ static int add(const char *tag, const void *data, u32 n)
     return qa_snapshot_add(writer, tag, (u16)index, data, n);
 }
 
-static int video(void)
+static int video(const PvrState *r, const u8 *vram)
 {
     /* GPUPACK carries the same 0x005f0000 register bank that starts machine
      * MMIO. Sample it with the first submission (or the held vblank), keeping
      * FB_R_CTRL at 0x8044 and SPG_CONTROL at 0x80d0 out of the DCTA v2 ABI. */
-    if (tier == QA_SNAP_TIER_GPUPACK && !add("MMIO", (const void *)guest_hw_regs(), BLOCK)) return 0;
-    return add("VRAM", pvr_vram(), PVRX_VRAM_SIZE) && add("GPU0", &g_pvr, sizeof g_pvr);
+    if (tier == QA_SNAP_TIER_GPUPACK) {
+        static u32 regs[BLOCK / 4];
+        memcpy(regs, (const void *)guest_hw_regs(), BLOCK);
+        /* HLE Kamui may set only the clock bit, or leave timing entirely
+         * blank. Match Flycast's progressive RGB565 defaults in the copy.
+         * Keep programmed modes, including genuine half-rate scanout. */
+        if (!(regs[0x8044/4] & ~0x00800000u) && !regs[0x805c/4] &&
+            !regs[0x80d0/4] && !regs[0x80d8/4]) {
+            regs[0x8044/4] = 0x00800005u;
+            regs[0x805c/4] = (1u << 20) | (479u << 10) | 319u;
+            if (!regs[0x804c/4]) regs[0x804c/4] = 160u;
+            regs[0x80d8/4] = (524u << 16) | 857u;
+            if (!regs[0x80e8/4]) regs[0x80e8/4] = 0x108u;
+            if (!regs[0x80ec/4]) regs[0x80ec/4] = 0xa8u;
+            if (!regs[0x80f0/4]) regs[0x80f0/4] = 0x00280028u;
+            if (!regs[0x80f4/4]) regs[0x80f4/4] = 1024u;
+        }
+        if (!add("MMIO", regs, BLOCK)) return 0;
+    }
+    return add("VRAM", vram, PVRX_VRAM_SIZE) && add("GPU0", r, sizeof *r);
 }
 
 /* The helper advances the AICA after restoring these bytes. Preserve its
@@ -134,7 +153,7 @@ static void voices(void)
 
 void dc_snapshot_before_mix(void)
 {
-    if (!pvr_snapshot_render || mixed) return;
+    if (!writer || !pvr_snapshot_render || mixed) return;
     if (!wave) wave = malloc(AICA_RAM_SIZE);
     u8 *src = aica_ram();
     if (!wave || !src) port_exit("qa-snapshot: no sound memory", 2);
@@ -211,7 +230,7 @@ static int machine(void)
     dc_snapshot_arm(arm);
     port_vram_sync();
     return add("CPU0", &cpu, sizeof cpu) && add("CPU1", arm, sizeof arm) &&
-           ram() && video() && mmio() && sound() && add("DISC", &disc, sizeof disc);
+           ram() && video(&g_pvr, pvr_vram()) && mmio() && sound() && add("DISC", &disc, sizeof disc);
 }
 
 static void poll_pads(void)
@@ -236,13 +255,36 @@ static int inputs(u32 n)
            fwrite(other, sizeof *other, n * 4, f) == n * 4;
 }
 
+/* A paused helper has no previous display when the first sampled VI is
+ * held. Retain the preceding submission until a fresh one supersedes it. */
+static Submission last;
+static u8 *last_vram;
+
+static void remember(const PvrPass *passes, u32 count)
+{
+    if (!count) return;
+    release_lists(&last);
+    if (!last_vram) last_vram = malloc(PVRX_VRAM_SIZE);
+    if (!last_vram || !pack_lists(&last, passes, count, base + 1u))
+        port_exit("qa-snapshot: cannot retain display submission", 2);
+    memcpy(last_vram, pvr_vram(), PVRX_VRAM_SIZE);
+}
+
 static void render(const PvrPass *passes, u32 count)
 {
-    PvrPackHeader h;
-    if (!fifo && video()) fifo = qa_snapshot_begin(writer, "FIFO", (u16)index);
-    pvr_pack_header(&h, base + index + 1, count);
-    if (!fifo || count > PVRX_MAX_PASSES || !pvr_pack_stream(fifo, &h, passes))
-        port_exit("qa-snapshot: invalid or unwritable DCTA stream", 2);
+    int held = !index && !passes && last.header.pass_count;
+    if (!held) {
+        release_lists(&last);
+        if (!pack_lists(&last, passes, count, base + index + 1))
+            port_exit("qa-snapshot: invalid DCTA stream", 2);
+    }
+    if (!fifo && video(&last.header.regs, held ? last_vram : pvr_vram()))
+        fifo = qa_snapshot_begin(writer, "FIFO", (u16)index);
+    if (!fifo || !pvr_pack_stream(fifo, &last.header, last.passes))
+        port_exit("qa-snapshot: unwritable DCTA stream", 2);
+    release_lists(&last);
+    free(last_vram);
+    last_vram = NULL;
 }
 
 static int begin(void)
@@ -268,7 +310,10 @@ static int begin(void)
 
 void dc_snapshot_vblank(u32 vb)
 {
-    if (vb < base) return;
+    if (vb < base) {
+        if (tier == QA_SNAP_TIER_GPUPACK) pvr_snapshot_render = remember;
+        return;
+    }
     if (vb == base) {
         if (!begin()) port_exit("qa-snapshot: cannot begin", 2);
         if (tier == QA_SNAP_TIER_GPUPACK) {
@@ -302,6 +347,8 @@ void dc_snapshot_vblank(u32 vb)
 int dc_snapshot_done(void)
 {
     if (!dc_snapshot_requested) return 1;
+    release_lists(&last);
+    free(last_vram);
     qa_snapshot_abort(writer);
     port_log("qa-snapshot: incomplete capture at vblank %u\n", base);
     return 0;

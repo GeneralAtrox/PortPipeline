@@ -107,6 +107,26 @@ static inline void rig_tris_add(RigTris *r, const RigVtx *a, const RigVtx *b, co
     r->cm2y += dy * (y - r->cy);
 }
 
+/* One vertex alone, for a draw whose triangles are not known here (its indices stay with the caller): depth, box,
+ * spikes and non-finite vertices, no triangle counts. */
+static inline void rig_tris_vertex(RigTris *r, const RigVtx *v)
+{
+    if (isfinite(v->x) && isfinite(v->y) && isfinite(v->inv_w)) rig__vertex(r, v);
+    else r->nan_inf++;
+}
+
+/* A clip-space position (x, y, w; Direct3D, y up) through a viewport (top-left origin, y down) to target pixels and 1/w.
+ * w = 0 gives a non-finite vertex. */
+static inline RigVtx rig_clip_vtx(const float p[4], double vx, double vy, double vw, double vh)
+{
+    RigVtx o;
+    double iw = 1.0 / p[3];
+    o.x = (float)(vx + (p[0] * iw + 1.0) * 0.5 * vw);
+    o.y = (float)(vy + (1.0 - p[1] * iw) * 0.5 * vh);
+    o.inv_w = (float)iw;
+    return o;
+}
+
 /* n vertices, three per triangle. */
 static inline void rig_eval_tris(RigTris *r, const RigVtx *v, size_t n, double target_w, double target_h)
 {
@@ -204,6 +224,29 @@ static inline unsigned rig_eval_mat4x4(RigMat *m, const float a[16], int row_vec
     for (int i = 0; i < 3; i++)
         for (int k = 0; k < 3; k++) c[i][k] = row_vectors ? a[i * 4 + k] : a[k * 4 + i];
     return rig_eval_basis(m, (const double (*)[3])c, finite);
+}
+
+/* The palettes a vertex program reads relative to its address register (c[a0 + k]): rel[k] and fixed[k] mark the
+ * registers of c (n of them, four floats each) it reads that way and directly. Each run of relative reads is one palette:
+ * a run of 3 is 3x4 matrices (three rows of four, M * v), a run of 4 or more 4x4 ones whose fourth row is not checked.
+ * Its matrices are checked from the run's first register up to a register read directly (other constants), an all-zero
+ * matrix (the unused tail), the end of c or max_mats. */
+static inline void rig_eval_palette(RigMat *m, const float *c, unsigned n, const unsigned char *rel,
+                                    const unsigned char *fixed, unsigned max_mats)
+{
+    for (unsigned k = 0; k < n; k++) {
+        unsigned run = 0, done = 0;
+        if (!rel[k] || (k && rel[k - 1])) continue;
+        while (k + run < n && rel[k + run]) run++;
+        if (run < 3) continue;
+        for (unsigned at = k, step = run > 3 ? 4u : 3u; at + 3 <= n && done < max_mats; at += step, done++) {
+            int zero = 1, direct = 0;
+            for (unsigned i = 0; i < 12; i++) zero &= c[at * 4 + i] == 0.0f;
+            for (unsigned i = 0; i < step && at + i < n; i++) direct |= fixed[at + i];
+            if (zero || direct) break;
+            rig_eval_mat3x4(m, c + at * 4);
+        }
+    }
 }
 
 /* Writes "rig":{...} with no leading comma. inv_w is [min, mean, max, standard deviation] of the finite vertices.

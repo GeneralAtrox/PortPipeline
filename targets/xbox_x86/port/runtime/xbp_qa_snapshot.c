@@ -260,6 +260,13 @@ static void finish(void)
     free(s_rec), s_rec = NULL, s_n = s_cap = 0;
 }
 
+/* The inline ring drains before the public call hook. Count the actual
+ * clear or nonempty batch, not state packets, BEGINs or empty flushes. */
+void xbp_qasnap_push(void)
+{
+    if (s_active) g_xbq_skip.push++;
+}
+
 /* Before each D3D8 call is answered (xbp_d3d.c). A Swap that shows a frame ends it, as h_swap decides. */
 void xbp_qasnap_call(const char *name, XbCpu *c)
 {

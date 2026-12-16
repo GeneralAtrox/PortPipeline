@@ -7,6 +7,7 @@
 #include <string.h>
 #include "gc_gx_fcap.h"
 #include "pass_dump.h"
+#include "rig_probe.h"
 
 static u32 s_pass;
 static int s_final;
@@ -125,15 +126,18 @@ void gx_radar(u32 tag, const GxVtx *v, u32 count, const D3D11_VIEWPORT *vp, cons
     scene_radar_project(tag,p,n,view);
 }
 
-static u32 bbox(const GxVtx *v, u32 n, const D3D11_VIEWPORT *vp, double b[4])
+/* split: the vertices whose position, and whose texture coordinates, are not finite */
+static u32 bbox(const GxVtx *v, u32 n, const D3D11_VIEWPORT *vp, double b[4], u32 split[2])
 {
     u32 bad = 0;
     int any = 0;
     for (u32 i = 0; i < n; i++) {
         const f32 *p = v[i].pos;
-        int invalid = !isfinite(p[0]) || !isfinite(p[1]) || !isfinite(p[2]) || !isfinite(p[3]);
+        int pos = !isfinite(p[0]) || !isfinite(p[1]) || !isfinite(p[2]) || !isfinite(p[3]), uv = 0, invalid;
         double x, y;
-        for (u32 t = 0; t < 8; t++) invalid |= !isfinite(v[i].uv[t][0]) || !isfinite(v[i].uv[t][1]) || !isfinite(v[i].uv[t][2]);
+        for (u32 t = 0; t < 8; t++) uv |= !isfinite(v[i].uv[t][0]) || !isfinite(v[i].uv[t][1]) || !isfinite(v[i].uv[t][2]);
+        invalid = pos || uv;
+        split[0] += (u32)pos, split[1] += (u32)uv;
         bad += (u32)invalid;
         if (invalid || p[3] <= 0) continue;
         x = vp->TopLeftX + (1.0 + (double)p[0] / p[3]) * vp->Width * 0.5;
@@ -144,6 +148,48 @@ static u32 bbox(const GxVtx *v, u32 n, const D3D11_VIEWPORT *vp, double b[4])
         any = 1;
     }
     return bad;
+}
+
+static void rig_tri(RigTris *t, const GxVtx *v, u32 a, u32 b, u32 c, const D3D11_VIEWPORT *vp)
+{
+    RigVtx x = rig_clip_vtx(v[a].pos, vp->TopLeftX, vp->TopLeftY, vp->Width, vp->Height);
+    RigVtx y = rig_clip_vtx(v[b].pos, vp->TopLeftX, vp->TopLeftY, vp->Width, vp->Height);
+    RigVtx z = rig_clip_vtx(v[c].pos, vp->TopLeftX, vp->TopLeftY, vp->Width, vp->Height);
+    rig_tris_add(t, &x, &y, &z);
+}
+
+/* The rig probe (port/base/rig_probe.h) as ",\"rig\":{...}": the triangles the primitive makes, and the position matrices
+ * (3x4, M * v) it reads: PNMTX0..9 (rows 0, 3 .. 27) when its vertices carry a matrix index (VCD_LO bit 0), else
+ * MatrixIndexA's. */
+static void rig_json(u32 prim, u32 count, const GxVtx *v, const D3D11_VIEWPORT *vp, char *out, size_t cap)
+{
+    RigTris t;
+    RigMat m;
+    u32 skinned = g_gx.cp[0x50] & 1u, rows = skinned ? 10u : 1u;
+    rig_tris_begin(&t, vp->Width > 0 ? vp->Width : GX_EFB_W, vp->Height > 0 ? vp->Height : GX_EFB_H);
+    for (u32 i = 0; i + 2u < count; i++) {
+        if (prim == GX_DRAW_TRIANGLES && i % 3u == 0) rig_tri(&t, v, i, i + 1u, i + 2u, vp);
+        else if (prim == GX_DRAW_TRISTRIP) rig_tri(&t, v, i, i + 1u, i + 2u, vp);
+        else if (prim == GX_DRAW_TRIFAN) rig_tri(&t, v, 0, i + 1u, i + 2u, vp);
+        else if ((prim == GX_DRAW_QUADS || prim == GX_DRAW_QUADS2) && i % 4u == 0 && i + 3u < count) {
+            rig_tri(&t, v, i, i + 1u, i + 2u, vp);
+            rig_tri(&t, v, i, i + 2u, i + 3u, vp);
+        }
+    }
+    for (u32 i = 0; prim > GX_DRAW_TRIFAN && i < count; i++) {
+        RigVtx x = rig_clip_vtx(v[i].pos, vp->TopLeftX, vp->TopLeftY, vp->Width, vp->Height);
+        rig_tris_vertex(&t, &x);
+    }
+    rig_mat_begin(&m);
+    for (u32 r = 0; r < rows; r++) {
+        u32 row = skinned ? r * 3u : g_gx.xf[0x1018] & 63u;
+        float a[12];
+        int zero = 1;
+        for (u32 k = 0; k < 12u; k++) a[k] = gx_xf_f(row * 4u + k), zero &= a[k] == 0.0f;
+        if (!(skinned && zero)) rig_eval_mat3x4(&m, a);
+    }
+    out[0] = ',';
+    if (!rig_json_fmt(out + 1, cap - 1, &t, &m, g_gx.xf[0x1026] != 0)) out[0] = 0;
 }
 
 static void textures(char *json, size_t cap)
@@ -184,10 +230,10 @@ void gx_fcap_draw(u32 prim, u32 count, const GxVtx *v, const D3D11_VIEWPORT *vp,
     const char *op = (bm & 0x801u) == 0x801u ? "reverse_subtract" : "add";
     const char *lo = (bm & 3u) == 2u ? logic[bm >> 12 & 15u] : "disabled";
     double b[4] = {0};
-    u32 bad = bbox(v, count, vp, b);
+    u32 split[2] = {0, 0}, bad = bbox(v, count, vp, b, split);
     int indirect = uses_indirect(), ztex = (g_gx.bp[0xF5] >> 2 & 3u) != 0;
     int fog_range = (g_gx.bp[0xF1] >> 21) && (g_gx.bp[0xE8] & 1024u);
-    char tex[2300];
+    char tex[2300], rig[640];
     const u32 *fog = g_gx.bp + 0xE8; /* raw BP E8..F2, including inactive state */
     if (prim == GX_DRAW_LINES || prim == GX_DRAW_LINESTRIP) c = 0;
     if (pd.pass) {
@@ -196,6 +242,7 @@ void gx_fcap_draw(u32 prim, u32 count, const GxVtx *v, const D3D11_VIEWPORT *vp,
         gx_bm = bm, gx_z = z, gx_stages = stages, gx_draws++;
     }
     textures(tex, sizeof tex);
+    rig_json(prim, count, v, vp, rig, sizeof rig);
     fcap_rec("\"k\":\"draw\",\"pass_id\":%u,\"prim\":%u,\"vtx_count\":%u,\"target\":{\"w\":%u,\"h\":%u,\"fmt\":\"rgba8\"},"
              "\"viewport\":[%.9g,%.9g,%.9g,%.9g,%.9g,%.9g],\"scissor\":[%ld,%ld,%ld,%ld],"
              "\"blend\":{\"enable\":%s,\"write_mask\":%u,\"src_rgb\":\"%s\",\"dst_rgb\":\"%s\",\"op_rgb\":\"%s\","
@@ -203,7 +250,7 @@ void gx_fcap_draw(u32 prim, u32 count, const GxVtx *v, const D3D11_VIEWPORT *vp,
              "\"depth\":{\"enable\":%s,\"write\":%s,\"func\":\"%s\",\"bias\":0},"
              "\"alpha_test\":{\"enable\":%s,\"func\":\"%s:%u:%s:%u\",\"ref\":%u},\"cull\":\"%s\","
              "\"prog_hash\":\"%016llx\",\"textures\":[%s],\"bbox_px\":[%.9g,%.9g,%.9g,%.9g],\"nan_inf\":%u,"
-             "\"gx_fog_bp\":[%u,%u,%u,%u,%u,%u,%u,%u,%u,%u,%u]%s",
+             "\"gx_fog_bp\":[%u,%u,%u,%u,%u,%u,%u,%u,%u,%u,%u]%s,\"pos_nan_inf\":%u,\"uv_nan_inf\":%u%s",
              s_pass, prim, count, GX_EFB_W, GX_EFB_H, finite_or_zero(vp->TopLeftX), finite_or_zero(vp->TopLeftY),
              finite_or_zero(vp->Width), finite_or_zero(vp->Height), finite_or_zero(vp->MinDepth), finite_or_zero(vp->MaxDepth),
              sc->left, sc->top, sc->right, sc->bottom, truth(bm & 1u), (bm & 8u ? 7u : 0u) | (alpha && bm & 16u ? 8u : 0u),
@@ -211,7 +258,7 @@ void gx_fcap_draw(u32 prim, u32 count, const GxVtx *v, const D3D11_VIEWPORT *vp,
              truth((a >> 16) != 63u), k_cmp[a >> 16 & 7u], a >> 8 & 255u, k_cmp[a >> 19 & 7u], a >> 22 & 3u,
              a & 255u, cull[c], (unsigned long long)program_hash(indirect, ztex, fog_range), tex, b[0], b[1], b[2], b[3], bad,
              fog[0], fog[1], fog[2], fog[3], fog[4], fog[5], fog[6], fog[7], fog[8], fog[9], fog[10],
-             unhandled(indirect, ztex));
+             unhandled(indirect, ztex), split[0], split[1], rig);
 }
 
 u8 *gx_read_pixels(ID3D11Texture2D *texture, u32 x, u32 y, u32 w, u32 h)

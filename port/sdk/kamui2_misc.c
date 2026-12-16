@@ -1,6 +1,6 @@
 /* Platform layer: Kamui 2's device, display, callback, fog and background calls.
  *
- * The display is the kit's window, so the mode only matters for its callbacks: kmSetDisplayMode calls the
+ * The display is the kit's window. kmSetDisplayMode sets the framebuffer clock for hardware capture and calls the
  * line-mode callback (slot 11) as Kamui does, and the vertical blank callback (slot 8) runs at every vertical blank
  * the kit waits for. Slot 0 runs when kmRender has drawn (Kamui calls it last in its end-of-render interrupt) and
  * slot 3 when kmCreateTextureSurface finds texture memory full (Kamui calls it when the allocator returns 3). Fog
@@ -12,6 +12,7 @@
  * name). */
 #include "game.h"
 #include "platform.h"
+#include "port.h"
 #include "kamui2.h"
 
 #define SLOT_RENDER_DONE 0
@@ -52,6 +53,8 @@ s32 Km_SetCallback11(KmCallbackFunc func)
 /* Kamui calls the line-mode callback only for a PAL mode with extra lines (mode bits 0x42 both set: the library's
  * kmSetDisplayMode tests them before it calls slot 11); any other mode keeps 480 lines, whatever the callback would choose. */
 #define MODE_PAL_LINES 0x42u
+#define FB_R_CTRL (0x8044u / 4u)
+#define FB_R_VCLK_DIV 0x00800000u
 
 s32 kmSetDisplayMode(u32 mode, u32 bpp, u32 dither, u32 antiAlias)
 {
@@ -66,6 +69,10 @@ s32 kmSetDisplayMode(u32 mode, u32 bpp, u32 dither, u32 antiAlias)
         if (lines_arg[1] < LINE_MODES) g_frame_lines = LINES_PAL_BASE + LINES_PAL_STEP * lines_arg[1];
         port_log("kamui2: line mode %u: a frame buffer of %u lines\n", lines_arg[1], g_frame_lines);
     }
+    /* The kit presents full frames. With the half-rate clock and no interlace,
+     * hardware replay would scan out only the first 240 lines. */
+    volatile u32 *regs = guest_hw_regs();
+    if (regs && g_frame_lines >= LINES_NTSC) regs[FB_R_CTRL] |= FB_R_VCLK_DIV;
     return K2_OK;
 }
 

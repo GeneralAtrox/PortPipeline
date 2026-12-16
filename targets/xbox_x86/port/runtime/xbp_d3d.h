@@ -260,9 +260,11 @@ void xbp_pack_swap(u32 frames); /* at each Swap: ends the pack being written, or
  * hook runs before each D3D8 call is answered */
 #ifdef XBP_GPU_REPLAY
 static inline int xbp_qasnap_option(const char *key, const char *value) { (void)key, (void)value; return 0; }
+static inline void xbp_qasnap_push(void) {}
 static inline void xbp_qasnap_call(const char *name, XbCpu *c) { (void)name, (void)c; }
 #else
 int xbp_qasnap_option(const char *key, const char *value);
+void xbp_qasnap_push(void);
 void xbp_qasnap_call(const char *name, XbCpu *c);
 #endif
 

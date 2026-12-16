@@ -55,6 +55,7 @@ static void push_method(u32 channel, u32 method, u32 value)
         case NV097_SET_ZSTENCIL_CLEAR_VALUE: s_zclear = value; return;
         case NV097_SET_COLOR_CLEAR_VALUE: s_color = value; return;
         case NV097_CLEAR_SURFACE:
+            xbp_qasnap_push();
             g_xd.clears++;
             xbp_gpu_clear(value, s_color, (f32x)(s_zclear >> 8) / 16777215.0f, s_zclear & 0xFFu);
             return;

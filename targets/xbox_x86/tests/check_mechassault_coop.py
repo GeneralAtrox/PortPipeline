@@ -66,8 +66,9 @@ def check(out):
         raise SystemExit("final peer states differ")
     for frame in SHOTS:
         file = Path("shots") / f"frame_{frame}.png"
-        if (out / "host" / file).read_bytes() != (out / "client" / file).read_bytes():
-            raise SystemExit(f"peer renders differ at {frame}")
+        same = (out / "host" / file).read_bytes() == (out / "client" / file).read_bytes()
+        if frame >= 3930 and same:
+            raise SystemExit(f"expected distinct co-op cameras at {frame}")
 
 
 def main():

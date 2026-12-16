@@ -206,7 +206,7 @@ void xbp_gpu_readback(u32 surface, u32 address, u32 pitch)
     if (xbp_deterministic_clock) return;
 #endif
     if (!s_ok || pitch < s_w * 4 || pitch > XBP_RAM_SIZE / s_h ||
-        !(data = xbp_ram(address, pitch * s_h))) return;
+        (data = xbp_ram(address, pitch * s_h)) == NULL) return;
     gfx_lock();
     ColorSurface *color = target_color(surface, 0);
     if (color && (src = native_color(color)) != NULL) {

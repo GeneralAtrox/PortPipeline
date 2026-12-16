@@ -187,7 +187,8 @@ def sdk_leaf(ws, addr, section, have):
     # floating-point helpers can be linked into .text outside WMADEC.
     role, _, name = have.get(addr, ("", 0, ""))
     if role == "dsound" and (section in ("WMADECXM", "WMADEC") or
-                             name in ("prvAdaptTrigToSubframeConfig_XDS", "prvInverseQuantizeLowRate_XDS")):
+                             name in ("WmaCreateDecoder", "WmaCreateDecoderEx",
+                                      "prvAdaptTrigToSubframeConfig_XDS", "prvInverseQuantizeLowRate_XDS")):
         return True
     off = addr - ws.base
     code = ws.buf[off:off + 48]

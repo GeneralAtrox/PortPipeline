@@ -37,12 +37,8 @@ static void extend_pcm(s16 *dst, u32 frames)
     }
 }
 
-static void need_pcm(void *user, AudioOut *out, u32 bytes)
+static void pad_pcm(AudioOut *out, u32 frames)
 {
-    (void)user;
-    if (!reserve.have) return; /* an intentional rest */
-    ++reserve.requests;
-    u32 frames = (bytes + 3) / 4 + BLEND;
     reserve.padded += frames;
     while (frames) {
         s16 pad[BLEND * 2];
@@ -51,6 +47,15 @@ static void need_pcm(void *user, AudioOut *out, u32 bytes)
         audio_out_put(out, pad, n * 4);
         frames -= n;
     }
+}
+
+static void need_pcm(void *user, AudioOut *out, u32 bytes)
+{
+    (void)user;
+    if (!reserve.have) return; /* an intentional rest */
+    ++reserve.requests;
+    u32 frames = (bytes + 3) / 4 + BLEND;
+    pad_pcm(out, frames);
 }
 
 /* Called with the stream locked. Crossfade back into the next live block
@@ -105,6 +110,44 @@ static void report_pcm(void)
     u64 frames = reserve.padded;
     u32 requests = reserve.requests, peak = reserve.peak_queued;
     audio_out_lock(s_out, 0);
-    port_log("dsound pad: %u requests, %.1f ms supplied from mixed history, peak queue %.1f ms\n",
-             requests, (double)frames * 1000.0 / OUT_RATE, (double)peak * 1000.0 / OUT_RATE);
+    port_log("dsound pad: %u requests, %.1f ms supplied from mixed history, peak queue %.1f ms, trim %.4f%%\n",
+             requests, (double)frames * 1000.0 / OUT_RATE, (double)peak * 1000.0 / OUT_RATE, 100.0 * audio_out_trim(s_out));
+}
+
+/* A pump may deliver as little as 5 ms, less than one device callback. Start
+ * a new sound with a bounded lead, then steer against device clock drift.
+ * Never drop an entire chunk just because its tail crosses the latency cap. */
+static void queue_pcm(u32 n)
+{
+    static const s16 silence[NET_TARGET * 2u] = {0};
+    /* Steer the lead AFTER submission, just as we prime it. Otherwise
+     * one full tick looks like a persistent device clock deficit. */
+    static u32 hold;
+    if (!s_live) hold = 0;
+    if (n >= OUT_RATE / 40u) hold = OUT_RATE;
+    else hold = hold > n ? hold - n : 0;
+    int slow = xbp_net_active() || hold;
+    u32 target = slow ? NET_TARGET : QUEUE_TARGET;
+    u32 limit = target + (slow ? CHUNK : CHUNK / 2u);
+    audio_out_lock(s_out, 1);
+    u32 queued = audio_out_queued(s_out) / 4u;
+    u32 requests = reserve.late ? reserve.requests : 0;
+    /* Only start in silence. After an underrun continue the existing
+     * crossfade until the lead is restored, avoiding a second hard edge. */
+    if ((!s_live || reserve.late) && queued + n < target) {
+        u32 lead = target - queued - n;
+        if (!reserve.have) audio_out_put(s_out, silence, lead * 4u);
+        else pad_pcm(s_out, lead);
+        queued = target - n;
+    }
+    u32 room = queued < limit ? limit - queued : 0;
+    u32 take = n < room ? n : room;
+    audio_out_steer(s_out, queued + take, target);
+    if (take) put_pcm(take);
+    if (queued + take > reserve.peak_queued) reserve.peak_queued = queued + take;
+    audio_out_lock(s_out, 0);
+    if (requests && xbp_trace_files())
+        port_log("dsound: history fills %u at %u\n", requests, xbp_frame_number());
+    s_heard += take;
+    s_dropped += n - take;
 }

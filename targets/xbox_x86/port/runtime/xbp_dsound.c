@@ -190,6 +190,16 @@ static void process(XbCpu *c, XdsVoice *v, u32 *ret)
         *ret = 0x80004005u;
         return;
     }
+    if (xbp_trace_files() && v->tag == 1 && v->bits == 16) {
+        u32 peak = 0;
+        for (u32 i = 0; i + 1 < entry.size; i += 2) {
+            s32 sample = (s16)rd16(entry.data + i);
+            u32 level = (u32)(sample < 0 ? -sample : sample);
+            if (level > peak) peak = level;
+        }
+        port_log("dsound: PCM stream %x %u Hz %u ch %u bytes peak %u gain %g at %u\n",
+                 v->obj, v->rate, v->ch, entry.size, peak, v->gain, xbp_frame_number());
+    }
     put(entry.completed, 0);
     /* The XMO producer reuses a buffer as soon as its status differs
      * from E_PENDING. NT's STATUS_PENDING is a different value. */
@@ -309,8 +319,11 @@ int xbp_dsound_role(const XbpFn *f, XbCpu *c, u32 *ret)
         *ret = 0x80004001u; /* E_NOTIMPL: no file media object was created */
     }
     else if (!strcmp(n, "WmaCreateDecoder") || !strcmp(n, "WmaCreateDecoderEx")) {
+        /* sound_helper runs the translated factory. An old SDK cut
+         * without a body cannot construct a usable XMO. */
+        port_log("dsound: missing translated %s at %08x\n", n, f->addr);
         put(A(7), 0);
-        *ret = 0x80004001u; /* E_NOTIMPL: no WMA media object was created */
+        *ret = 0x80004005u;
     }
     else if (!strcmp(n, "IDirectSound_GetTime")) {
         if (!A(1)) *ret = 0x80070057u;

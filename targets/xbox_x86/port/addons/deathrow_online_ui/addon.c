@@ -126,6 +126,12 @@ static void dro_menu(XbCpu *cpu, u32 addr, XbpOrigFn orig, void *ctx)
      * row-1 branch at 4304e initializes the teams and match options as
      * well as opening BlitzSportHardcorePage (Choose View). */
     XbCpu call = *cpu;
+    /* The automatic private profile skips 7dea6. Populate the empty
+     * playlist from the disc collection just as New Profile does. */
+    u32 songs = 0x565c30;
+    if (rd8(0x563599) && !rd32(songs + 0xf50) && rd32(songs + 0xf58))
+        xbp_guest_call(&call, 0x64a90, 1, &songs);
+    call = *cpu;
     u32 event = call.esp -= 16;
     wr32(event, 4);
     wr32(event + 4, 0);
@@ -202,10 +208,19 @@ static void dro_stop(void)
     dro_gpu_release();
 }
 
+static void dro_decoder(XbCpu *cpu, u32 addr, void *ctx)
+{
+    (void)addr; (void)ctx;
+    if (!xbp_trace_files()) return;
+    const char *path = (const char *)xbp_ram(rd32(cpu->esp + 4), 128);
+    if (path) port_log("deathrow: WMA decoder %.128s at %u\n", path, xbp_frame_number());
+}
+
 static int dro_start(void)
 {
     if (strcmp(xbp_disc_digest, MODULE_XBE) || xbp_local.screen_input || xbp_local.screen_overlay) return 0;
-    if (!xbp_hook_add(DRO_OWNER, 0x192342, NULL, NULL, dro_link, NULL) ||
+    if (!xbp_hook_add(DRO_OWNER, 0x1d9d97, dro_decoder, NULL, NULL, NULL) ||
+        !xbp_hook_add(DRO_OWNER, 0x192342, NULL, NULL, dro_link, NULL) ||
         !xbp_hook_add(DRO_OWNER, 0x11da10, NULL, NULL, dro_label, NULL) ||
         !xbp_hook_add(DRO_OWNER, 0x116ff0, NULL, NULL, dro_movie, NULL) ||
         !xbp_hook_add(DRO_OWNER, 0x18e382, NULL, NULL, dro_wait, NULL) ||

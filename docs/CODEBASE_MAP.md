@@ -45,13 +45,13 @@ Both merge gates check each section’s source fingerprint. See [TOOLS.md](TOOLS
 <!-- 5e01dcf1b9791908 -->
 - `port/addons/lua_mods/addon.c` (143) One VM on the guest thread. `mod_option, mod_profile`
 
-## port/base (253 files)
+## port/base (256 files)
 
-<!-- d667b1cbc71e3ac3 -->
-- `port/base/audio_out.c` (316) The sound output (audio_out.h) `audio_out_open, audio_out_steer`
+<!-- cd48daba54e35c93 -->
+- `port/base/audio_out.c` (381) The sound output (audio_out.h) `audio_out_open, audio_out_steer`
 - `port/base/game_options.c` (207) Per-game options (console.h PortOption) `port_option_find, port_options_option`
 - `port/base/host_main.cpp` (184) The program's entry `main, option`
-- `port/base/host_menu.cpp` (380) Shared menus and shortcuts for the Phangrade title bar. `menu_attach, rewind_live_open`
+- `port/base/host_menu.cpp` (222) Shared menus and shortcuts for the Phangrade title bar. `menu_attach, pause_locked`
 - `port/base/input.c` (372) Host input for players 1..8 `input_key_code, input_option`
 - `port/base/perf.c` (400) The Core's sampler and per-frame record: see perf.h. `perf_thread_stack, perf_thread`
 - `port/base/port_addon.c` (245) Static tables and recorded menu picks follow game_options.c. `port_addon_register, port_addons_init`
@@ -75,14 +75,14 @@ Both merge gates check each section’s source fingerprint. See [TOOLS.md](TOOLS
 
 ## port/pvr (47 files)
 
-<!-- f945743e6d0f9b90 -->
+<!-- 9dd60acb6c231221 -->
 - `port/pvr/pvr_draw.c` (394) Draws a scene into the frame target `pvr_render, pvr_render_buffered`
 - `port/pvr/pvr_tex.c` (380) Decoded textures, cached by what the texture unit reads `pvr_tex_option, pvr_tex_writes`
 - `port/pvr/tools/replay_host.c` (113) Standalone host for the PVR tool `main, rdc_pre_device_init`
 
-## port/runtime (109 files)
+## port/runtime (112 files)
 
-<!-- 0810303de837d27f -->
+<!-- 1a67b563319364e1 -->
 - `port/runtime/aica.c` (395) The AICA's voices and CD input (aica.h), mixed in software. `aica_next_frames, aica_limit_mix`
 - `port/runtime/console_dc.c` (238) The Dreamcast kit's side of the port base `MenuCheck, console_guest_ptr`
 - `port/runtime/dispatch.c` (300) Calls into guest code. `dispatch_count, dispatch_report`
@@ -105,7 +105,7 @@ Both merge gates check each section’s source fingerprint. See [TOOLS.md](TOOLS
 
 ## port/sdk (42 files)
 
-<!-- 9979932f589b3ca5 -->
+<!-- b149fbdf91a4b019 -->
 - `port/sdk/gdfs.c` (340) Platform layer: the gdFs file system `gdfs_lba, Gd_StreamGetStat`
 - `port/sdk/kamui2_scene.c` (257) Platform layer: Kamui 2's scene `Km_WaitVSync, Km_GetFrameCounter`
 - `port/sdk/maple_pad.c` (373) Platform layer: the Maple bus peripherals `MapleInfo, MapleDevice`
@@ -148,7 +148,7 @@ Both merge gates check each section’s source fingerprint. See [TOOLS.md](TOOLS
 
 ## targets/gamecube_ppc (181 files)
 
-<!-- 978d8fbd42cee9a6 -->
+<!-- 4156f28d001a3096 -->
 - `targets/gamecube_ppc/hooks.py` (275) GameCube PowerPC hooks `run_check, stamp_scope`
 - `targets/gamecube_ppc/translate.py` (99) DP's translator contract `main, summaries_ready`
 - `targets/gamecube_ppc/ghidra_scripts/TcCatalog.java` (167) Writes a JSON catalog of every function with difficulty features `TcCatalog, readString`
@@ -224,9 +224,9 @@ Both merge gates check each section’s source fingerprint. See [TOOLS.md](TOOLS
 - `targets/saturn_sh2/translator/sh2translate/translate.py` (1711) SH-2 machine code -> C `TranslateError, TargetFacts`
 - `targets/saturn_sh2/translator/tools/cdiff.py` (109) Which functions' C a translator change moves `main, load`
 
-## targets/xbox360_ppc (362 files)
+## targets/xbox360_ppc (363 files)
 
-<!-- 0e54de0989405d08 -->
+<!-- a94b282f7250b116 -->
 - `targets/xbox360_ppc/hooks.py` (64) Xbox 360 hooks (core/target_hooks) `run_check, build_sandbox`
 - `targets/xbox360_ppc/translate.py` (90) DP's translator contract `main, summaries_ready`
 - `targets/xbox360_ppc/ghidra_scripts/TcCatalog.java` (178) Writes a JSON catalog of every function with difficulty features `TcCatalog, readString`
@@ -250,9 +250,9 @@ Both merge gates check each section’s source fingerprint. See [TOOLS.md](TOOLS
 - `targets/xbox360_ppc/translator/xenontranslate/translate.py` (152) Xenon (Xbox 360) PowerPC machine code -> C `FunctionTranslator, translate_function`
 - `targets/xbox360_ppc/xemu/xe_fpu.c` (120) xemu (Xenon): the floating-point instructions `xe_lfs_bits, xe_exec_fpu`
 
-## targets/xbox_x86 (277 files)
+## targets/xbox_x86 (279 files)
 
-<!-- 007f1a8dfa13608c -->
+<!-- 3794892e2b4f276c -->
 - `targets/xbox_x86/hooks.py` (43) Original Xbox hooks `run_check, prepare`
 - `targets/xbox_x86/translate.py` (43) DP's translator contract `main`
 - `targets/xbox_x86/ghidra_scripts/XbFloat.java` (25) The xmm side of the slice judge's answer key `XbFloat`
@@ -269,7 +269,7 @@ Both merge gates check each section’s source fingerprint. See [TOOLS.md](TOOLS
 - `targets/xbox_x86/port/addons/pc_slai_content/build.py` (114) European v4 Phantom Crash add-ons and offline conversion of the… `generate, read`
 - `targets/xbox_x86/port/addons/phantomcrash_online_ui/build.py` (8) European v4 Phantom Crash: online play in the game's own menus. `generate`
 - `targets/xbox_x86/port/runtime/xbp_display.c` (180) Menu and command line share the same settings words. `xbp_display_register, xbp_display_option`
-- `targets/xbox_x86/port/runtime/xbp_dsound_mix.c` (399) DirectSound's buffers as voices `xds_pcm_open, xds_stems_begin`
+- `targets/xbox_x86/port/runtime/xbp_dsound_mix.c` (375) DirectSound's buffers as voices `xds_pcm_open, xds_stems_begin`
 - `targets/xbox_x86/port/runtime/xbp_main.c` (399) Boot the XBE and pace the guest at Swap. `port_main, rw_main`
 - `targets/xbox_x86/port/tools/xbp_tx.py` (78) Translates every catalogue function of an original Xbox… `rev, translate_all`
 - `targets/xbox_x86/runtime/xb_x87.c` (373) The x87 instructions of translated original-Xbox code `xb_fpush, xb_fpop`
@@ -332,9 +332,9 @@ Both merge gates check each section’s source fingerprint. See [TOOLS.md](TOOLS
 <!-- 60578039ec550834 -->
 - `tools/ghidra_tools/TcOverlay.java` (64) Load a Dreamcast overlay binary into an already-analyzed main-… `TcOverlay`
 
-## tools/qa (41 files)
+## tools/qa (44 files)
 
-<!-- b2faf1c9e1acd5a4 -->
+<!-- 52d299cc96c0be73 -->
 - `tools/qa/ref_xemu.py` (297) Stock xemu as the Original Xbox reference `main, StartupInfo`
 
 ## tools/tests (3 files)

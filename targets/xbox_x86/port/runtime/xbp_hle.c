@@ -179,6 +179,13 @@ static const char *sound_wrapper(const XbpFn *f)
 static int sound_helper(const XbpFn *f, XbCpu *c)
 {
     if (!f->fn || !f->name) return 0;
+    /* The XDK WMA XMO is a software codec. Run its factory with its
+     * original file callbacks, vtable, seek state and packet completion.
+     * Only the decoded PCM stream crosses the DirectSound boundary. */
+    if (!strcmp(f->name, "WmaCreateDecoder") || !strcmp(f->name, "WmaCreateDecoderEx")) {
+        f->fn(c);
+        return 1;
+    }
     const char *pcm = "DirectSound::WaveFormat::CreatePcmFormat";
     const char *adpcm = "DirectSound::WaveFormat::CreateXboxAdpcmFormat";
     if (!strcmp(f->name, pcm) || !strcmp(f->name, adpcm)) {

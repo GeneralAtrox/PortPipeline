@@ -27,10 +27,27 @@ static void mul(const f32x *a, const f32x *b, f32x *o)
                                                     a[r * 4u + 2u] * b[8u + c] + a[r * 4u + 3u] * b[12u + c];
 }
 
-static void matrix(u32 method, const f32x *m, int transpose)
+/* Fixed matrices and programmable constants alias the same XF rows. Cache
+ * by row in both directions, bypassing the independent method shadows. */
+static void xf_row(u32 i, u32 method, const f32x *v)
 {
-    for (u32 r = 0; r < 4u; r++)
-        for (u32 c = 0; c < 4u; c++) xbq_statef(method + 4u * (r * 4u + c), transpose ? m[c * 4u + r] : m[r * 4u + c]);
+    if (s_vc_known[i] && !memcmp(s_vc[i], v, 16u)) return;
+    if (method == NV_TRANSFORM_CONSTANT) xbq_method(NV_TRANSFORM_CONSTANT_LOAD, i);
+    for (u32 k = 0; k < 4u; k++) {
+        u32 bits;
+        memcpy(&bits, &v[k], 4);
+        xbq_method(method + 4u * k, bits);
+    }
+    memcpy(s_vc[i], v, 16u), s_vc_known[i] = 1;
+}
+
+static void matrix(u32 method, u32 first, const f32x *m, int transpose)
+{
+    for (u32 r = 0; r < 4u; r++) {
+        f32x row[4];
+        for (u32 c = 0; c < 4u; c++) row[c] = transpose ? m[c * 4u + r] : m[r * 4u + c];
+        xf_row(first + r, method + 16u * r, row);
+    }
 }
 
 static int inverse(const f32x *m, f32x *o)
@@ -59,18 +76,6 @@ static int inverse(const f32x *m, f32x *o)
     return 1;
 }
 
-static void constant(u32 i, const f32x *v)
-{
-    if (s_vc_known[i] && !memcmp(s_vc[i], v, 16u)) return;
-    xbq_method(NV_TRANSFORM_CONSTANT_LOAD, i);
-    for (u32 k = 0; k < 4u; k++) {
-        u32 bits;
-        memcpy(&bits, &v[k], 4);
-        xbq_method(NV_TRANSFORM_CONSTANT + 4u * k, bits);
-    }
-    memcpy(s_vc[i], v, 16u), s_vc_known[i] = 1;
-}
-
 static void load(const u32 (*code)[4], u32 n)
 {
     int writes = 0;
@@ -83,6 +88,7 @@ static void load(const u32 (*code)[4], u32 n)
     }
     xbq_state(NV_TRANSFORM_EXECUTION_MODE, XF_PROGRAM);
     xbq_method(NV_TRANSFORM_PROGRAM_START, 0);
+    if (writes) memset(s_vc_known, 0, sizeof s_vc_known);
 }
 
 /* Xemu truncates screen coordinates to sixteenths. Round to nearest, and
@@ -122,7 +128,7 @@ static void passthrough(void)
     for (u32 i = 0; i < PASS_N - 2u; i++)
         insn(code[2u + i], 1u, 0, outs[i][0], i == 2u ? 0xFFu : 0x1Bu, outs[i][1], outs[i][2]);
     code[PASS_N - 1u][3] |= 1u;
-    constant(PASS_CONST, k);
+    xf_row(PASS_CONST, NV_TRANSFORM_CONSTANT, k);
     load((const u32 (*)[4])code, PASS_N);
 }
 
@@ -199,19 +205,18 @@ static void fixed(const XbqVertex *v)
     mul(g_xd.xf[6], g_xd.xf[0], wv), mul(g_xd.xf[1], vp, pv), mul(wv, pv, all);
     xbq_state(NV_TRANSFORM_EXECUTION_MODE, XF_FIXED);
     xbq_state(NV_SKIN_MODE, 0);
-    matrix(NV_MODEL_VIEW_MATRIX, wv, 1);
-    if (inverse(wv, inv)) matrix(NV_INVERSE_MODEL_VIEW_MATRIX, inv, 0);
-    matrix(NV_PROJECTION_MATRIX, pv, 1);
-    matrix(NV_COMPOSITE_MATRIX, all, 1);
-    for (u32 k = 0; k < 4u; k++) {
-        xbq_statef(NV_VIEWPORT_OFFSET + 4u * k, k < 2u ? pixel_offset() : 0);
-        xbq_statef(NV_VIEWPORT_SCALE + 4u * k, scale[k]);
-    }
+    matrix(NV_MODEL_VIEW_MATRIX, 8u, wv, 1);
+    if (inverse(wv, inv)) matrix(NV_INVERSE_MODEL_VIEW_MATRIX, 12u, inv, 0);
+    matrix(NV_PROJECTION_MATRIX, 4u, pv, 1);
+    matrix(NV_COMPOSITE_MATRIX, 0u, all, 1);
+    offset[0] = offset[1] = pixel_offset(), offset[2] = 0;
+    xf_row(59u, NV_VIEWPORT_OFFSET, offset);
+    xf_row(58u, NV_VIEWPORT_SCALE, scale);
     for (u32 s = 0; s < 4u; s++) {
         u32 tci = (g_xd.tss[s][XBP_TSS_TEXCOORD] >> 16) & 3u, on = g_xd.tss[s][21] != 0;
         for (u32 c = 0; c < 4u; c++) xbq_state(NV_TEXGEN_S + 16u * s + 4u * c, c < 3u ? gen[tci] : 0);
         xbq_state(NV_TEXTURE_MATRIX_ENABLE + 4u * s, on);
-        if (on) matrix(NV_TEXTURE_MATRIX + 64u * s, g_xd.xf[2u + s], 1);
+        if (on) matrix(NV_TEXTURE_MATRIX + 64u * s, 0x44u + 8u * s, g_xd.xf[2u + s], 1);
     }
     lights(v);
 }
@@ -269,11 +274,12 @@ int xbq_vertex(XbqVertex *v, u32 up_stride)
             fixed(v);
             return 1;
         }
+        int reserved = !(g_xd.constant_mode & 0x10u);
         viewport(scale, offset);
-        for (u32 i = 0; i < 192u; i++) constant(i, i == 58u ? scale : i == 59u ? offset : g_xbp_vc[i]);
-        for (u32 k = 0; k < 4u; k++) {
-            xbq_statef(NV_VIEWPORT_OFFSET + 4u * k, offset[k]);
-            xbq_statef(NV_VIEWPORT_SCALE + 4u * k, scale[k]);
+        for (u32 i = 0; i < 192u; i++) {
+            if (reserved && i == 58u) xf_row(i, NV_VIEWPORT_SCALE, scale);
+            else if (reserved && i == 59u) xf_row(i, NV_VIEWPORT_OFFSET, offset);
+            else xf_row(i, NV_TRANSFORM_CONSTANT, g_xbp_vc[i]);
         }
         xbq_state(NV_LIGHTING_ENABLE, 0);
         load((const u32 (*)[4])p->code, p->n);

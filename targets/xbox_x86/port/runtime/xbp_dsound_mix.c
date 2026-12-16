@@ -19,8 +19,8 @@
 #include "qa_export.h"
 #define OUT_RATE 48000u
 #define CHUNK 2400u                    /* frames mixed at a time: 50 ms */
-#define QUEUE_MAX (QUEUE_TARGET + OUT_RATE / 40u) /* room for the next tick and device jitter */
-#define QUEUE_TARGET (OUT_RATE / 20u)   /* three display ticks of scheduling margin */
+#define QUEUE_TARGET (OUT_RATE / 20u)
+#define NET_TARGET (OUT_RATE / 10u)
 
 void rw_listener(RwState *s);
 void rw_streams(RwState *s);
@@ -278,30 +278,6 @@ static void limit_pair(s32 *pair)
     if ((f32)peak * s_level > 32000.0f) s_level = 32000.0f / (f32)peak;
     pair[0] = (s32)((f32)pair[0] * s_level);
     pair[1] = (s32)((f32)pair[1] * s_level);
-}
-
-/* A pump may deliver as little as 5 ms, less than one device callback. Start
- * a new sound with a bounded lead, then steer against device clock drift.
- * Never drop an entire chunk just because its tail crosses the latency cap. */
-static void queue_pcm(u32 n)
-{
-    static const s16 silence[QUEUE_TARGET * 2u] = {0};
-    audio_out_lock(s_out, 1);
-    u32 queued = audio_out_queued(s_out) / 4u;
-    /* On startup or after a history fill, include both the remaining pad
-     * and the incoming block in the lead. Keep the crossfade in put_pcm. */
-    if ((!s_live || reserve.late) && queued + n < QUEUE_TARGET) {
-        audio_out_put(s_out, silence, (QUEUE_TARGET - queued - n) * 4u);
-        queued = QUEUE_TARGET - n;
-    }
-    audio_out_steer(s_out, queued, QUEUE_TARGET);
-    u32 room = queued < QUEUE_MAX ? QUEUE_MAX - queued : 0;
-    u32 take = n < room ? n : room;
-    if (take) put_pcm(take);
-    if (queued + take > reserve.peak_queued) reserve.peak_queued = queued + take;
-    audio_out_lock(s_out, 0);
-    s_heard += take;
-    s_dropped += n - take;
 }
 
 static void mix(u32 n)

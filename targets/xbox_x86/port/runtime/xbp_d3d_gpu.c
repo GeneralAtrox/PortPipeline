@@ -85,8 +85,9 @@ void *xbp_gpu_target(void)
 
 /* --headless-skip-draw: the back buffer of a blank nobody will look at is not drawn. An offscreen target (a shadow, a
  * portrait) keeps its picture for later frames, so it is always drawn; so is everything a visibility test counts. */
-static int unseen(void)
+static int unseen(float *offset_x)
 {
+    if (xbp_local.hide_draw && !xbp_query_counting() && xbp_local.hide_draw(offset_x)) return 1;
     return qa_step_skip_draw() && g_xd.rt == g_xd.backbuffer && !xbp_query_counting() && !g_xbp_passes_on &&
            !g_xbp_pack_armed && g_xbp_max_draw == ~0u && !xbp_shot_listed();
 }
@@ -98,7 +99,7 @@ void xbp_gpu_clear(u32 flags, u32 argb, f32x z, u32 stencil)
     ID3D11RenderTargetView *rtv;
     ID3D11DepthStencilView *dsv;
     if (g_fcap_on && s_ok) xbp_fcap_clear(flags, argb, z, stencil);
-    if (!s_ok || unseen()) return;
+    if (!s_ok || unseen(NULL)) return;
     gfx_lock();
     rtv = render_target(), dsv = depth_target();
     if (g_xbp_passes_on) xbp_passes_clear(rtv, flags, argb);
@@ -202,7 +203,8 @@ void xbp_gpu_draw(int topo, const XbpHv *v, u32 nv, const u32 *idx, u32 ni, int 
     u32 vbase, ibase;
     float factor[4];
     ID3D11SamplerState *samp[4] = {NULL};
-    if (!s_ok || !ni || nv > RING_V || ni > RING_I || unseen()) return;
+    float offset_x = 0;
+    if (!s_ok || !ni || nv > RING_V || ni > RING_I || unseen(&offset_x)) return;
     u32 kind = !program ? 0u : detail_blend(program) ? 2u : 1u;
     ps = draw_shader(program, kind);
     if (!ps) return;
@@ -231,12 +233,12 @@ void xbp_gpu_draw(int topo, const XbpHv *v, u32 nv, const u32 *idx, u32 ni, int 
         if (s_back.ms) resolve_depth();
         else ID3D11DeviceContext_CopyResource(c, (ID3D11Resource *)s_depth_sample, (ID3D11Resource *)s_ds);
     }
-    if (!(rtv = render_target())) {
+    if ((rtv = render_target()) == NULL) {
         ++g_xd.skipped_rt;
         gfx_unlock();
         return;
     }
-    if (!(pv = (u8 *)map(s_vb, &s_vpos, nv, RING_V))) {
+    if ((pv = (u8 *)map(s_vb, &s_vpos, nv, RING_V)) == NULL) {
         gfx_unlock();
         return;
     }
@@ -258,7 +260,7 @@ void xbp_gpu_draw(int topo, const XbpHv *v, u32 nv, const u32 *idx, u32 ni, int 
         }
     }
     ID3D11DeviceContext_Unmap(c, (ID3D11Resource *)s_vb, 0);
-    if (!(pi = (u8 *)map(s_ib, &s_ipos, ni, RING_I))) {
+    if ((pi = (u8 *)map(s_ib, &s_ipos, ni, RING_I)) == NULL) {
         gfx_unlock();
         return;
     }
@@ -278,6 +280,7 @@ void xbp_gpu_draw(int topo, const XbpHv *v, u32 nv, const u32 *idx, u32 ni, int 
         vp.TopLeftX += 0.5f;
         vp.TopLeftY += 0.5f;
     }
+    vp.TopLeftX += offset_x;
     if (full) scale_view(&vp);
     int fitted = wide && !scene && !composite && !covers_screen(v, nv, textures != 0);
     if (fitted) fit_ui(&vp);
@@ -360,7 +363,6 @@ void xbp_gpu_present(void)
         ID3D11DeviceContext_PSSetShader(c, s_bps, NULL, 0);
         ID3D11DeviceContext_PSSetShaderResources(c, 0, 1, &s_back.srv);
         ID3D11DeviceContext_PSSetSamplers(c, 0, 1, &s_samp[2][2][0]);
-        if (xbp_local.blit) xbp_local.blit();
         ID3D11DeviceContext_Draw(c, 3, 0);
         draw_overlay(r);
         ID3D11DeviceContext_PSSetShaderResources(c, 0, 8, none);

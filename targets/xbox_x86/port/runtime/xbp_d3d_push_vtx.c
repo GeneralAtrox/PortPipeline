@@ -67,7 +67,9 @@ static void draw_batch(void)
     f32x matrix[16];
     XbpHv *vertices;
     static u32 vertex_capacity;
-    if (!s_count || s_invalid || !xbp_gpu_ready()) return;
+    if (!s_count || s_invalid) return;
+    xbp_qasnap_push();
+    if (!xbp_gpu_ready()) return;
     xbp_d3d_tss_sync();
     if (s_count > vertex_capacity) {
         vertices = (XbpHv *)realloc(s_vertices, s_count * sizeof *vertices);

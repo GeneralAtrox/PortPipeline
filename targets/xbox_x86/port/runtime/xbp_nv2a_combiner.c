@@ -16,11 +16,10 @@ static u32 s_cube, s_volume, s_bound; /* per stage bits, from the textures */
 
 static u32 min_filter(u32 min, u32 mip)
 {
-    int lin = min == 2u || min == 3u;
+    /* Match the kit sampler (xbp_d3d_buffers.h): linear within each
+     * level, with MIPFILTER selecting the level interpolation. */
     if (min >= 4u) return 7u; /* quincunx, gaussian: CONVOLUTION_2D_LOD0 */
-    if (mip == 0) return lin ? 2u : 1u;
-    if (mip == 1u) return lin ? 4u : 3u;
-    return lin ? 6u : 5u;
+    return mip == 0u ? 2u : mip == 1u ? 4u : 6u;
 }
 
 static void stage_texture(u32 s)
@@ -52,7 +51,7 @@ static void stage_texture(u32 s)
               (aniso << 4) | ((st[11] & 4u) ? 4u : 0) | (st[9] & 3u));
     xbq_state(NV_TEX(NV_TEXTURE_CONTROL1, s), t.swizzled ? 0 : t.pitch << 16);
     xbq_state(NV_TEX(NV_TEXTURE_FILTER, s), ((u32)(s32)(bias * 256.0f) & 0x1FFFu) | (min_filter(st[4], st[5]) << 16) |
-              ((st[3] >= 4u ? 4u : st[3] >= 2u ? 2u : 1u) << 24) | (st[10] & 0xF0000000u));
+              ((st[3] >= 4u ? 4u : 2u) << 24) | (st[10] & 0xF0000000u));
     xbq_state(NV_TEX(NV_TEXTURE_IMAGE_RECT, s), (t.w << 16) | (t.h & 0xFFFFu));
     xbq_state(NV_TEX(NV_TEXTURE_BORDER_COLOR, s), st[29]);
     if (t.fmt == 0x0Bu && pal && xbp_ram(pal, 8u)) {
@@ -166,7 +165,7 @@ static void fixed(void)
         compile(n, 0, &cicw[n], &cocw[n]);
         compile(n, 1, &aicw[n], &aocw[n]);
         if (op == 22u) aocw[n] = 0; /* DOT3's colour result already fills alpha */
-        if (s_bound & (1u << n))
+        if ((s_bound & (1u << n)) && !(modes & (31u << (5u * n))))
             modes |= (s_cube & (1u << n) ? TOP_CUBE : s_volume & (1u << n) ? TOP_3D : TOP_2D) << (5u * n);
         if ((op == 25u || op == 26u) && n < 3u) modes |= (op == 25u ? TOP_BUMP : TOP_BUMP_LUM) << (5u * (n + 1u));
     }
@@ -189,7 +188,7 @@ static void fixed(void)
     xbq_state(NV_SHADER_CLIP_PLANE_MODE, 0);
     xbq_state(NV_SHADER_STAGE_PROGRAM, modes);
     xbq_state(NV_DOT_RGBMAPPING, 0);
-    xbq_state(NV_SHADER_OTHER_STAGE_INPUT, 0);
+    xbq_state(NV_SHADER_OTHER_STAGE_INPUT, 0x00210000u); /* stages 2/3 depend on 1/2 */
 }
 
 void xbq_combiners(void)

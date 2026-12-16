@@ -214,14 +214,18 @@ static void ma_launch(XbCpu *cpu, u32 address, XbpOrigFn orig, void *context)
     if (path && !_strnicmp(path, image, sizeof image)) xbp_relaunch(slot);
 }
 
+#include "../mechassault_online/view.h"
+
 static void ma_coop_stop(void)
 {
     xbp_hook_remove(MA_COOP_OWNER);
+    ma_view_release();
 }
 
 static int ma_coop_start(void)
 {
     if (strcmp(xbp_disc_digest, MODULE_XBE)) return 0;
+    if (!ma_view_install()) return 0;
     if (xbp_hook_add(MA_COOP_OWNER, MA_LOOKUP, NULL, NULL, ma_lookup, NULL) &&
         xbp_hook_add(MA_COOP_OWNER, 0xf0960, NULL, NULL, ma_damage, NULL) &&
         xbp_hook_add(MA_COOP_OWNER, MA_DEATH, NULL, NULL, ma_death, NULL) &&

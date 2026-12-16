@@ -195,10 +195,21 @@ static void pco_stop(void)
     pco_unload();
 }
 
+#include "view.h"
+
 static int pco_start(void)
 {
     if (strcmp(xbp_disc_digest, MODULE_XBE) || xbp_local.screen_input || xbp_local.screen_overlay) return 0;
-    if (!xbp_hook_add(PCO_OWNER, PCO_MENU, pco_menu_task, NULL, NULL, NULL) ||
+    static const u32 hud[] = {0x4faad, 0x503b9, 0x51499, 0x5218b};
+    for (unsigned i = 0; i < _countof(hud); ++i) {
+        if (xbp_hook_add(PCO_OWNER, hud[i], NULL, NULL, pco_hud, NULL)) continue;
+        xbp_hook_remove(PCO_OWNER);
+        return 0;
+    }
+    if (!xbp_hook_add(PCO_OWNER, 0x4ea74, NULL, NULL, pco_widgets, NULL) ||
+        !xbp_hook_add(PCO_OWNER, 0xb20d0, NULL, pco_layout, NULL, NULL) ||
+        !xbp_hook_add(PCO_OWNER, 0xb7cc0, NULL, NULL, pco_scene, NULL) ||
+        !xbp_hook_add(PCO_OWNER, PCO_MENU, pco_menu_task, NULL, NULL, NULL) ||
         !xbp_hook_add(PCO_OWNER, PCO_MENU_DRAW, pco_menu_positions, NULL, NULL, NULL) ||
         !xbp_hook_add(PCO_OWNER, PCO_LIST, NULL, NULL, pco_menu_list, NULL) ||
         !xbp_hook_add(PCO_OWNER, PCO_PADS, NULL, NULL, pco_menu_pads, NULL)) {
@@ -212,5 +223,5 @@ static int pco_start(void)
 
 static const PortAddon phantomcrash_online_ui = {
     "phantomcrash_online_ui", "Online play in the game's menus", "Host or join a VS match from the main menu", "Game",
-    1, PORT_ADDON_LIVE, NULL, pco_start, pco_stop, pco_reset
+    1, PORT_ADDON_NETPLAY, NULL, pco_start, pco_stop, pco_reset
 };

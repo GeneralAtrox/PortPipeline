@@ -55,15 +55,11 @@ input. Signed X and Y movement uses the last two bytes of the existing
 Each peer applies the same samples to the same human controllers. Direct
 text entry and profile edits are unavailable online.
 
-`deathrow_online_view` is a live local display option. During
-Single Match with two to four human players, it looks up the local
-controller's camera and enlarges the center of its viewport. The final
-blit restores the shared score and clock. Lineup, pause and menus remain
-shared. Turn this option off to see the whole split screen.
-
-Each machine renders all cameras for rollback and checkpoint repair.
-The crop can lose peripheral detail and show scene edges around the HUD.
-The HUD samples assume the original 640 x 480 layout.
+The online view uses the local controller's camera and the single-player
+viewport, projection and HUD layout during Single Match. All peers run
+the same guest render passes. Only the local camera and HUD submit
+visible draws. Shared menus and query work remain intact. Online the
+CPU culler conservatively includes the 16:9 wings on every peer.
 
 ## Verification
 

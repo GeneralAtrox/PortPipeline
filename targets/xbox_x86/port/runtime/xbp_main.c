@@ -53,7 +53,7 @@ void (*xbp_addons_ready)(void);
 static u32 s_frames;
 static u64 clock_offset, system_offset;
 static DWORD s_t0;
-static int s_make_ended;
+static u32 s_swap_blanks; /* zero until the picture is ready */
 int xbp_deterministic_clock;
 
 u32 xbp_frame_number(void) { return s_frames; }
@@ -190,6 +190,7 @@ static void pace_swap(void)
     static PortSpeedClock clock;
     u32 interval = g_xd.presentation_interval & 0x7FFFFFFFu;
     u32 blanks = interval == 2u ? 2u : interval == 4u ? 3u : interval == 8u ? 4u : 1u;
+    s_swap_blanks = blanks;
     if (!host_fixed_clock() && !xbp_net_active()) pace_guest(blanks);
     if (host_fixed_clock() || xbp_state_loading || xbp_net_active()) {
         last = 0;
@@ -211,15 +212,15 @@ static void pace_swap(void)
 void xbp_make_end(void)
 {
     play_stats_wait(1);
-    s_make_ended = 1;
     pace_swap();
 }
 
 void xbp_tick_end(void)
 {
     u32 frame = ++s_frames;
-    if (!s_make_ended) xbp_make_end();
-    s_make_ended = 0;
+    if (!s_swap_blanks) xbp_make_end();
+    u32 blanks = s_swap_blanks;
+    s_swap_blanks = 0;
     play_stats_shown();
     xbp_disc_io_poll();
     if (!xbp_state_loading) {
@@ -231,7 +232,8 @@ void xbp_tick_end(void)
         scene_dump_poll(frame);
         fcap_poll_frame(frame);
     }
-    if (host_fixed_clock()) host_virt_to_tick();
+    if (host_fixed_clock())
+        for (u32 i = 0; i < blanks; i++) host_virt_to_tick();
     xbp_net_poll();
     if (!xbp_net_active() && !xbp_state_tick() && history) xbp_rewind_tick();
     play_stats_wait(0);

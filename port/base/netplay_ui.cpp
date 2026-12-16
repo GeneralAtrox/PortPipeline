@@ -100,7 +100,9 @@ extern "C" void np_live_refresh(const NpGame *g, const NpConfig *c) { game = *g,
 extern "C" NpSession *np_ui_start(const char *join_to, int udp_port, int input_delay, int public_room)
 {
     config.port = udp_port, config.delay = input_delay, config.internet = public_room;
-    config.advertise = 1, config.wait_first = 0;
+    config.advertise = 1;
+    /* Headless menu runs can request a simultaneous start with --net-wait. */
+    if (!host_headless()) config.wait_first = 0;
     config.join = join_to;
     NpGame adapter = game;
     if (!adapter.addon) adapter.addon = port_addons_net_ops();

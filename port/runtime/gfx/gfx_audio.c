@@ -258,7 +258,22 @@ static void tick(void *arg)
         return;
     }
     if (host_fixed_clock()) { /* deterministic runs: the audio moves only with the game's blanks */
-        if (audio_out_queued(g_stream) < QUEUE_MAX) put_chunk(frames, n);
+        NpSession *room = np_current();
+        if (room && np_catching_up(room)) return;
+        /* A room restores guest time, but the device still consumes real
+         * time. Prime after the restart and steer the device only. Mixing
+         * extra AICA ticks to refill it would change the peers' state. */
+        u32 queued = audio_out_queued(g_stream);
+        if (room && g_ahead) {
+            u32 lead = 2u * BASE_HEADROOM;
+            if (!g_t0) {
+                put_chunk(silence, lead);
+                queued += lead * 4u;
+                g_t0 = audio_out_now_ns();
+            }
+            audio_out_steer(g_stream, queued / 4u, lead);
+        }
+        if (queued < QUEUE_MAX) put_chunk(frames, n);
         return;
     }
     /* The guest still mixed exactly one blank. Discard device backlog and

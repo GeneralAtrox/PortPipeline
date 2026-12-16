@@ -47,7 +47,7 @@ Both merge gates check each section’s source fingerprint. See [TOOLS.md](TOOLS
 
 ## port/base (235 files)
 
-<!-- 6cb24f2bcb53e910 -->
+<!-- 500985e99fdac58a -->
 - `port/base/audio_out.c` (316) The sound output (audio_out.h) `audio_out_open, audio_out_steer`
 - `port/base/game_options.c` (207) Per-game options (console.h PortOption) `port_option_find, port_options_option`
 - `port/base/host_main.cpp` (184) The program's entry `main, option`
@@ -75,14 +75,14 @@ Both merge gates check each section’s source fingerprint. See [TOOLS.md](TOOLS
 
 ## port/pvr (45 files)
 
-<!-- b7424d031ed3424f -->
+<!-- 5fa4f66288351a07 -->
 - `port/pvr/pvr_draw.c` (374) Draws a scene into the frame target `pvr_render, pvr_render_buffered`
 - `port/pvr/pvr_tex.c` (380) Decoded textures, cached by what the texture unit reads `pvr_tex_option, pvr_tex_writes`
 - `port/pvr/tools/replay_host.c` (100) Standalone host for the PVR tool `main, host_window_open`
 
 ## port/runtime (107 files)
 
-<!-- 186fc454dd042894 -->
+<!-- 230efdeeff0d592d -->
 - `port/runtime/aica.c` (395) The AICA's voices and CD input (aica.h), mixed in software. `aica_next_frames, aica_limit_mix`
 - `port/runtime/console_dc.c` (237) The Dreamcast kit's side of the port base `MenuCheck, console_guest_ptr`
 - `port/runtime/dispatch.c` (297) Calls into guest code. `dispatch_count, dispatch_report`
@@ -252,7 +252,7 @@ Both merge gates check each section’s source fingerprint. See [TOOLS.md](TOOLS
 
 ## targets/xbox_x86 (264 files)
 
-<!-- a57371bc583a6f2d -->
+<!-- 8349bf05f344b99a -->
 - `targets/xbox_x86/hooks.py` (43) Original Xbox hooks `run_check, prepare`
 - `targets/xbox_x86/translate.py` (43) DP's translator contract `main`
 - `targets/xbox_x86/ghidra_scripts/XbFloat.java` (25) The xmm side of the slice judge's answer key `XbFloat`
@@ -270,7 +270,7 @@ Both merge gates check each section’s source fingerprint. See [TOOLS.md](TOOLS
 - `targets/xbox_x86/port/addons/phantomcrash_online_ui/build.py` (8) European v4 Phantom Crash: online play in the game's own menus. `generate`
 - `targets/xbox_x86/port/runtime/xbp_display.c` (180) Menu and command line share the same settings words. `xbp_display_register, xbp_display_option`
 - `targets/xbox_x86/port/runtime/xbp_dsound_mix.c` (378) DirectSound's buffers as voices `xds_pcm_open, xds_stems_begin`
-- `targets/xbox_x86/port/runtime/xbp_main.c` (381) The kit's start-up `port_main, rw_main`
+- `targets/xbox_x86/port/runtime/xbp_main.c` (383) The kit's start-up `port_main, rw_main`
 - `targets/xbox_x86/port/tools/xbp_tx.py` (78) Translates every catalogue function of an original Xbox… `rev, translate_all`
 - `targets/xbox_x86/runtime/xb_x87.c` (373) The x87 instructions of translated original-Xbox code `xb_fpush, xb_fpop`
 - `targets/xbox_x86/runtime_rd/rd_rt.h` (7) rd rt interface

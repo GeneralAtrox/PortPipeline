@@ -345,6 +345,13 @@ static int h_swap(XbCpu *c, u32 *r)
 
 static int h_ok(XbCpu *c, u32 *r) { (void)c; *r = 0; return 1; }
 
+static int h_reset(XbCpu *c, u32 *r)
+{
+    u32 pp = D3A(0);
+    g_xd.presentation_interval = pp ? rd32(pp + 48u) : 0;
+    return h_ok(c, r);
+}
+
 const XbpD3dEntry xbp_state_entries[] = {
     {"D3DDevice_SetRenderState_Simple", h_simple}, {"D3DDevice_SetTextureStageStateNotInline", h_tss},
     {"D3DDevice_SetTextureStageState", h_tss},
@@ -353,14 +360,12 @@ const XbpD3dEntry xbp_state_entries[] = {
     {"D3DDevice_GetViewportOffsetAndScale", h_vp_offset_scale}, {"D3DDevice_SetTexture", h_texture},
     {"D3DDevice_SetPalette", h_palette}, {"D3DDevice_SetStreamSource", h_stream}, {"D3DDevice_SetIndices", h_indices},
     {"D3DDevice_SetVertexShader", h_vshader}, {"D3DDevice_GetVertexShader", h_get_vshader},
-    {"D3DDevice_SetVerticalBlankCallback", h_vbcb},
-    {"D3DDevice_SetRenderTarget", h_render_target},
+    {"D3DDevice_SetVerticalBlankCallback", h_vbcb}, {"D3DDevice_SetRenderTarget", h_render_target},
     {"D3DDevice_Swap", h_swap}, {"D3DDevice_BlockUntilVerticalBlank", h_vblank_wait}, {"D3DDevice_GetDeviceCaps", h_caps},
-    {"D3DDevice_SetScissors", h_ok},
+    {"D3DDevice_SetScissors", h_ok}, {"D3DDevice_Reset", h_reset},
     {"D3DDevice_SetMaterial", h_material}, {"D3DDevice_SetLight", h_light}, {"D3DDevice_LightEnable", h_light_enable},
     {"D3DDevice_SetGammaRamp", h_ok}, {"D3DDevice_SetFlickerFilter", h_ok}, {"D3DDevice_SetSoftDisplayFilter", h_ok},
     {"D3DDevice_SetScreenSpaceOffset", h_ok}, {"D3DDevice_SetShaderConstantMode", h_constant_mode},
-    {"D3DDevice_Reset", h_ok},
     {NULL, NULL}};
 
 int xbp_d3d_state_call(const char *name, XbCpu *c, u32 *ret)

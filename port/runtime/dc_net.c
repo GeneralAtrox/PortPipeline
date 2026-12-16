@@ -14,6 +14,8 @@
 #include "host.h"
 #include "session.h"
 #include "rewind.h"
+#include "play_stats.h"
+#include "prof.h"
 
 /* HostPad carries the left stick. The host keeps the analog right stick
  * separately, so include it in predictions and confirmed input history. */
@@ -26,15 +28,8 @@ typedef struct NetPad {
 /* Keep the four-port snapshot layout even for games with fewer playable seats. The room's seats are the game's
  * players (port_game_max_pads: game.json pads, or fewer while an add-on that adds players is off) when 2 or 3, else 4. */
 static u32 room_seats = 4;
-typedef struct Pads {
-    u32 mask;
-    NetPad seat[4];
-} Pads;
-
-typedef struct Header {
-    u32 version, count;
-    u64 hash;
-} Header;
+typedef struct Pads { u32 mask; NetPad seat[4]; } Pads;
+typedef struct Header { u32 version, count; u64 hash; } Header;
 
 static NpSession *room;
 static NpConfig config;
@@ -159,6 +154,7 @@ static int restart(void)
     count = 0;
     due.QuadPart = 0;
     if (!dc_net_restore(NULL, boot)) return 0;
+    dc_audio_restored();
     dc_net_clean_extra();
     return 1;
 }
@@ -260,10 +256,10 @@ void dc_net_init(void)
     config.delay = 3;
     config.hash_every = 60;
     config.advertise = 1;
+    config.wait_first = host_arg("--net-wait") != NULL;
     if (direct) {
         v = host_arg("--net");
         config.join = strcmp(v, "on") && strcmp(v, "host") ? v : NULL;
-        config.wait_first = host_arg("--net-wait") != NULL;
         dc_net_test_options(&config, &plant);
     }
     QueryPerformanceFrequency(&hz);
@@ -327,9 +323,17 @@ static void pace(void)
     LARGE_INTEGER now;
     QueryPerformanceCounter(&now);
     if (now.QuadPart - due.QuadPart > hz.QuadPart / 10) due = now;
+    /* host_ticks is virtual in a room. Pace against QPC, charging only
+     * the real sleep to the same wait counters as an offline blank. */
     while (due.QuadPart > now.QuadPart) {
+        u64 us = (u64)((due.QuadPart - now.QuadPart) * 1000000 / hz.QuadPart);
+        if (!us) break;
+        u64 pt = prof_begin(PROF_WAIT);
+        play_stats_idle(1);
+        pace_sleep_us(min(us, 4000u));
+        play_stats_idle(0);
+        prof_end(pt);
         gfx_pump();
-        Sleep(1);
         QueryPerformanceCounter(&now);
     }
     due.QuadPart += hz.QuadPart / PORT_VBLANK_HZ;

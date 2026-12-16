@@ -210,7 +210,10 @@ void ta_sprite(Parse *p, const u32 *w)
     vx = v[2].x - v[0].x, vy = v[2].y - v[0].y, vz = v[2].z - v[0].z;
     nx = uy * vz - uz * vy, ny = uz * vx - ux * vz, nz = ux * vy - uy * vx;
     v[3].z = nz != 0.0f ? v[0].z - (nx * (v[3].x - v[0].x) + ny * (v[3].y - v[0].y)) / nz : v[0].z;
-    for (u32 i = 0; i < 3u; i++) uv16(&v[i], w[13 + i]);
+    /* Untextured sprite parameters end at D.y. The unused words may
+     * contain arbitrary bits (including NaNs), not packed UVs. */
+    if (p->poly.flags & PVR_BF_TEXTURE)
+        for (u32 i = 0; i < 3u; i++) uv16(&v[i], w[13 + i]);
     v[3].u = v[0].u + v[2].u - v[1].u;
     v[3].v = v[0].v + v[2].v - v[1].v;
     if (v[3].x != v[0].x + v[2].x - v[1].x || v[3].y != v[0].y + v[2].y - v[1].y) {

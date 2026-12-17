@@ -47,7 +47,7 @@ Both merge gates check each section’s source fingerprint. See [TOOLS.md](TOOLS
 
 ## port/base (259 files)
 
-<!-- 277c2fb1764f8c24 -->
+<!-- a164f358d84cf43e -->
 - `port/base/audio_out.c` (400) The sound output (audio_out.h) `audio_out_open, audio_out_steer`
 - `port/base/game_options.c` (207) Per-game options (console.h PortOption) `port_option_find, port_options_option`
 - `port/base/host_main.cpp` (186) The program's entry `main, option`
@@ -226,7 +226,7 @@ Both merge gates check each section’s source fingerprint. See [TOOLS.md](TOOLS
 
 ## targets/xbox360_ppc (363 files)
 
-<!-- a94b282f7250b116 -->
+<!-- 71b7f9c0797f2237 -->
 - `targets/xbox360_ppc/hooks.py` (64) Xbox 360 hooks (core/target_hooks) `run_check, build_sandbox`
 - `targets/xbox360_ppc/translate.py` (90) DP's translator contract `main, summaries_ready`
 - `targets/xbox360_ppc/ghidra_scripts/TcCatalog.java` (178) Writes a JSON catalog of every function with difficulty features `TcCatalog, readString`
@@ -309,11 +309,11 @@ Both merge gates check each section’s source fingerprint. See [TOOLS.md](TOOLS
 - `tools/GameMonitor/app/server.py` (366) Game Monitor helper `main, H`
 - `tools/GameMonitor/app/web/main.js` (97) Game Monitor, slice 1: the shell (menu, routing, clicks). `route, draw`
 - `tools/GameMonitor/app/web/nativiser.js` (41) Game Monitor, slice 4: step 4 (Nativiser). `nativTop, nativSlow`
-- `tools/GameMonitor/live/gitssh.py` (10) ssh for git (GIT_SSH_COMMAND) when the remote is another machine
+- `tools/GameMonitor/live/gitssh.py` (10) ssh for git (GIT_SSH_COMMAND) when the remote is laptop2
 
 ## tools/blackbox (25 files)
 
-<!-- 6d0ca92cb612d747 -->
+<!-- 74edd75584f02126 -->
 - `tools/blackbox/blackbox_vlm.py` (163) Black-box VLM playtester `main, arguments`
 - `tools/blackbox/server.py` (82) Start llama-server hidden for the black-box runner and stop it… `serve, main`
 
@@ -334,7 +334,7 @@ Both merge gates check each section’s source fingerprint. See [TOOLS.md](TOOLS
 
 ## tools/qa (49 files)
 
-<!-- 10a7d4cb919c148c -->
+<!-- a83d835d2734d787 -->
 - `tools/qa/ref_xemu.py` (297) Stock xemu as the Original Xbox reference `main, StartupInfo`
 
 ## tools/tests (3 files)

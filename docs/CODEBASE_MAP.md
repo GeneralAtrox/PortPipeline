@@ -45,22 +45,22 @@ Both merge gates check each section’s source fingerprint. See [TOOLS.md](TOOLS
 <!-- 5e01dcf1b9791908 -->
 - `port/addons/lua_mods/addon.c` (143) One VM on the guest thread. `mod_option, mod_profile`
 
-## port/base (258 files)
+## port/base (259 files)
 
-<!-- 32514ab89464eecd -->
-- `port/base/audio_out.c` (381) The sound output (audio_out.h) `audio_out_open, audio_out_steer`
+<!-- 277c2fb1764f8c24 -->
+- `port/base/audio_out.c` (400) The sound output (audio_out.h) `audio_out_open, audio_out_steer`
 - `port/base/game_options.c` (207) Per-game options (console.h PortOption) `port_option_find, port_options_option`
-- `port/base/host_main.cpp` (184) The program's entry `main, option`
+- `port/base/host_main.cpp` (186) The program's entry `main, option`
 - `port/base/host_menu.cpp` (222) Shared menus and shortcuts for the Phangrade title bar. `menu_attach, pause_locked`
 - `port/base/input.c` (372) Host input for players 1..8 `input_key_code, input_option`
 - `port/base/perf.c` (400) The Core's sampler and per-frame record: see perf.h. `perf_thread_stack, perf_thread`
 - `port/base/port_addon.c` (245) Static tables and recorded menu picks follow game_options.c. `port_addon_register, port_addons_init`
 - `port/base/present.c` (399) Present the aspect-fitted frame with borders. `present_show, gfx_back_rtv`
-- `port/base/save_state.c` (351) Save states: the file (save_state.h). `save_state_provider, save_state_has_provider`
+- `port/base/save_state.c` (381) Save states: the file (save_state.h). `save_state_provider, save_state_has_provider`
 - `port/base/session.c` (392) The session recording `session_option, session_put`
 - `port/base/media/adx.c` (133) CRI ADX ADPCM, from the format's public descriptions `adx_open, adx_coefs`
 - `port/base/template/console_template.c` (157) A new console's side of the port base `port_main, port_vblank_count`
-- `port/base/tests/test_rewind.cpp` (286) From a scratch directory in an MSVC developer shell `main, session_replaying`
+- `port/base/tests/test_rewind.cpp` (287) From a scratch directory in an MSVC developer shell `main, session_replaying`
 
 ## port/imgtool (10 files)
 
@@ -75,16 +75,16 @@ Both merge gates check each section’s source fingerprint. See [TOOLS.md](TOOLS
 
 ## port/pvr (47 files)
 
-<!-- 9dd60acb6c231221 -->
+<!-- 7981cf5ece875e36 -->
 - `port/pvr/pvr_draw.c` (394) Draws a scene into the frame target `pvr_render, pvr_render_buffered`
 - `port/pvr/pvr_tex.c` (380) Decoded textures, cached by what the texture unit reads `pvr_tex_option, pvr_tex_writes`
 - `port/pvr/tools/replay_host.c` (113) Standalone host for the PVR tool `main, rdc_pre_device_init`
 
 ## port/runtime (112 files)
 
-<!-- 1a67b563319364e1 -->
+<!-- e3acf54ef74b1f2b -->
 - `port/runtime/aica.c` (395) The AICA's voices and CD input (aica.h), mixed in software. `aica_next_frames, aica_limit_mix`
-- `port/runtime/console_dc.c` (238) The Dreamcast kit's side of the port base `MenuCheck, console_guest_ptr`
+- `port/runtime/console_dc.c` (255) The Dreamcast kit's side of the port base `MenuCheck, console_guest_ptr`
 - `port/runtime/dispatch.c` (300) Calls into guest code. `dispatch_count, dispatch_report`
 - `port/runtime/guest_mem.c` (394) Guest RAM: one 16 MB shared section mapped at 0x8c000000 `guest_mem_init, dc_utlb_array`
 - `port/runtime/main.c` (396) Dreamcast port kit `port_main, port_exit`
@@ -93,9 +93,9 @@ Both merge gates check each section’s source fingerprint. See [TOOLS.md](TOOLS
 
 ## port/saturn (134 files)
 
-<!-- 0ab776644191811e -->
+<!-- d8cb112cab8e135e -->
 - `port/saturn/sat_audio.c` (219) The sound out: the SCSP's mixed samples `sat_audio_silent, sat_audio_ahead`
-- `port/saturn/sat_input.c` (164) The control pad: the Saturn digital pad's 16 buttons `sat_pad_attach, console_actions`
+- `port/saturn/sat_input.c` (173) The control pad: the Saturn digital pad's 16 buttons `sat_pad_attach, console_actions`
 - `port/saturn/sat_main.c` (372) Saturn port kit: the machine's start-up `port_main, KitRun`
 - `port/saturn/sat_mem.c` (377) The Saturn's SH-2 bus for translated code `sat_mem_init, sat_mem_cpu`
 - `port/saturn/sat_vdp1.c` (397) VDP1 rasterizes the list into its drawing framebuffer. `Pt, Draw`
@@ -105,9 +105,9 @@ Both merge gates check each section’s source fingerprint. See [TOOLS.md](TOOLS
 
 ## port/sdk (42 files)
 
-<!-- b149fbdf91a4b019 -->
+<!-- e3f376e0e98c4d1a -->
 - `port/sdk/gdfs.c` (340) Platform layer: the gdFs file system `gdfs_lba, Gd_StreamGetStat`
-- `port/sdk/kamui2_scene.c` (257) Platform layer: Kamui 2's scene `Km_WaitVSync, Km_GetFrameCounter`
+- `port/sdk/kamui2_scene.c` (259) Platform layer: Kamui 2's scene `Km_WaitVSync, Km_GetFrameCounter`
 - `port/sdk/maple_pad.c` (373) Platform layer: the Maple bus peripherals `MapleInfo, MapleDevice`
 - `port/sdk/sy_sys.c` (207) Platform layer: Shinobi's system services on the host. `Sy_CfgInit, Sy_CfgExit`
 
@@ -116,9 +116,9 @@ Both merge gates check each section’s source fingerprint. See [TOOLS.md](TOOLS
 <!-- dccc378c1e604b63 -->
 - `port/shell/shell.c` (86) The empty game window
 
-## port/tools (131 files)
+## port/tools (132 files)
 
-<!-- a1040d25db812759 -->
+<!-- efecccb086ad4285 -->
 - `port/tools/build.py` (391) Generate, configure and build a game's port `run, main`
 - `port/tools/gen_port.py` (378) Generate a game's port files from its decomp workspace and… `main, args_parse`
 - `port/tools/gen_saturn.py` (733) Saturn port generator `main, exit_regs`
@@ -148,7 +148,7 @@ Both merge gates check each section’s source fingerprint. See [TOOLS.md](TOOLS
 
 ## targets/gamecube_ppc (181 files)
 
-<!-- 4156f28d001a3096 -->
+<!-- a0688d8d835b57d1 -->
 - `targets/gamecube_ppc/hooks.py` (275) GameCube PowerPC hooks `run_check, stamp_scope`
 - `targets/gamecube_ppc/translate.py` (99) DP's translator contract `main, summaries_ready`
 - `targets/gamecube_ppc/ghidra_scripts/TcCatalog.java` (167) Writes a JSON catalog of every function with difficulty features `TcCatalog, readString`
@@ -250,9 +250,9 @@ Both merge gates check each section’s source fingerprint. See [TOOLS.md](TOOLS
 - `targets/xbox360_ppc/translator/xenontranslate/translate.py` (152) Xenon (Xbox 360) PowerPC machine code -> C `FunctionTranslator, translate_function`
 - `targets/xbox360_ppc/xemu/xe_fpu.c` (120) xemu (Xenon): the floating-point instructions `xe_lfs_bits, xe_exec_fpu`
 
-## targets/xbox_x86 (281 files)
+## targets/xbox_x86 (290 files)
 
-<!-- a2f3f2875f862be7 -->
+<!-- 867fd84903b96a58 -->
 - `targets/xbox_x86/hooks.py` (43) Original Xbox hooks `run_check, prepare`
 - `targets/xbox_x86/translate.py` (43) DP's translator contract `main`
 - `targets/xbox_x86/ghidra_scripts/XbFloat.java` (25) The xmm side of the slice judge's answer key `XbFloat`
@@ -332,9 +332,9 @@ Both merge gates check each section’s source fingerprint. See [TOOLS.md](TOOLS
 <!-- 60578039ec550834 -->
 - `tools/ghidra_tools/TcOverlay.java` (64) Load a Dreamcast overlay binary into an already-analyzed main-… `TcOverlay`
 
-## tools/qa (47 files)
+## tools/qa (49 files)
 
-<!-- ae91ee59b9709b7a -->
+<!-- 10a7d4cb919c148c -->
 - `tools/qa/ref_xemu.py` (297) Stock xemu as the Original Xbox reference `main, StartupInfo`
 
 ## tools/tests (3 files)

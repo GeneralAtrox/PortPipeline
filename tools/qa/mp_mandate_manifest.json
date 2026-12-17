@@ -5,6 +5,17 @@
     "playable_in_singleplayer": true,
     "singleplayer_behavior": "omit_extra_players_and_revert_difficulty_to_singleplayer"
   },
+  "performance_and_audio_gate": {
+    "real_clock_test_required": true,
+    "target_fps": 60,
+    "apply_during_boot_and_loading_transitions": true,
+    "max_audio_gaps": 0,
+    "max_audio_underruns": 0,
+    "min_queued_ms": 15,
+    "max_gameplay_freeze_ms": 250,
+    "out_of_focus_smooth_60fps_no_freezes": true,
+    "test_under_impaired_network_loss_pct": 5
+  },
   "modes": {
     "own_screen": {
       "requires": {

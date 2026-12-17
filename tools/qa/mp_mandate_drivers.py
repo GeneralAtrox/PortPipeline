@@ -1,9 +1,9 @@
-"""Local two-seat adapters. Each run gets fresh logs, saves, working dirs and UDP port.
+"""Local multiplayer adapters. Each run gets fresh logs, saves, working dirs and UDP port.
 
 Nearest existing: tools/qa_sweep.py - varies peer display settings and does not
-drive both pads through game-specific multiplayer menus.
+drive all pads through game-specific multiplayer menus.
 """
-from dataclasses import dataclass
+from dataclasses import dataclass, replace
 import json
 import os
 from pathlib import Path
@@ -14,6 +14,11 @@ import subprocess
 import time
 
 from PIL import Image
+
+if __package__:
+    from .mp_mandate_inputs import inputs, solo_input, championship_inputs
+else:
+    from mp_mandate_inputs import inputs, solo_input, championship_inputs
 
 ROOT = Path(__file__).resolve().parents[2]
 XBOX_TESTS = ROOT / "targets/xbox_x86/tests"
@@ -49,16 +54,36 @@ class Route:
     addons: tuple = ()
     seed: str = ""
     script: str = ""
+    max_seats: int = 2
+    # Allow time for the final hash to reach the host before disconnecting.
+    grace: int = 0
+    scene: bool = True
+    boot: int = 0  # Blanks before the initial Saturn network checkpoint.
+    campaign: bool = False  # Toy Commander starts its campaign through the native lobby.
 
 
 # Reuse clean play inputs, never the test scripts' intentional desync injections.
 ROUTES = {
+    "toohuman": Route("Xbox360", "TooHuman", ".work/qa", 7000, 5050, script="scripts/check_th_online.py"),
+    "gigawing": Route("Dreamcast", "GigaWing", "gw_mandate", 4020, 3590, ("online_ui",), grace=30, scene=False),
+    "soulcalibur": Route("Dreamcast", "SoulCalibur", "mandate", 2760, 1859, ("online_ui",), grace=30, scene=False),
+    "hydrothunder": Route("Dreamcast", "HydroThunder", "mandate", 2460, 800, ("online_ui",),
+                          script="scripts/route_inputs.py", max_seats=4, grace=30, scene=False),
+    "penpen": Route("Dreamcast", "PenPen", "online", 4320, 3120,
+                    script="scripts/race_loopback.py", max_seats=4, grace=30, scene=False),
+    "speeddevils": Route("Dreamcast", "Speed Devils", "mandate", 6420, 5690, ("online_ui",),
+                         script="scripts/inputs.py", grace=30),
+    "blastchamber": Route("Saturn", "Blast Chamber", "static", 3350, 3350, ("bc_online",), max_seats=4),
+    "saturnbomberman": Route("Saturn", "SaturnBomberman", "online_test", 9900, 9900,
+                             ("bm_online", "bm_four"), max_seats=4, boot=200),
+    "nhlhitz": Route("Xbox", "NHL Hitz 2003", "build", 7440, 7300, ("xbox_render",), script="tests/smoke.py"),
     "vigilante8": Route("Dreamcast", "Vigilante8", "v8lobby", 4200, 4200, script="port/tests/inputs.py"),
     "dynamitecop": Route("Dreamcast", "DynamiteCop", "v015", 4500, 4440, script="scripts/mission.py"),
-    "powerstone2": Route("Dreamcast", "PowerStone2", "v010", 4800, 4650, ("online_ui",)),
-    "toycommander": Route("Dreamcast", "ToyCommander", "sync", 6900, 6300,
-                          seed=".work/audit69/netRSplantFinalHost/cards/vmu_save_A1.bin"),
-    "spawn": Route("Dreamcast", "Spawn In the Demon's Hand", "stubfix", 5460, 5400, ("online_ui",)),
+    "powerstone2": Route("Dreamcast", "PowerStone2", "v010", 4800, 4650, ("online_ui",), scene=False),
+    "toycommander": Route("Dreamcast", "ToyCommander", "sync", 6900, 6300, ("online_ui",),
+                          seed=".work/audit69/netRSplantFinalHost/cards/vmu_save_A1.bin", grace=30),
+    "spawn": Route("Dreamcast", "Spawn In the Demon's Hand", "stubfix", 5460, 2900,
+                   ("online_ui", "boot", "grid"), grace=30),
     "robopit": Route("Saturn", "Robopit", "static", 5700, 5700,
                      seed=".work/recordings/core-2026-11-18/mk4save.bin", script="port/tests/test_native.py"),
     "deathrow": Route("Xbox", "Deathrow", ".work/join4-xbp/build", 1740, 1620,
@@ -80,11 +105,15 @@ class Driver:
 
     @property
     def size(self):
-        return (320, 256) if self.route.console == "Saturn" else (640, 480)
+        if self.route.console == "Xbox360":
+            return 1280, 720
+        if self.route.console == "Saturn":
+            return {"robopit": (320, 256), "saturnbomberman": (640, 224), "blastchamber": (320, 240)}[self.game]
+        return 640, 480
 
     def frame(self, seat):
         n = self.route.shot
-        if self.route.console == "Dreamcast" and self.game != "powerstone2":
+        if self.route.console == "Dreamcast" and self.route.scene:
             # The Dreamcast presentation index can lag the vblank counter.
             # Capture the exact vblank, preserving the full native scene.
             images = list((seat / "scene").glob("*.bmp"))
@@ -107,19 +136,28 @@ def cache_files(root, route):
 
 def resolve(game):
     r = ROUTES[game]
-    platform = {"Saturn": "SegaSaturn", "Dreamcast": "DreamCast", "Xbox": "Xbox"}[r.console]
+    platform = {"Saturn": "SegaSaturn", "Dreamcast": "DreamCast"}.get(r.console, r.console)
     root = integrations() / platform / r.folder
-    if r.console == "Dreamcast":
+    if r.console == "Xbox360":
+        disc, exe = root / "game/image.bin", root / r.build / "xbox_run.exe"
+        if not (root / "game/data").is_dir() or not (root / "save/TH1_SaveGame0").exists():
+            raise FileNotFoundError("Too Human game data or campaign save")
+    elif r.console == "Dreamcast":
         port = root / "port"
         disc = port / json.loads((port / "game.json").read_text(encoding="utf-8"))["disc"]
         exe = port / "build" / r.build / "port.exe"
     elif r.console == "Saturn":
-        disc = next((root / "Robo Pit (Europe)").rglob("*.cue"), None)
+        directory = {"robopit": "Robo Pit (Europe)",
+                     "blastchamber": "Game Files/Blast Chamber (Europe) Saturn",
+                     "saturnbomberman": "GameFiles/Saturn Bomberman (USA) (1S)"}[game]
+        disc = next((root / directory).rglob("*.cue"), None)
         if not disc:
-            raise FileNotFoundError("Robo Pit EU cue missing")
+            raise FileNotFoundError(f"{directory} cue missing")
         exe = root / "port/build" / r.build / "game.exe"
     else:
         disc = root / ("ISOs/Phantom Crash (Europe).xiso.iso" if game == "phantom" else r.folder + ".xiso.iso")
+        if game == "nhlhitz":
+            disc = root / "NHL Hitz 2003 (Europe).xiso.iso"
         exe = xbox_builds() / r.folder / "xbp_run.exe"
         if not exe.is_file():
             exe = root / r.build / "xbp_run.exe"
@@ -127,7 +165,12 @@ def resolve(game):
     if override:
         exe = Path(override).resolve()
     required = [exe, disc]
-    if r.console == "Saturn":
+    if game == "saturnbomberman":
+        required.append(root / ".work/join4/verified/image.bin")
+        required.append(root / ".work/join4/battle-input.txt")
+    if game == "blastchamber":
+        required.append(root / "port/chamber101.json")
+    if game == "robopit":
         required.append(exe.parent / "image.bin")
     if r.script:
         required.append(root / r.script)
@@ -143,48 +186,24 @@ def resolve(game):
     return Driver(game, r, root, exe, disc.resolve())
 
 
-def inputs(driver):
-    game, r = driver.game, driver.route
-    script = runpy.run_path(str(driver.root / r.script)) if r.script else {}
-    if game in ("vigilante8", "dynamitecop"):
-        buttons = script["versus" if game == "vigilante8" else "buttons"]
-        return buttons(1), buttons(2)
-    if game == "robopit":
-        return tuple(",".join(p.removeprefix("P2.") for p in script["VS"] if p.startswith("P2.") == guest)
-                     for guest in (False, True))
-    if game == "mechassault":
-        return script["HOST"], script["CLIENT"]
-    if game == "phantom":
-        # VS mode, pc10. The add-on drives the host to VS until the first press.
-        return (",".join(f"A@{t}+2" for t in range(850, 2400, 60)),) * 2
-    if game == "deathrow":
-        # dr10, online auto-profile route through Single Match.
-        host = [f"A@{t}+2" for t in range(150, 901, 50)]
-        host.insert(8, "LEFT@535+4")
-        return (",".join(host) + ",LEFT@920,START@960+2,A@1020+2,START@1100+2,A@1200+2,"
-                "LSRIGHT@1330+40,LSUP@1410+50,A@1500+2,A@1600+2,A@1700+2",
-                "RIGHT@535+4,A@550+2,RIGHT@620+4,A@650+2,A@890+2,A@940+2,A@1020+2,A@1110+2,"
-                "A@1170+2,A@1230+2,A@1280+2,LSLEFT@1320+70,LSUP@1460+50,B@1540+3,LSRIGHT@1650+80")
-    if game == "toycommander":  # audit69, two-seat battle with the arena card
-        return ("START@900,START@1200,A@1500,A@1800,A@2100,A@2400,A@2700,A@3000,DOWN@3400+6,"
-                "A@3550+6,A@3900+6,A@4650+6,UP@5900+180", "A@3700+6,A@3950+6,LEFT@5950+100")
-    if game == "powerstone2":  # online overhaul, direct net2 adventure
-        return ("DOWN@850,DOWN@885,DOWN@920,A@1080,RIGHT@1310,A@1410,A@1490,START@1640,A@1800,A@2020,"
-                "START@2230,A@2400,A@3100,A@3500,RIGHT@3950+80,B@3980,A@4100,RIGHT@4280+62,A@4350,"
-                "X@4450,LEFT@4550+90,B@4590,A@4700",
-                "UP@812,A@866,START@940,START@1250,DOWN@1360,A@1440,A@1510,LEFT@3920+62,B@3970,"
-                "LEFT@4100+60,A@4170,DOWN@4280+50,B@4310,X@4350,A@4530,B@4580,LEFT@4690+72,B@4720,A@4880")
-    if game == "spawn":  # online_ui routes connected pads directly to Battle Royal
-        select = ",".join(f"A@{t}+4" for t in range(900, 4250, 90))
-        return "START@800,START@1200,START@1700,START@2200," + select + ",LEFT@4700+120,X@5020+24", select + ",RIGHT@4650+180,A@5000+10"
-    raise ValueError(f"No inputs for {game}")
+ROOM_SCENES = {"soulcalibur": 1911, "hydrothunder": 1721, "toycommander": 6300, "spawn": 2900}
 
 
-def command(driver, seat, guest, port, buttons):
+def timed_route(driver):
+    # A scene is addressed by vblank. The normal frame captures for
+    # Soulcalibur and Hydro Thunder use presentation indices instead.
+    if driver.game in ROOM_SCENES:
+        return replace(driver, route=replace(driver.route, shot=ROOM_SCENES[driver.game], scene=True))
+    return driver
+
+
+def command(driver, seat, guest, port, buttons, count=2, perf=False, offline_saves=None):
     r = driver.route
-    saves = seat / "saves"
-    saves.mkdir()
-    if r.seed:
+    offline = offline_saves is not None
+    saves = offline_saves if offline else seat / "saves"
+    if not offline:
+        saves.mkdir()
+    if r.seed and not offline:
         src = driver.root / r.seed
         if driver.game == "mechassault":
             shutil.copytree(src, saves / "hdd")
@@ -201,23 +220,69 @@ def command(driver, seat, guest, port, buttons):
             "--size", "%dx%d" % driver.size, "--input", buttons]
     for addon in r.addons:
         args.extend(["--addon", addon])
+    args += ["--save-dir", saves, "--record", "off"]
+    if perf:
+        args += ["--audio", "on", "--fps", "60", "--play-summary", "on", "--mute-unfocused", "off"]
+        # The trace buffers allocate before guest_mem_init and can occupy
+        # the fixed 0x08000000 mirror. The summary also records peak frame_ms.
+        if r.console != "Dreamcast" or not json.loads(
+                (driver.root / "port/game.json").read_text(encoding="utf-8")).get("extra_ram"):
+            args += ["--play-frames", seat / "frames.csv"]
     if r.console == "Xbox":
-        args += ["--iso", driver.disc, "--no-window", "--xbox-display-audit", "--xbox-deterministic", "1",
-                 "--xbox-net-frames", r.stop, "--xbox-net-jitter", "2", "--shot-frames", r.shot]
-        args += ["--xbox-net-join", "127.0.0.1:" + port] if guest else ["--xbox-net-host", port]
-    else:
-        args += ["--disc", driver.disc, "--headless", "--fixed-clock", "1", "--audio", "off",
-                 "--record", "off", "--present", "tick", "--save-dir", saves, "--stop-at", r.stop,
-                 "--dump-dir", seat, "--dump-frames", r.shot]
-        if r.console == "Saturn":
-            args += ["--image", driver.exe.parent / "image.bin", "--save", seat / "save.bin",
-                     "--game-log", "on", "--fallback", "on", "--net-pace", "off", "--net-delay", "3",
-                     "--net-hash-every", "1", "--dump-ram", "on"]
-            args += ["--net-join", "127.0.0.1:" + port] if guest else ["--net-host", port, "--net-wait", "on"]
+        args += ["--iso", driver.disc, "--no-window", "--xbox-display-audit",
+                 "--xbox-deterministic", int(not perf), "--shot-frames", r.shot]
+        if offline:
+            args += ["--stop-at", r.stop]
         else:
-            args += ["--net-port", port, "--vmu-screen", "off"]
-            args += ["--net", "127.0.0.1"] if guest else ["--net", "host", "--net-wait", "1"]
-            if driver.game != "powerstone2":
+            args += ["--xbox-net-frames", r.stop, "--xbox-net-jitter", "2"]
+            args += ["--xbox-net-join", "127.0.0.1:" + port] if guest else ["--xbox-net-host", port]
+    else:
+        args += ["--disc", driver.disc, "--headless", "--stop-at", r.stop + r.grace]
+        if perf and (driver.game in ROOM_SCENES or driver.game == "speeddevils"):
+            # The native presenter holds frames during synchronous dumps.
+            # This route already captures the exact vblank via the scene API.
+            thread = "on" if driver.game == "speeddevils" else "room"
+            args += ["--present", "interp", "--interp-scene", "only", "--present-thread", thread, "--vsync", "off"]
+            if driver.game == "spawn":
+                # The hidden card check holds the display for 94 network ticks.
+                args += ["--loading-splash", "off", "--card-screens", "show"]
+        else:
+            args += ["--present", "tick", "--dump-dir", seat, "--dump-frames", r.shot]
+        # With 3-4 Saturn peers an unpaced host can outrun a joining
+        # client's replay indefinitely. Pace the deterministic net timeline.
+        paced = perf or (r.console == "Saturn" and count > 2) or (r.campaign and not offline)
+        if not perf:
+            args += ["--audio", "off"]
+        if not paced:
+            args += ["--fixed-clock", "1"]
+        if r.console == "Saturn":
+            if driver.game == "robopit":
+                args += ["--image", driver.exe.parent / "image.bin"]
+            if driver.game == "saturnbomberman":
+                args += ["--image", driver.root / ".work/join4/verified/image.bin"]
+            if driver.game == "blastchamber":
+                args += ["--entry-sr", "0", "--cd-fast-loads", "off"]
+            args += ["--save", seat / "save.bin", "--game-log", "on", "--fallback", "on", "--dump-ram", "on"]
+            if not offline:
+                args += ["--net-players", count, "--net-pace", "on" if paced else "off",
+                         "--net-delay", "5" if count > 2 else "3", "--net-hash-every", "1"]
+                args += ["--net-join", "127.0.0.1:" + port] if guest else ["--net-host", port, "--net-wait", "on"]
+        else:
+            args += ["--vmu-screen", "off"]
+            if r.campaign:
+                args += ["--vsync", "off", "--rewind", "on", "--game-log", "on",
+                         "--coop-probe", "1", "--start-scene", "1,7"]
+                if offline:
+                    args += ["--addon", "tc_coop"]
+                else:
+                    args += ["--net-port", port, "--net-wait", 1, "--tc-fast-lobby", 1]
+                return list(map(str, args))
+            if driver.game == "soulcalibur":
+                args += ["--vmu", "off"]
+            if not offline:
+                args += ["--net-port", port]
+                args += ["--net", "127.0.0.1"] if guest else ["--net", "host", "--net-wait", count - 1]
+            if r.scene and not offline:
                 args += ["--scene-state", "off", "--scene-dir", seat / "scene", "--scene-dump-at", r.shot]
     return list(map(str, args))
 
@@ -225,35 +290,65 @@ def command(driver, seat, guest, port, buttons):
 def free_port():
     for _ in range(20):
         with socket.socket(type=socket.SOCK_DGRAM) as sock, socket.socket(type=socket.SOCK_DGRAM) as other:
-            sock.bind(("127.0.0.1", 0))
+            sock.bind(("", 0))
             port = sock.getsockname()[1]
             if port < 65535:
                 try:
-                    other.bind(("127.0.0.1", port + 1))
+                    other.bind(("", port + 1))
                     return str(port)
                 except OSError:
                     continue
     raise OSError("no free UDP port pair")
 
 
-def play(driver, seats):
+def championship(driver):
+    # Speed Devils VS supplies the own-screen proof. Only Championship
+    # writes the shared garage checkpoint, so it needs its own room.
+    return replace(driver, route=replace(driver.route, stop=2700, shot=1100, grace=40, scene=False))
+
+
+def toy_campaign(driver):
+    return replace(driver, route=replace(driver.route, stop=10800, grace=0, shot=2600, scene=False,
+                                         seed="", addons=("online_ui", "tc_bonus_levels"), campaign=True))
+
+
+def play(driver, seats, perf=False, pads=None, start_at=None):
+    if driver.game == "toohuman":
+        replay = runpy.run_path(str(driver.root / driver.route.script))["replay"]
+        return replay(driver.exe, seats, "host-start" if start_at else "loss", start_at)
     port = free_port()
-    commands = [command(driver, seat, i, port, pad)
-                for i, (seat, pad) in enumerate(zip(seats, inputs(driver), strict=True))]
+    pads = pads or inputs(driver, len(seats))
+    commands = [command(driver, seat, i, port, pad, len(seats), perf)
+                for i, (seat, pad) in enumerate(zip(seats, pads, strict=True))]
+    return launch(driver, seats, commands)
+
+
+def offline_load(driver, guest, folder):
+    folder.mkdir()
+    args = command(driver, folder, 0, None, solo_input(driver), offline_saves=guest / "saves")
+    return launch(driver, [folder], [args])[0]
+
+
+def launch(driver, seats, commands):
     processes = []
     try:
         for seat, args in zip(seats, commands):
             (seat / "command.json").write_text(json.dumps(args, indent=2), encoding="utf-8")
             env = dict(os.environ, PHANGRADE_LOBBY_URL="off", SDL_AUDIO_DRIVER="dummy",
                        TEMP=str(seat), TMP=str(seat))
+            if driver.game == "hydrothunder":
+                env["HYDRO_CLOCK"] = "1"
+            if driver.game == "soulcalibur" and "--play-summary" in args:
+                env["SC_QA_TIMING"] = "1"
             with (seat / "stdout.log").open("wb") as log:
                 processes.append(subprocess.Popen(args, cwd=seat, env=env, stdout=log, stderr=subprocess.STDOUT,
                                                   creationflags=getattr(subprocess, "CREATE_NO_WINDOW", 0)))
-            if len(processes) == 1:
+            if len(processes) == 1 and len(seats) > 1:
                 if driver.route.console == "Dreamcast":
                     until = time.monotonic() + 30
                     log = seat / "run.log"
-                    while not log.exists() or b"hosting, UDP port" not in log.read_bytes():
+                    ready = b"Online: hosting room, mode 2" if driver.route.campaign else b"hosting, UDP port"
+                    while not log.exists() or ready not in log.read_bytes():
                         if time.monotonic() >= until or processes[0].poll() is not None:
                             raise RuntimeError("host did not start, inspect seat0/stdout.log")
                         time.sleep(.05)
@@ -283,8 +378,10 @@ def save_exports(driver, seats):
         rel = next(seed.rglob("MASave.sav")).relative_to(seed)
         paths = [seat / "saves/hdd" / rel for seat in seats]
         original = seed / rel
-    elif driver.game == "vigilante8":
-        paths = [seat / "saves/v8-garage.netplay" for seat in seats]
+    elif driver.game in ("vigilante8", "hydrothunder", "speeddevils"):
+        name = {"vigilante8": "v8-garage", "hydrothunder": "hydro-coop",
+                "speeddevils": "speeddevils-coop"}[driver.game]
+        paths = [seat / "saves" / (name + ".netplay") for seat in seats]
         original = None
     elif driver.route.console == "Dreamcast":
         paths = [seat / "saves/vmu_save_A1.bin" for seat in seats]
@@ -293,6 +390,6 @@ def save_exports(driver, seats):
         # Robo Pit VS only reads a host seed. Deathrow Single Match has no
         # Conquest export and Phantom VS has no campaign save mandate.
         return None
-    written = [p if p.is_file() and (original is None or p.stat().st_mtime_ns != original.stat().st_mtime_ns
-                                     or p.read_bytes() != original.read_bytes()) else None for p in paths]
+    written = [p if p.is_file() and (original is None or p.read_bytes() != original.read_bytes())
+               else None for p in paths]
     return written if any(written) or driver.game == "mechassault" else None

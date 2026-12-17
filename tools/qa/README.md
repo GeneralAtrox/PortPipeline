@@ -7,6 +7,160 @@ session over a real window or `StepGame`. Its console and game profiles declare 
 and the boot mapper also use `StepGame`. The N64 explorer below adds RAM watches,
 checkpoint backtracking and route search.
 
+## Contents
+
+- [End-to-end automation flow](#end-to-end-automation-flow)
+- [Blackbox vs. full coverage](#blackbox-vs-full-coverage)
+- [Showcase: caught, fixed, rerun](#showcase-caught-fixed-rerun)
+- [Four-stage runs](#four-stage-runs) and the reference sections below it
+
+## End-to-end automation flow
+
+```mermaid
+flowchart TD
+    A["1. Setup and region contract<br/>variants.json, exit code 5"] --> B["2. All-levels sweep<br/>every course, stage and level"]
+    B --> C["3. Emulator render-pass comparison<br/>.qasnap vs FlycastHelpers / YmirHelpers / XemuHelpers"]
+    C --> D["4. Real-clock checks<br/>60 FPS, silent headless audio, freezes &le; 250 ms"]
+    D --> E["5. Multiplayer mandate G1-G6<br/>mp_mandate_runner.py, 2-4 local peers"]
+    E --> F["6. Two-machine network gate<br/>host + remote peer over a real LAN"]
+    B -- "crash, hang, stub, bad picture" --> X["Fix in the port or the kit"]
+    C -- "proven port or exporter bug" --> X
+    D -- "late frames, gaps, underruns" --> X
+    E -- "desync, wrong camera, lost save" --> X
+    F -- "desync under loss" --> X
+    X -- "rerun the same stage" --> B
+```
+
+Every stage is headless and bounded, and a failure is fixed in the port or the shared kit, then the
+**same** stage is run again. Nothing is marked passing by hand.
+
+### 1. Setup and the multi-region contract
+
+A release ZIP may hold one build per region. `port/tools/package_release.py --variant` writes
+`variants.json` (`{"schema": 2, "variants": {ID: {region, label, executable, product}}}`, built by
+`port/tools/variants_manifest.py`), with each build at `runtime/<ID>/port.exe`. A build that does not
+accept the player's disc (game.json `regions` rows for Dreamcast, `product` / `region_label` for Saturn,
+`boot_sha256` otherwise) refuses it with **exit code 5**, naming the discs it does accept. The launcher
+tries the matching region first and moves to the next build only on exit code 5; any other exit code is
+a real failure. See `port/CONTRACT.md` and `port/tools/region_config.py`.
+
+### 2. All-levels sweep
+
+`level_census.py`, `level_finder.py` and `level_sweep.py` ([details](#all-levels-sweep)) load every
+reachable level, course or stage headless and gate each one: the frame is reached, no crash or hang, no
+stubbed function hit, the picture is not black, flat or flickering, audio is neither silent nor clipping,
+and both wings are drawn in a wide frame. `level_collage.py` lays the results out for review.
+
+### 3. Emulator `.qasnap` render-pass comparison
+
+`lockstep_snapshot_runner.py` captures the port at vblank *T*, exports a `.qasnap` (machine state, or a
+GPU pack for Xbox), and steps a paused reference helper for the next *K* vblanks:
+
+| Console | Helper | What is replayed |
+|---|---|---|
+| Dreamcast | `FlycastHelpers` | The machine state at *T* |
+| Saturn | `YmirHelpers` | The machine state at *T*, interrupt handlers included |
+| Xbox | `XemuHelpers` | A GPU pack (`GPU0`, `RAM0`, `FIFO`): no disc and no guest code |
+
+Each pass is scored with SSIM, MAE and a changed-pixel count. **An emulator difference is a hypothesis,
+not a verdict**: emulators have their own bugs. Only a difference traced to a port or exporter bug is
+fixed; the rest are recorded with the reason.
+
+### 4. Real-clock 60 FPS and silent headless audio
+
+Fixed-clock runs cannot judge speed or sound, so this stage runs on the real clock
+(`mp_mandate_runner.py --check-perf`, `log_and_audio_gate.py`):
+
+- **Frame time:** 99% of frames within 16.67 ms (60 FPS); every stall longer than **250 ms** is a freeze
+  and fails the run.
+- **Audio:** `--headless` (and `--no-window`) forces SDL's silent dummy audio device, which consumes sound
+  at the real device's pace. The mixer's peak, clipping, gap and underrun counts and `--audio-dump` WAVs
+  are exactly as in a play run, but nothing reaches the speakers.
+
+### 5. Unified multiplayer mandate (`mp_mandate_runner.py`, G1-G6)
+
+`mp_mandate_runner.py` starts 2-4 isolated local peers per title in `mp_mandate_manifest.json` and drives
+each one along its route in `mp_mandate_drivers.py` (inputs in `mp_mandate_inputs.py`, Xbox 360 titles in
+`mp_mandate_x360.py`). The checks live in `mp_mandate_checks.py`:
+
+| Gate | Checks |
+|---|---|
+| G1 | The live `Online` lobby opens, and `Watch Host` gates every guest's pads while the host picks |
+| G2 | N-seat (`--seats 2..4`) lockstep: 100% of per-tick state hashes agree across all peers |
+| G3 | Rollback parity: rollbacks resolve with 0 resyncs, and every rolled-back tick lands on the agreed hash |
+| G4 | Camera mode: own-screen titles give each seat its own full-screen view and FOV; couch co-op titles share one fixed view; the Scrub view is read-only |
+| G5 | A confirmed shared save or loot round-trip: what the host writes, every guest reads back |
+| G6 | Offline 1P (`peers=0`, `--verify-solo-load`): the guest's synced co-op save reopens solo |
+
+```powershell
+py -3.12 tools/qa/mp_mandate_runner.py --list
+py -3.12 tools/qa/mp_mandate_runner.py --game <id> --seats 4 --verify-solo-load --check-perf --out .work/qa/mp
+```
+
+### 6. Two-machine physical network gate
+
+The last gate repeats a multiplayer session between a host and a remote peer on two physical machines
+over a real LAN, with packet loss, and requires zero desyncs. Loopback passes do not replace it.
+
+## Blackbox vs. full coverage
+
+A port gets useful results with no changes at all. Full coverage needs a few hooks from the port.
+
+| Capability | Blackbox mode (no port changes) | Full coverage (the port exposes) |
+|---|---|---|
+| Boot and scripted inputs | Yes: launch, `--pad` scripts, `StepGame` | - |
+| Real-clock FPS and audio telemetry | Yes: frame times, mixer peak, gaps, underruns, WAV dumps | - |
+| Frame-diff anomaly detection | Yes: black, flat, flicker and frozen frames | - |
+| Crash and fault capture | Yes: exit codes, fault logs, hang detection | - |
+| Deterministic lockstep proof | No | A RAM / state hash per tick (`mp_kit.h`) |
+| Emulator render-pass comparison | No | A `.qasnap` exporter (machine state or GPU pack) |
+| Multiplayer mandate G1-G6 | No | A route in `mp_mandate_drivers.py` and a manifest entry |
+| All-levels sweep | Boot route only | Level triggers: `level_force` file swaps or RAM writes |
+| Multi-region release | Single build | `variants.json` and region rows that refuse with exit code 5 |
+
+## Showcase: caught, fixed, rerun
+
+Three ports on three consoles, each run through the flow above. Every image comes from the
+automation's own output.
+
+### NHL Hitz 2003 (Xbox)
+
+![NHL Hitz 2003: port vs XemuHelpers GPU replay, with the difference x4](docs/showcase/nhlhitz_xemu_parity.png)
+
+![NHL Hitz 2003: host and guest seats at the same ticks with identical state hashes](docs/showcase/nhlhitz_2p_lockstep.png)
+
+- **Caught:** near-zero SSIM on the rink lighting in the XemuHelpers sweep, `26-27.5 ms` p99 tick spikes
+  in `xbp_vsh_draw`, and `949` audio gaps.
+- **Fixed:** NV097 lighting (now SSIM `0.99476-0.99837` against XemuHelpers); a 4-wide SIMD
+  `xbp_vsh_draw` (`12.8-14.6 ms` p99, picture unchanged at SSIM `1.000000`); a `-11%` audio steer
+  and a mixer pump in `xb_tick`.
+- **Rerun:** `369/369` loopback checks, and a `7,000`-frame 4P physical network gate with `0` desyncs.
+
+### Hydro Thunder (Dreamcast)
+
+![Hydro Thunder: all 14 courses captured by the level sweep](docs/showcase/hydrothunder_14_courses.png)
+
+![Hydro Thunder: port vs FlycastHelpers per course, with the difference x4](docs/showcase/hydrothunder_flycast_diff.png)
+
+![Hydro Thunder: four seats, each with its own full-screen camera](docs/showcase/hydrothunder_4p_own_screen.png)
+
+- **Caught:** dark guest gauges and a crash on a 2-slot message, a 1-frame translucent-effect rollback
+  leak in `fv_hide.c`, and gaps in the loading presentation.
+- **Fixed and rerun:** all `14/14` courses at `60.0 FPS` with `0` audio underruns and `0` freezes;
+  FlycastHelpers render-pass SSIM up to `0.99965`; four independent own-screen cameras with `0` desyncs.
+
+### Blast Chamber (Sega Saturn)
+
+![Blast Chamber: port vs YmirHelpers replay of the same .qasnap](docs/showcase/blastchamber_ymir_parity.png)
+
+![Blast Chamber: four-player gameplay in lockstep](docs/showcase/blastchamber_4p_gameplay.png)
+
+- **Caught:** missing IPL interrupt handlers in the `.qasnap` replay, and a `15-45 ms` hitch once a
+  second on the game thread from `port/base/rewind.c`.
+- **Fixed:** the IPL handlers are restored (SSIM `0.999108` against YmirHelpers), and rewind compression
+  moved to a background worker thread (`3.053 -> 0.611 ms` median capture).
+- **Rerun:** `10,650/10,650` 4P hashes matched at `60.0 FPS`, with `0` late frames and `0` audio gaps.
+
 ## Four-stage runs
 
 ```powershell
@@ -31,6 +185,9 @@ Exit 1 indicates failure and 2 indicates blocked checks when none failed.
 
 | File | Does |
 |---|---|
+| `lockstep_snapshot_runner.py` | Captures a `.qasnap` at vblank T and compares the next K vblanks with a paused emulator helper. |
+| `mp_mandate_runner.py`, `mp_mandate_checks.py` | The multiplayer mandate: 2-4 local peers per title and gates G1-G6. |
+| `mp_mandate_drivers.py`, `mp_mandate_inputs.py`, `mp_mandate_x360.py` | Per-title routes and inputs, and the Xbox 360 titles. |
 | `ref_compare.py` | Score one native image against `--reference` or `--checkpoint`, or match a `--native` folder to `--ref-dir` within `--window N`. |
 | `rdc_inspect.py` | Triage a checkpoint, capture an external `--exe` or extract `passes.json` from `--rdc-input` XML/RDC. |
 | `level_census.py` | Finds a disc's 3D level files from their vertex data, offline. |

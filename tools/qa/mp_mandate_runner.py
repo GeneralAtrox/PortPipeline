@@ -1,4 +1,4 @@
-"""Run two isolated local peers per manifest title and collect paired evidence.
+"""Run 2-4 isolated local peers per manifest title and collect multiplayer evidence.
 
 Nearest existing: tools/qa_sweep.py - lacks per-title multiplayer routes and
 manifest-specific shared versus independent camera checks.
@@ -20,9 +20,11 @@ from PIL import Image, ImageDraw, ImageFont, ImageOps
 
 if __package__:
     from . import mp_mandate_checks as checks, mp_mandate_drivers as drivers
+    from . import mp_mandate_x360 as x360
 else:
     import mp_mandate_checks as checks
     import mp_mandate_drivers as drivers
+    import mp_mandate_x360 as x360
 
 MANIFEST = Path(__file__).with_name("mp_mandate_manifest.json")
 
@@ -58,7 +60,9 @@ def list_games(data, wired, reasons):
     for game, title in data["titles"].items():
         mode = title["mode"]
         rules = data["modes"][mode]["requires"]
-        notes = [rules["camera"], "100% hashes"]
+        notes = [rules["camera"], "Mode B session" if game == "toohuman" else "100% hashes"]
+        if game in wired:
+            notes.append(f"up to {wired[game].route.max_seats} seats")
         if title.get("custom_lobby_flow"):
             notes.append("custom lobby")
         if title.get("join_at_will"):
@@ -67,6 +71,8 @@ def list_games(data, wired, reasons):
             notes.append("save rules")
         if title.get("multiplayer_adventure"):
             notes.append("Adventure")
+        if game == "lodoss" and game not in wired:
+            notes.append("native CLI lacks unattended capture and checkpoint logs")
         if game in reasons and game in drivers.ROUTES:
             notes.append("missing " + reasons[game])
         verified = {True: "yes", False: "no", None: "-"}[title.get("verified")]
@@ -84,37 +90,95 @@ def evaluate(function, *args):
 
 
 def capture(driver, mode, seats, run):
-    paths = [run / f"seat{i}.png" for i in range(2)]
+    paths = [run / f"seat{i}.png" for i in range(len(seats))]
     for seat, target in zip(seats, paths):
         shutil.copyfile(driver.frame(seat), target)
-    return checks.visual(mode, paths, driver.size)
+    result = checks.visual(mode, paths, driver.size)
+    if driver.game == "toohuman":
+        result["hud"] = x360.hud(paths)
+    return result
 
 
-def run_game(game, title, driver, why, out):
+def verify_solo(driver, seats, folder, gates):
+    checks.require(gates["lockstep"]["status"] == "PASS", "multiplayer lockstep failed")
+    sync = gates.get("campaign", gates.get("championship", gates["lockstep"]))
+    checks.require(sync["status"] == "PASS", "save synchronization room failed")
+    guest = seats[sync["slots"].index(1)]
+    save = gates["save"]
+    checks.require(save["status"] == "PASS", "no synced co-op save from this run")
+    checks.require(len(set(save["sha256"])) == 1, "co-op save contents differ across peers")
+    code = drivers.offline_load(driver, guest, folder)
+    return dict(checks.solo_load(driver, folder, code),
+                source=(guest / "saves").relative_to(folder.parent).as_posix())
+
+
+def run_game(game, title, driver, why, out, count=2, verify_solo_load=False, check_perf=False):
     start = time.monotonic()
     folder = out / game
     folder.mkdir(exist_ok=True)
     # Never let a previous invocation's logs or frames satisfy a new gate.
     run = Path(tempfile.mkdtemp(prefix="run-", dir=folder))
     result = dict(game=game, mode=title["mode"], status="FAIL", title_rules=title,
-                  evidence=run.relative_to(out).as_posix(), gates={})
+                  seats=count, evidence=run.relative_to(out).as_posix(), gates={})
     gates = result["gates"]
     if driver is None:
         result.update(status="NOT_WIRED", reason=why)
     else:
+        if check_perf:
+            driver = drivers.timed_route(driver)
         result.update(console=driver.route.console, executable=str(driver.exe),
-                      ticks=driver.route.stop, frame=driver.route.shot)
-        seats = [run / f"seat{i}" for i in range(2)]
+                      ticks=driver.route.stop - driver.route.boot, frame=driver.route.shot)
+        seats = [run / f"seat{i}" for i in range(count)]
         try:
             for seat in seats:
                 seat.mkdir()
-            codes = drivers.play(driver, seats)
+            codes = drivers.play(driver, seats, check_perf)
             result["exit_codes"] = codes
             logs = [(s / "run.log").read_text(errors="replace") if (s / "run.log").exists() else ""
                     for s in seats]
-            gates["lockstep"] = evaluate(checks.lockstep, driver, logs, codes, seats)
+            mode_b = driver.route.console == "Xbox360"
+            if mode_b:
+                gates["session"] = evaluate(checks.mode_b, driver, logs, codes, seats)
+                gates["guest_skip"] = evaluate(checks.valkyrie, logs)
+            else:
+                gates["lockstep"] = evaluate(checks.lockstep, driver, logs, codes, seats)
             gates["visual"] = evaluate(capture, driver, title["mode"], seats, run)
+            if check_perf:
+                gates["perf"] = evaluate(checks.performance, logs, seats, x360.metrics if mode_b else checks.perf_metrics)
+            if mode_b and gates["session"]["status"] == "PASS":
+                repeat = [run / "host-start" / s.name for s in seats]
+                for seat in repeat:
+                    seat.mkdir(parents=True)
+                codes = drivers.play(driver, repeat, check_perf, start_at=x360.start_press(logs[0]))
+                result["host_start_exit_codes"] = codes
+                logs = [(s / "run.log").read_text(errors="replace") for s in repeat]
+                gates["start_session"] = evaluate(checks.mode_b, driver, logs, codes, repeat)
+                gates["host_skip"] = evaluate(checks.valkyrie, logs, "host", "START")
+                gates["start_visual"] = evaluate(capture, driver, title["mode"], repeat, run / "host-start")
+                if check_perf:
+                    gates["start_perf"] = evaluate(checks.performance, logs, repeat, x360.metrics)
+            if verify_solo_load and game == "speeddevils" and gates["lockstep"]["status"] == "PASS":
+                driver = drivers.championship(driver)
+                seats = [run / "championship" / s.name for s in seats]
+                for seat in seats:
+                    seat.mkdir(parents=True)
+                codes = drivers.play(driver, seats, pads=drivers.championship_inputs())
+                logs = [(s / "run.log").read_text(errors="replace") for s in seats]
+                gates["championship"] = evaluate(checks.lockstep, driver, logs, codes, seats)
+            if verify_solo_load and game == "toycommander" and gates["lockstep"]["status"] == "PASS":
+                driver = drivers.toy_campaign(driver)
+                seats = [run / "campaign" / s.name for s in seats]
+                for seat in seats:
+                    seat.mkdir(parents=True)
+                codes = drivers.play(driver, seats)
+                logs = [(s / "run.log").read_text(errors="replace") for s in seats]
+                gates["campaign"] = evaluate(checks.toy_campaign, driver, logs, codes, seats)
             gates["save"] = evaluate(checks.save_gate, title, drivers.save_exports(driver, seats))
+            if verify_solo_load:
+                if checks.coop_save(title):
+                    gates["solo"] = evaluate(verify_solo, driver, seats, run / "solo", gates)
+                else:
+                    gates["solo"] = dict(status="N/A", reason="no shared co-op save rule")
             failures = [f"{k} - {g['reason']}" for k, g in gates.items() if g["status"] == "FAIL"]
             if failures:
                 result["reason"] = " / ".join(failures)
@@ -130,20 +194,26 @@ def run_game(game, title, driver, why, out):
 
 def proof(row, out):
     folder = out / row["evidence"]
-    image = Image.new("RGB", (1104, 358), "#101721")
+    if row.get("console") == "Xbox360":
+        return x360.proof(row, folder)
+    count = row["seats"]
+    height = 358 if count == 2 else 716
+    image = Image.new("RGB", (1104, height), "#101721")
     draw = ImageDraw.Draw(image)
     normal = ImageFont.load_default(size=16)
     title = ImageFont.load_default(size=22)
     light = "#e9f1fc"
     muted = "#a8bdd5"
-    for i, x in enumerate((12, 426)):
-        draw.text((x, 14), f"SEAT {i}   /   {'HOST' if i == 0 else 'GUEST'}", font=normal, fill=muted)
+    slots = row["gates"].get("lockstep", {}).get("slots", range(count))
+    for i, slot in enumerate(slots):
+        x, y = 12 + 414 * (slot % 2), 358 * (slot // 2)
+        draw.text((x, y + 14), f"SEAT {slot}   /   {'HOST' if i == 0 else 'GUEST'}", font=normal, fill=muted)
         try:
             with Image.open(folder / f"seat{i}.png") as frame:
                 tile = ImageOps.pad(frame.convert("RGB"), (402, 302), color="#080d14")
-                image.paste(tile, (x, 44))
+                image.paste(tile, (x, y + 44))
         except (OSError, ValueError):
-            draw.text((x + 100, 178), "Capture unavailable", font=normal, fill=muted)
+            draw.text((x + 100, y + 178), "Capture unavailable", font=normal, fill=muted)
     status = row["status"]
     color = "#67e3b1" if status == "PASS" else "#ff998c"
     draw.rounded_rectangle((850, 44, 1088, 94), 8, fill=color)
@@ -156,7 +226,8 @@ def proof(row, out):
     lines = [row.get("console", "No driver"), row["mode"].replace("_", " "),
              f"{lock.get('hashes', 0)} matched hashes",
              f"RGB delta  {delta:.2f}" if delta is not None else "Visual gate incomplete",
-             f"Save gate  {gates.get('save', {}).get('status', '-')}", f"Frame  {row.get('frame', '-')}"]
+             f"Save  {gates.get('save', {}).get('status', '-')}    Solo  {gates.get('solo', {}).get('status', '-')}",
+             f"Frame  {row.get('frame', '-')}    Perf  {gates.get('perf', {}).get('status', '-')}"]
     for i, text in enumerate(lines):
         draw.text((852, 154 + i * 30), text, font=normal, fill=muted)
     image.save(folder / "proof.png")
@@ -170,30 +241,66 @@ def report(rows, data, out):
                    modes=data["modes"], games=rows)
     (out / "summary.json").write_text(json.dumps(summary, indent=2), encoding="utf-8")
     doc = ["# Local multiplayer mandate", "", "Overall **" + ("PASS" if ok else "FAIL") + "**", "",
-           "| Title | Mode | Result | Hashes | RGB delta | Save | Evidence |",
-           "|---|---|---|---:|---:|---|---|"]
-    sheet = Image.new("RGB", (1104, 362 * len(rows) - 4), "#364456")
-    notes = []
-    for i, row in enumerate(rows):
-        sheet.paste(proof(row, out), (0, i * 362))
+           "| Title | Seats | Exits | Result | Hashes | Final hash | Parity | Desyncs / resyncs | RGB delta | Save | Solo | Perf | Evidence |",
+           "|---|---:|---|---|---:|---|---:|---|---:|---|---|---|---|"]
+    tiles = [proof(row, out) for row in rows]
+    sheet = Image.new("RGB", (1104, sum(tile.height + 4 for tile in tiles) - 4), "#364456")
+    notes, y = [], 0
+    timing = ["## Presentation and audio by seat", "",
+              "| Title | FPS | Gaps | Underruns | Max interval (ms) |", "|---|---|---|---|---|"]
+    for row, tile in zip(rows, tiles):
+        sheet.paste(tile, (0, y))
+        y += tile.height + 4
         game, path = row["game"], row["evidence"]
         gates = row["gates"]
-        count = gates.get("lockstep", {}).get("hashes", "-")
+        if row.get("console") == "Xbox360":
+            notes.extend(x360.report(row))
+        lock = gates.get("lockstep", {})
+        count = lock.get("hashes", "-")
+        parity = f"{lock['parity_pct']}%" if "parity_pct" in lock else "-"
+        exits = ", ".join(map(str, row.get("exit_codes", []))) or "-"
+        faults = f"{lock.get('desyncs', '-')} / {lock.get('resyncs', '-')}"
         delta = gates.get("visual", {}).get("mean_delta", "-")
         save = gates.get("save", {})
-        doc.append(f"| {game} | {row['mode']} | {row['status']} | {count} | {delta} | "
-                   f"{save.get('status', '-')} | [proof]({path}/proof.png) · [logs]({path}/) |")
-        reason = row.get("reason") or save.get("reason")
+        solo = gates.get("solo", {}).get("status", "—")
+        perf = gates.get("perf", {}).get("status", "—")
+        doc.append(f"| {game} | {row['seats']} | {exits} | {row['status']} | {count} | "
+                   f"`{lock.get('final_hash', '-')}` | {parity} | {faults} | "
+                   f"{delta} | {save.get('status', '-')} | {solo} | {perf} | [proof]({path}/proof.png) · [logs]({path}/) |")
+        if "championship" in gates and gates["championship"]["status"] == "PASS":
+            notes.append(f"- **{game}** confirmed {gates['championship']['hashes']} matching checkpoints "
+                         f"in the [Championship save run]({path}/championship/).")
+        if gates.get("campaign", {}).get("status") == "PASS":
+            notes.append(f"- **{game}** confirmed {gates['campaign']['hashes']} matching checkpoints "
+                         f"in the [two-player campaign]({path}/campaign/).")
+        if solo == "PASS":
+            notes.append(f"- **{game}** reopened Seat 1's shared save [offline]({path}/solo/run.log) "
+                         "with zero peers, no reported faults or corruption and exit code 0.")
+        metrics = gates.get("perf", {}).get("seats", [])
+        if metrics:
+            values = [" / ".join(str(m[key]) if m else "—" for m in metrics)
+                      for key in ("fps", "audio_gaps", "audio_underruns", "max_gameplay_freeze_ms")]
+            timing.append(f"| {game} | " + " | ".join(values) + " |")
+        reason = row.get("reason") or (save.get("reason") if checks.save_rules(row["title_rules"]) else None)
+        if row.get("console") == "Xbox360" and reason:
+            failed = [name for name, gate in gates.items() if gate["status"] == "FAIL"]
+            if failed:
+                reason = "Failed checks include " + ", ".join(failed) + f". See [details]({path}/result.json)."
         if reason:
             notes.append(f"- **{game}** — {reason}")
     sheet.save(out / "collage.png")
-    doc.extend(["", *notes, "", "![Two-seat evidence](collage.png)", "",
-                "Dreamcast compares every 60-tick hash. Xbox and Saturn require full periodic check counts "
+    if len(timing) > 4:
+        doc.extend(["", *timing])
+    doc.extend(["", *notes, "", "![Multiplayer evidence](collage.png)", "",
+                "Dreamcast compares every 60-tick hash. Original Xbox and Saturn require full periodic check counts "
                 "and a matching final state. Saturn also compares the RAM dumps.",
                 "", f"Own-screen frames require a mean RGB difference above {checks.MIN_DELTA} across the "
                 "frame and its center. Shared frames must match exactly. Camera checks are visual heuristics.",
-                "", "A pass covers this gameplay route and applicable file writes. Lobby navigation, progression "
-                "semantics and reopening saves in single-player need separate coverage. See "
+                "", "A dash means the optional gate was not requested. Performance uses real time and a dummy "
+                "audio device where supported. The target is 60 ± 0.2 FPS with zero gaps or underruns and "
+                "no frame interval above 250 ms.",
+                "", "Loopback covers lobby navigation only where noted. Campaign progression semantics "
+                "and difficulty scaling need separate coverage. See "
                 "[summary.json](summary.json) for the manifest rules, save policy and gate details."])
     (out / "REPORT.md").write_text("\n".join(doc) + "\n", encoding="utf-8")
     return ok
@@ -206,14 +313,18 @@ def main():
     mode.add_argument("--game", metavar="ID[,ID...]")
     mode.add_argument("--all-wired", action="store_true")
     parser.add_argument("--out", type=Path)
+    parser.add_argument("--seats", type=int, choices=(2, 3, 4), default=2)
+    parser.add_argument("--verify-solo-load", action="store_true", help="reopen the guest's synced co-op save offline")
+    parser.add_argument("--check-perf", action="store_true", help="use real time and require FPS, audio and freeze data")
     args = parser.parse_args()
     data = read_manifest()
     titles = data["titles"]
-    wired, reasons = discover(titles)
+    selected = list(dict.fromkeys(g.strip() for g in args.game.split(","))) if args.game is not None else None
+    wired, reasons = discover(selected if selected is not None else titles)
     if args.list:
         list_games(data, wired, reasons)
         return 0
-    games = list(wired) if args.all_wired else list(dict.fromkeys(g.strip() for g in args.game.split(",")))
+    games = list(wired) if args.all_wired else selected
     if not games:
         parser.error("no wired titles found")
     for game in games:
@@ -224,10 +335,12 @@ def main():
     rows = []
     for game in games:
         print(f"Running {game} on loopback", flush=True)
-        row = run_game(game, titles[game], wired.get(game), reasons.get(game), out)
+        row = run_game(game, titles[game], wired.get(game), reasons.get(game), out,
+                       args.seats, args.verify_solo_load, args.check_perf)
         rows.append(row)
         count = row["gates"].get("lockstep", {}).get("hashes", 0)
-        print(f"{game} {row['status']}  {count} hashes  {row.get('reason', '')}", flush=True)
+        sync = "XSession / np_chan" if row.get("console") == "Xbox360" else f"{count} hashes"
+        print(f"{game} {row['status']}  {sync}  {row.get('reason', '')}", flush=True)
     ok = report(rows, data, out)
     print(out / "REPORT.md")
     return 0 if ok else 1

@@ -1,5 +1,6 @@
-/* Deathrow PAL v2. Both peers enter the retail Single Match setup from a clean boot. */
+/* Deathrow PAL v2. Room members share the host menu from a clean boot. */
 #include <windows.h>
+#include <bcrypt.h>
 #include <math.h>
 #include <stdio.h>
 #include <stdlib.h>
@@ -8,6 +9,7 @@
 #include "host.h"
 #include "native_game.h"
 #include "netplay_ui.h"
+#include "mp_kit.h"
 #include "np_lobby.h"
 #include "np_match.h"
 #include "np_probe.h"
@@ -17,6 +19,8 @@
 #include "xbp_rewind_internal.h"
 
 #define DRO_OWNER 0x44524f55u
+#include "storage.h"
+#include "conquest.h"
 #include "rooms.h"
 #include "assets.h"
 #include "draw.h"
@@ -95,7 +99,7 @@ static void dro_movie(XbCpu *cpu, u32 addr, XbpOrigFn orig, void *ctx)
 {
     (void)addr, (void)ctx;
     u32 site = rd32(cpu->esp);
-    if (!xbp_net_active() || (site != 0x14126d && site != 0x1359a2)) {
+    if (!xbp_net_active() || (site != 0x14126d && site != 0x1359a2 && site != 0x331b7 && site != 0x14374c)) {
         orig(cpu);
         return;
     }
@@ -105,43 +109,51 @@ static void dro_movie(XbCpu *cpu, u32 addr, XbpOrigFn orig, void *ctx)
     wr32(0x2a78c8, off);
 }
 
-static void dro_wait(XbCpu *cpu, u32 addr, XbpOrigFn orig, void *ctx)
+/* 150000 has sampled the replicated XInput records. Gate before 115ac0
+ * turns them into edges. Preserve the connection bits and device handles. */
+static void dro_gate(XbCpu *cpu, u32 addr, void *ctx)
 {
-    (void)addr, (void)ctx;
-    u32 site = rd32(cpu->esp);
-    /* End the legal screen delay and the timed tip (elapsed float
-     * at caller ESP+18, before the sleep argument and return address). */
-    if (dro.boot && site == 0x140e90) wr32(cpu->esp + 4, 0);
-    if (dro.boot && site == 0x142580) wr32(cpu->esp + 0x20, 0x41200000);
-    orig(cpu);
+    (void)cpu; (void)addr; (void)ctx;
+    if (!xbp_net_active()) return;
+    if (rd32(0x2a7b0c) == 10 && (g_xd.presentation_interval & 0x7fffffffu) == 2)
+        g_xd.presentation_interval = (g_xd.presentation_interval & 0x80000000u) | 1u;
+    HostPad pads[4];
+    u32 present = xbp_net_pads(pads);
+    MpGatePhase phase = MP_PHASE_WATCH_HOST;
+    if (rd32(0x2a7b0c) == 10 && dr_state_ptr()) phase = MP_PHASE_ACTIVE_PLAY;
+    else if (dr_lobby()) phase = MP_PHASE_PRIVATE_SELECT;
+    mp_menu_gate_pads(pads, 4, present, NULL, phase);
+    if (phase == MP_PHASE_ACTIVE_PLAY) return;
+    for (u32 i = 1; i < 4; ++i) {
+        u32 packet = 0x26c570 + 0x114*i;
+        u32 shadow = 0x26d210 + 0x54*i;
+        if (phase == MP_PHASE_WATCH_HOST || !(present & (1u << i))) {
+            memset(xbp_ram(packet, 0x38), 0, 0x38);
+            memset(xbp_ram(shadow, 0x2e), 0, 0x2e);
+        } else if (!(pads[i].buttons & HOST_PAD_B)) {
+            wr8(packet + 0x31, 0);
+            wr8(shadow + 0x17, 0);
+        }
+    }
 }
+
+#include "loading.h"
 
 static void dro_menu(XbCpu *cpu, u32 addr, XbpOrigFn orig, void *ctx)
 {
     (void)addr, (void)ctx;
-    u32 page = cpu->ecx;
     orig(cpu);
     if (!dro.boot || !xbp_net_active()) return;
-    /* Dispatch Single Match once through the menu command handler. Its
-     * row-1 branch at 4304e initializes the teams and match options as
-     * well as opening BlitzSportHardcorePage (Choose View). */
     XbCpu call = *cpu;
     /* The automatic private profile skips 7dea6. Populate the empty
      * playlist from the disc collection just as New Profile does. */
     u32 songs = 0x565c30;
     if (rd8(0x563599) && !rd32(songs + 0xf50) && rd32(songs + 0xf58))
         xbp_guest_call(&call, 0x64a90, 1, &songs);
-    call = *cpu;
-    u32 event = call.esp -= 16;
-    wr32(event, 4);
-    wr32(event + 4, 0);
-    wr32(event + 8, 0);
-    wr32(event + 12, 1);
-    wr32(page + 0x244, 1);
-    call.ecx = page;
+    wr32(0x26162c, 0); /* No first-run Tutorial dialog in the room. */
+    dro_profile(cpu);
     dro.boot = 0;
-    xbp_guest_call(&call, 0x42d10, 1, &event);
-    port_log("deathrow: online Single Match at frame %u, mode %u\n", xbp_frame_number(), rd32(0x56547c));
+    port_log("deathrow: watch host at main menu, frame %u\n", xbp_frame_number());
 }
 
 static void dro_confirm(XbCpu *cpu, u32 addr, XbpOrigFn orig, void *ctx)
@@ -151,6 +163,7 @@ static void dro_confirm(XbCpu *cpu, u32 addr, XbpOrigFn orig, void *ctx)
     if (!xbp_net_active() && rd32(event + 12) && !rd32(page + 0x200) &&
         rd32(page + 0x240) && rd32(page + 0x244) == 3 && (cmd == 4 || cmd == 10)) {
         if (!xbp_state_loading) {
+            dro_remember_profile();
             dro.page = page;
             dro.open = xbp_local.modal = 1;
             dro.released = 0;
@@ -164,6 +177,8 @@ static void dro_confirm(XbCpu *cpu, u32 addr, XbpOrigFn orig, void *ctx)
 static void dro_input(XbCpu *cpu, HostPad *pad, s8 motion[2])
 {
     if (!cpu) {
+        dro_timing();
+        dro_save_flush();
         if (dro.staged) dro_close();
         if (xbp_frame_number() % 120 == 0 && GetEnvironmentVariableA("DP_DEATHROW_TRACE", NULL, 0)) {
             u32 match = rd32(0x2a7ae8);
@@ -193,6 +208,7 @@ static void dro_input(XbCpu *cpu, HostPad *pad, s8 motion[2])
 
 static void dro_reset(void)
 {
+    dro_leave_host();
     if (dro.staged && np_native_holding()) np_native_leave();
     dro_close();
     dro.page = dro.boot = 0;
@@ -201,10 +217,12 @@ static void dro_reset(void)
 static void dro_stop(void)
 {
     xbp_hook_remove(DRO_OWNER);
+    dr_unwatch_pages();
     dro_reset();
     np_lobby_flush(500);
     xbp_local.screen_input = NULL;
     xbp_local.screen_overlay = NULL;
+    mp_save_register(NULL, NULL);
     dro_gpu_release();
 }
 
@@ -219,17 +237,37 @@ static void dro_decoder(XbCpu *cpu, u32 addr, void *ctx)
 static int dro_start(void)
 {
     if (strcmp(xbp_disc_digest, MODULE_XBE) || xbp_local.screen_input || xbp_local.screen_overlay) return 0;
-    if (!xbp_hook_add(DRO_OWNER, 0x1d9d97, dro_decoder, NULL, NULL, NULL) ||
+    /* The scripted adapter skips start_room. Give it the same isolation. */
+    if (host_arg("--xbox-net-host") || host_arg("--xbox-net-join")) {
+        u8 bytes[32];
+        char disk[65];
+        if (!BCRYPT_SUCCESS(BCryptGenRandom(NULL, bytes, sizeof bytes, BCRYPT_USE_SYSTEM_PREFERRED_RNG)) ||
+            !xbp_sha256(bytes, sizeof bytes, disk) || !xbp_hdd_isolate(disk)) return 0;
+    }
+    if (!dr_watch_pages()) return 0;
+    if (!xbp_hook_add(DRO_OWNER, 0xfb9d0, NULL, NULL, dro_campaign, NULL) ||
+        !xbp_hook_add(DRO_OWNER, 0xfbb80, NULL, NULL, dro_campaign, NULL) ||
+        !xbp_hook_add(DRO_OWNER, 0x344a0, NULL, NULL, dro_result, NULL) ||
+        !xbp_hook_add(DRO_OWNER, 0xf2e10, NULL, NULL, dro_award, NULL) ||
+        !xbp_hook_add(DRO_OWNER, 0x190f39, dro_release_signature, NULL, NULL, NULL) ||
+        !xbp_hook_add(DRO_OWNER, 0x150000, NULL, dro_gate, NULL, NULL) ||
+        !xbp_hook_add(DRO_OWNER, 0x160c70, NULL, NULL, dro_material, NULL) ||
+        !xbp_hook_add(DRO_OWNER, 0x18cbb9, NULL, NULL, dro_fade, NULL) ||
+        !xbp_hook_add(DRO_OWNER, 0x13da80, dro_finish_bar, NULL, NULL, NULL) ||
+        !xbp_hook_add(DRO_OWNER, 0x1d9d97, dro_decoder, NULL, NULL, NULL) ||
         !xbp_hook_add(DRO_OWNER, 0x192342, NULL, NULL, dro_link, NULL) ||
         !xbp_hook_add(DRO_OWNER, 0x11da10, NULL, NULL, dro_label, NULL) ||
         !xbp_hook_add(DRO_OWNER, 0x116ff0, NULL, NULL, dro_movie, NULL) ||
+        !xbp_hook_add(DRO_OWNER, 0x13dae0, NULL, NULL, dro_load, NULL) ||
         !xbp_hook_add(DRO_OWNER, 0x18e382, NULL, NULL, dro_wait, NULL) ||
         !xbp_hook_add(DRO_OWNER, 0x140060, NULL, NULL, dro_frontend, NULL) ||
         !xbp_hook_add(DRO_OWNER, 0x42360, NULL, NULL, dro_menu, NULL) ||
         !xbp_hook_add(DRO_OWNER, 0x42d10, NULL, NULL, dro_confirm, NULL)) {
         xbp_hook_remove(DRO_OWNER);
+        dr_unwatch_pages();
         return 0;
     }
+    mp_save_register(&dro_policy, NULL);
     xbp_local.screen_input = dro_input;
     xbp_local.screen_overlay = dro_overlay;
     return 1;

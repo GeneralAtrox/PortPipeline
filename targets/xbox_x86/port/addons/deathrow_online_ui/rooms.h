@@ -10,6 +10,8 @@ static struct {
     int ping[NP_MATCH_ROOMS];
     char name[34], id[17];
     const char *message;
+    NpSession *host;
+    u64 start_at;
     NpNativeStatus status;
 } dro;
 
@@ -79,14 +81,48 @@ static int dro_scan(void)
     return found;
 }
 
+/* np_native_start seals an empty setup. Hold the host here so the
+ * private Xbox disk can be seeded before adoption. Guests still use
+ * the native join path and its normal late-join catch-up. */
+static void dro_leave_host(void)
+{
+    if (!dro.host) return;
+    np_leave(dro.host, 150);
+    np_close(dro.host, 0);
+    dro.host = NULL;
+    dro.start_at = 0;
+    host_online_match(0, NULL);
+}
+
 static int dro_stage(u32 press)
 {
     NpNativeStatus *st = &dro.status;
-    np_native_status(st);
-    np_native_rtts(dro.rtts);
+    if (dro.host) {
+        np_service(dro.host);
+        if (np_end(dro.host)) dro_leave_host();
+        else if (dro.start_at && GetTickCount64() >= dro.start_at) {
+            np_mark_live(dro.host);
+            np_ui_adopt(dro.host, 0);
+            dro.host = NULL;
+            dro.start_at = 0;
+            host_online_match(1, "hosting");
+            return -1;
+        }
+    }
+    if (dro.host) {
+        *st = (NpNativeStatus){0};
+        st->phase = dro.start_at ? NP_NATIVE_STARTING : NP_NATIVE_HOSTING;
+        st->seats = np_lobby_seats(dro.host);
+        st->reach = np_join_code(dro.host, st->code, sizeof st->code);
+        np_lobby_rtts(dro.host, dro.rtts);
+    } else {
+        np_native_status(st);
+        np_native_rtts(dro.rtts);
+    }
     if (st->phase == NP_NATIVE_STARTING || st->phase == NP_NATIVE_LIVE) return -1;
     if (st->phase == NP_NATIVE_OFF || (press & (HOST_PAD_B | HOST_PAD_BACK))) {
         np_match_unlist();
+        dro_leave_host();
         np_native_leave();
         dro.staged = 0;
         dro.message = st->phase == NP_NATIVE_OFF ? "ROOM CLOSED" : NULL;
@@ -98,8 +134,12 @@ static int dro_stage(u32 press)
     }
     if (press & (HOST_PAD_START | HOST_PAD_A)) {
         np_match_unlist();
-        np_native_start();
-        np_native_status(st);
+        if (!dro.host || !dro_seal(dro.host)) {
+            dro.message = "CANNOT SHARE CAMPAIGN";
+            return 5;
+        }
+        dro.start_at = GetTickCount64() + 1500;
+        st->phase = NP_NATIVE_STARTING;
         return 2;
     }
     if (g_gfx.headless) return -1; /* Never list a windowless test room. */
@@ -107,7 +147,7 @@ static int dro_stage(u32 press)
     char signal[96];
     np_match_digest(np_ui_config(), 1, digest);
     if (np_match_host(DRO_GAME, digest, dro.name, dro_taken(st->seats), 4,
-                      st->code, st->reach, signal, sizeof signal)) np_native_punch(signal);
+                      st->code, st->reach, signal, sizeof signal)) np_punch(dro.host, signal);
     return -1;
 }
 
@@ -162,10 +202,13 @@ static int dro_step(HostPad pad)
     if (!dro.row) {
         np_match_name("DRW", dro.name, sizeof dro.name);
         dro.id[0] = 0;
-        if (!np_native_host(DRO_PORT, 2, !g_gfx.headless, 0)) {
+        dro.host = np_ui_start(NULL, DRO_PORT, 2, !g_gfx.headless);
+        if (!dro.host) {
             dro.message = "COULD NOT HOST ROOM";
             return 5;
         }
+        np_mark_live(NULL);
+        host_online_match(1, "hosting");
     } else {
         const NpMatchRoom *room = &dro.rooms[dro.row - 1];
         if (room->max && room->used >= room->max) {

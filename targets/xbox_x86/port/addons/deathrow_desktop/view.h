@@ -68,7 +68,7 @@ static void dr_scene(XbCpu *c, u32 addr, XbpOrigFn orig, void *ctx)
     (void)addr; (void)ctx;
     u32 match = rd32(c->esp + 4), state = dr_match_state();
     u32 count = rd32(match + 0x10e464);
-    if (!xbp_net_active() || match != rd32(DR_MATCH) || rd32(DR_MODE) != 3 ||
+    if (!xbp_net_active() || match != rd32(DR_MATCH) || (rd32(DR_MODE) != 3 && rd32(DR_MODE) != 1) ||
         (state != 7 && state != 8 && state != 9 && state != 13 && state != 23) ||
         count < 2 || count > 4) {
         orig(c);

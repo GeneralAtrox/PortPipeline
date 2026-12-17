@@ -11,7 +11,7 @@
 static struct {
     int split, hide;
     float offset;
-    u32 hud, child;
+    u32 hud, child, pair, box[4], frame, submitted;
 } ma_screen;
 
 static int ma_remote(float *offset_x)
@@ -26,19 +26,36 @@ static void ma_view(XbCpu *cpu, u32 addr, XbpOrigFn orig, void *ctx)
     (void)addr; (void)ctx;
     u32 cam = cpu->ecx, box = cam + 0x94;
     if (!xbp_net_active() || !rd8(cam + 8)) { orig(cpu); return; }
-    u32 x = rd32(box), w = rd32(box + 8), h = rd32(box + 12);
+    u32 x = rd32(box), y = rd32(box + 4), w = rd32(box + 8), h = rd32(box + 12);
+    u32 frame = xbp_frame_number();
+    if (ma_screen.frame != frame) {
+        ma_screen.frame = frame;
+        ma_screen.submitted = 0;
+    }
     ma_screen.hide = 0;
     xbp_local.hide_draw = ma_remote;
-    if (w == 320 && h == 480) {
-        ma_screen.split = 1;
-        ma_screen.hide = (int)(x / 320) != xbp_net_seat();
+    if (w == 320 && (h == 480 || h == 240)) {
+        ma_screen.split = h == 240 ? 4 : 2;
+        u32 slot = x / 320 + 2 * (y / 240);
+        /* The controller cameras of non-local pilots come after the
+         * human cameras, all with the origin of seat zero. Simulate them
+         * too, but submit only the first view for each human rectangle. */
+        u32 bit = slot < 4 ? 1u << slot : 0;
+        int duplicate = (ma_screen.submitted & bit) != 0;
+        if (bit && !duplicate) ma_screen.box[slot] = box;
+        ma_screen.hide = duplicate || (int)slot != xbp_net_seat();
+        ma_screen.submitted |= bit;
         wr32(box, 0);
+        wr32(box + 4, 0);
+        wr32(box + 12, 480);
         wr32(box + 8, 640);
         orig(cpu);
         wr32(box, x);
+        wr32(box + 4, y);
+        wr32(box + 12, h);
         wr32(box + 8, w);
     } else {
-        if (rd32(0x387cf8) - rd32(0x387cf4) != 8) ma_screen.split = 0;
+        if (rd32(0x387cf8) - rd32(0x387cf4) < 8) ma_screen.split = 0;
         orig(cpu);
     }
 }
@@ -49,10 +66,15 @@ static void ma_target(XbCpu *cpu, u32 addr, XbpOrigFn orig, void *ctx)
 {
     (void)addr; (void)ctx;
     if (!xbp_net_active() || !ma_screen.split || rd32(cpu->esp) != 0xd2ba2) { orig(cpu); return; }
-    int seat = cpu->ebp != rd32(0x387cf4);
+    int seat = (int)((cpu->ebp - rd32(0x387cf4)) / 4);
     ma_screen.hide = seat != xbp_net_seat();
-    ma_screen.offset = seat ? -160.f : 160.f;
+    u32 box = seat >= 0 && seat < 4 ? ma_screen.box[seat] : 0;
+    int quad = ma_screen.split == 4 && box && rd32(box + 12) == 240;
+    u32 y = quad ? rd32(box + 4) : 0;
+    if (quad) { wr32(box + 4, 0); wr32(box + 12, 480); }
+    ma_screen.offset = (seat & 1) ? -160.f : 160.f;
     orig(cpu);
+    if (quad) { wr32(box + 4, y); wr32(box + 12, 240); }
     ma_screen.hide = 0;
     ma_screen.offset = 0;
 }
@@ -64,6 +86,21 @@ static void ma_page(XbCpu *cpu, u32 addr, XbpOrigFn orig, void *ctx)
     (void)addr; (void)ctx;
     u32 page = rd32(cpu->esp + 4);
     if (!xbp_net_active() || !ma_screen.split || page != rd32(cpu->ecx + 0x58)) { orig(cpu); return; }
+    u32 list = rd32(0x387cf4), end = rd32(0x387cf8);
+    if (!ma_screen.pair && ma_screen.split == 4 && (end - list == 12 || end - list == 16)) {
+        /* Retail MultiHUD has two bindings. Visit the second pair on all peers
+         * before the first, aliasing the final slot in a three-player room. */
+        XbCpu saved = *cpu;
+        u32 a = rd32(list), b = rd32(list + 4);
+        wr32(list, rd32(list + 8));
+        wr32(list + 4, rd32(end - 4));
+        ma_screen.pair = 2;
+        xbp_guest_call(cpu, addr, 1, &page);
+        ma_screen.pair = 0;
+        wr32(list, a);
+        wr32(list + 4, b);
+        *cpu = saved;
+    }
     ma_screen.hud = page;
     ma_screen.child = 0;
     orig(cpu);
@@ -79,7 +116,7 @@ static void ma_widget(XbCpu *cpu, u32 addr, XbpOrigFn orig, void *ctx)
      * Its safe area has a 32px inset, so the anchors are 288px apart. */
     u32 i = ma_screen.child++;
     ma_screen.hud = 0;
-    ma_screen.hide = i < 4 && (int)(i & 1) != xbp_net_seat();
+    ma_screen.hide = i < 4 ? (int)(ma_screen.pair + (i & 1)) != xbp_net_seat() : ma_screen.pair != 0;
     ma_screen.offset = i == 0 ? 288.f : i == 3 ? -288.f : 0.f;
     orig(cpu);
     ma_screen.offset = 0;

@@ -7,6 +7,7 @@
 #include "host.h"
 #include "present.h"
 #include "netplay_ui.h"
+#include "port_addon.h"
 #include "native_game.h"
 #include "xbp_d3d.h"
 #include "xbp_hook.h"
@@ -34,6 +35,14 @@ static u32 accept_at;
 static int hover = -1;
 
 #include "online.h"
+#include "goalie.h"
+#include "goalie_row.h"
+
+static void hitz_overlay(void)
+{
+    hitz_online_draw();
+    hitz_row_draw();
+}
 
 static void hitz_clear(void)
 {
@@ -41,6 +50,7 @@ static void hitz_clear(void)
     hitz_request = 0;
     hover = -1;
     hitz_online_reset();
+    hitz_row_reset();
     hitz_next_key(0);
     pg_native_mouse_mode(PG_MOUSE_LAYOUT);
 }
@@ -55,7 +65,7 @@ static void hitz_input(XbCpu *cpu, HostPad *pad, s8 motion[2])
     int desktop = port_addon_enabled("hitz_desktop");
     u32 page = hitz_page(), type = page ? rd32(page) : 0;
     u32 field = desktop ? hitz_editor(page) : 0;
-    struct { int row; unsigned key; } event = {-1, 0};
+    struct { int row; unsigned key; int dim; } event = {-1, 0, 0};
     if (!xbp_state_loading) {
         int confirm = 0;
         if (desktop) {
@@ -67,7 +77,9 @@ static void hitz_input(XbCpu *cpu, HostPad *pad, s8 motion[2])
             int mouse = pointer && pg_native_mouse(&m) && m.captured;
             if (hitz_online_input(type, pad, mouse ? &m : NULL)) mouse = 0;
             if (mouse) {
-                if (field && field == hitz_grid && type == HITZ_CUSTOM && (m.pressed & 1))
+                if (hitz_row_click(page, &m)) {
+                    /* the row's own click */
+                } else if (field && field == hitz_grid && type == HITZ_CUSTOM && (m.pressed & 1))
                     event.key = hitz_cell(m.x, m.y);
                 else pad->buttons |= hitz_pointer(type, m, &event.row, &confirm);
                 if (type == HITZ_MAIN && (m.dx || m.dy)) {
@@ -80,6 +92,10 @@ static void hitz_input(XbCpu *cpu, HostPad *pad, s8 motion[2])
             }
         }
         if (type != HITZ_MAIN) hover = -1;
+        if (desktop) {
+            hitz_row_pad(page, pad);
+            event.dim = hitz_row_dim(page);
+        }
         if (hitz_request) {
             hitz_online_reset();
             if (type == HITZ_MAIN) {
@@ -99,6 +115,7 @@ static void hitz_input(XbCpu *cpu, HostPad *pad, s8 motion[2])
         }
     } else hitz_clear();
     xbp_state_event(&event, sizeof event);
+    hitz_row_highlight(cpu, page, event.dim);
     if (event.row >= 0 && !hitz_select(cpu, page, (unsigned)event.row)) accept_at = 0;
     if (event.key && field) {
         port_log("hitz: typed %02x at %u\n", event.key, xbp_frame_number());
@@ -172,7 +189,7 @@ static int hitz_start(void)
     xbp_hook_add(HITZ_WIDE, HITZ_EXTRACT_FRUSTUM, NULL, NULL, hitz_wide_frustum, NULL);
     xbp_hook_add(HITZ_WIDE, HITZ_CLIP_STATUS, NULL, NULL, hitz_wide_clip, NULL);
     xbp_local.input = hitz_input;
-    xbp_local.overlay = hitz_online_draw;
+    xbp_local.overlay = hitz_overlay;
     return 1;
 }
 
@@ -182,6 +199,7 @@ static void hitz_stop(void)
     hitz_grid = 0;
     xbp_local.overlay = NULL;
     hitz_online_release();
+    hitz_row_release();
     xbp_hook_remove(HITZ_INPUT);
     xbp_hook_remove(HITZ_WIDE);
     wide_ready = 0;

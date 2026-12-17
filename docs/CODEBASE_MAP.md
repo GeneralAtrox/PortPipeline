@@ -45,9 +45,9 @@ Both merge gates check each section’s source fingerprint. See [TOOLS.md](TOOLS
 <!-- 5e01dcf1b9791908 -->
 - `port/addons/lua_mods/addon.c` (143) One VM on the guest thread. `mod_option, mod_profile`
 
-## port/base (256 files)
+## port/base (258 files)
 
-<!-- cd48daba54e35c93 -->
+<!-- 32514ab89464eecd -->
 - `port/base/audio_out.c` (381) The sound output (audio_out.h) `audio_out_open, audio_out_steer`
 - `port/base/game_options.c` (207) Per-game options (console.h PortOption) `port_option_find, port_options_option`
 - `port/base/host_main.cpp` (184) The program's entry `main, option`
@@ -250,9 +250,9 @@ Both merge gates check each section’s source fingerprint. See [TOOLS.md](TOOLS
 - `targets/xbox360_ppc/translator/xenontranslate/translate.py` (152) Xenon (Xbox 360) PowerPC machine code -> C `FunctionTranslator, translate_function`
 - `targets/xbox360_ppc/xemu/xe_fpu.c` (120) xemu (Xenon): the floating-point instructions `xe_lfs_bits, xe_exec_fpu`
 
-## targets/xbox_x86 (279 files)
+## targets/xbox_x86 (281 files)
 
-<!-- 3794892e2b4f276c -->
+<!-- a2f3f2875f862be7 -->
 - `targets/xbox_x86/hooks.py` (43) Original Xbox hooks `run_check, prepare`
 - `targets/xbox_x86/translate.py` (43) DP's translator contract `main`
 - `targets/xbox_x86/ghidra_scripts/XbFloat.java` (25) The xmm side of the slice judge's answer key `XbFloat`
@@ -332,9 +332,9 @@ Both merge gates check each section’s source fingerprint. See [TOOLS.md](TOOLS
 <!-- 60578039ec550834 -->
 - `tools/ghidra_tools/TcOverlay.java` (64) Load a Dreamcast overlay binary into an already-analyzed main-… `TcOverlay`
 
-## tools/qa (44 files)
+## tools/qa (47 files)
 
-<!-- 52d299cc96c0be73 -->
+<!-- ae91ee59b9709b7a -->
 - `tools/qa/ref_xemu.py` (297) Stock xemu as the Original Xbox reference `main, StartupInfo`
 
 ## tools/tests (3 files)

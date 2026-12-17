@@ -38,6 +38,16 @@ Use Author's Selection, or pass individual switches such as
   key. Empty entries follow SDL. This does not connect devices. Explicit
   pad styles still force the original uniform sets.
 
+## Lock goalie
+
+**Lock goalie** (`hitz_lock_goalie`, live, off by default) stops your seat ever
+taking your goalie: holding Switch, the goalie picking up the puck and the
+shootout all leave the computer in goal. Switching between skaters is unchanged.
+It is the last row of **Options -> Game Options**, from the main menu or the pause menu (with
+`hitz_desktop` on; A keeps it, B drops it) and is also in the port's Game menu.
+Both players of an online room must have the same setting, and it then applies
+to both. The Hockey School step that hands you the goalie still does.
+
 ## Game menu
 
 **Practice shortcuts** (`hitz_practice`, restart) adds **Game â†’ Practice and

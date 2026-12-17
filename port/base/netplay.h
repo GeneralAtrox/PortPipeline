@@ -36,6 +36,7 @@ extern "C" {
 #define NP_VERSION 2             /* the framework's protocol: folded into the digest, so two versions never connect */
 #define NP_MAX_PLAYERS 8
 #define NP_MAX_INPUT 64          /* bytes of one player's input for one tick */
+#define NP_MAX_SETUP 65536u      /* bytes of a title's setup blob (np_live_host, mp_kit.h) */
 
 typedef struct NpSession NpSession;
 
@@ -167,7 +168,8 @@ int np_silent(void);
 int np_is_host(const NpSession *s);
 int np_slot(const NpSession *s); /* this copy's seat: 0 the host; a joiner's once a holding host told it, or np_join said NP_GO */
 
-/* Host: the settings a joiner takes before its first tick (opaque; copied). Until it is set no joiner gets anything */
+/* Host: the settings a joiner takes before its first tick (opaque; copied; a title keeps it to NP_MAX_SETUP).
+ * Until it is set no joiner gets anything */
 void np_set_setup(NpSession *s, const void *blob, uint32_t len);
 int np_portable(const NpSession *s); /* 1: late joiners get the state itself, so there must be one to give */
 /* Joiner, before its first tick: NP_WAIT (call again; it says hello again while the host is not up), NP_GO (the

@@ -1,9 +1,17 @@
 {
   "schema": "phangrade.mp_mandate/1",
   "description": "The user's standing multiplayer mandate: how each port plays online. Machine-readable; QA gates read it.",
+  "coop_save_policy": {
+    "playable_in_singleplayer": true,
+    "singleplayer_behavior": "omit_extra_players_and_revert_difficulty_to_singleplayer"
+  },
   "modes": {
     "own_screen": {
       "requires": {
+        "lobby_flow": "main_menu_online_window_host_plus_open_rooms_then_return_to_main_menu",
+        "lobby_mode_picker": false,
+        "menu_gating": "watch_host_until_start_join",
+        "on_start_join": "disconnect_view_to_own_fullscreen_select_and_hud",
         "camera": "per_seat_fullscreen",
         "hud": "full_1p_hud_per_seat",
         "split_screen": false,
@@ -19,6 +27,8 @@
     },
     "couch_coop": {
       "requires": {
+        "lobby_flow": "main_menu_online_window_host_plus_open_rooms_then_return_to_main_menu",
+        "lobby_mode_picker": false,
         "camera": "shared_fixed",
         "menu_gating": "watch_host_navigate",
         "game_extra_options": "host_only",
@@ -38,28 +48,54 @@
       "verified": true,
       "native_independent_session": true,
       "join_at_will": true,
-      "own_screen_vs": true
+      "own_screen_vs": true,
+      "custom_lobby_flow": "keep_2p_and_multiplayer_use_online_button_host_join_mode_map_private_car_select_then_select_enemies_as_4p_lobby",
+      "private_car_select_own_upgrades": true,
+      "select_enemies_as_lobby_no_lives_hover_upgrades_host_start": true,
+      "all_players_keep_quest_and_upgrade_progress": true,
+      "game_settings": "host_only"
     },
     "deathrow": {
       "mode": "own_screen",
       "verified": true,
       "native_independent_session": true,
       "join_at_will": true,
-      "own_screen_vs": true
+      "own_screen_vs": true,
+      "custom_lobby_flow": "main_menu_online_window_then_return_to_main_menu_watch_host_until_team_setup_left_right_pick_then_own_screen_camera",
+      "conquest_shared_money_to_own_saves": true,
+      "conquest_shared_coop_save_written_to_all_players": true
     },
     "kameo": {
       "mode": "own_screen",
       "verified": false,
       "native_independent_session": true,
       "join_at_will": true,
-      "own_screen_vs": true
+      "own_screen_vs": true,
+      "custom_lobby_flow": "coop_menu_online_book_page_turn_to_host_join_then_host_picks_or_creates_coop_campaign_save_and_starts",
+      "reuses_singleplayer_campaign_story_and_freeroam": true,
+      "native_game_font_and_book_transitions": true,
+      "shared_coop_campaign_save_written_to_all_players": true,
+      "reference_dumps": [
+        "Kameo/data/scene_dumps/20261216-235100.json",
+        "Kameo/data/scene_dumps/20261216-235331.json"
+      ]
     },
     "mechassault": {
       "mode": "own_screen",
       "verified": true,
       "native_independent_session": true,
       "join_at_will": true,
-      "own_screen_vs": true
+      "own_screen_vs": true,
+      "custom_lobby_flow": "multiplayer_hide_system_link_rename_xbox_live_to_online_remove_live_stack_host_lobby_plus_open_rooms_setup_new_game_with_campaign_and_ai_bots_then_staging_hide_friend",
+      "hide_options": ["System Link", "Quick Match", "OptiMatch", "Public", "Private", "Friend"],
+      "add_campaign_mode_to_host_setup": true,
+      "shared_coop_campaign_save_written_to_all_players": true,
+      "campaign_mode_hides_ai_options_and_caps_4_players": true,
+      "ai_opponents_count_split_equally_for_team_modes": true,
+      "ai_difficulty_selector": true,
+      "reference_dumps": [
+        "MechAssault/.work/join4-xbp/build/data/scene_dumps/20261217-000314.json"
+      ]
     },
     "phantom": {
       "mode": "own_screen",
@@ -70,43 +106,73 @@
     },
     "toycommander": {
       "mode": "own_screen",
-      "verified": true
+      "verified": true,
+      "custom_lobby_flow": "online_host_join_host_game_settings_mode_first_deathmatch_tdm_campaign_then_host_play",
+      "host_game_modes": ["Deathmatch", "Team Deathmatch", "Campaign"],
+      "campaign_shared_coop_save_and_house_level_select": true,
+      "campaign_p2_uses_other_vehicles_or_spawns_second_on_single_vehicle_missions": true
     },
     "spawn": {
       "mode": "own_screen",
-      "verified": true
+      "verified": true,
+      "custom_lobby_flow": "same_as_deathrow_main_menu_online_window_watch_host_until_char_select_then_own_screen_camera",
+      "character_select_unlock_union_across_all_players": true,
+      "completion_credits_all_played_characters_to_all_players_own_saves": true
     },
     "robopit": {
       "mode": "own_screen",
-      "verified": true
+      "verified": true,
+      "native_independent_session": true,
+      "join_at_will": true,
+      "phantom_crash_style_independent_play_plus_team_lobbies": true,
+      "players_bring_own_robots_and_saves": true,
+      "team_modes_with_separate_rankings_and_ai_teammates": ["1v1", "2v2", "3v3", "4v4"],
+      "humans_take_over_ai_teammate_spots": true,
+      "ladder_is_hosts_ladder": true,
+      "instanced_loot_killing_blow_weapons_and_normal_loss_penalty": true
     },
     "toohuman": {
       "mode": "own_screen",
-      "verified": false
+      "verified": false,
+      "reuse_default_multiplayer_rename_xbox_live_to_online": true,
+      "death_animation_skippable_by_default": true
     },
     "fullauto": {
       "mode": "own_screen",
-      "verified": false
+      "verified": false,
+      "uses_standard_online_lobby_flow": true,
+      "shared_unlocks_and_coop_save_written_to_all_players": true
     },
     "hydrothunder": {
       "mode": "own_screen",
-      "verified": false
+      "verified": false,
+      "uses_standard_online_lobby_flow": true,
+      "shared_coop_save_written_to_all_players": true
     },
     "lodoss": {
       "mode": "own_screen",
-      "verified": false
+      "verified": false,
+      "already_designed_in_native": true,
+      "shared_coop_campaign_save_written_to_all_players": true,
+      "uses_shared_coop_character": true
     },
     "penpen": {
       "mode": "own_screen",
-      "verified": false
+      "verified": false,
+      "uses_standard_online_lobby_flow": true,
+      "shared_coop_save_written_to_all_players": true
     },
     "speeddevils": {
       "mode": "own_screen",
-      "verified": false
+      "verified": false,
+      "uses_standard_online_lobby_flow": true,
+      "shared_coop_save_written_to_all_players": true
     },
     "vivapinata": {
       "mode": "own_screen",
-      "verified": false
+      "verified": false,
+      "uses_standard_online_lobby_flow": true,
+      "shared_coop_save_written_to_all_players": true
     },
     "dynamitecop": {
       "mode": "couch_coop"

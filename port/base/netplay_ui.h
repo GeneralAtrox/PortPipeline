@@ -13,7 +13,7 @@ int np_live_available(void);
 /* For a game's own online screen: the same session, driven without the panel. While it is, np_live_poll never
  * returns NP_WAIT (the game runs on while joining) and nothing opens; a failure is kept for np_live_error.
  * The next np_live_poll acts. Choosing Host or Join in the panel takes the session back. */
-void np_live_host(int internet, int delay, const void *setup, uint32_t setup_len); /* setup: at most 16 bytes */
+void np_live_host(int internet, int delay, const void *setup, uint32_t setup_len); /* setup: at most NP_MAX_SETUP (64 KiB) */
 void np_live_join(const char *target); /* room code or IP:port */
 void np_live_leave(void);
 NpSession *np_live_session(void);    /* NULL without one; still connecting counts */

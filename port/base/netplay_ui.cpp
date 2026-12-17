@@ -1,4 +1,5 @@
 #include <cstdio>
+#include <vector>
 #include "settings_ui.hpp"
 #include "controls.hpp"
 #include "host_internal.hpp"
@@ -21,8 +22,7 @@ NpDiscovery *scanner;
 int controller, port = 27840, delay = 3, request;
 bool open, join, connecting, internet = true;
 bool quiet; /* the game's own screen drives the session (np_live_host, np_live_join) */
-uint8_t setup_blob[16];
-uint32_t setup_size;
+std::vector<uint8_t> setup_blob; /* a title's own screen's, for its next room */
 bool native_room; /* the live room came from a title's own screen: its end is reported there */
 char reply[96]{};
 char direct[128]{}, ip[48]{}, notice[180]{};
@@ -72,8 +72,9 @@ extern "C" int np_live_available() { return game.players >= 2; }
 
 extern "C" void np_live_host(int online, int ticks, const void *setup, uint32_t len)
 {
-    setup_size = setup && len <= sizeof setup_blob ? len : 0;
-    if (setup_size) std::memcpy(setup_blob, setup, setup_size);
+    const auto *bytes = static_cast<const uint8_t *>(setup);
+    if (bytes && len <= NP_MAX_SETUP) setup_blob.assign(bytes, bytes + len);
+    else setup_blob.clear();
     internet = online != 0;
     delay = std::clamp(ticks, 0, 12);
     launch(false);
@@ -133,7 +134,8 @@ extern "C" int np_live_poll(NpSession **session, int *seat)
         else {
             connecting = request == 2;
             open = !quiet;
-            if (!connecting) np_set_setup(live, quiet ? setup_blob : nullptr, quiet ? setup_size : 0);
+            if (!connecting)
+                np_set_setup(live, quiet ? setup_blob.data() : nullptr, quiet ? static_cast<uint32_t>(setup_blob.size()) : 0);
             host_online_match(!connecting, connecting ? "joining" : "hosting");
         }
     }

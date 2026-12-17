@@ -19,6 +19,7 @@
 #include "sat_sys.h"
 #include "console.h"
 #include "sat_net.h"
+#include "mp_kit.h"
 #include "native_game.h"
 #include "port_addon.h"
 
@@ -123,6 +124,14 @@ u32 sat_pad_data(u32 data[2])
     u32 there;
     if (sat_net_on()) {
         g_seats = sat_net_pads_n(g_seat, SAT_MAX_SEATS);
+        if (SAT_G(watch_host) && SAT_G(watch_host)()) {
+            /* WATCH_HOST only clears whole pads. Keep the Saturn bit layout
+             * and the presence mask for both the direct ports and multitap. */
+            HostPad menu[SAT_MAX_SEATS] = {0};
+            for (unsigned i = 0; i < SAT_MAX_SEATS; ++i) menu[i].buttons = ~g_seat[i] & 0xffffu;
+            mp_menu_gate_pads(menu, SAT_MAX_SEATS, g_seats, NULL, MP_PHASE_WATCH_HOST);
+            for (unsigned i = 0; i < SAT_MAX_SEATS; ++i) g_seat[i] = ~menu[i].buttons & 0xffffu;
+        }
         data[0] = g_seat[0], data[1] = g_seat[1];
         /* Keep the two physical ports connected through joins and leaves.
          * An unplugged second pad can pause a fight. The team hook still

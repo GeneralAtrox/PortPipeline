@@ -34,6 +34,7 @@ static void tick(u32 vb)
     if (r) {
         CHECK((r & 255) == REWIND_SLOT);
         rewind_safe_point((r >> 8) == SAVE_STATE_LOAD);
+        rewind_checkpoint(now); // drain before advancing synthetic time by another second
     }
 }
 

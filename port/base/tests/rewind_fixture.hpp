@@ -49,12 +49,17 @@ void frame_metrics(Json *, const FrameInfo *, u32, const u32 **pixels)
 void session_cursor(SessionCursor *cursor) { cursor->reads = now; }
 void session_truncate(const SessionCursor *cursor) { CHECK(cursor->reads == restored); }
 int save_state_offered() { return 1; }
-SaveStateIn *save_state_rewind_snapshot(size_t *bytes)
+int save_state_rewind_capture(SaveStateStage *stage)
 {
     ++captures;
+    stage->size = now;
+    return 1;
+}
+SaveStateIn *save_state_rewind_pack(const SaveStateStage *stage, size_t *bytes)
+{
     ++live;
     *bytes = payload;
-    return new SaveStateIn{now};
+    return new SaveStateIn{stage->size};
 }
 void save_state_free(SaveStateIn *p) { CHECK(live && p); --live; delete p; }
 int save_state_apply(const SaveStateIn *p) { restored = p->vb; return 1; }

@@ -211,7 +211,9 @@ s32 kmRender(u32 flip)
     }
     wait_flip(extra);
     if (!extra) gfx_present();
-    else if (!port_extra_count()) gfx_show();
+    /* The early presenter owns this slot even when the wait ended before
+     * its first blend. Match port_extra_land and avoid a duplicate flip. */
+    else if (!port_extra_count() && !(port_extra_thread_on() && port_extra_thread_is_early())) gfx_show();
     return ++g_render_id;
 }
 

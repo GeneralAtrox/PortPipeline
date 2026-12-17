@@ -42,6 +42,8 @@ static LARGE_INTEGER due, hz;
 
 int dc_net_silent(void) { return silent; }
 
+int dc_net_paced(void) { return active && !fixed; }
+
 int dc_net_direct(void)
 {
     if (!registered) {

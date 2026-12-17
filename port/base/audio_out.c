@@ -1,5 +1,7 @@
 /* The sound output (audio_out.h): SDL3 audio streams on the default device, each scaled by the menu's volume. A WAV dump or a
- * check's answer is the console's own and never scaled. */
+ * check's answer is the console's own and never scaled. A run with no window (--headless, --no-window: a test) is never
+ * heard: its streams play on SDL's dummy device, which takes sound at the real device's pace, so the mix, the peak, the gaps
+ * and --audio-dump are as in a play run; whatever --volume or a setting says, nothing reaches the speakers. */
 #include <SDL3/SDL.h>
 #include "audio_out.h"
 #include "netplay.h"
@@ -40,6 +42,7 @@ struct AudioOut {
 
 static AudioOut g_outs[MAX_OUTS];
 static int g_volume = 100, g_muted;
+static int g_silent = -1, g_zero; /* host_audio_silent, read once; g_zero: silent on a real driver, every gain 0 */
 static SDL_AtomicInt holds;
 
 /* Menus may continue ticking the game on another fiber. Keep draining its
@@ -133,7 +136,21 @@ static void SDLCALL on_mix(void *user, const SDL_AudioSpec *spec, float *buf, in
 
 static void apply_gain(AudioOut *a)
 {
-    SDL_SetAudioStreamGain(a->stream, g_muted ? 0.0f : a->gain * (float)g_volume / 100.0f);
+    SDL_SetAudioStreamGain(a->stream, g_muted || g_zero ? 0.0f : a->gain * (float)g_volume / 100.0f);
+}
+
+/* A silent run (above) asks for the dummy driver before SDL's audio starts, over any SDL_AUDIO_DRIVER; were audio already up
+ * on a real driver (nothing in the kit does that), every output stays at 0 gain instead, its peak then 0. */
+static void silent_open(int started)
+{
+    if (g_silent < 0 && (g_silent = host_audio_silent() != 0) != 0 && !SDL_WasInit(SDL_INIT_AUDIO))
+        SDL_SetHintWithPriority(SDL_HINT_AUDIO_DRIVER, "dummy", SDL_HINT_OVERRIDE);
+    if (!started || g_silent != 1) return;
+    const char *driver = SDL_GetCurrentAudioDriver();
+    g_zero = !driver || SDL_strcmp(driver, "dummy") != 0, g_silent = 2; /* 2: checked and logged */
+    port_log(g_zero ? "audio: no window, but the %s driver was already up: every output at 0 gain, nothing heard\n"
+                    : "audio: no window: the %s driver, nothing heard (the mix, its peak and --audio-dump as in a play run)\n",
+             driver ? driver : "no");
 }
 
 void audio_set_volume(int percent, int muted)
@@ -165,10 +182,12 @@ AudioOut *audio_out_open_format(u32 rate, u32 channels, int is_float)
     spec.format = is_float ? SDL_AUDIO_F32 : SDL_AUDIO_S16;
     spec.channels = (int)channels;
     spec.freq = (int)rate;
+    silent_open(0);
     if (!SDL_InitSubSystem(SDL_INIT_AUDIO)) {
         port_log("audio: no SDL audio (%s)\n", SDL_GetError());
         return NULL;
     }
+    silent_open(1);
     a->stream = SDL_OpenAudioDeviceStream(SDL_AUDIO_DEVICE_DEFAULT_PLAYBACK, &spec, NULL, NULL);
     if (!a->stream) {
         port_log("audio: no output device (%s)\n", SDL_GetError());

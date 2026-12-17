@@ -94,6 +94,14 @@ int save_state_encode(int slot, u8 **data, u32 *size);            /* 1: made (fr
 SaveStateIn *save_state_decode(const u8 *data, u32 size, const char **why); /* NULL: refused, *why says why */
 const char *save_state_header_why(const u8 *data, u32 size); /* the header alone: NULL may load, else why it will not */
 const char *save_state_why_plain(const char *why);           /* a refusal's why in the player's words */
+/* A single reusable writer. Capture at a game safe point, then give the
+ * worker exclusive access until pack returns. Free data after joining. */
+typedef struct SaveStateStage {
+    u8 *data;
+    u32 size, capacity;
+} SaveStateStage;
+int save_state_rewind_capture(SaveStateStage *stage);
+SaveStateIn *save_state_rewind_pack(const SaveStateStage *stage, size_t *bytes);
 SaveStateIn *save_state_rewind_snapshot(size_t *bytes); /* compact, for save_state_apply only */
 SaveStateIn *save_state_snapshot(size_t *bytes); /* in-process only, at the provider safe point */
 void save_state_free(SaveStateIn *in);

@@ -83,8 +83,9 @@ int install(int argc, char **argv, const char *data)
 
 } // namespace
 
-static bool headless;
+static bool headless, no_window;
 extern "C" int host_headless(void) { return headless; }
+extern "C" int host_audio_silent(void) { return headless || no_window; }
 
 int main(int, char **)
 {
@@ -97,6 +98,7 @@ int main(int, char **)
     int argc = 0;
     char **argv = port_utf8_argv(&argc);
     headless = has_flag(argc, argv, "--headless");
+    no_window = has_flag(argc, argv, "--no-window");
     if (!utf8_crt)
         port_log_early("paths: this C library has no UTF-8 locale; a path outside the ANSI code page may not open\n");
 #if defined(__SANITIZE_ADDRESS__)

@@ -83,8 +83,11 @@ static int make_heads(ID3D11Device *dev)
 {
     D3D11_TEXTURE2D_DESC d;
     memset(&d, 0, sizeof d);
-    d.Width = g_w;
-    d.Height = g_h;
+    /* rounded up to even: at an odd picture size the 2x2 quads of the resolve and volume passes put helper lanes one
+     * pixel past the edge, and an out-of-range read of the heads gives 0, a walk from a stale node 0 that can loop
+     * for ever (a GPU hang, the device removed). The extra row and column are cleared with the rest: list ends. */
+    d.Width = (g_w + 1u) & ~1u;
+    d.Height = (g_h + 1u) & ~1u;
     d.MipLevels = 1;
     d.ArraySize = 1;
     d.Format = DXGI_FORMAT_R32_UINT;

@@ -67,6 +67,7 @@ char *scene_state_command(const char *state, const char *rdir, u32 vb); /* mallo
 void scene_netplay_json(struct Json *j); /* "netplay":{...} and the document's closing brace */
 void scene_dump_request(void); /* the host's button or key: immediate in a paused window or room */
 int scene_dump_pending(void); /* a dump is armed or being written: its frames are drawn */
+int scene_dump_due(void); /* keep the current render intact until scene_dump_poll reads it */
 void scene_dump_poll(u32 frame); /* the console's frame, after each presented frame */
 
 #endif

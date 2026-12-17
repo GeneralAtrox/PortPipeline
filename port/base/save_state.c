@@ -128,11 +128,11 @@ u32 save_state_this_build(void)
     return mark;
 }
 
-static int encode(int slot, u8 **data, u32 *size, int disk)
+static int write_state(int slot, SaveStateStage *stage, int disk)
 {
-    SaveStateOut o = {0};
+    SaveStateOut o = {stage->data, 0, stage->capacity};
     u8 hash[32];
-    *data = NULL, *size = 0;
+    stage->size = 0;
     if (!g_p || !g_p->save) return 0;
     raw(&o, k_magic, 8), raw32(&o, SAVE_STATE_FORMAT), raw32(&o, HDR);
     text(&o, port_console.id, 16), text(&o, port_console.game, 64), text(&o, port_console.version, 64);
@@ -140,17 +140,23 @@ static int encode(int slot, u8 **data, u32 *size, int disk)
     raw32(&o, (u32)slot), raw32(&o, port_vblank_count());
     u64 now = (u64)time(NULL);
     raw32(&o, (u32)now), raw32(&o, (u32)(now >> 32)), raw32(&o, 0), raw32(&o, save_state_this_build());
-    if (!g_p->save(&o) || o.failed || (o.open_at && !save_state_end(&o)) || o.n < HDR) {
-        free(o.p);
-        return 0;
+    int ok = g_p->save(&o) && !o.failed && (!o.open_at || save_state_end(&o)) && o.n >= HDR;
+    if (ok) {
+        put32_at(o.p + HDR - 8, o.blocks);
+        if (disk) ok = sha256(o.p, o.n, hash) && raw(&o, hash, 32);
     }
-    put32_at(o.p + HDR - 8, o.blocks);
-    if (disk && (!sha256(o.p, o.n, hash) || !raw(&o, hash, 32))) {
-        free(o.p);
-        return 0;
-    }
-    *data = o.p, *size = o.n;
-    return 1;
+    stage->data = o.p, stage->capacity = o.cap;
+    if (ok) stage->size = o.n;
+    return ok;
+}
+
+static int encode(int slot, u8 **data, u32 *size, int disk)
+{
+    SaveStateStage stage = {0};
+    int ok = write_state(slot, &stage, disk);
+    if (!ok) free(stage.data);
+    *data = ok ? stage.data : NULL, *size = stage.size;
+    return ok;
 }
 
 int save_state_encode(int slot, u8 **data, u32 *size) { return encode(slot, data, size, 1); }
@@ -244,27 +250,51 @@ SaveStateIn *save_state_snapshot(size_t *bytes)
 
 /* Only gameplay history trades CPU time for space. Rollback, manual
  * saves and disk formats retain random access to their block index. */
+int save_state_rewind_capture(SaveStateStage *stage)
+{
+    /* Avoid copying the first multi-MiB snapshot through every growth step. */
+    if (!stage->data) {
+        stage->data = malloc(8u << 20);
+        if (!stage->data) return 0;
+        stage->capacity = 8u << 20;
+    }
+    return write_state(0, stage, 0);
+}
+
+SaveStateIn *save_state_rewind_pack(const SaveStateStage *stage, size_t *bytes)
+{
+    COMPRESSOR_HANDLE codec;
+    u32 size = stage->size;
+    if (size < HDR) return NULL;
+    if (size >= 4096 && CreateCompressor(COMPRESS_ALGORITHM_XPRESS, NULL, &codec)) {
+        SIZE_T n = 0;
+        u8 *out = malloc(size);
+        int ok = out && Compress(codec, stage->data, size, out, size, &n) && n < size;
+        CloseCompressor(codec);
+        if (ok) {
+            u8 *exact = realloc(out, n);
+            if (exact) {
+                SaveStateIn *in = calloc(1, sizeof *in);
+                if (!in) { free(exact); return NULL; }
+                in->size = size, in->packed = (u32)n, in->data = exact;
+                *bytes = sizeof *in + n;
+                return in;
+            }
+        }
+        free(out);
+    }
+    /* Incompressible: copy only the used bytes. The writer stays reusable. */
+    const char *why;
+    SaveStateIn *in = blocks(stage->data, size, NULL, &why);
+    if (in) *bytes = sizeof *in + size + (in->n ? in->n : 1) * sizeof(Block);
+    return in;
+}
+
 SaveStateIn *save_state_rewind_snapshot(size_t *bytes)
 {
-    SaveStateIn *in = save_state_snapshot(bytes);
-    COMPRESSOR_HANDLE codec;
-    if (!in || in->size < 4096 || !CreateCompressor(COMPRESS_ALGORITHM_XPRESS, NULL, &codec)) return in;
-    SIZE_T n;
-    u8 *out = malloc(in->size);
-    if (out && Compress(codec, in->data, in->size, out, in->size, &n) && n < in->size) {
-        u8 *exact = realloc(out, n);
-        if (exact) {
-            free(in->b);
-            free(in->data);
-            in->b = NULL;
-            in->data = exact;
-            in->packed = (u32)n;
-            *bytes = sizeof *in + n;
-            out = NULL;
-        }
-    }
-    free(out);
-    CloseCompressor(codec);
+    SaveStateStage stage = {0};
+    SaveStateIn *in = save_state_rewind_capture(&stage) ? save_state_rewind_pack(&stage, bytes) : NULL;
+    free(stage.data);
     return in;
 }
 

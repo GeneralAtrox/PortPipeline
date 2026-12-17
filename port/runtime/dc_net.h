@@ -7,6 +7,7 @@ void dc_net_refresh_config(void);
 int dc_net_poll(void);
 int dc_net_direct(void);
 int dc_net_silent(void);
+int dc_net_paced(void);
 /* Host-only: animate an idle lobby locally until a peer or one of these buttons arrives. */
 void dc_net_lobby(u32 wake_buttons);
 int dc_net_pads(HostPad pads[HOST_PADS], u32 *mask);

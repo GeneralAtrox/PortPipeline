@@ -82,6 +82,7 @@ typedef struct SatGameHooks {
     /* sat_menus.c: the title draws its own ONLINE screen (sat_room.c): the hub has one ONLINE line for it, not JOIN
      * GAME and HOST GAME, and no address or room code is shown */
     void (*online_screen)(void);
+    int (*watch_host)(void); /* replicated menu state, before either SMPC report is built */
 } SatGameHooks;
 
 void sat_menus_state(SatSt *io);

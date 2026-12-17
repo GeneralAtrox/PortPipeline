@@ -37,7 +37,8 @@ void session_cursor(SessionCursor *c) { c->reads = frame; }
 void session_truncate(const SessionCursor *c) { assert(c->reads == frame); }
 u32 session_reads(void) { return frame; }
 int save_state_offered(void) { return 0; }
-SaveStateIn *save_state_rewind_snapshot(size_t *n) { (void)n; abort(); }
+int save_state_rewind_capture(SaveStateStage *s) { (void)s; abort(); }
+SaveStateIn *save_state_rewind_pack(const SaveStateStage *s, size_t *n) { (void)s; (void)n; abort(); }
 void save_state_free(SaveStateIn *p) { (void)p; abort(); }
 int save_state_apply(const SaveStateIn *p) { (void)p; abort(); }
 
@@ -83,7 +84,8 @@ int main(void)
     DWORD flags = MEM_RESERVE | MEM_COMMIT | MEM_WRITE_WATCH;
     gc_mem1 = VirtualAlloc(NULL, GC_MEM1_SIZE, flags, PAGE_READWRITE);
     gc_aram = VirtualAlloc(NULL, GC_ARAM_SIZE, flags, PAGE_READWRITE);
-    assert(gc_rewind_init() && rewind_supported() && !rewind_enabled());
+    assert(gc_rewind_init() && rewind_supported() && rewind_seconds() == 60);
+    assert(rewind_option("--rewind-seconds", "0") == 2 && !rewind_enabled());
     tick(1);
     assert(!live && !s_shadow && !retained && state_ticks == 1 && !gc_rewind_step_back(1));
     assert(rewind_option("--rewind-60s", "on") == 2 && rewind_budget() == (1u << 30));
@@ -152,6 +154,6 @@ int main(void)
     assert(!live && !manager && !console_rewind_ops && !s_shadow);
     VirtualFree(gc_mem1, 0, MEM_RELEASE);
     VirtualFree(gc_aram, 0, MEM_RELEASE);
-    puts("PASS: default off, rolling tiers, scrub restore, disable, budget, shutdown");
+    puts("PASS: default on, explicit off, rolling tiers, scrub restore, disable, budget, shutdown");
     return 0;
 }

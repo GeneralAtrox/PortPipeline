@@ -11,6 +11,7 @@
 #include "port.h"
 #include "platform.h"
 #include "frame_cost.h"
+#include "scene_dump.h"
 
 static int g_up;
 static volatile LONG g_go;
@@ -60,6 +61,7 @@ u64 port_extra_cap_wait(u64 now, u32 fps, u64 cost_us)
 void port_extra_cap_shown(u64 at_us, u32 fps)
 {
     u64 period;
+    if (!at_us) at_us = now_us(); /* a direct present occupies a slot too */
     fps = cap(fps);
     period = fps ? 1000000u / fps : 0u;
     if (fps) g_slot_us = at_us > g_slot_us + period ? at_us + period : g_slot_us + period;
@@ -189,6 +191,7 @@ void port_extra_thread_rendered(void)
     g_period_us = g_start_us && now > g_start_us ? now - g_start_us : 0u;
     g_start_us = now;
     gfx_movie_lay_frame(); /* a frame shown again before it is counted has the movie on it */
+    if (scene_dump_due()) { g_go = 0; return; } /* preserve the unblended frame until it is captured */
     g_go = 1;
     SetEvent(g_wake);
 }

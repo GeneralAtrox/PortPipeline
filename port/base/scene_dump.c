@@ -197,6 +197,9 @@ int scene_history_dump(int age)
 }
 
 int scene_dump_pending(void) { return g_at || g_requested || g_waiting; }
+/* Kamui 1 can render before its flip waits for the next vertical blank.
+ * Keep that render intact through the wait and the scheduled readback. */
+int scene_dump_due(void) { return g_requested || (g_at && port_vblank_count() >= g_at - 1u); }
 
 void scene_dump_poll(u32 frame)
 {

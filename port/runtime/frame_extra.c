@@ -18,6 +18,7 @@
  *                           copy of guest RAM and nothing to undo. With on a game's own draw function takes
  *                           precedence; with only it is not used; off uses the draw function alone. Default off,
  *                           or only for a game with game.json interp_scene
+ *   --present-thread room uses a wall-clock scene presenter in a paced online room, keeping the simulation fixed.
  *   --present-thread on|off|fixed|hold  on: a scene-blended game's in-between frames are drawn and shown by a thread of
  *                           their own on the real clock, so a tick of any length costs only the scene it has not
  *                           delivered; a frame of its own is shown by the tick only when that thread showed none. The
@@ -39,6 +40,7 @@
 #include "prof.h"
 #include "play_stats.h"
 #include "frame_cost.h"
+#include "dc_net.h"
 
 #define EXTRA_STATES 16
 #define PAGE 4096u
@@ -57,12 +59,7 @@ static struct {
 } g_states[EXTRA_STATES];
 static u32 g_nstates;
 /* The undo log: what an in-between frame overwrote outside guest RAM (port_extra_undo), put back in reverse. */
-typedef struct Undo {
-    struct Undo *prev;
-    void *p;
-    u32 size;
-    PortUndoFn after;
-} Undo;
+typedef struct Undo { struct Undo *prev; void *p; u32 size; PortUndoFn after; } Undo;
 static Undo *g_undo;
 static u8 *g_ram;                 /* guest RAM as the tick left it */
 static u32 g_ram_vblank = ~0u;    /* the vertical blank g_ram was copied at */
@@ -73,7 +70,8 @@ static u32 g_fps;                 /* --fps N: in-between frames at most N per se
 static u64 g_shown_us;            /* when the last in-between frame started */
 static u32 g_total, g_reshown, g_begun, g_no_time, g_not_shown; /* begun: renders that allowed them; skipped, why */
 static int g_starved;                       /* this rendered frame's wait skipped one for want of time */
-static int g_thread_mode = PORT_PRESENT_THREAD ? 3 : 0; /* --present-thread: 0 off, 1 hold, 2 fixed, 3 on */
+static int g_thread_mode = PORT_PRESENT_THREAD ? 3 : 0; /* 0 off, 1 hold, 2 fixed, 3 on, 4 room */
+static int room_present(void) { return g_thread_mode == 4 && !g_draw && g_fps && dc_net_paced(); }
 
 int extra_option(const char *arg, const char *value)
 {
@@ -87,7 +85,7 @@ int extra_option(const char *arg, const char *value)
     else if (!strcmp(arg, "--fps")) g_fps = (u32)atoi(value);
     else if (!strcmp(arg, "--interp-copy-threads")) extra_copy_threads((u32)atoi(value));
     else if (!strcmp(arg, "--interp-scene")) g_scene_mode = !strcmp(value, "only") ? 2 : !strcmp(value, "on");
-    else if (!strcmp(arg, "--present-thread")) g_thread_mode = !strcmp(value, "fixed") ? 2 : !strcmp(value, "hold") ? 1 : !strcmp(value, "on") ? 3 : 0;
+    else if (!strcmp(arg, "--present-thread")) g_thread_mode = !strcmp(value, "room") ? 4 : !strcmp(value, "fixed") ? 2 : !strcmp(value, "hold") ? 1 : !strcmp(value, "on") ? 3 : 0;
     else return 0;
     return 2;
 }
@@ -203,8 +201,9 @@ int port_extra_begin(u32 vblanks)
     if (!host_fixed_clock()) g_start_us = host_ticks(1000000u);
     if (g_draw) port_extra_thread_own(g_thread_mode == 3 && !host_fixed_clock() && !gfx_capture_asked());
     else {
-        port_extra_thread_early(g_thread_mode == 3 && !host_fixed_clock() && !gfx_capture_asked());
-        port_extra_thread_begin(g_thread_mode == 2 || (g_thread_mode && g_thread_mode != 2 && !host_fixed_clock()));
+        int room = room_present() && !gfx_capture_asked();
+        port_extra_thread_early(room || (g_thread_mode == 3 && !host_fixed_clock() && !gfx_capture_asked()));
+        port_extra_thread_begin(room || g_thread_mode == 2 || (g_thread_mode && !host_fixed_clock()));
     }
     return 1;
 }
@@ -339,7 +338,7 @@ int port_extra_thread_show(u64 now_us, u64 start_us, int *finished)
     if (cost >= 100000u) port_log("frame_extra: an in-between frame took %llu ms\n", cost / 1000u);
     g_cost_us = g_cost_us ? (g_cost_us * 7u + cost) / 8u : cost;
     port_extra_cap_shown((g_shown_us = now_us) + cost, g_fps);
-    *finished = alpha >= 1.0f;
+    *finished = alpha >= 1.0f && !(g_thread_mode == 4 && port_extra_thread_is_early());
     return 1;
 }
 
@@ -347,13 +346,13 @@ int port_extra_thread_show(u64 now_us, u64 start_us, int *finished)
  * show it again until the next one. */
 void port_extra_shown(void)
 {
-    int early = g_thread_mode == 3 && g_interp && g_scene_mode && !g_draw && !host_fixed_clock() && !gfx_capture_asked();
+    int early = (room_present() || (g_thread_mode == 3 && !host_fixed_clock())) && g_interp && g_scene_mode && !g_draw && !gfx_capture_asked();
     if (!early) return;
+    if (room_present()) port_extra_cap_shown(0, g_fps);
     port_extra_thread_early(1);
     port_extra_thread_begin(1);
     port_extra_thread_go();
 }
-
 int port_extra_flip(u32 vblanks)
 {
     if (gfx_held() || !port_extra_begin(vblanks)) return 0; /* a held frame is not counted: gfx_present drops it */

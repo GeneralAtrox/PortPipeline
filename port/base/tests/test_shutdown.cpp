@@ -80,11 +80,13 @@ int main(int argc, char **argv)
     CHECK(rewind_option("--rewind-60s", "on") == 2);
     for (now = hz; now <= 10 * hz; now += hz) {
         rewind_safe_point(0);
+        CHECK(rewind_checkpoint(now) == now);
         frame_diag_cpu(&now, 1, 1, 1);
         frame_diag_poll(now);
     }
     CHECK(live == 10 && frame_history_count() == 10 && frame_history_bytes() >= 26 * THUMB_PIXELS * sizeof(u32));
     CHECK(frame_history(0, nullptr)->vb == 10 * hz && rewind_checkpoint(now) == 10 * hz);
+    rewind_safe_point(0); // shutdown must also drain a just-submitted snapshot
     save_state_pending = SAVE_STATE_SAVE << 8 | REWIND_SLOT;
     if (std::string_view(argv[1]) == "close") {
         game_log_end("the window was closed", 0, 0);

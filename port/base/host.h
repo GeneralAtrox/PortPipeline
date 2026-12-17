@@ -15,6 +15,7 @@ extern "C" {
 /* host_phangrade.cpp: Phangrade's game volume (PHANGRADE_SETTINGS), before the sound device opens */
 void host_phangrade_start(void);
 int host_headless(void); /* process-wide, including offscreen UI and scene dumps */
+int host_audio_silent(void); /* --headless or --no-window: a test, whose sound is made and measured but never heard (audio_out.c) */
 enum { AUDIO_MENU = 1, AUDIO_OVERLAY = 2, AUDIO_PAUSE = 4, AUDIO_GAME_MENU = 8 };
 void audio_hold(int reason, int on); /* independent host mute reasons, ramped on the device thread */
 

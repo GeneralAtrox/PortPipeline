@@ -3,6 +3,8 @@
 - image_files and image_sha256 -> SAT_IMAGE_FILES and SAT_IMAGE_SHA256: a run without --image makes the code image from
   the player's disc (port/saturn/sat_image.c), since image.bin is game code and never ships in a release; setup and
   verify refuse a disc whose files make another image (exit code 5).
+- region_label -> SAT_REGION_LABEL: the disc setup and verify name when they refuse another (exit code 5); region (PAL,
+  NTSC-U, NTSC-J) is checked here and copied into variants.json by package_release.py --variant.
 - fallback -> SAT_FALLBACK_DEFAULT: --fallback's default in this build, so a launcher's run, which passes no flags, runs
   as the game's Start Game.bat does.
 
@@ -16,6 +18,7 @@ import re
 import sys
 
 SHA256 = re.compile(r"[0-9a-f]{64}")
+REGIONS = ("PAL", "NTSC-U", "NTSC-J")
 
 
 def image_h(cfg):
@@ -35,6 +38,13 @@ def image_h(cfg):
                 f'#define SAT_IMAGE_SHA256 "{sha}"']
     elif "image_sha256" in cfg:
         sys.exit("game.json image_sha256 without image_files")
+    label, region = cfg.get("region_label"), cfg.get("region")
+    if label is not None:  # what setup's refusal (exit code 5) names as this build's disc, product and version included
+        if not isinstance(label, str) or not label.strip() or not label.isprintable() or '"' in label:
+            sys.exit("game.json region_label: a printable label without quotes, e.g. \"USA (NTSC-U) MK-81070 V1.003\"")
+        out.append(f"#define SAT_REGION_LABEL {json.dumps(label.strip())}")
+    if region is not None and region not in REGIONS:  # variants.json's word (package_release.py --variant)
+        sys.exit(f"game.json region: {region!r} is not one of {', '.join(REGIONS)}")
     fb = cfg.get("fallback")
     if fb is not None:
         if fb not in ("on", "off"):

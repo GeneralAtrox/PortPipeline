@@ -195,11 +195,28 @@ int dc_verify_boot(PortDisc *d, char boot[32], u8 **data, u32 *size)
     if (!port_sha256_hex(*data, *size, sha)) return port_media_fail(1, "Cannot hash %s.", boot);
     port_log("media: %s, %s SHA-256 %s\n", detected, boot, sha);
     if (!accepted[0][0]) return 0; /* legacy development builds without a digest */
+#ifdef PORT_REGION_PRODUCTS
+    /* Rows sharing one boot file (Hydro Thunder's Europe and USA) are told apart by IP.BIN's product number. */
+    static const char *const products[] = PORT_REGION_PRODUCTS;
+    /* Runs of spaces count as one ("T1401D  50"), as region_config.py and Phangrade's own header reader keep them. */
+    char product[11];
+    unsigned len = 0;
+    for (unsigned k = 0; k < 10 && ip[0x40+k]; ++k)
+        if (ip[0x40+k] != ' ' || (len && product[len-1] != ' ')) product[len++] = (char)ip[0x40+k];
+    while (len && product[len-1] == ' ') --len;
+    product[len] = 0;
+#endif
     for (unsigned i = 0; accepted[i][0]; ++i) {
-        if (!strcmp(accepted[i], sha)) {
-            port_region_select(i);
-            return 0;
-        }
+        if (strcmp(accepted[i], sha)) continue;
+#ifdef PORT_REGION_PRODUCTS
+        if (products[i][0] && strcmp(products[i], product)) continue;
+#endif
+        port_region_select(i);
+#ifdef PORT_REGION_NAMES
+        static const char *const names[] = PORT_REGION_NAMES;
+        port_log("media: region %s\n", names[i]);
+#endif
+        return 0;
     }
 #ifdef PORT_REGION_LABELS
     return port_media_mismatch(detected, PORT_REGION_LABELS);

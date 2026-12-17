@@ -3,6 +3,7 @@ runs them (port.exe at the top, packs in packs/<folder>, where pvr/pvr_pack.c lo
 
     python package_release.py --exe port/build/x86/port.exe --out MyGame-port-win32-v0.1.0.zip
         [--game-pack port/packs/pad_icons] [--pack "Sharp text=C:/art/sharp_font/pack"]...
+    python package_release.py --variant Europe=eu/port.exe --variant USA=us/port.exe --out ...zip   (a build per region)
 
 --game-pack: the pack game.json's texture_pack names, under its own folder name. --pack NAME=DIR: an optional pack the
 player can choose (Display > Texture pack), which must carry a NOTICE.txt crediting the owners of what it holds. A
@@ -29,6 +30,7 @@ import zipfile
 
 sys.path.insert(0, str(pathlib.Path(__file__).resolve().parent))
 import texture_pack as tp  # noqa: E402
+import variants_manifest as vm  # noqa: E402
 
 RESERVED = {"on", "off"}  # what --texture-pack takes as words
 FONTS = {".ttf", ".otf"}  # fonts\ beside the exe, which a game's own code loads (AutoOnboard place_fonts)
@@ -51,8 +53,26 @@ def pack_files(name, folder, notice):
     return [(f"packs/{name}/{f}", folder / f) for f in wanted]
 
 
-def package(exe, out, game_pack=None, packs=()):
-    """Writes the ZIP; returns the names in it."""
+def package(exe, out, game_pack=None, packs=(), variants=(), games=None):
+    """Writes the ZIP; returns the names in it. variants [(id, exe)]: a build per region under runtime/<id>/ with
+    variants.json at the top (variants_manifest.py) instead of exe."""
+    if variants:
+        doc = vm.manifest(variants, games)
+        files = [(f"runtime/{v}/{arc}", src) for v, e in variants for arc, src in collect(e, game_pack, packs)]
+        with zipfile.ZipFile(out, "w", zipfile.ZIP_DEFLATED) as z:
+            z.writestr("variants.json", json.dumps(doc, indent=2) + "\n")
+            for arc, src in files:
+                z.write(src, arc)
+        return ["variants.json"] + [arc for arc, _ in files]
+    files = collect(exe, game_pack, packs)
+    with zipfile.ZipFile(out, "w", zipfile.ZIP_DEFLATED) as z:
+        for arc, src in files:
+            z.write(src, arc)
+    return [arc for arc, _ in files]
+
+
+def collect(exe, game_pack=None, packs=()):
+    """(archive name, source file) for one build: port.exe, its DLLs, fonts and packs."""
     exe = pathlib.Path(exe)
     if not exe.is_file():
         raise ValueError(f"no {exe}")
@@ -69,10 +89,7 @@ def package(exe, out, game_pack=None, packs=()):
             raise ValueError(f"pack name {name} used twice")
         named.add(name)
         files += pack_files(name, folder, notice=True)
-    with zipfile.ZipFile(out, "w", zipfile.ZIP_DEFLATED) as z:
-        for arc, src in files:
-            z.write(src, arc)
-    return [arc for arc, _ in files]
+    return files
 
 
 def write_record(out, game_dir, tag=None, prerelease=None):
@@ -96,7 +113,11 @@ def write_record(out, game_dir, tag=None, prerelease=None):
 
 def main(argv=None):
     ap = argparse.ArgumentParser(description=__doc__.split("\n")[0])
-    ap.add_argument("--exe", required=True)
+    ap.add_argument("--exe", help="the build; with --variant, only the default for --game-dir")
+    ap.add_argument("--variant", action="append", default=[], metavar="ID=EXE",
+                    help="a build per region (twice or more): runtime/ID/port.exe and variants.json, the first the default")
+    ap.add_argument("--variant-game", action="append", default=[], metavar="ID=GAME.JSON",
+                    help="the game.json of a --variant built outside its game folder")
     ap.add_argument("--out", required=True)
     ap.add_argument("--game-pack")
     ap.add_argument("--pack", action="append", default=[], metavar="NAME=DIR")
@@ -107,8 +128,12 @@ def main(argv=None):
     try:
         if any("=" not in p for p in a.pack):
             raise ValueError("--pack takes NAME=DIR")
-        names = package(a.exe, a.out, a.game_pack, [tuple(p.split("=", 1)) for p in a.pack])
-        gd = a.game_dir or pathlib.Path(a.exe).resolve().parents[3]
+        if any("=" not in v for v in a.variant + a.variant_game) or not (a.exe or a.variant):
+            raise ValueError("give --exe, or --variant ID=EXE for each region's build")
+        variants = [tuple(v.split("=", 1)) for v in a.variant]
+        games = dict(v.split("=", 1) for v in a.variant_game)
+        names = package(a.exe, a.out, a.game_pack, [tuple(p.split("=", 1)) for p in a.pack], variants, games)
+        gd = a.game_dir or pathlib.Path(a.exe or variants[0][1]).resolve().parents[3]
         rec = write_record(a.out, gd, a.tag, False if a.no_prerelease else None)
         print(f"release record: {pathlib.Path(gd) / '.work' / 'release' / 'record.json'} ({rec['tag']}, prerelease={rec['prerelease']})")
     except ValueError as e:

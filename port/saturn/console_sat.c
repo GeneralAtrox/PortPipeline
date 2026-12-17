@@ -273,16 +273,22 @@ static int verified_disc(const char *cue, u8 **buf, u32 *n)
         return port_media_mismatch(detected, "a Saturn disc");
 #ifdef SAT_PRODUCT
     if (memcmp(hdr + 0x20, SAT_PRODUCT, sizeof SAT_PRODUCT - 1)) {
+#ifdef SAT_REGION_LABEL
+        return port_media_mismatch(detected, SAT_REGION_LABEL);
+#else
         char supported[] = "Saturn product " SAT_PRODUCT;
         size_t end = sizeof supported - 1;
         while (end && supported[end-1] == ' ') supported[--end] = 0;
         return port_media_mismatch(detected, supported);
+#endif
     }
 #endif
     int code = sat_image_from_disc(buf, n, why, sizeof why);
     if (code == 5) {
         port_log("media: %s\n", why);
-#ifdef SAT_IMAGE_SHA256
+#if defined SAT_REGION_LABEL
+        return port_media_mismatch(detected, SAT_REGION_LABEL);
+#elif defined SAT_IMAGE_SHA256
         char supported[96];
         snprintf(supported, sizeof supported, "the revision with code SHA-256 starting %.16s", SAT_IMAGE_SHA256);
         return port_media_mismatch(detected, supported);

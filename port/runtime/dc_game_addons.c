@@ -37,11 +37,15 @@ static void room_motions(u32 target, void *arg)
 int dc_game_register(void)
 {
     static const char *const boots[] = PORT_BOOT_SHA256;
-    /* Registration precedes disc selection. Only bind these offsets when
-     * this build accepts exactly this one boot image plus the terminator. */
-    if (sizeof boots / sizeof boots[0] == 2 &&
-        !strcmp(boots[0], "99a687d40aba3cdc22686e59df42f3e267a89b262a60c8bba5928e69a84fe357"))
-        port_hook_call(PORT_IMAGE_BASE + 0x6ebc0u, room_motions, NULL, NULL);
+    /* Dynamite Cop's Europe and USA boot files share every code byte the hook touches (docs/DISC_REGIONS.md:
+     * only two save names and one mov on the non-VGA path differ). Registration precedes disc selection, so
+     * bind these offsets only when every boot this build accepts is one of them. */
+    static const char *const room_boots[] = {"99a687d40aba3cdc22686e59df42f3e267a89b262a60c8bba5928e69a84fe357",
+                                             "e4bbd9a753532baf55ed4b44fa53930f1a765d5d3df726a0811cf272317aab5d"};
+    int room = boots[0][0] != 0;
+    for (unsigned i = 0; room && boots[i][0]; ++i)
+        room = !strcmp(boots[i], room_boots[0]) || !strcmp(boots[i], room_boots[1]);
+    if (room) port_hook_call(PORT_IMAGE_BASE + 0x6ebc0u, room_motions, NULL, NULL);
 #if defined(g_charSelect) && defined(g_menuPads) && defined(g_playerMasks) && defined(g_buttonActionBits)
     if (!strcmp(PORT_GAME_ID, "powerstone2") && !port_game_addons.n) return ps_register();
 #endif

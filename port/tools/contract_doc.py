@@ -65,6 +65,12 @@ GAME_KEYS = {
     "boot_sha256": ("Optional: the SHA-256 of each boot file the port accepts (the right game and region); setup "
                     "and verify refuse any other with exit code 5. Without it, any disc whose boot file loads is "
                     "accepted"),
+    "regions": ("Optional: every retail disc one build accepts, `[{\"label\", \"boot_sha256\", \"console\", \"region\", "
+                "\"product\"}]` (`tools/region_config.py`). A row is chosen by its boot SHA-256 and, when it names one, the "
+                "IP.BIN `product` (rows sharing a boot file need different products), and sets that region's `console`. "
+                "`region` is `PAL`, `NTSC-U` or `NTSC-J`. A disc no row accepts is refused with exit code 5 naming every "
+                "row's label. A region whose boot file differs in code needs a build of its own: `package_release.py "
+                "--variant` puts builds side by side with a `variants.json`"),
     "interp_scene": ("Optional boolean (default false): in-between frames come from the renderer blending the scene "
                      "with the one before (`pvr/pvr_blend.c`), not from the game's draw function, so no game code "
                      "runs and guest RAM is neither copied nor restored. `--interp-scene off` selects the draw "
@@ -262,6 +268,9 @@ SATURN_KEYS = {
     "fallback": "Optional: `\"on\"` or `\"off\"`: `--fallback`'s default in this build (`sat_interp.c`), as the boot proved it: a launcher passes no flags",
     "product": ("Optional: the disc header's product number; setup and verify refuse a disc with another (exit code "
                 "5, `console_sat.c`). Without it, any Saturn disc is accepted"),
+    "region_label": ("Optional: the disc this build accepts as setup's refusal names it (exit code 5), e.g. `USA (NTSC-U) "
+                     "MK-81070 V1.003`; without it the refusal names the product or the code image's hash"),
+    "region": "Optional: `PAL`, `NTSC-U` or `NTSC-J`, copied into `variants.json` by `package_release.py --variant`",
     "entry": "The guest function the port calls first (on the game's thread)",
     "entry_sp": "Its initial stack",
     "entry_gbr": "Optional: its initial GBR (default: `entry_sp`)",

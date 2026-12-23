@@ -51,6 +51,7 @@ int gc_state_work(void) { return 0; }
 void gc_state_end(void) {}
 void gc_clock_reanchor(void) {}
 void gc_ai_resync(void) {}
+void gc_pages_mark(u32 offset, u32 n) { assert(!offset && n == GC_MEM1_SIZE); }
 void gc_rewind_proof(int restored) { assert(restored); }
 int gc_thread_manager(void (*fn)(void)) { manager = fn; return 1; }
 void gc_thread_park(void) { manager(); }
@@ -65,6 +66,7 @@ int gc_gpu_capture(GcGpu **p) { ++live; *p = malloc(1); return *p != NULL; }
 void gc_gpu_release(GcGpu *p) { if (p) --live; free(p); }
 int gc_gpu_restore(GcGpu *p, int boot) { return p && !boot; }
 static u64 graphics = 18u << 20;
+void gc_gpu_reserve(u32 points, int ahead) { assert(points <= SLOTS && !ahead); }
 u64 gc_gpu_estimate(void) { return graphics; }
 u64 gc_gpu_bytes(const GcGpu *p) { assert(p); return graphics; }
 

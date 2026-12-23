@@ -27,23 +27,30 @@ static void watch(u32 a, u32 v)
     }
 }
 #define WATCH(a, v) if (((a) & 0x3FFFFFFCu) == gc_mem_watch_word) watch(a, v) /* any mirror */
-/* A store into MEM1 under a kept EFB copy: the game's own bytes there, which the copy's write-back must keep */
-static __forceinline void EFB_DIRTY(const u8 *p, u32 n)
+/* A store into MEM1: its pages changed. Under a kept EFB copy it is the game's own bytes, which the copy's write-back
+ * must keep. An unaligned store can end in the next page. */
+static __forceinline void stored(u32 o, u32 n)
+{
+    gc_dirty_pages[o >> GC_PAGE_BITS] = 1;
+    gc_dirty_pages[(o + n - 1u) >> GC_PAGE_BITS] = 1;
+    if (gc_efb_pages[o >> 12]) gx_tex_efb_dirty(o, n);
+}
+static __forceinline void stored_at(const u8 *p, u32 n)
 {
     uintptr_t o = (uintptr_t)p - (uintptr_t)gc_mem1;
-    if (o < GC_MEM1_SIZE && gc_efb_pages[o >> 12]) gx_tex_efb_dirty((u32)o, n);
+    if (o < GC_MEM1_SIZE) stored((u32)o, n);
 }
 
 /* A device's write straight into memory (DVD, ARAM, AX, EXI, the FIFO, an EFB copy) that covers the watched word */
 void gc_mem_dma(u32 a, u32 n, const char *who)
 {
-    u8 *d = gc_ram(a, n);
+    const u8 *d = gc_ram(a, n); /* marks every page of the range */
     u32 o = a & 0x3FFFFFFFu;
-    if (d) EFB_DIRTY(d, n);
+    if (d && gc_efb_pages[(u32)(d - gc_mem1) >> 12]) gx_tex_efb_dirty((u32)(d - gc_mem1), n);
     if (gc_mem_watch_word != 1u && gc_mem_watch_word - o < n && gc_frame_number() >= s_watch_from && s_watch_hits++ < 64) {
-        u8 *p = gc_ram(gc_mem_watch_word, 4);
+        const u8 *p = gc_ram_read(gc_mem_watch_word, 4);
         port_log("watch: %s %08x+%x -> %08x now %08x (frame %u)\n", who, a, n, gc_mem_watch_word,
-                 p ? _byteswap_ulong(*(u32 *)p) : 0u, gc_frame_number());
+                 p ? _byteswap_ulong(*(const u32 *)p) : 0u, gc_frame_number());
         gc_trace_dump();
     }
 }
@@ -69,13 +76,22 @@ int gc_mem_init(void)
     return gc_mem1 && gc_aram;
 }
 
-u8 *gc_ram(u32 a, u32 n)
+static u8 *ram(u32 a, u32 n)
 {
     if (gc_rel_virtual(a) && gc_rel_section_count) a = gc_rel_addr(a);
     /* 0x80.. cached, 0xc0.. uncached, 0x00.. physical (what the DMA registers hold): the same bytes */
     u32 o = a >= 0xC0000000u ? a - 0xC0000000u : a >= 0x80000000u ? a - 0x80000000u : a;
     if (o < GC_MEM1_SIZE && n <= GC_MEM1_SIZE - o) return gc_mem1 + o;
     return NULL;
+}
+
+const u8 *gc_ram_read(u32 a, u32 n) { return ram(a, n); }
+
+u8 *gc_ram(u32 a, u32 n)
+{
+    u8 *p = ram(a, n);
+    if (p) gc_pages_mark((u32)(p - gc_mem1), n);
+    return p;
 }
 
 static __forceinline u8 *at(u32 a, u32 n)
@@ -85,7 +101,7 @@ static __forceinline u8 *at(u32 a, u32 n)
     if (o <= GC_MEM1_SIZE - n) return gc_mem1 + o;
     o = a - 0xE0000000u;
     if (o <= GC_LC_SIZE - n) return s_lc + o;
-    if (gc_rel_virtual(a) && gc_rel_section_count) return gc_ram(a, n);
+    if (gc_rel_virtual(a) && gc_rel_section_count) return ram(a, n); /* a store marks its page itself */
     return NULL;
 }
 
@@ -186,7 +202,7 @@ static __declspec(noinline) void write_other(u32 a, u32 v, int size)
     if (size == 4) *(u32 *)p = _byteswap_ulong(v);
     else if (size == 2) *(u16 *)p = _byteswap_ushort((u16)v);
     else *p = (u8)v;
-    EFB_DIRTY(p, (u32)size);
+    stored_at(p, (u32)size);
 }
 
 /* A linked FIFO store is as frequent as a RAM store in geometry loops.
@@ -212,7 +228,7 @@ void wr8(u32 a, u8 v)
     u32 o = (a & ~0x40000000u) - 0x80000000u;
     if (ram_store(o, 1)) {
         gc_mem1[o] = v;
-        if (gc_efb_pages[o >> 12]) gx_tex_efb_dirty(o, 1);
+        stored(o, 1);
     } else store_other(a, v, 1);
 }
 
@@ -221,7 +237,7 @@ void wr16(u32 a, u16 v)
     u32 o = (a & ~0x40000000u) - 0x80000000u;
     if (ram_store(o, 2)) {
         *(u16 *)(gc_mem1 + o) = _byteswap_ushort(v);
-        if (gc_efb_pages[o >> 12]) gx_tex_efb_dirty(o, 2);
+        stored(o, 2);
     } else store_other(a, v, 2);
 }
 
@@ -230,17 +246,18 @@ void wr32(u32 a, u32 v)
     u32 o = (a & ~0x40000000u) - 0x80000000u;
     if (ram_store(o, 4)) {
         *(u32 *)(gc_mem1 + o) = _byteswap_ulong(v);
-        if (gc_efb_pages[o >> 12]) gx_tex_efb_dirty(o, 4);
+        stored(o, 4);
     } else store_other(a, v, 4);
 }
 
 void wr64(u32 a, u64 v)
 {
     WATCH(a, (u32)(v >> 32));
+    WATCH(a + 4u, (u32)v);
     u8 *p = at(a, 8);
     if (p) {
         *(u64 *)p = _byteswap_uint64(v);
-        EFB_DIRTY(p, 8);
+        stored_at(p, 8);
         return;
     }
     io_write(a, (u32)(v >> 32), 4);

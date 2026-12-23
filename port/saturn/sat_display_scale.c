@@ -1,6 +1,7 @@
 /* Scale after the Saturn has composed its layers. Hand the base its original
  * dot coordinates for overlays, even when the submitted texture is larger.
- * For a sharp enlargement only pixels straddling a texel edge interpolate. */
+ * For a sharp enlargement only pixels straddling a texel edge interpolate: at a whole scale that is none (nearest),
+ * at any other one pixel at each dot's edge. */
 #include <stdlib.h>
 #include <string.h>
 #include "sat.h"
@@ -15,8 +16,10 @@ static const char shader[] =
     "V vs_main(uint i : SV_VertexID) { V o; o.uv = float2(i << 1 & 2, i & 2);"
     " o.pos = float4(o.uv * float2(2,-2) + float2(-1,1),0,1); return o; }\n"
     "float4 ps_main(V i) : SV_Target { uint w,h; source.GetDimensions(w,h);"
-    " float2 size = float2(w,h), p = i.uv * size;"
-    " float2 uv = (floor(p) + 0.5 + clamp((frac(p)-0.5)/min(fwidth(p),1.0),-0.5,0.5))/size;"
+    " float2 size = float2(w,h), p = i.uv * size, k = max(1.0 / fwidth(p), 1.0), c = frac(p) - 0.5, r = 0.5 - 0.5 / k;"
+    /* k output pixels a dot: the dot's own colour over its middle, and the last output pixel before its edge (the
+       outer 1/k of it) moved onto the texel edge in proportion, so only the pixel that straddles an edge mixes */
+    " float2 uv = (floor(p) + 0.5 + (c - clamp(c, -r, r)) * k) / size;"
     " return float4(source.SampleLevel(linearClamp,uv,0).rgb,0); }";
 
 typedef struct Surface {
@@ -118,14 +121,18 @@ static int scale(const u32 *px, ID3D11Texture2D *tex, u32 w, u32 h, u32 tw, u32 
     return 1;
 }
 
+/* the width of a w-dot picture whose sw-dot 4:3 screen is tw wide, rounded to the nearest dot: the frame's own width
+ * (2133 for 320 of 384 is 2560, where truncating gave 2559 and the presenter stretched it by one dot) */
+u32 sat_display_wide_w(u32 tw, u32 w, u32 sw) { return w == sw ? tw : (tw * w + sw / 2u) / sw; }
+
 int sat_display_post(const u32 *px, void *texture, u32 w, u32 h, u32 sw, u32 vb)
 {
     u32 tw, th;
     /* The base mixes a marked panel in its own shader. Pass through so its
-     * per-dot alpha survives, and never move an overlay relative to the art. */
-    if (sat_panel_on && sat_panel_frame()) return 0;
+     * per-dot alpha survives, and never move an overlay relative to the art. A GPU picture carries no marks. */
+    if (sat_panel_on && sat_panel_frame() && !texture) return 0;
     if (failed || !g_gfx.dev || !sw || !h || !sat_display_target(sw, h, &tw, &th)) return 0;
-    tw = tw * w / sw;
+    tw = sat_display_wide_w(tw, w, sw);
     if (tw != target.w || th != target.h)
         port_log("display: internal picture %ux%u, output %ux%u, %s\n", tw, th, g_gfx.out_w, g_gfx.out_h,
                  sat_display.sharp ? "sharp-bilinear" : "integer");

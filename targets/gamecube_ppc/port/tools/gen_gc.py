@@ -53,11 +53,11 @@ import gc_nativise  # noqa: E402
 BASE = REPO / "port" / "base"
 RUNTIME = KIT / "runtime"
 KIT_RUNTIME = ["gc_state.c", "gc_rewind.c", "gc_rewind_gpu.c", "gc_rewind_proof.c",
-               "gc_mem.c", "gc_call.c", "gc_hook.c", "gc_gx_display.c", "gc_rel.c", "gc_irq.c", "gc_thread.c", "gc_hw.c", "gc_vi.c", "gc_dvd.c", "gc_exi.c", "gc_card.c", "gc_si.c", "gc_dsp.c", "gc_dsp_zelda.c",
+               "gc_mem.c", "gc_mem_pages.c", "gc_call.c", "gc_hook.c", "gc_gx_display.c", "gc_rel.c", "gc_irq.c", "gc_thread.c", "gc_hw.c", "gc_vi.c", "gc_dvd.c", "gc_exi.c", "gc_card.c", "gc_si.c", "gc_dsp.c", "gc_dsp_zelda.c",
                "gc_dsp_zelda_mix.c", "gc_ai.c",
                "gc_musyx_dsp.c", "gc_musyx_stems.c", "gc_os.c",
-               "gc_gx_fifo.c", "gc_gx_state.c", "gc_gx_vtx.c", "gc_gx_xf.c", "gc_gx_tex.c", "gc_gx_texcache.c", "gc_gx_tev.c",
-               "gc_gx_d3d.c", "gc_gx_submit.c", "gc_gx_efb.c", "gc_gx_fcap.c", "gc_gx_pack.c", "gc_qa_snapshot.c", "gc_gx_logic.c", "gc_gx_shot.c", "gc_gx_trace.c",
+               "gc_gx_fifo.c", "gc_gx_state.c", "gc_gx_vtx.c", "gc_gx_xf.c", "gc_gx_tex.c", "gc_gx_texcache.c", "gc_gx_texstore.c", "gc_gx_tev.c",
+               "gc_gx_shader.c", "gc_gx_d3d.c", "gc_gx_submit.c", "gc_gx_pass.c", "gc_gx_interp.c", "gc_gx_pair.c", "gc_gx_blend.c", "gc_gx_present.c", "gc_gx_dlcache.c", "gc_gx_efb.c", "gc_gx_fcap.c", "gc_gx_pack.c", "gc_qa_snapshot.c", "gc_gx_logic.c", "gc_gx_shot.c", "gc_gx_trace.c", "gc_wide_check.c",
                "gc_snd.c", "gc_display_options.c", "gc_display_prompt.c", "gc_main.c", "console_gc.c"]
 SHARED_RUNTIME = [GC / "runtime" / "tc_ppc.c"]
 BASE_LIBS = ["user32.lib", "gdi32.lib", "winmm.lib", "kernel32.lib", "shell32.lib", "advapi32.lib", "ole32.lib", "d3d11.lib",

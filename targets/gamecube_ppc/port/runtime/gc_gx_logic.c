@@ -11,16 +11,6 @@ static ID3D11DepthStencilState *s_depth[32];
 ID3D11RenderTargetView *gx_logic_rtv;
 ID3D11PixelShader *gx_logic_ps, *gx_logic_ps_early;
 
-static ID3D11PixelShader *logic_shader(ID3D11Device *dev, const char *entry)
-{
-    ID3D11PixelShader *ps = NULL;
-    ID3D10Blob *code = gx_compile_tev(entry, "ps_5_0");
-    if (!code) return NULL;
-    if (FAILED(ID3D11Device_CreatePixelShader(dev, ID3D10Blob_GetBufferPointer(code), ID3D10Blob_GetBufferSize(code), NULL, &ps))) ps = NULL;
-    ID3D10Blob_Release(code);
-    return ps;
-}
-
 void gx_logic_init(void)
 {
     D3D11_FEATURE_DATA_FORMAT_SUPPORT2 support = {DXGI_FORMAT_R8G8B8A8_UINT, 0};
@@ -29,8 +19,8 @@ void gx_logic_init(void)
     if (FAILED(ID3D11Device_CheckFeatureSupport(dev, D3D11_FEATURE_FORMAT_SUPPORT2, &support, sizeof support)) ||
         !(support.OutFormatSupport2 & D3D11_FORMAT_SUPPORT2_OUTPUT_MERGER_LOGIC_OP) ||
         FAILED(ID3D11Device_QueryInterface(dev, &IID_ID3D11Device1, (void **)&s_logic_device))) return;
-    if ((gx_logic_ps = logic_shader(dev, "ps_logic")) == NULL) return;
-    gx_logic_ps_early = logic_shader(dev, "ps_logic_early");
+    if ((gx_logic_ps = gx_pixel_shader("ps_logic")) == NULL) return;
+    gx_logic_ps_early = gx_pixel_shader("ps_logic_early");
     ID3D11Device_CreateRenderTargetView(dev, (ID3D11Resource *)g_gxd.efb, &r, &gx_logic_rtv);
 }
 

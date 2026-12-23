@@ -37,6 +37,8 @@ typedef struct GcGpu GcGpu;
 int gc_gpu_capture(GcGpu **out);
 int gc_gpu_restore(GcGpu *gpu, int boot);
 void gc_gpu_release(GcGpu *gpu);
+/* Called each tick: keep surfaces for that many restart points, made one a call if ahead; 0 frees them */
+void gc_gpu_reserve(u32 points, int ahead);
 u64 gc_gpu_estimate(void);
 u64 gc_gpu_bytes(const GcGpu *gpu);
 

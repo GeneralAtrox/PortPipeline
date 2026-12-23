@@ -89,7 +89,7 @@ static s16 master_sample(s16 sample, float gain)
 static void play(u32 addr, u32 bytes)
 {
     static s16 buf[2u * 0x7FFFu * 8u];
-    const u8 *p = gc_ram(addr, bytes);
+    const u8 *p = gc_ram_read(addr, bytes);
     u32 n = bytes / 4u;
     if (!p || !n || gc_state_busy()) return;
     float gain = audio_stems_active() ? audio_stem_gain(AUDIO_MASTER) : 1;

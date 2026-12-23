@@ -193,6 +193,14 @@ int gc_call_repeating(void)
     return 0;
 }
 
+/* The whole ring is one leaf, "lwz r3,offset(r13); blr" (VIGetRetraceCount): only an interrupt can end the wait. */
+int gc_call_getter_loop(void)
+{
+    u32 pc = s_ring[s_ring_at % RING_N];
+    for (u32 i = 0; i < RING_N; i++) if (s_ring[i] != pc) return 0;
+    return pc - 0x80000000u <= GC_MEM1_SIZE - 8u && rd32(pc) >> 16 == 0x806du && rd32(pc + 4u) == 0x4e800020u;
+}
+
 u32 gc_caller(void)
 {
     LONG d = s_depth;

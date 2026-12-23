@@ -3,6 +3,7 @@
 #include <windows.h>
 #include <string.h>
 #include "gc_gx_display.h"
+#include "gc_gx_interp.h"
 #include "base.h"
 
 static ID3D11Buffer *s_vb, *s_cb;
@@ -14,7 +15,7 @@ static D3D11_VIEWPORT s_viewport;
 static D3D11_RECT s_scissor;
 static u32 s_words[GX_TEV_CB_WORDS];
 static GxVtx s_batch[GX_BATCH_VERTICES], s_display[GX_BATCH_VERTICES];
-static u32 s_count, s_ring_at;
+static u32 s_count, s_ring_at, s_serial; /* s_serial: the bound words' (gx_tev_words) */
 static u64 s_draws, s_uploads, s_queued;
 int gx_submit_batch_enabled;
 static int s_bound_valid, s_view_valid, s_words_valid;
@@ -44,11 +45,34 @@ void gx_submit_unmap(void)
     ID3D11DeviceContext_Unmap(g_gfx.ctx, (ID3D11Resource *)s_vb, 0);
 }
 
+u32 gx_submit_take(u32 count)
+{
+    u32 first = s_ring_at / (u32)sizeof(GxVtx);
+    s_ring_at += count * (u32)sizeof(GxVtx);
+    return first;
+}
+
 void gx_submit_draw(u32 count)
 {
-    ID3D11DeviceContext_Draw(g_gfx.ctx, count, s_ring_at / (u32)sizeof(GxVtx));
-    s_ring_at += count * (u32)sizeof(GxVtx);
+    ID3D11DeviceContext_Draw(g_gfx.ctx, count, gx_submit_take(count));
     s_draws++;
+}
+
+void gx_submit_input(void)
+{
+    UINT stride = sizeof(GxVtx), offset = 0;
+    ID3D11DeviceContext_IASetInputLayout(g_gfx.ctx, s_layout);
+    ID3D11DeviceContext_IASetPrimitiveTopology(g_gfx.ctx, D3D11_PRIMITIVE_TOPOLOGY_TRIANGLELIST);
+    ID3D11DeviceContext_IASetVertexBuffers(g_gfx.ctx, 0, 1, &s_vb, &stride, &offset);
+    ID3D11DeviceContext_VSSetShader(g_gfx.ctx, s_vs, NULL, 0);
+}
+
+void gx_submit_display(const GxVtx *v, u32 n, const D3D11_VIEWPORT *vp, const D3D11_RECT *sc)
+{
+    gx_interp_part(n);
+    gx_display_draw(v, n, &s_bound, s_words, s_serial, vp, sc);
+    gx_interp_parts_done();
+    if (!gx_submit_batch_enabled) gx_submit_sync(); /* GC_GX_BATCH=0: every draw as it comes */
 }
 
 void gx_submit_flush(void)
@@ -59,11 +83,12 @@ void gx_submit_flush(void)
         memcpy(dst, s_batch, s_count * sizeof *dst);
         gx_submit_unmap();
         gx_submit_draw(s_count);
-        if (gx_display_rt) gx_display_draw(s_display, s_count, s_bound.rt, &s_viewport, &s_scissor);
+        if (gx_display_rt) gx_display_draw(s_display, s_count, &s_bound, s_words, s_serial, &s_viewport, &s_scissor);
     } else {
         port_log("gx: batched vertex buffer map failed\n");
     }
     s_count = 0;
+    gx_interp_parts_done();
 }
 
 GxVtx *gx_submit_batch(u32 count)
@@ -78,6 +103,7 @@ GxVtx *gx_submit_batch(u32 count)
 void gx_display_batch(u32 n)
 {
     gx_xf_display(s_display + s_count - n, s_batch + s_count - n, n);
+    gx_interp_part(n);
 }
 
 void gx_submit_boundary(void)
@@ -88,18 +114,29 @@ void gx_submit_boundary(void)
     gfx_unlock();
 }
 
-void gx_submit_invalidate(void)
+/* What reads or changes the display EFB, or a texture its pending draws sample, comes here first. Those draws change
+ * the bindings, so this is never called between comparing them and setting them. */
+void gx_submit_sync(void)
 {
     gx_submit_flush();
+    if (!gx_pass_pending()) return;
+    gx_pass_flush();
+    s_bound_valid = s_view_valid = 0;
+}
+
+void gx_submit_invalidate(void)
+{
+    gx_submit_sync();
     s_bound_valid = s_view_valid = 0;
     /* A blit rebinds b0 and uses its own buffer. The TEV buffer's contents still hold. */
 }
 
-void gx_submit_bind(const GxPipeline *state, const u32 words[GX_TEV_CB_WORDS])
+void gx_submit_bind(const GxPipeline *state, const u32 words[GX_TEV_CB_WORDS], u32 serial)
 {
     ID3D11DeviceContext *c = g_gfx.ctx;
+    if (gx_pass_full()) gx_submit_sync();
     int all = !gx_submit_batch_enabled || !s_bound_valid;
-    int cb = !gx_submit_batch_enabled || !s_words_valid || memcmp(words, s_words, sizeof s_words);
+    int cb = !gx_submit_batch_enabled || !s_words_valid || serial != s_serial;
     int target = all || state->rt != s_bound.rt;
     int blend = all || state->blend != s_bound.blend || memcmp(state->factor, s_bound.factor, sizeof state->factor);
     int depth = all || state->depth != s_bound.depth;
@@ -117,7 +154,8 @@ void gx_submit_bind(const GxPipeline *state, const u32 words[GX_TEV_CB_WORDS])
         if (SUCCEEDED(ID3D11DeviceContext_Map(c, (ID3D11Resource *)s_cb, 0, D3D11_MAP_WRITE_DISCARD, 0, &m))) {
             memcpy(m.pData, words, sizeof s_words);
             ID3D11DeviceContext_Unmap(c, (ID3D11Resource *)s_cb, 0);
-            if (gx_submit_batch_enabled) memcpy(s_words, words, sizeof s_words), s_words_valid = 1;
+            memcpy(s_words, words, sizeof s_words);
+            s_serial = serial, s_words_valid = 1;
         }
     }
     if (target) ID3D11DeviceContext_OMSetRenderTargets(c, 1, &state->rt, g_gxd.dsv);
@@ -125,11 +163,7 @@ void gx_submit_bind(const GxPipeline *state, const u32 words[GX_TEV_CB_WORDS])
     if (depth) ID3D11DeviceContext_OMSetDepthStencilState(c, state->depth, 0);
     if (raster) ID3D11DeviceContext_RSSetState(c, state->raster);
     if (all) {
-        UINT stride = sizeof(GxVtx), offset = 0;
-        ID3D11DeviceContext_IASetInputLayout(c, s_layout);
-        ID3D11DeviceContext_IASetPrimitiveTopology(c, D3D11_PRIMITIVE_TOPOLOGY_TRIANGLELIST);
-        ID3D11DeviceContext_IASetVertexBuffers(c, 0, 1, &s_vb, &stride, &offset);
-        ID3D11DeviceContext_VSSetShader(c, s_vs, NULL, 0);
+        gx_submit_input();
     }
     if (ps) ID3D11DeviceContext_PSSetShader(c, state->ps, NULL, 0);
     if (all) ID3D11DeviceContext_PSSetConstantBuffers(c, 0, 1, &s_cb);
@@ -139,7 +173,7 @@ void gx_submit_bind(const GxPipeline *state, const u32 words[GX_TEV_CB_WORDS])
         memcpy(s_display_maps, gx_display_maps, sizeof s_display_maps);
     }
     if (samplers) ID3D11DeviceContext_PSSetSamplers(c, 0, 8, state->smp);
-    if (gx_submit_batch_enabled) s_bound = *state, s_bound_valid = 1;
+    s_bound = *state, s_bound_valid = gx_submit_batch_enabled;
 }
 
 void gx_submit_view(const D3D11_VIEWPORT *view, const D3D11_RECT *scissor)

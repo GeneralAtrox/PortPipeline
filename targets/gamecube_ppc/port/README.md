@@ -296,6 +296,7 @@ their result's low word is r4, and the translator's return kinds stop at 32 bits
 | `runtime/gc_port.h` | what the generated C includes: `tc_rt.h`, `gc_sp`, the thunk and table shapes |
 | `runtime/gc.h` | the kit's own interface |
 | `runtime/gc_mem.c` | MEM1 (and its uncached and physical views), the locked cache, ARAM; `rd*`/`wr*`; the EFB window (0xc8000000: peeks read back, pokes dropped); a CPU read by a physical MEM1 address reads it (as Dolphin without the MMU; counted); any other fault stops the run |
+| `runtime/gc_mem_pages.c` | which 4 KB pages of MEM1 changed since a reader last looked: every writer marks its page, so unchanged textures are not hashed again (`GC_PAGE_CHECK=1` hashes them anyway and stops on a difference) |
 | `runtime/gc_call.c` | `tc_call`: one table slot per text word, thunk or role, the last call's r3/r4/f1 (as the callee found them unless it or its calls replace them), call stack and trace |
 | `runtime/gc_irq.c` | MSR[EE] (OSDisable/Enable/RestoreInterrupts as roles), PI causes taken at calls and in spins into the OS's own handlers (found from the exception stubs at 0x80003000), the decrementer (PPCMtdec/PPCMfdec), `gc_spin`; a device's completion raised a little later, dropped if the device is acknowledged or masked first |
 | `runtime/gc_thread.c` | the OS's threads as host fibers: OSSaveContext (wrapped role) binds a context to its fiber, OSLoadContext (role) returns from an interrupt, resumes another fiber or starts a new thread |
@@ -311,14 +312,15 @@ their result's low word is r4, and the translator's return kinds stop at 32 bits
 | `runtime/gc_musyx_dsp.c` | MusyX's microcode at the level of its command lists: voices (DSP ADPCM, PCM16, PCM8 from ARAM, loops and streams, 4-point resampling, envelope, nine sends, sub-frame updates), studios, aux buses, the final mix into the AI buffer |
 | `runtime/gc_ai.c` | the audio DMA played on the time base: each block group into the base's sound output (none headless), `GC_WAV`, AID; a block waits for the last AID to be taken and, with MusyX, for the frame it mixes |
 | `runtime/gc_os.c` | the boot block in low memory, the time base (40.5 MHz from the host's counter), the host roles (time base, 64-bit helpers) |
-| `runtime/gc_gx_fifo.c` | the write-gather pipe: decode linked GX writes, record unlinked writes into guest display lists, track PI and CP FIFO pointers |
+| `runtime/gc_gx_fifo.c` | the write-gather pipe: decode linked GX writes, record unlinked writes into guest display lists, track PI and CP FIFO pointers; `gc_gx_dlcache.c` keeps where an unchanged list's commands start |
 | `runtime/gc_gx_state.c` | CP, XF and BP state; vertex sizes; indexed XF loads; draw-done, tokens; the TEV colour and konstant registers |
 | `runtime/gc_gx_vtx.c` | a draw's vertices from the descriptor and attribute tables: direct and 8/16-bit indexed, every component and colour format |
 | `runtime/gc_gx_xf.c` | XF on the CPU: position matrix, projection (GX depth to Direct3D's), RGB and alpha lighting, texgens, dual-texture post matrices |
 | `runtime/gc_gx_tex.c` | texture formats into RGBA8 (I4, I8, IA4, IA8, RGB565, RGB5A3, RGBA8, C4, C8, C14X2, CMPR); TLUT loads into TMEM |
-| `runtime/gc_gx_texcache.c` | the textures each map names, kept by address, format, size and palette, checked against memory once a frame; samplers; EFB copies kept as textures |
+| `runtime/gc_gx_texcache.c` | the textures each map names, kept by address, format, size and palette bytes, checked against memory once a frame if their pages were written; samplers; EFB copies kept as textures |
+| `runtime/gc_gx_texstore.c` | the table of decoded textures (8192, the least recently drawn given up first) and the pooled surfaces they and the EFB copies are drawn from |
 | `runtime/gc_gx_tev.c` | TEV as one generic pixel shader over the stages' BP words: inputs, compare modes, swap tables, konstants, alpha test |
-| `runtime/gc_gx_d3d.c` | draws on the base's Direct3D 11 device into a 640x528 EFB: viewport, scissor, face culling, depth and blend modes, the TEV shader |
+| `runtime/gc_gx_d3d.c` | draws on the base's Direct3D 11 device into a 640x528 EFB: viewport, scissor, face culling, depth and blend modes; `gc_gx_shader.c` the TEV entries, `gc_gx_submit.c` batches, `gc_gx_pass.c` the display EFB's passes; `gc_gx_interp.c` keeps two scenes, `gc_gx_pair.c` pairs them `gc_gx_blend.c` draws the frames between and `gc_gx_present.c` shows them on a thread of its own (`--present interp`, `--fps`, `--present-thread`) |
 | `runtime/gc_gx_efb.c` | EFB copies: to the XFB the frame (scaled into the base's frame target, shown, the frame's work ends), to a texture a GPU copy; clears |
 | `runtime/gc_gx_shot.c` | `--shot-frames N,N,...`: frames as `shots/frame_NNNN.png` beside the log, with how much is not black; `console_capture_bmp` |
 | `runtime/gc_gx_trace.c` | `GC_GX_TRACE=N`: frame N's draws logged with their state and its EFB copies in place (debugging) |

@@ -22,12 +22,14 @@
 #include "sat_display.h"
 #include "present_cpu.h"
 #include "sat_hooks.h"
+#include "sat_screen.h"
+#include "sat_v2s.h"
 
 u32 sat_v2g_stk[SAT_MAX_W * SAT_MAX_H * 4];
 
-typedef struct { int cmap[4], cm1[4], cm2[4], pr0[4], pr1[4], ra0[4], ra1[4], ofa[4], ofb[4], cm3[4]; } Konst;
+typedef struct { int cmap[4], cm1[4], cm2[4], pr0[4], pr1[4], ra0[4], ra1[4], ofa[4], ofb[4], cm3[4], cm4[4]; } Konst;
 static int g_ready, g_cur, g_held_ok, g_v1ox, g_rb, g_hook_seen, g_logged; /* g_rb: the picture was read back into sat_frame */
-static u32 g_declined[3], g_hook_vb, g_hook_cpu, g_hook_missed, g_probe[SAT_MAX_W * SAT_MAX_H];
+static u32 g_declined[4], g_hook_vb, g_hook_cpu, g_hook_missed, g_probe[SAT_MAX_W * SAT_MAX_H];
 static ID3D11ShaderResourceView *g_v1;
 static ID3D11VertexShader *g_vs;
 static ID3D11PixelShader *g_ps;
@@ -136,7 +138,9 @@ void sat_v2g_consts(const SatV2gFrame *f, int soft)
     k.cm2[0] = (int)((f->clofen >> 6) & 1u), k.cm2[1] = (int)((f->clofsl >> 6) & 1u), k.cm2[2] = (int)f->cram_mask;
     int hires = f->w > 512u, bytes = sat_replay_v1_bytes(), interlace = sat_replay_v1_interlace();
     k.cm2[3] = 1 | (sat_v1g_replay ? 256 : 0) | (sat_v1g_plant() == 3 ? 2 : 0) | (soft ? 4 : 0) | (hires && !bytes ? 8 : 0)
-               | (bytes ? 16 : 0) | (hires ? 32 : 0) | (interlace ? 64 | (sat_replay_v1_parity() << 7) : 0);
+               | (bytes ? 16 : 0) | (hires ? 32 : 0) | (interlace ? 64 | (sat_replay_v1_parity() << 7) : 0) | (sat_v2s_live && !soft ? 512 : 0);
+    u32 pw, grey;
+    if (sat_v2p_panel() && sat_panel_gpu(&pw, &grey)) k.cm4[0] = (int)pw + 1, k.cm4[1] = (int)grey, k.cm4[2] = sat_panel_prio(f->spctl, f->prio); /* ps_comp mixes the panel */
     k.cm3[0] = (int)f->ssh, k.cm3[1] = (int)f->sox, k.cm3[2] = (int)(f->smask >> 1), k.cm3[3] = (int)f->ox;
     for (int i = 0; i < 4; i++) k.pr0[i] = f->prio[i], k.pr1[i] = f->prio[i + 4], k.ra0[i] = f->ratio[i], k.ra1[i] = f->ratio[i + 4];
     for (int i = 0; i < 3; i++) k.ofa[i] = f->off[0][i], k.ofb[i] = f->off[1][i];
@@ -240,17 +244,20 @@ void sat_v2g_shot(const u32 **px, u32 *w, u32 *h)
     *px = g_shot, *w = g_pw, *h = g_ph;
 }
 
-/* Why a list stays on the CPU, asked by sat_v1g_draw before each list (the CPU composes a picture only over a list the CPU
- * drew, so the choice is made there and sat_v2g_begin then declines the picture): 1 Clearer text is on (its picture with
- * the lettering, sat_text.c), 2 the menu panel the presenter draws (sat_panel.c), 4 the game's frame hook drew over one of
- * the last 8 blanks' pictures (sat_hooks.h frame). 0: the GPU. */
+/* sat_v1g_draw asks before each list. Kit screens such as 2v2 and co-op lobbies read robot portraits
+ * from the CPU sprite buffer via sat_v2_sprite, so keep VDP1 on the CPU while a screen is open. */
 int sat_v2g_declines(void)
 {
-    int r = (sat_text_wanted() ? 1 : 0) | (sat_panel_on ? 2 : 0) | (g_hook_seen && sat_vblank_count() - g_hook_vb < 8u ? 4 : 0);
-    for (int i = 0; i < 3; i++) g_declined[i] += (u32)(r >> i) & 1u;
-    if (r & ~g_logged)
-        port_log("vdp2 gpu: from vertical blank %u the CPU draws lists and composes pictures while %s\n", sat_vblank_count(),
-                 r & ~g_logged & 1 ? "Clearer text is on" : r & ~g_logged & 2 ? "the menu panel is on" : "the game's frame hook draws");
+    static const char *const why[] = {"Clearer text is on", "the menu panel is on", "the game's frame hook draws", "a kit screen is open"};
+    int r = (sat_text_wanted() ? 1 : 0) | (sat_panel_frame() && !sat_v2p_panel() ? 2 : 0)
+          | (g_hook_seen && sat_vblank_count() - g_hook_vb < 8u ? 4 : 0) | (sat_screen_on() ? 8 : 0);
+    for (int i = 0; i < 4; i++) {
+        int bit = 1 << i;
+        if (!(r & bit)) continue;
+        g_declined[i]++;
+        if (!(g_logged & bit))
+            port_log("vdp2 gpu: from vertical blank %u the CPU draws lists and composes pictures while %s\n", sat_vblank_count(), why[i]);
+    }
     g_logged |= r;
     return r;
 }
@@ -290,7 +297,7 @@ void sat_v2g_frame(int gpu, u32 ww, u32 h, u32 ox)
 
 void sat_v2g_report(void)
 {
-    port_log("vdp2 gpu: lists kept on the CPU for Clearer text %u, the menu panel %u, the frame hook %u; the hook drew over %u GPU "
+    port_log("vdp2 gpu: lists kept on the CPU for Clearer text %u, the menu panel %u, the frame hook %u, kit screens %u; the hook drew over %u GPU "
              "pictures read back (shown as the CPU's) and %u not (shown without it); %u pictures shown over the last one (read a blank late); %u with Clearer text's stand-ins shown as the CPU's\n",
-             g_declined[0], g_declined[1], g_declined[2], g_hook_cpu, g_hook_missed, g_late_shown, g_text_shown);
+             g_declined[0], g_declined[1], g_declined[2], g_declined[3], g_hook_cpu, g_hook_missed, g_late_shown, g_text_shown);
 }

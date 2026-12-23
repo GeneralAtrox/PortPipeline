@@ -71,7 +71,7 @@ static void fit_budget(void)
     }
 }
 
-static void usage(RewindUsage *u, unsigned seconds)
+static u64 plan(RewindUsage *u, unsigned seconds)
 {
     u64 links = 0, states = 0;
     for (u32 i = 0; i < s_count; ++i) {
@@ -93,4 +93,14 @@ static void usage(RewindUsage *u, unsigned seconds)
     if (state + gpu && points > (limit - fixed) / (state + gpu)) points = (limit - fixed) / (state + gpu);
     u->estimated_ram = fixed + points * state;
     u->estimated_gpu = points * gpu;
+    return points;
+}
+
+static void usage(RewindUsage *u, unsigned seconds) { (void)plan(u, seconds); }
+
+/* How many restart points the chosen window will hold at once */
+static u32 planned_points(void)
+{
+    RewindUsage u = {0};
+    return (u32)plan(&u, rewind_seconds());
 }

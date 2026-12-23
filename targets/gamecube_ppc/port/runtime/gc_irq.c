@@ -21,6 +21,7 @@
 #include "gc.h"
 #include "base.h"
 #include "host.h"
+#include "play_stats.h"
 
 #define DEFER_CALLS 256u
 #define STORM 2000u
@@ -122,7 +123,41 @@ static u64 deadline(void)
     return at;
 }
 
-static u32 s_jumps;
+static u32 s_jumps, s_yields;
+
+/* The host's sleeps while the guest waits. They are no part of a tick's work (play_stats_idle). */
+static u64 s_idle_ticks;
+u64 gc_idle_ticks(void) { return s_idle_ticks; }
+
+static void idle_sleep(u64 us)
+{
+    LARGE_INTEGER a, b;
+    QueryPerformanceCounter(&a);
+    play_stats_idle(1);
+    if (us) pace_sleep_us(us);
+    else host_sleep_ms(0);
+    play_stats_idle(0);
+    QueryPerformanceCounter(&b);
+    s_idle_ticks += (u64)(b.QuadPart - a.QuadPart);
+}
+
+/* A game that polls VIGetRetraceCount in a tight loop burns the core until the retrace. The host gives it up between two
+ * polls instead, for a short while and never past the next device event: time runs as it would have, no clock moves
+ * and nothing is delivered early. Live runs at normal speed only; a replay of a state counts the same polls. */
+#define YIELD_MAX_US 500u
+#define YIELD_EARLY_US 150u /* woken this long before the event: the last stretch spins, so it is taken on time */
+static void poll_yield(void)
+{
+    if (!s_ee || s_frame || s_later || s_dec_due || pending() || !gc_call_getter_loop()) return;
+    u32 pct = port_game_speed_paced();
+    s64 left = (s64)(deadline() - gc_wall_time());
+    if (left <= 0 || !pct) return;
+    u64 us = (u64)left * 100000000u / ((u64)GC_TB_HZ * pct);
+    if (us <= YIELD_EARLY_US + 50u) return;
+    us -= YIELD_EARLY_US;
+    idle_sleep(us < YIELD_MAX_US ? us : YIELD_MAX_US);
+    s_yields++;
+}
 
 /* A busy wait can call SDK functions instead of using an empty loop.
  * At a regular call poll, move time only as far as the next device event.
@@ -230,6 +265,8 @@ int gc_irq_poll(void)
     if (host_fixed_clock() && !gc_rewind_test_clock) fixed_wait();
     if (!gc_irq_ready && port_speed_rate() > 4u && !gc_state_busy() && !host_fixed_clock() && !gc_rewind_test_clock)
         poll_wait();
+    else if (!gc_irq_ready && port_speed_rate() == 1u && !gc_state_busy() && !host_fixed_clock() && !gc_rewind_test_clock)
+        poll_yield();
     gc_irq_ready = 0;
     if (s_later && gc_call_count() >= s_later_due) {
         u32 c = s_later;
@@ -299,13 +336,13 @@ void gc_spin(void)
     if (wait_ms >= 2) {
         s_sleeps++;
         if (pct != 100u && wait_ms > 10u) wait_ms = 10u;
-        pace_sleep_us((wait_ms - 1u) * 1000u);
+        idle_sleep((wait_ms - 1u) * 1000u);
         if (pct != 100u) gfx_pump_mine();
     } else {
         /* The nearest deadline now includes DVD. Avoid spinning on a
          * sub-millisecond remainder until the next interrupt. */
-        if ((s64)(at - now) > (s64)(GC_TB_HZ / 1000000u) && pct == 100u) pace_sleep_us((at - now) * 1000000u / GC_TB_HZ);
-        else host_sleep_ms(0);
+        if ((s64)(at - now) > (s64)(GC_TB_HZ / 1000000u) && pct == 100u) idle_sleep((at - now) * 1000000u / GC_TB_HZ);
+        else idle_sleep(0);
     }
 }
 
@@ -347,6 +384,7 @@ void gc_irq_report(void)
     sprintf_s(line + n, sizeof line - n, "; decrementer x%u; spins %u (%u slept); EE %d; handler active %d; masked %04x",
               s_dec_taken, s_spins, s_sleeps, s_ee, s_frame != NULL, s_storm_mask);
     port_log("%s\n", line);
+    if (s_yields) port_log("irq: %u short sleeps in loops that poll the retrace count\n", s_yields);
     if (s_jumps) port_log("irq: %u status waits advanced toward the next deadline\n", s_jumps);
 }
 

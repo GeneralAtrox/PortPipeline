@@ -3,6 +3,7 @@
 #include "frame_capture.h"
 #include "shader.h"
 #include "scene_radar.h"
+#include "wide_check.h"
 #include <d3d11_1.h>
 
 int msaa=1;
@@ -229,8 +230,7 @@ static void clear_margins(ID3D11DeviceContext *ctx,ID3D11RenderTargetView *targe
     LONG w=(LONG)width,h=(LONG)height;
     LONG x=(LONG)((float)w*(1-1/fmaxf(wide,1))/2),y=(LONG)((float)h*(1-1/fmaxf(tall,1))/2);
     D3D11_RECT r[4]={{0,0,x,h},{w-x,0,w,h},{0,0,w,y},{0,h-y,w,h}};
-    const float black[]={0,0,0,1};
-    ID3D11DeviceContext1_ClearView(one,(ID3D11View *)target,black,r,4);
+    ID3D11DeviceContext1_ClearView(one,(ID3D11View *)target,wide_check_clear_rgba(),r,4);
     ID3D11DeviceContext1_Release(one);
 }
 static void keep(ID3D11DeviceContext *ctx,u32 image) {
@@ -254,12 +254,12 @@ void rdp_draw(Frame *f) {
     ID3D11DeviceContext *ctx=g_gfx.ctx;
     ID3D11RenderTargetView *target=rtv?rtv:g_gfx.draw_rtv;
     D3D11_VIEWPORT vp={0,0,(float)width,(float)height,0,1};
-    const float black[]={0,0,0,1};
     ID3D11DeviceContext_OMSetRenderTargets(ctx,1,&target,zview);
     ID3D11DeviceContext_ClearDepthStencilView(ctx,zview,D3D11_CLEAR_DEPTH|D3D11_CLEAR_STENCIL,1,0);
-    if (!restore(ctx,f->image)) ID3D11DeviceContext_ClearRenderTargetView(ctx,target,black);
+    if (!restore(ctx,f->image)) ID3D11DeviceContext_ClearRenderTargetView(ctx,target,wide_check_clear_rgba());
     else clear_margins(ctx,target);
     if (!f->count) return;
+    if (g_wide_check) n64_wide_check(f);
     D3D11_BOX box={0,0,0,f->count*sizeof(Vertex),1,1};
     ID3D11DeviceContext_UpdateSubresource(ctx,(ID3D11Resource *)buf[0],0,&box,f->v,0,0);
     box.right=f->used*4;

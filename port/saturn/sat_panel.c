@@ -23,6 +23,7 @@
 #include "sat_game.h"
 #include "present_cpu.h"
 #include "sat_vdp.h"
+#include "sat_gpu.h"
 
 int sat_panel_on;
 u32 sat_panel_seen = ~0u - 64u; /* the vertical blank of the last panel command */
@@ -59,6 +60,18 @@ void sat_panel_mark(u32 pmod, u32 colr)
 
 int sat_panel_frame(void) { return sat_panel_on && sat_vblank_count() - sat_panel_seen < 4u; }
 
+/* for the GPU's compose (sat_v2g.c), which mixes the panel at the target's own pixels: its word and grey (the presenter's d) */
+int sat_panel_gpu(u32 *word, u32 *grey) { return *word = P.color, *grey = (g_flag >> 24) * 2u - 2u, sat_panel_frame(); }
+
+/* its sprite priority number (an RGB word: register 0; else the type's priority bits, as spr_dot reads them) */
+int sat_panel_prio(u32 spctl, const int *prio)
+{
+    static const u8 sh[8] = {14, 13, 14, 13, 13, 12, 12, 12}, mk[8] = {3, 7, 1, 3, 3, 7, 7, 7};
+    u32 t = spctl & 15u;
+    if ((spctl & 0x20u) && (P.color & 0x8000u)) return prio[0];
+    return t < 8u ? prio[(P.color >> sh[t]) & mk[t]] : prio[(P.color >> 7) & 1u];
+}
+
 /* a kit screen's panel (sat_screen.c) at the dot (x, y) of the Saturn's screen: as the presenter mixes the game's panel,
  * or the game's mesh (one dot in two the panel's colour) when the shader is off */
 u32 sat_panel_mix(u32 rgb, u32 x, u32 y)
@@ -85,6 +98,8 @@ u32 sat_panel_dot(u32 (*word)(u32 x, u32 y), u32 x, u32 y, u32 rgb, int spr_pr, 
 void sat_panel_start(int play_run) { (void)play_run, (void)g_want; }
 void sat_panel_mark(u32 pmod, u32 colr) { (void)pmod, (void)colr; }
 int sat_panel_frame(void) { return 0; }
+int sat_panel_gpu(u32 *word, u32 *grey) { return *word = *grey = 0u, 0; }
+int sat_panel_prio(u32 spctl, const int *prio) { return (void)spctl, (void)prio, 0; }
 u32 sat_panel_mix(u32 rgb, u32 x, u32 y) { return (x + y) & 1u ? 0x101010u : rgb; }
 u32 sat_panel_dot(u32 (*word)(u32 x, u32 y), u32 x, u32 y, u32 rgb, int spr_pr, int pn, u32 under, u32 left)
 {

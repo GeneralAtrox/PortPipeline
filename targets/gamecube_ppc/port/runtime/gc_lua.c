@@ -9,7 +9,10 @@ enum { OWNER = 0x4c55414d };
 u8 *mod_ram(u32 address, u32 length)
 {
     if (address - 0x80000000u >= GC_MEM1_SIZE) return NULL;
-    return gc_ram(address, length);
+    /* A mod keeps its patches' pointers and writes through them later, unseen: its pages always count as changed */
+    u8 *p = gc_ram(address, length);
+    if (p) gc_pages_pin((u32)(p - gc_mem1), length);
+    return p;
 }
 
 #include "mod_bind.h"

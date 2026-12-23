@@ -17,6 +17,11 @@ u32 gx_bp_count(u32 reg) { return s_bp_count[reg & 0xFFu]; }
 static u32 s_cp_writes, s_xf_writes, s_bp_writes, s_draw_done, s_tokens;
 static u32 s_pe_pending;
 
+/* The BP registers gx_tev_constants reads, a bit each: 0x00, 0x28..0x3f, 0x41..0x43, 0x59, 0x88..0x8b, 0xa8..0xab,
+ * 0xc0..0xdf, 0xe8..0xf3, 0xf6..0xfd (0xe0..0xe7 name two registers each and are compared where they are stored) */
+static const u32 k_tev_bp[8] = {0x00000001u, 0xFFFFFF00u, 0x0200000Eu, 0, 0x00000F00u, 0x00000F00u, 0xFFFFFFFFu, 0x3FCFFF00u};
+u32 gx_tev_gen; /* moves when a register the TEV constants come from changes */
+
 void gx_cp_write(u32 reg, u32 v)
 {
     g_gx.cp[reg & 0xFFu] = v;
@@ -42,7 +47,10 @@ static void xf_watch(u32 addr, u32 v)
 void gx_xf_write(u32 addr, u32 v)
 {
     xf_watch(addr, v);
-    if (addr < sizeof g_gx.xf / sizeof g_gx.xf[0]) g_gx.xf[addr] = v;
+    if (addr < sizeof g_gx.xf / sizeof g_gx.xf[0]) {
+        if ((addr == 0x101Au || addr == 0x101Du || addr == 0x103Fu) && g_gx.xf[addr] != v) gx_tev_gen++; /* gx_tev_constants */
+        g_gx.xf[addr] = v;
+    }
     s_xf_writes++;
 }
 
@@ -55,6 +63,7 @@ void gx_bp_write(u32 v)
         val = (g_gx.bp[reg] & ~mask) | (val & mask);
         g_gx.bp[0xFE] = 0;
     }
+    if (g_gx.bp[reg] != val && (k_tev_bp[reg >> 5] >> (reg & 31u) & 1u)) gx_tev_gen++;
     g_gx.bp[reg] = val;
     s_bp_writes++;
     s_bp_count[reg]++;
@@ -78,9 +87,12 @@ void gx_bp_write(u32 v)
     case 0x64u: case 0x65u: gx_tmem_bp(reg, val); break;
     case 0x66u: gx_tex_invalidate(); break;
     case 0xE0u: case 0xE1u: case 0xE2u: case 0xE3u: case 0xE4u: case 0xE5u: case 0xE6u: case 0xE7u:
-        if (val >> 23 & 1u) g_gx.tev_kon[reg - 0xE0u] = val; /* bit 23: a konstant colour, else a colour register */
-        else g_gx.tev_reg[reg - 0xE0u] = val;
+    {
+        u32 *to = (val >> 23 & 1u ? g_gx.tev_kon : g_gx.tev_reg) + (reg - 0xE0u); /* bit 23: a konstant colour, else a colour register */
+        if (*to != val) gx_tev_gen++;
+        *to = val;
         break;
+    }
     default: break;
     }
 }
@@ -165,5 +177,6 @@ void gx_state_report(void)
 
 void gc_state_gx_state(GcState *s)
 {
+    gx_tev_gen++;
     GC_FIELD(g_gx); GC_FIELD(s_bp_count); GC_FIELD(s_pe_pending);
 }

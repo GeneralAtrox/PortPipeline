@@ -26,6 +26,7 @@ int sat_v1g_option(const char *arg, const char *value); /* --vdp1, --vdp1-scale,
 int sat_v1g_wanted(void);                      /* --vdp1 gpu: the device is opened even with no window */
 int sat_gpu_batch(void);                       /* sat_video.c: a play run's picture on the GPU under one take of gfx_lock; 1 if taken */
 void sat_gpu_batch_end(int taken);
+void sat_v1g_play_start(int play_run);        /* game.json vdp1 "gpu": on in a play run with no --vdp1 */
 int sat_v1g_on(void);                          /* wanted, a device, and the game has not touched its framebuffer */
 int sat_v1g_draw(u8 *guest_fb, u8 *wide_fb);   /* sat_vdp1.c: 1 if the list was drawn on the GPU (not on the CPU) */
 extern int sat_v1g_listing;                    /* the list being walked is recorded for the GPU (sat_vdp1.c) */
@@ -117,8 +118,8 @@ void sat_v2g_end(const SatV2gFrame *f);        /* the stack is written: compose 
 int sat_v2g_post(int current, u32 w, u32 h, u32 vb, u32 sw); /* sat_wide.c: 1 if a GPU picture was posted */
 void sat_v2g_hold(void);                       /* sat_inb.c: the picture just composed is held back a blank */
 void sat_v2g_shot(const u32 **px, u32 *w, u32 *h); /* sat_video.c: the picture for a shot (the GPU's read back) */
-/* a feature the GPU's picture cannot carry yet, so the list is drawn and the picture composed on the CPU (sat_v1g_draw asks
- * before each list; sat_v2g_begin then declines its picture): 1 Clearer text, 2 the menu panel, 4 the game's frame hook drew lately */
+/* sat_v1g_draw keeps the list on the CPU for any set bit: 1 Clearer text, 2 CPU menu panel,
+ * 4 recent frame hook drawing, 8 open kit screen. */
 int sat_v2g_declines(void);
 void sat_v2g_frame(int gpu, u32 ww, u32 h, u32 ox); /* sat_vdp2.c, after a compose: the game's frame hook, watched */
 void sat_v2g_report(void);                     /* sat_v1g_report: the log's line at exit */
@@ -134,6 +135,10 @@ int sat_v2g_drew(void);                        /* the hook drew over one of the 
 /* sat_v2p.c: VDP2's planes composed on the GPU too (--vdp2 gpu|soft|check, --vdp2-plant N, game.json "vdp2") */
 int sat_v2p_option(const char *arg, const char *value);
 int sat_v2p_wanted(void);                      /* gpu or check: the device is opened even with no window */
+int sat_v2p_panel(void);                       /* the menu panel is mixed in ps_comp (sat_v2s.c), not drawn by the CPU */
+void sat_v2p_play_start(int play_run);         /* game.json vdp2 "resolution": on in a play run with no --vdp2 (sat_v2s.c) */
+int sat_panel_gpu(u32 *word, u32 *grey);       /* sat_panel.c: the panel shows; its sprite word and grey */
+int sat_panel_prio(u32 spctl, const int *prio); /* its priority number as a sprite */
 void sat_v2p_hold(void);                     /* --vdp2 check: wait for the shaders (at most 2 minutes), so every picture is compared */
 int sat_v2p_begin(u32 w, int ready);           /* sat_v2g_begin, locked: 2 this picture's planes on the GPU, 6 checked, 0 not */
 void sat_v2p_draw(const SatV2gFrame *f, int how); /* sat_vdp2.c: compose them (how: sat_v2g_begin's answer) */

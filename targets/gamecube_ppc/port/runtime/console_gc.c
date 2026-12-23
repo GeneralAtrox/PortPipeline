@@ -5,30 +5,65 @@
 #include <windows.h>
 #include <string.h>
 #include "gc_gx_fcap.h"
+#include "gc_gx_interp.h"
 #include "console.h"
 #include "region_guard.h"
 #include "scene_json.h"
 #include "scene_dump.h"
 #include "present.h"
+#include "play_stats.h"
 #include "gc_mod_config.h"
 #ifdef GC_LUA_MODS
 #include "lua_mods.h"
 void gc_lua_capture(void);
 #endif
 
-const PortConsole port_console = {"gamecube", "GameCube", gc_game_name, "gamecube kit 0", 640u, 480u, 60u, PORT_CONSOLE_FCAP | PORT_CONSOLE_SPEED | PORT_CONSOLE_STATE_REPLAY, 2u,
+const PortConsole port_console = {"gamecube", "GameCube", gc_game_name, "gamecube kit 0", 640u, 480u, 60u, PORT_CONSOLE_FCAP | PORT_CONSOLE_FPSCAP | PORT_CONSOLE_SPEED | PORT_CONSOLE_STATE_REPLAY, 2u,
                                   "the kit has no fixed-clock replay yet"};
 const PortOptions port_console_options = {NULL, 0u};
 
 u32 port_vblank_count(void) { return gc_frame_number(); }
-int port_extra_drawing(void) { return 0; }
+int port_extra_drawing(void) { return gfx_on_present_thread(); }
+
+/* A game that copies to the XFB every second retrace (Skies) shows 30 frames a second by design. The play summary would
+ * score each of its gaps as a missed 60 fps slot, so it is told the game's own rate. A 60 fps game that falls behind also
+ * takes two retraces a frame, and must keep its 60 fps bar: a frame counts as slow by design only if its work, the
+ * host's sleeps left out, would have fitted in fewer retraces than it took. The rate changes after CADENCE_RUN frames
+ * that agree. Nothing here reaches the guest. */
+#define CADENCE_RUN 20u
+static u32 s_cadence = 1;
+u32 gc_cadence(void) { return s_cadence; }
+
+void gc_cadence_frame(void)
+{
+    static u32 last_retrace, candidate, run;
+    static u64 last_at, last_idle;
+    LARGE_INTEGER t, f;
+    if (host_fixed_clock()) return;
+    QueryPerformanceCounter(&t);
+    QueryPerformanceFrequency(&f);
+    u32 retrace = gc_vi_retraces(), took = retrace - last_retrace;
+    u64 idle = gc_idle_ticks(), span = (u64)t.QuadPart - last_at, slept = idle - last_idle;
+    int first = !last_at;
+    last_retrace = retrace, last_at = (u64)t.QuadPart, last_idle = idle;
+    if (first || port_speed_rate() != 1u || !took || took > 4u) { run = 0; return; }
+    u64 work = span > slept ? span - slept : 0;
+    if (took > 1u && work * 60u >= (took - 1u) * (u64)f.QuadPart) return; /* it could not have come sooner: no evidence */
+    run = took == candidate ? run + 1u : 1u;
+    candidate = took;
+    if (run < CADENCE_RUN || s_cadence == took) return;
+    s_cadence = took;
+    play_stats_cadence(60u / took);
+    port_log("gc: the game shows a frame every %u retrace(s), %u a second; the play summary counts late frames at that rate\n",
+             took, 60u / took);
+}
 
 /* MEM1 is big-endian: a 2-, 4- or 8-byte scalar is handed over byte-reversed */
 const u8 *console_guest_ptr(u32 addr, u32 size)
 {
     static u8 scratch[8][16];
     static unsigned next;
-    const u8 *p = gc_ram(addr, size);
+    const u8 *p = gc_ram_read(addr, size);
     if (!p || !size || addr < 0x80000000u) return NULL;
     if (size != 2 && size != 4 && size != 8) return p;
     {
@@ -68,6 +103,7 @@ void console_view(PortView *v)
     v->frame_w = g_gfx.frame_w;
     v->frame_h = g_gfx.frame_h;
     v->presented_fps = (float)gfx_presented_fps();
+    v->interp = extra_interp();
 }
 
 void console_watch(u32 word, u32 tick) { (void)word, (void)tick; }
@@ -133,7 +169,9 @@ int console_present_option(const char *arg, const char *value)
 }
 void console_present_over(void *back_buffer) { (void)back_buffer; }
 void console_present_release(void) {}
-void extra_set_interp(int on) { (void)on; }
-int extra_interp(void) { return 0; }
-void extra_set_fps(unsigned fps) { (void)fps; }
-unsigned extra_fps(void) { return 0; }
+/* In-between frames: --present and --fps, and the menu's cap (gc_gx_interp.c). The next XFB copy takes a change up: it
+ * starts the thread that shows them (gc_gx_present.c) the first time a live run has room for one. */
+void extra_set_interp(int on) { gx_interp_set(on); }
+int extra_interp(void) { return gx_interp_wanted(); }
+void extra_set_fps(unsigned fps) { gx_interp_set_fps(fps); }
+unsigned extra_fps(void) { return gx_interp_fps(); }

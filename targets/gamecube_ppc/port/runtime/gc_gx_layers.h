@@ -67,14 +67,17 @@ int gx_overlay_add(u32 owner, GxOverlayFn fn)
     return 1;
 }
 
-void gx_overlay_draw(void)
+int gx_overlay_draw(void)
 {
     u32 rect[4];
     gfx_lock();
+    u64 before = g_present_draws + g_present_copies;
     gfx_screen_rect(g_gfx.frame_w, g_gfx.frame_h, g_gfx.wide_k, g_gfx.tall_k, rect);
     for (unsigned i = 0; i < gx_overlay_count; i++)
         overlays[i].draw(g_gfx.dev, g_gfx.ctx, g_gfx.frame_rtv, rect, overlays[i].ctx);
+    int drew = g_present_draws + g_present_copies != before;
     gfx_unlock();
+    return drew;
 }
 
 void gx_display_remove(u32 owner)

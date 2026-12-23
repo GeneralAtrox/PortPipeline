@@ -82,6 +82,7 @@ static int restore(Machine *p)
     gc_rewind_barrier();
     memcpy(gc_mem1, p->ram, GC_MEM1_SIZE);
     memcpy(gc_aram, p->ram + GC_MEM1_SIZE, GC_ARAM_SIZE);
+    gc_pages_mark(0, GC_MEM1_SIZE);
     gc_devices(&state);
     gc_rel_restore(p->rels);
     gc_thread_restore(p->threads);

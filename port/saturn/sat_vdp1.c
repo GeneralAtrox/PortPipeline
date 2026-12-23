@@ -390,7 +390,8 @@ void sat_v1_begin(u8 *fb)
 }
 
 /* one command: a drawing, or a clip or local-coordinate command that sets the state for the ones after it */
-void sat_v1_cmd(u32 cmd, u32 ctrl) { sat_v1g_listing ? sat_v1g_cmd(cmd, ctrl) : draw_cmd(cmd, ctrl); }
+void sat_v1_cmd(u32 cmd, u32 ctrl) /* the GPU's walk marks the menu panel too: its next lists go to the CPU (sat_v2g_declines) */
+{ if (sat_v1g_listing) sat_panel_mark(v1w(cmd + 4u), (u16)v1w(cmd + 6u)), sat_v1g_cmd(cmd, ctrl); else draw_cmd(cmd, ctrl); }
 
 int sat_v1_first_band(void) { return !g_by0 && !g_scan; }
 /* sat_vdp1_list.c: this thread's walk writes rows y0..y1; scan 1: it only finds the lettering (sat_text.c), -1 as it was */

@@ -48,6 +48,7 @@ int sat_video_headless(void) { return g_headless; }
  * (what the scene dump's replay command asks for; the Dreamcast kit's names). --dump-ram on adds the work RAM there. */
 static u32 g_dump_at[60];
 static unsigned g_dump_n, g_dump_next;
+static int g_shot_presented; /* --shot-presented on (a test aid): with no window and no showing thread, shots are the presenter's output */
 static int g_dump_ram; /* --dump-ram on: each dump also writes DIR/ram_NNNNNN.bin, low then high work RAM (as the guest holds
                           them), for comparing a game's state between runs (a test aid) */
 static char g_dump_dir[260] = ".";
@@ -57,6 +58,10 @@ int sat_video_dump_option(const char *arg, const char *value)
     if (!value) return 0;
     if (!strcmp(arg, "--dump-dir")) {
         strncpy(g_dump_dir, value, sizeof g_dump_dir - 1);
+        return 2;
+    }
+    if (!strcmp(arg, "--shot-presented")) {
+        g_shot_presented = !strcmp(value, "on");
         return 2;
     }
     if (!strcmp(arg, "--dump-ram")) {
@@ -77,7 +82,7 @@ int sat_video_dump_option(const char *arg, const char *value)
 
 void sat_video_init(void)
 {
-    int dev = !g_headless || g_work_on || sat_v1g_wanted() || sat_v2p_wanted(); /* --vdp1 gpu, --vdp2 gpu draw on the device, window or not */
+    int dev = !g_headless || g_work_on || g_shot_presented || sat_v1g_wanted() || sat_v2p_wanted(); /* --vdp1 gpu, --vdp2 gpu draw on the device, window or not */
     if (sat_v2p_wanted()) sat_gpu_warm();
     if (dev && !cpu_present_open())
         port_log("video: no window; the run goes on without a picture\n");
@@ -187,7 +192,7 @@ void sat_gpu_batch_end(int taken) { if (taken) gfx_batch(0); }
 
 static int write_picture(const char *path, const u32 *pic, u32 *w, u32 *h)
 {
-    if ((sat_display.resolution || sat_display.enabled) && !g_headless && !cpu_present_threaded() &&
+    if ((sat_display.resolution || sat_display.enabled) && (!g_headless || g_shot_presented) && !cpu_present_threaded() &&
         sat_display_png(path, w, h)) return 1;
     return sat_png_write(path, pic, *w, *h);
 }
@@ -220,10 +225,10 @@ void sat_present(void)
     pw = sat_frame_w, ph = sat_frame_h;
     scr = sat_screen_make(&pic, &pw, &ph); /* a kit screen is up (sat_screen.c): its picture, -1 not made yet */
     if (scr) {
-        if (scr > 0 && (!g_headless || g_work_on)) sat_screen_post(sat_vblank_count());
+        if (scr > 0 && (!g_headless || g_work_on || g_shot_presented)) sat_screen_post(sat_vblank_count());
     } else if (sat_inb_live()) {
         sat_inb_post(); /* shown a blank later, after the in-between frames (sat_inb.c) */
-    } else if (!g_headless || g_work_on) {
+    } else if (!g_headless || g_work_on || g_shot_presented) {
         sat_wide_post(sat_frame, sat_frame_w, sat_frame_h, sat_vblank_count());
     }
     if (g_shot_pending && sat_vblank_count() >= g_shot_vb) {

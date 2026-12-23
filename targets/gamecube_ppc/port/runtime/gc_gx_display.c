@@ -2,6 +2,8 @@
  * always use the primary target. The display pass consumes the same batched render state. */
 #include <string.h>
 #include "gc_gx_display.h"
+#include "gc_gx_texstore.h"
+#include "gc_gx_interp.h"
 #include "base.h"
 
 GxProjectionFn gx_proj_hook;
@@ -67,47 +69,43 @@ static int forked;
 
 static void drop_copy(DisplayCopy *copy)
 {
-    DROP(ID3D11ShaderResourceView, copy->view);
-    DROP(ID3D11Texture2D, copy->tex);
+    gx_surface_give(&copy->tex, &copy->view);
 }
 
 #include "gc_gx_between.h"
 
-static void copy_surface(DisplayCopy *copy, ID3D11Texture2D *source, const D3D11_BOX *rect)
+/* Returns the rectangle in the display's pixels */
+static D3D11_BOX copy_surface(DisplayCopy *copy, ID3D11Texture2D *source, const D3D11_BOX *rect)
 {
     D3D11_BOX box = {(u32)((f32)rect->left * xscale + 0.5f), (u32)((f32)rect->top * yscale + 0.5f), 0,
                      (u32)((f32)rect->right * xscale + 0.5f), (u32)((f32)rect->bottom * yscale + 0.5f), 1};
     u32 w = box.right - box.left, h = box.bottom - box.top;
     /* With a fractional widescreen scale, moving the rectangle by one native
      * pixel can resize only its mirror. Rebind even if the native SRV survives. */
-    if (copy->tex && (copy->shared || copy->w != w || copy->h != h)) {
+    if (copy->tex && (copy->shared || copy->w != w || copy->h != h || gx_surface_held(copy->view))) {
         gx_submit_invalidate();
         drop_copy(copy);
     }
-    if (!w || !h) return; /* subpixel copy: bind the native SRV */
+    if (!w || !h) return box; /* subpixel copy: bind the native SRV */
     copy->shared = 0;
     if (!copy->tex) {
-        D3D11_TEXTURE2D_DESC d = {0};
-        d.Width = w, d.Height = h, d.MipLevels = d.ArraySize = d.SampleDesc.Count = 1;
-        d.Format = DXGI_FORMAT_R8G8B8A8_UNORM, d.BindFlags = D3D11_BIND_SHADER_RESOURCE;
-        if (FAILED(ID3D11Device_CreateTexture2D(g_gfx.dev, &d, NULL, &copy->tex)) ||
-            FAILED(ID3D11Device_CreateShaderResourceView(g_gfx.dev, (ID3D11Resource *)copy->tex, NULL, &copy->view))) {
-            drop_copy(copy);
-            return;
-        }
+        if (!gx_surface_take(w, h, 1, &copy->tex, &copy->view)) return box;
         copy->w = w, copy->h = h;
     }
     if (resolve) ID3D11DeviceContext_ResolveSubresource(g_gfx.ctx, (ID3D11Resource *)resolve, 0,
                                                        (ID3D11Resource *)source, 0, DXGI_FORMAT_R8G8B8A8_UNORM);
     ID3D11DeviceContext_CopySubresourceRegion(g_gfx.ctx, (ID3D11Resource *)copy->tex, 0, 0, 0, 0,
                                              (ID3D11Resource *)(resolve ? resolve : source), 0, &box);
+    return box;
 }
 
 void gx_display_copy(u32 slot, const D3D11_BOX *rect)
 {
     if (slot >= _countof(copies) || (forked && !gx_scene_hook)) return;
+    gx_submit_sync(); /* pending draws belong in this copy, or sample the slot's last one */
     fork_copies &= ~(1ull << slot);
-    copy_surface(copies + slot, color, rect);
+    D3D11_BOX box = copy_surface(copies + slot, color, rect);
+    gx_interp_copy(copies[slot].view, &box);
     fork_copies |= 1ull << slot;
     if (collecting) {
         copy_surface(between_copies + slot, between_color, rect);
@@ -133,6 +131,8 @@ void gx_display_bind(ID3D11ShaderResourceView *const primary[8])
 
 static void release_targets(void)
 {
+    gx_pass_drop();
+    gx_interp_drop();
     between_release();
     substituted = 0;
     memset(gx_display_maps, 0, sizeof gx_display_maps);
@@ -176,7 +176,7 @@ static int create(u32 w, u32 h)
 
 int gx_display_pending(void)
 {
-    return gx_display_rt || standby || gx_proj_hook || gx_draw_skip_hook || gx_scene_hook || scale != 1 || requested_samples > 1;
+    return gx_display_rt || standby || gx_interp_wanted() || gx_proj_hook || gx_draw_skip_hook || gx_scene_hook || scale != 1 || requested_samples > 1;
 }
 
 /* Called at startup and at the XFB boundary after the menu picks for the next frame. */
@@ -188,7 +188,8 @@ static void prepare_targets(void)
     if (!w || !h) return;
     if (w > 16384u) w = 16384u;
     if (h > 16384u) h = 16384u;
-    if (wide == 1 && w == GX_EFB_W && h == GX_EFB_H && requested_samples == 1 && !gx_draw_skip_hook && !gx_scene_hook) {
+    if (wide == 1 && w == GX_EFB_W && h == GX_EFB_H && requested_samples == 1 && !gx_draw_skip_hook && !gx_scene_hook &&
+        !gx_interp_wanted()) {
         if (color) release_targets();
         last_w = 0;
         return;
@@ -216,7 +217,8 @@ static void prepare_targets(void)
 }
 
 /* At native size the two passes would be identical up to the first
- * suppressed draw. Keep the allocation, but avoid redrawing the whole game. */
+ * suppressed draw. Keep the allocation, but avoid redrawing the whole game.
+ * A scene kept for in-between frames needs its display draws from the first. */
 void gx_display_begin(void)
 {
     if (standby) gx_display_rt = standby, standby = NULL;
@@ -224,7 +226,8 @@ void gx_display_begin(void)
     collecting = requested = moved = showing = filtered = 0;
     forked = 0;
     fork_copies = 0;
-    if ((gx_draw_skip_hook || gx_scene_hook) && gx_display_rt && !(gx_proj_hook && g_gfx.wide_k > 1) && !resolve && xscale == 1 && yscale == 1)
+    if ((gx_draw_skip_hook || gx_scene_hook) && gx_display_rt && !(gx_proj_hook && g_gfx.wide_k > 1) && !resolve && xscale == 1 && yscale == 1 &&
+        !gx_interp_wanted())
         standby = gx_display_rt, gx_display_rt = NULL;
 }
 
@@ -300,7 +303,10 @@ void gx_display_prepare(const GxVtx *v, u32 count, u64 key)
     int skip = gx_draw_skip_hook && gx_draw_skip_hook(key, v, count, skip_ctx);
     /* A filtered card will be replaced by an overlay at the XFB boundary.
      * Keep the complete image for both fields in this case. */
-    if (skip) filtered = 1;
+    if (skip) {
+        filtered = 1;
+        gx_interp_break("an add-on draws over the picture");
+    }
     GxScenePass pass = {0};
     if (gx_scene_hook && !skip) pass = gx_scene_hook(key, v, count);
     skip |= pass.skip;
@@ -320,6 +326,7 @@ void gx_display_prepare(const GxVtx *v, u32 count, u64 key)
     if (requested && !collecting) between_begin();
     if (pass.insert) {
         gx_submit_invalidate();
+        gx_interp_break("an add-on drew into the picture");
         pass.insert();
     }
     if (clip != pillarbox || skip != skip_display) gx_submit_flush();
@@ -327,49 +334,44 @@ void gx_display_prepare(const GxVtx *v, u32 count, u64 key)
     pillarbox = clip;
 }
 
-void gx_display_draw(const GxVtx *vertices, u32 n, ID3D11RenderTargetView *rt,
+ID3D11RenderTargetView *gx_display_target(int bitwise, int between, ID3D11DepthStencilView **depth)
+{
+    *depth = between ? gx_between_depth : gx_display_depth;
+    return between ? bitwise ? between_logic : gx_between_rt : bitwise ? logic : gx_display_rt;
+}
+
+void gx_display_draw(const GxVtx *vertices, u32 n, const GxPipeline *state, const u32 *words, u32 serial,
                      const D3D11_VIEWPORT *view, const D3D11_RECT *sc)
 {
     if (skip_display) return;
-    ID3D11DeviceContext *c = g_gfx.ctx;
-    ID3D11RenderTargetView *target = rt == gx_logic_rtv ? logic : gx_display_rt;
-    D3D11_VIEWPORT vp = *view;
-    D3D11_RECT box = *sc;
-    GxVtx *dst = gx_submit_map(n);
-    if (!dst) return;
-    memcpy(dst, vertices, n * sizeof *dst);
-    gx_submit_unmap();
+    GxPacket p = {*state, *view, *sc, 0, n, 0, (u8)(state->rt == gx_logic_rtv), 0};
     if (pillarbox && gx_proj_hook == gx_hor_plus) {
         /* Keep sub-viewports and their scissors on one centred HUD canvas. */
         const f32 mid = GX_EFB_W * 0.5f, k = g_gfx.wide_k;
-        vp.TopLeftX = mid + (vp.TopLeftX - mid) / k;
-        vp.Width /= k;
-        gx_display_rect(&vp, NULL);
-        box.left = (LONG)((mid + ((f32)sc->left - mid) / k) * xscale + 0.5f);
-        box.right = (LONG)((mid + ((f32)sc->right - mid) / k) * xscale + 0.5f);
-        box.top = (LONG)((f32)sc->top * yscale + 0.5f);
-        box.bottom = (LONG)((f32)sc->bottom * yscale + 0.5f);
+        p.view.TopLeftX = mid + (p.view.TopLeftX - mid) / k;
+        p.view.Width /= k;
+        gx_display_rect(&p.view, NULL);
+        p.box.left = (LONG)((mid + ((f32)sc->left - mid) / k) * xscale + 0.5f);
+        p.box.right = (LONG)((mid + ((f32)sc->right - mid) / k) * xscale + 0.5f);
+        p.box.top = (LONG)((f32)sc->top * yscale + 0.5f);
+        p.box.bottom = (LONG)((f32)sc->bottom * yscale + 0.5f);
     } else {
         if (pillarbox) {
             f32 centre = view->TopLeftX + view->Width * 0.5f;
-            f32 left = (f32)box.left > view->TopLeftX ? (f32)box.left : view->TopLeftX;
-            f32 right = (f32)box.right < view->TopLeftX + view->Width ? (f32)box.right : view->TopLeftX + view->Width;
-            box.left = (LONG)(centre + (left - centre) / g_gfx.wide_k + 0.5f);
-            box.right = (LONG)(centre + (right - centre) / g_gfx.wide_k + 0.5f);
-            if (box.left >= box.right) return;
+            f32 left = (f32)sc->left > view->TopLeftX ? (f32)sc->left : view->TopLeftX;
+            f32 right = (f32)sc->right < view->TopLeftX + view->Width ? (f32)sc->right : view->TopLeftX + view->Width;
+            p.box.left = (LONG)(centre + (left - centre) / g_gfx.wide_k + 0.5f);
+            p.box.right = (LONG)(centre + (right - centre) / g_gfx.wide_k + 0.5f);
+            if (p.box.left >= p.box.right) return;
         }
-        gx_display_rect(&vp, &box);
+        gx_display_rect(&p.view, &p.box);
     }
-    ID3D11DeviceContext_OMSetRenderTargets(c, 1, &target, gx_display_depth);
-    ID3D11DeviceContext_RSSetViewports(c, 1, &vp);
-    ID3D11DeviceContext_RSSetScissorRects(c, 1, &box);
-    if (substituted) ID3D11DeviceContext_PSSetShaderResources(c, 0, 8, mirrored);
-    gx_submit_draw(n);
-    if (collecting) between_draw(vertices, n, rt == gx_logic_rtv);
-    if (substituted) ID3D11DeviceContext_PSSetShaderResources(c, 0, 8, native);
-    ID3D11DeviceContext_OMSetRenderTargets(c, 1, &rt, g_gxd.dsv);
-    ID3D11DeviceContext_RSSetViewports(c, 1, view);
-    ID3D11DeviceContext_RSSetScissorRects(c, 1, sc);
+    if (substituted) {
+        memcpy(p.state.srv, mirrored, sizeof mirrored);
+        for (u32 i = 0; i < 8; i++) p.mirrors |= (u8)((mirrored[i] != native[i]) << i);
+    }
+    gx_interp_draw(&p, words, serial, vertices);
+    gx_pass_add(&p, words, serial, vertices, collecting ? between_vertices(vertices, n) : NULL);
 }
 
 ID3D11ShaderResourceView *gx_display_resolve(void)
@@ -383,6 +385,7 @@ DisplayCopy *gx_rewind_display(ID3D11Texture2D **surface, int invalidate)
 {
     *surface = color;
     if (invalidate) {
+        gx_interp_drop();
         substituted = 0;
         memset(gx_display_maps, 0, sizeof gx_display_maps);
     }

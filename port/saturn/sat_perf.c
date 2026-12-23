@@ -13,6 +13,7 @@
 #include "sat_cpu.h"
 #include "sat_sys.h"
 #include "play_stats.h"
+#include "play_hitch.h"
 #include "perf.h"
 
 enum { MAX_FRAMES = 1 << 16 };
@@ -188,7 +189,8 @@ void sat_perf_vblank(void)
     gap = flag_gap(now.QuadPart); /* and a wait on the slave's signal */
     g_waited += gap, g_wait_poll += gap, g_acct += gap;
     if (g_flag_t) g_flag_t = now.QuadPart, g_flag_acct = g_acct;
-    if (g_last.QuadPart && g_n < MAX_FRAMES) {
+    if (play_stats_capturing()) play_stats_tick(0.0);
+    else if (g_last.QuadPart) {
         LONGLONG total = now.QuadPart - g_last.QuadPart;
         float work = total > g_waited ? ms(total - g_waited) : 0.0f, parts = g_cur_draw + g_cur_show + g_cur_v1 + g_cur_audio;
         float tick = work - parts > 0.0f ? work - parts : 0.0f; /* a part timed on its own clock pair can round over */
@@ -200,6 +202,10 @@ void sat_perf_vblank(void)
             us[8] = (u32)(ms(g_slave_cur) * 1000.0f), us[9] = (u32)(ms(g_flag_cur) * 1000.0f);
             perf_tick(us);
         }
+        if (work > 100.0f) {
+            u64 audio = (u64)((double)g_cur_audio * (double)g_freq.QuadPart / 1000.0);
+            if (audio > hitch_ticks[HT_AUDIO]) hitch_ticks[HT_AUDIO] = audio;
+        }
         play_stats_tick((double)work);
         if (g_seen_restarts != g_perf_restarts) { /* --perf-from load+N: the measured segment starts here */
             g_seen_restarts = g_perf_restarts;
@@ -207,6 +213,7 @@ void sat_perf_vblank(void)
             g_n = 0;
             memset(g_tot, 0, sizeof g_tot);
         }
+        if (g_n == MAX_FRAMES) goto next_blank; /* keep the session clocks running after the local arrays fill */
         g_tot[0] += total, g_tot[1] += total - g_waited, g_tot[2] += g_wait_pace, g_tot[3] += g_wait_poll;
         g_work[g_n] = work;
         g_draw[g_n] = g_cur_draw;
@@ -215,6 +222,7 @@ void sat_perf_vblank(void)
         g_audio[g_n] = g_cur_audio;
         g_tick[g_n++] = tick;
     }
+next_blank:
     g_last = now;
     g_slave_all += g_slave_cur, g_flag_all += g_flag_cur;
     g_waited = g_wait_pace = g_wait_poll = g_slave_cur = g_flag_cur = 0;

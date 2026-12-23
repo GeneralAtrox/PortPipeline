@@ -22,6 +22,13 @@ const char gx_tev_hlsl[] =
     "struct Vertex { float4 pos : POSITION; Varyings v; };\n"
     "struct VO { float4 pos : SV_Position; float2 clipXW : TEXCOORD8; Varyings v; };\n"
     "VO vs_main(Vertex v) { VO o; o.pos = v.pos; o.clipXW = v.pos.xw; o.v = v.v; return o; }\n"
+    "#ifdef TEV_LERP\n" /* gc_gx_blend.c: back.x of the way to where the vertex was a tick before (GxMove) */
+    "cbuffer Back : register(b1) { float4 back; };\n"
+    "struct Move { float4 pos : TEXCOORD10; float3 t0 : TEXCOORD11; float3 t1 : TEXCOORD12; float4 c0 : COLOR2; float4 c1 : COLOR3; };\n"
+    "VO vs_lerp(Vertex v, Move m) { VO o; o.pos = v.pos + m.pos * back.x; o.clipXW = o.pos.xw; o.v = v.v;\n"
+    "  o.v.t0 += m.t0 * back.x; o.v.t1 += m.t1 * back.x;\n"
+    "  o.v.c0 += (m.c0 - v.v.c0) * back.x; o.v.c1 += (m.c1 - v.v.c1) * back.x; return o; }\n"
+    "#endif\n"
     "float2 project(float3 stq) { return stq.z == 0 ? stq.xy : stq.xy / stq.z; }\n"
     "Texture2D t0 : register(t0); Texture2D t1 : register(t1); Texture2D t2 : register(t2); Texture2D t3 : register(t3);\n"
     "Texture2D t4 : register(t4); Texture2D t5 : register(t5); Texture2D t6 : register(t6); Texture2D t7 : register(t7);\n"
@@ -153,7 +160,9 @@ const char gx_tev_hlsl[] =
     "  uint ac = W(81), ia = result.a;\n"
     "  bool p0 = atest((ac >> 16) & 7, ia, ac & 255), p1 = atest((ac >> 19) & 7, ia, (ac >> 8) & 255), ok;\n"
     "  uint lg = (ac >> 22) & 3; ok = lg == 0 ? (p0 && p1) : lg == 1 ? (p0 || p1) : lg == 2 ? (p0 != p1) : (p0 == p1);\n"
+    "#ifndef TEV_OPAQUE\n"
     "  if (!ok) discard;\n"
+    "#endif\n"
     "  float4 o = float4(fog_color(result.rgb, i.pos.z, i.clipXW.x / i.clipXW.y), result.a) / 255.0;\n"
     "  uint lm = W(83); if (lm == 1) o = 1 - o; else if (lm == 2) o = 1;\n" /* a logic op's source (gc_gx_d3d.c) */
     "  return o; }\n"
@@ -164,7 +173,13 @@ const char gx_tev_hlsl[] =
     "[earlydepthstencil] void ps_early(VO i, out float4 c0 : SV_Target0, out float4 c1 : SV_Target1) {\n"
     "  float4 v = shade(i); c1 = v.wwww; c0 = v; if (W(90) != 0) c0.w = (W(90) & 255) / 255.0; }\n"
     "uint4 ps_logic(VO i) : SV_Target { return (uint4)round(255.0 * shade(i)); }\n"
-    "[earlydepthstencil] uint4 ps_logic_early(VO i) : SV_Target { return (uint4)round(255.0 * shade(i)); }\n";
+    "[earlydepthstencil] uint4 ps_logic_early(VO i) : SV_Target { return (uint4)round(255.0 * shade(i)); }\n"
+    /* for an alpha test that always passes (gc_gx_shader.c): no discard, so the GPU may test depth first */
+    "#ifdef TEV_OPAQUE\n"
+    "void ps_tev_opaque(VO i, out float4 c0 : SV_Target0, out float4 c1 : SV_Target1) {\n"
+    "  float4 v = shade(i); c1 = v.wwww; c0 = v; if (W(90) != 0) c0.w = (W(90) & 255) / 255.0; }\n"
+    "uint4 ps_tev_opaque_logic(VO i) : SV_Target { return (uint4)round(255.0 * shade(i)); }\n"
+    "#endif\n";
 
 /* An 11-bit signed field */
 static u32 s11(u32 v) { return (u32)((s32)(v << 21) >> 21); }
@@ -201,4 +216,26 @@ void gx_tev_constants(u32 *cb)
         cb[114] = g_gx.xf[0x101A] & 0x7FFFFFFFu;
         memcpy(cb + 115, &center, sizeof center);
     }
+}
+
+/* The same words, worked out again only when a register they come from changed (gx_tev_gen, gc_gx_state.c). serial
+ * counts the sets that differed, so whoever kept one compares a number instead of the words. */
+const u32 *gx_tev_words(u32 *serial)
+{
+    static u32 words[GX_TEV_CB_WORDS], gen, views, prec, count;
+    int stale = !count || gen != gx_tev_gen || views != gx_tex_views || prec != gx_tex_prec;
+#ifdef GC_REPLAY_TESTS
+    stale = 1; /* a plant changes them without a register */
+#endif
+    if (stale) {
+        u32 next[GX_TEV_CB_WORDS];
+        gx_tev_constants(next);
+        if (!count || memcmp(next, words, sizeof words)) {
+            memcpy(words, next, sizeof words);
+            if (!++count) count = 1;
+        }
+        gen = gx_tev_gen, views = gx_tex_views, prec = gx_tex_prec;
+    }
+    *serial = count;
+    return words;
 }

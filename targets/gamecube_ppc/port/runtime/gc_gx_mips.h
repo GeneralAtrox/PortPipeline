@@ -68,23 +68,18 @@ static ID3D11SamplerState *mip_sampler(u32 mode0, u32 mode1)
     return base_sampler(mode0);
 }
 
-static int upload_mips(Tex *t, const u8 *src, u32 levels, const u8 *tlut, u32 tf)
+/* Every level decoded into the entry's surface */
+static void upload(Tex *t, const u8 *src, const u8 *tlut)
 {
-    D3D11_TEXTURE2D_DESC d = {0};
-    d.Width = t->w, d.Height = t->h, d.MipLevels = levels, d.ArraySize = 1;
-    d.Format = DXGI_FORMAT_R8G8B8A8_UNORM, d.SampleDesc.Count = 1;
-    d.BindFlags = D3D11_BIND_SHADER_RESOURCE;
-    if (FAILED(ID3D11Device_CreateTexture2D(g_gfx.dev, &d, NULL, &t->tex))) return 0;
-    for (u32 i = 0; i < levels; ++i) {
-        u32 w = mip_extent(t->w, i), h = mip_extent(t->h, i);
-        gx_tex_decode(s_rgba, src, t->fmt, w, h, tlut, tf);
+    for (u32 i = 0; i < t->k.levels; ++i) {
+        u32 w = mip_extent(t->k.w, i), h = mip_extent(t->k.h, i);
+        gx_tex_decode(s_rgba, src, t->k.fmt, w, h, tlut, t->k.tlut);
+        /* Compare adjacent decoded texels once per upload, including alpha.
+         * Tiled padding, compression and unused palette entries do not matter.
+         * EFB copies and mip chains are not known to be uniform. */
+        if (!i) t->solid = t->k.levels == 1u && !memcmp(s_rgba, s_rgba + 4, 4u * (w * h - 1u));
         ID3D11DeviceContext_UpdateSubresource(g_gfx.ctx, (ID3D11Resource *)t->tex, i, NULL, s_rgba, w * 4, 0);
-        src += gx_tex_bytes(t->fmt, w, h);
+        src += gx_tex_bytes(t->k.fmt, w, h);
     }
-    if (FAILED(ID3D11Device_CreateShaderResourceView(g_gfx.dev, (ID3D11Resource *)t->tex, NULL, &t->srv))) {
-        release(&t->tex, &t->srv);
-        return 0;
-    }
-    return 1;
 }
 #endif

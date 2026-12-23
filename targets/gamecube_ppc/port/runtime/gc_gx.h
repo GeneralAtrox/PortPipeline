@@ -86,6 +86,8 @@ void gx_tex_report(void);
 extern const char gx_tev_hlsl[];
 #define GX_TEV_CB_WORDS 116u
 void gx_tev_constants(u32 *cb);
+const u32 *gx_tev_words(u32 *serial); /* the same, kept until a register changes; equal serials, equal words */
+extern u32 gx_tev_gen; /* gc_gx_state.c */
 
 /* gc_gx_d3d.c: the host's side */
 void gx_draw(u32 prim, u32 vat, u32 count, const u8 *data, u32 bytes);

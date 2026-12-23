@@ -25,14 +25,23 @@ void gx_pack_cmd(const u8 *data, u32 size);
 void gx_pack_mem(const u8 *data, u32 size);
 void gx_pack_surface(u32 address, ID3D11Texture2D *texture, const u32 *header, u32 words);
 
-static inline u8 *gx_mem(u32 address, u32 size)
+static inline const u8 *gx_mem(u32 address, u32 size)
 {
-    u8 *p = gc_ram(address, size);
+    const u8 *p = gc_ram_read(address, size);
 #ifndef GC_GPU_REPLAY
     if (gc_snapshot_on && p && size) gc_snapshot_mem(p, size);
 #endif
     if (gx_pack_on && p && size) gx_pack_mem(p, size);
     return p;
+}
+
+/* A recording takes the pages GX reads from gx_mem's calls: nothing that would make one may be skipped */
+static inline int gx_recording(void)
+{
+#ifndef GC_GPU_REPLAY
+    if (gc_snapshot_on) return 1;
+#endif
+    return gx_pack_on;
 }
 
 u32 gx_tex_digest(u32 map, char hex[65]);

@@ -31,7 +31,13 @@ int gx_logic_on(u32 bm);
 ID3D11BlendState *gx_blend_state(float factor[4]); /* gc_gx_logic.c: BP 0x41/0x42/0x43 as the output merger's state */
 ID3D11DepthStencilState *gx_depth_state(void);    /* BP 0x40 */
 ID3D11BlendState *gx_bitwise_blend(u32 op, UINT8 mask);
-ID3D10Blob *gx_compile_tev(const char *entry, const char *profile);
+ID3D10Blob *gx_compile_tev(const char *entry, const char *profile); /* gc_gx_shader.c, to gx_shader_report */
+ID3D11PixelShader *gx_pixel_shader(const char *entry);
+#define GX_VERTEX_ELEMENTS 11u
+extern const D3D11_INPUT_ELEMENT_DESC gx_vertex_elements[GX_VERTEX_ELEMENTS]; /* GxVtx, in slot 0 */
+int gx_shader_init(ID3D11VertexShader **vs, ID3D11InputLayout **layout);
+ID3D11PixelShader *gx_shader_pick(int logic); /* the entry the draw's alpha test and Z order need */
+void gx_shader_report(void);
 
 int gx_outside(const GxVtx *vertices, u32 count, const D3D11_VIEWPORT *vp, const D3D11_RECT *sc);
 int gx_dev_ready(void);  /* gc_gx_d3d.c: the device objects, made on first use; 0 if there is no device */
@@ -55,13 +61,17 @@ typedef struct GxPipeline {
 
 extern int gx_submit_batch_enabled;
 void gx_submit_init(ID3D11Buffer *vb, ID3D11Buffer *cb, ID3D11InputLayout *layout, ID3D11VertexShader *vs);
-void gx_submit_bind(const GxPipeline *state, const u32 words[GX_TEV_CB_WORDS]);
+void gx_submit_bind(const GxPipeline *state, const u32 words[GX_TEV_CB_WORDS], u32 serial); /* serial: gx_tev_words */
 void gx_submit_view(const D3D11_VIEWPORT *view, const D3D11_RECT *scissor);
 GxVtx *gx_submit_map(u32 count);
 void gx_submit_unmap(void);
 void gx_submit_draw(u32 count);
+u32 gx_submit_take(u32 count); /* the mapped vertices' first number; the ring moves past them */
+void gx_submit_input(void);    /* the ring, its layout and the vertex shader */
+void gx_submit_display(const GxVtx *v, u32 n, const D3D11_VIEWPORT *vp, const D3D11_RECT *sc); /* the bound state's display draw */
 GxVtx *gx_submit_batch(u32 count);
 void gx_submit_flush(void);
+void gx_submit_sync(void);     /* both EFBs hold everything drawn so far */
 void gx_submit_boundary(void); /* takes the lock if batching is enabled */
 void gx_submit_invalidate(void);
 void gx_submit_report(void);

@@ -12,6 +12,9 @@
 #include <string.h>
 #include "gc_gx_fcap.h"
 #include "base.h"
+#ifndef GC_GPU_REPLAY
+#include "gc_gx_dlcache.h"
+#endif
 
 #define PIPE_CAP 0x40000u
 #define GATHER_BYTES 32u
@@ -32,21 +35,31 @@ static int s_cut, s_invalid;
 static u32 be16(const u8 *p) { return (u32)p[0] << 8 | p[1]; }
 static u32 be32(const u8 *p) { return (u32)p[0] << 24 | (u32)p[1] << 16 | (u32)p[2] << 8 | p[3]; }
 
+/* The length of the command at p, as far as avail bytes tell (more than avail while its header is not all there); ~0u if
+ * the byte is no command */
+static u32 length(const u8 *p, u32 avail)
+{
+    u32 op = p[0];
+    switch (op) {
+    case GX_NOP: case GX_INVL_VC: case GX_METRICS: return 1;
+    case GX_LOAD_CP: return 6;
+    case GX_LOAD_BP: case GX_LOAD_INDX_A: case GX_LOAD_INDX_B: case GX_LOAD_INDX_C: case GX_LOAD_INDX_D: return 5;
+    case GX_CALL_DL: return 9;
+    case GX_LOAD_XF: return avail >= 3 ? 5u + 4u * (be16(p + 1) + 1u) : 3u;
+    default:
+        if (op < 0x80u) return ~0u;
+        return avail >= 3 ? 3u + be16(p + 1) * gx_vertex_size(op & 7u) : 3u;
+    }
+}
+
+static u32 count_as(u32 op) { return op >= 0x80u ? op & 0xF8u : op >= GX_LOAD_INDX_A && op <= GX_LOAD_INDX_D ? GX_LOAD_INDX_A : op; }
+static void execute(const u8 *p, u32 need, int depth);
+
 /* One command at p (avail bytes): its length, 0 if not all there yet, or ~0u if the byte is no command */
 static u32 command(const u8 *p, u32 avail, int depth, u32 *wait_for)
 {
-    u32 op = p[0], need;
-    switch (op) {
-    case GX_NOP: case GX_INVL_VC: case GX_METRICS: need = 1; break;
-    case GX_LOAD_CP: need = 6; break;
-    case GX_LOAD_BP: case GX_LOAD_INDX_A: case GX_LOAD_INDX_B: case GX_LOAD_INDX_C: case GX_LOAD_INDX_D: need = 5; break;
-    case GX_CALL_DL: need = 9; break;
-    case GX_LOAD_XF: need = avail >= 3 ? 5u + 4u * (be16(p + 1) + 1u) : 3u; break;
-    default:
-        if (op < 0x80u) return ~0u;
-        need = avail >= 3 ? 3u + be16(p + 1) * gx_vertex_size(op & 7u) : 3u;
-        break;
-    }
+    u32 op = p[0], need = length(p, avail);
+    if (need == ~0u) return need;
     if (avail < need) {
         if (wait_for) *wait_for = need;
         return 0;
@@ -65,7 +78,55 @@ static u32 command(const u8 *p, u32 avail, int depth, u32 *wait_for)
     if (gc_snapshot_on && op != GX_CALL_DL) gc_snapshot_cmd(p, need);
 #endif
     if (gx_pack_on && !depth) gx_pack_cmd(p, need);
-    s_cmds[op >= 0x80u ? op & 0xF8u : op >= GX_LOAD_INDX_A && op <= GX_LOAD_INDX_D ? GX_LOAD_INDX_A : op]++;
+    s_cmds[count_as(op)]++;
+    execute(p, need, depth);
+    if (gx_pack_on && !depth) gx_pack_check_end();
+    return need;
+}
+
+/* A display list's commands. In play the list is split once and its commands' places are kept while its bytes hold
+ * (gc_gx_dlcache.c); a recording takes each command as it is read, so then it is always split here. */
+static void run_list(const u8 *dl, u32 size, int depth)
+{
+    u32 at = 0;
+#ifndef GC_GPU_REPLAY
+    int keep = !depth && !gx_recording();
+    const GxDlist *list = keep ? gx_dl_find((u32)(dl - gc_mem1), size) : NULL;
+    if (list) {
+        const GxDlCommand *k = list->command, *end = k + list->count;
+        while (k < end && (!k->vertex || k->vertex == gx_vertex_size(dl[k->at] & 7u))) {
+            s_cmds[count_as(dl[k->at])]++;
+            execute(dl + k->at, k->size, depth + 1);
+            k++;
+        }
+        if (k == end) {
+            s_cmds[GX_NOP] += list->nops;
+            return;
+        }
+        at = k->at; /* drawn with another vertex layout this time: the rest is split again */
+        keep = 0;
+    }
+#endif
+    for (u32 k; at < size; at += k) {
+#ifndef GC_GPU_REPLAY
+        if (keep && (k = length(dl + at, size - at)) <= size - at) gx_dl_add(dl + at, at, k);
+#endif
+        k = command(dl + at, size - at, depth + 1, NULL);
+#ifdef GC_GPU_REPLAY
+        if (s_cut || s_invalid) break;
+        if (!k || k == ~0u) { s_invalid = 1; break; }
+#else
+        if (!k || k == ~0u) break;
+#endif /* a list ends in padding (NOPs) or garbage past its last command */
+    }
+#ifndef GC_GPU_REPLAY
+    if (keep) gx_dl_end();
+#endif
+}
+
+static void execute(const u8 *p, u32 need, int depth)
+{
+    u32 op = p[0];
     switch (op) {
     case GX_LOAD_CP: gx_cp_write(p[1], be32(p + 2)); break;
     case GX_LOAD_BP: gx_bp_write(be32(p + 1)); break;
@@ -80,17 +141,7 @@ static u32 command(const u8 *p, u32 avail, int depth, u32 *wait_for)
         const u8 *dl = gx_mem(addr, size);
         s_dl_calls++;
         if (gx_trace_on()) port_log("trace call_dl %08x size %u depth %d at %p\n", addr, size, depth, (const void *)dl);
-        if (dl && depth < 2) {
-            for (u32 at = 0, k; at < size; at += k) {
-                k = command(dl + at, size - at, depth + 1, NULL);
-#ifdef GC_GPU_REPLAY
-                if (s_cut || s_invalid) break;
-                if (!k || k == ~0u) { s_invalid = 1; break; }
-#else
-                if (!k || k == ~0u) break;
-#endif /* a list ends in padding (NOPs) or garbage past its last command */
-            }
-        }
+        if (dl && depth < 2) run_list(dl, size, depth);
 #ifdef GC_GPU_REPLAY
         else s_invalid = 1;
 #endif
@@ -108,8 +159,6 @@ static u32 command(const u8 *p, u32 avail, int depth, u32 *wait_for)
         }
         break;
     }
-    if (gx_pack_on && !depth) gx_pack_check_end();
-    return need;
 }
 
 /* The guest observes these pointers only through the CP and PI registers.
@@ -247,6 +296,9 @@ void gc_gx_report(void)
     for (unsigned i = 0; i < sizeof k / sizeof k[0]; i++)
         if (s_cmds[k[i].op]) n += sprintf_s(line + n, sizeof line - n, " %s %u", k[i].name, s_cmds[k[i].op]);
     port_log("%s\n", line);
+#ifndef GC_GPU_REPLAY
+    gx_dl_report();
+#endif
     gx_state_report();
     gx_d3d_report();
 }

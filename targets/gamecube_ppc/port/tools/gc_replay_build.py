@@ -41,10 +41,12 @@ def shaders(vc, out, plants):
         entries = {"vs": "vs_main", "ps": "ps_main"} if name != "uv" else {"ps": "ps_main"}
         if name == "tev":
             # Early-Z draws (BP 0x43 bit 6) need their own [earlydepthstencil] entries, not the late-Z ones.
-            entries.update(early="ps_early", logic="ps_logic", logic_early="ps_logic_early")
+            entries.update(early="ps_early", logic="ps_logic", logic_early="ps_logic_early",
+                           opaque="ps_tev_opaque", opaque_logic="ps_tev_opaque_logic")
         for suffix, entry in entries.items():
             symbol, stage = f"gx_{name}_{suffix}", entry[:2]
-            lines.extend([f'"%WindowsSdkVerBinPath%x64\\fxc.exe" /nologo /WX /O3 /T {stage}_5_0 /E {entry} '
+            define = "/D TEV_OPAQUE=1 " if suffix.startswith("opaque") else ""
+            lines.extend([f'"%WindowsSdkVerBinPath%x64\\fxc.exe" /nologo /WX /O3 /T {stage}_5_0 /E {entry} {define}'
                           f'/Fh "{out / (symbol + ".h")}" /Vn {symbol} "{src}"',
                           "if errorlevel 1 exit /b 1"])
     bat = out / "gx_shaders.bat"

@@ -58,8 +58,8 @@ static void remember(u32 module, const GcRelSection *text, u32 base)
     if (!refs) return;
     *refs = 1;
     u8 *image = (u8 *)(refs + 1);
-    memcpy(image, gc_ram(table, bytes), bytes);
-    memcpy(image + bytes, gc_ram(base, text->size), text->size);
+    memcpy(image, gc_ram_read(table, bytes), bytes);
+    memcpy(image + bytes, gc_ram_read(base, text->size), text->size);
     Resident saved = {text, module, table, bytes, base, image, refs};
     s_seen[s_count++] = saved;
 }
@@ -68,8 +68,8 @@ static int intact(const Resident *r)
 {
     return rd32(r->module) == r->text->module && rd32(r->module + 12u) == r->bytes / 8u &&
            rd32(r->module + 16u) == r->table &&
-           !memcmp(r->image, gc_ram(r->table, r->bytes), r->bytes) &&
-           !memcmp(r->image + r->bytes, gc_ram(r->base, r->text->size), r->text->size);
+           !memcmp(r->image, gc_ram_read(r->table, r->bytes), r->bytes) &&
+           !memcmp(r->image + r->bytes, gc_ram_read(r->base, r->text->size), r->text->size);
 }
 
 static u32 live_section(const GcRelSection *section)

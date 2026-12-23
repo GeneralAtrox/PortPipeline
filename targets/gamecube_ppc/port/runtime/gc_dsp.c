@@ -273,7 +273,7 @@ static void ax_process(u32 pb)
             break;
         }
         for (u32 ms = 0; ms < 5u; ms++) {
-            const u8 *u = gc_ram(pb32(PB_UPD_DATA), 4u * (upd + s_pb[PB_UPD + ms]));
+            const u8 *u = gc_ram_read(pb32(PB_UPD_DATA), 4u * (upd + s_pb[PB_UPD + ms]));
             for (u32 k = 0, c = s_pb[PB_UPD + ms]; u && k < c; k++, upd++)
                 if (be16(u + 4u * upd) < PB_WORDS) s_pb[be16(u + 4u * upd)] = (u16)be16(u + 4u * upd + 2u);
             if (s_pb[PB_RUN]) ax_voice_ms(ms * AX_MS);
@@ -322,7 +322,7 @@ static const u8 k_ax_args[] = {2, 5, 2, 0, 4, 4, 2, 2, 10, 2, 2, 0, 0, 3, 4, 0, 
 
 static void ax_list(u32 addr, u32 size)
 {
-    const u8 *l = gc_ram(addr, size);
+    const u8 *l = gc_ram_read(addr, size);
     u32 pb = 0, n = size / 2u;
     static u32 traced;
     if (!l) return;

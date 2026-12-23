@@ -10,6 +10,7 @@
 #include <stdlib.h>
 #include <string.h>
 #include "gc_gx_fcap.h"
+#include "gc_gx_interp.h"
 #include "console.h"
 #include "region_guard.h"
 #include "game_log.h"
@@ -140,7 +141,8 @@ void gc_tick_end(void)
         mod_reload();
     }
 #endif
-    play_stats_shown();
+    gc_cadence_frame();
+    if (!gx_present_handed()) play_stats_shown(); /* else its thread counts what it shows (gc_gx_present.c) */
     play_stats_wait(1);
     if (host_fixed_clock()) host_virt_to_tick(); /* on the real clock VI's retrace paces the game, as on the console */
     play_stats_wait(0);
@@ -210,7 +212,8 @@ int port_main(int argc, char **argv)
         if ((used = input_live_option(o, v)) != 0) continue;
         if ((used = kit_option(o, v, &run)) == 0 && (used = input_option(o, v)) == 0 && (used = session_option(o, v)) == 0 &&
             (used = scene_dump_option(o, v)) == 0 && (used = game_log_option(o, v)) == 0 && (used = play_stats_option(o, v)) == 0 &&
-            (used = host_window_option(o, v)) == 0 && (used = pace_option(o, v)) == 0 && (used = cpu_present_option(o, v)) == 0)
+            (used = host_window_option(o, v)) == 0 && (used = pace_option(o, v)) == 0 && (used = gx_interp_option(o, v)) == 0 &&
+            (used = cpu_present_option(o, v)) == 0)
             used = 1;
     }
     if (audio_stems_finish() || port_addons_list_requested()) return 0;
@@ -249,6 +252,7 @@ int port_main(int argc, char **argv)
     int allow_display = !check && !run.hashes && !session_replaying() &&
                     ((play && !input_scripted()) || (g_gfx.headless && run.shots));
     gc_display_allow(allow_display, !play && run.shots);
+    gx_interp_allow(play && !g_gfx.headless && !input_scripted() && !session_replaying());
     port_addons_init(play);
 #ifdef GC_LUA_MODS
     reload_allowed = play && !g_gfx.headless && !input_scripted() && !session_replaying() && mod_profile();

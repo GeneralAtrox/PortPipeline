@@ -1,5 +1,6 @@
 #include "n64_gbi_state.h"
 #include "cart.h"
+#include "base.h"
 
 Frame frame;
 int f3dex,render=1,quiet_step;
@@ -164,14 +165,25 @@ static void modify(u32 index,u32 where,u32 value) {
     case 0x1c: v->p[2]=(float)value/65536/1023*v->p[3]; break;
     }
 }
+extern int g_wide_cull_off; /* base/present_wide.c: --wide-check-cull-off, the cull oracle's 4:3 run */
 static int outside(u32 first,u32 last) {
     if (last>=32 || first>last) return 0;
     u32 mask=63;
+    float wk=g_wide_cull_off?1.0f:wide,tk=g_wide_cull_off?1.0f:tall;
     for (u32 j=first;j<=last;j++) {
         float *p=g.v[j].p;
-        mask&=(p[0]<-p[3]*wide?1u:0)|(p[0]>p[3]*wide?2u:0)|
-              (p[1]<-p[3]*tall?4u:0)|(p[1]>p[3]*tall?8u:0)|
+        mask&=(p[0]<-p[3]*wk?1u:0)|(p[0]>p[3]*wk?2u:0)|
+              (p[1]<-p[3]*tk?4u:0)|(p[1]>p[3]*tk?8u:0)|
               (p[2]<0?16u:0)|(p[2]>p[3]?32u:0);
+    }
+    if (g_wide_cull_off && mask && wide>1) { /* the oracle's 4:3 run: say how often the switch dropped what wide draws */
+        static u32 kept;
+        u32 wm=63;
+        for (u32 j=first;j<=last;j++) {
+            const float *q=g.v[j].p;
+            wm&=(q[0]<-q[3]*wide?1u:0)|(q[0]>q[3]*wide?2u:0)|(q[1]<-q[3]*tall?4u:0)|(q[1]>q[3]*tall?8u:0)|(q[2]<0?16u:0)|(q[2]>q[3]?32u:0);
+        }
+        if (!wm && (++kept<=3 || !(kept%1000))) port_log("wide-check: G_CULLDL at 4:3 dropped a list the wide test keeps (%u)\n",kept);
     }
     return mask!=0;
 }

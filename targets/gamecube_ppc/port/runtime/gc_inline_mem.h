@@ -17,9 +17,10 @@ static __forceinline u32 gc_inline_mem_offset(u32 a)
 
 static __forceinline int gc_inline_mem_writable(u32 a, u32 offset, u32 width)
 {
-    /* Aligned stores lie entirely in one page. A tracked tile needs marking even if the new bytes equal the old. */
-    return offset < GC_MEM1_SIZE && !(offset & (width - 1u)) &&
-           (a & 0x3FFFFFFCu) != gc_mem_watch_word && !gc_efb_pages[offset >> 12];
+    /* Aligned stores lie entirely in one page. A tracked tile needs marking even if the new bytes equal the old. An
+     * eight-byte store also covers the word after its address. */
+    return offset < GC_MEM1_SIZE && !(offset & (width - 1u)) && (a & 0x3FFFFFFCu) != gc_mem_watch_word &&
+           (width < 8u || ((a & 0x3FFFFFFCu) | 4u) != gc_mem_watch_word) && !gc_efb_pages[offset >> 12];
 }
 
 #define GC_MEM_WIDTH(width, type, endian) \
@@ -37,6 +38,7 @@ static __forceinline void gc_inline_wr##width(u32 a, type value) \
     if (!gc_inline_mem_writable(a, offset, sizeof value)) { wr##width(a, value); return; } \
     value = endian(value); \
     memcpy(gc_mem1 + offset, &value, sizeof value); \
+    gc_dirty_pages[offset >> GC_PAGE_BITS] = 1; \
 }
 
 #define GC_MEM_BYTE(value) (value)

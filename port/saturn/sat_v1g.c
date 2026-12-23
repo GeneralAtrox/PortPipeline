@@ -9,6 +9,7 @@
  * stay one Saturn dot thick. Shadow and half-transparent read a copy of their box; the others are drawn in runs.
  *  Back to the CPU's VDP1: for the run when the game reads or writes a VDP1 framebuffer (sat_vdp.c; logged), for a
  *  list when the live screen is high resolution or VDP1 is in an 8-bit or rotation mode.
+ *  game.json vdp1 "gpu": a play run with no --vdp1 draws on the GPU while High Resolution (sat_display.c) is on, at its size.
  *
  * Nearest existing: sat_vdp1.c (the software VDP1: the same commands drawn on the CPU at the Saturn's resolution);
  * pvr/ draws the Dreamcast's lists on D3D11, another chip. */
@@ -20,6 +21,7 @@
 #include "sat_gpu.h"
 #include "work_count.h"
 #include "sat_display.h"
+#include "sat_game.h"
 
 enum { MAXREC = 32768 };
 typedef struct { int kmap[4], kmisc[4]; float krt[4]; int kfill[4]; } Konst;
@@ -27,6 +29,7 @@ typedef struct { int kmap[4], kmisc[4]; float krt[4]; int kfill[4]; } Konst;
 int sat_v1g_listing, sat_v1g_replay;
 SatGpuMap sat_gpu_map;
 static int g_want, g_choice = -1, g_fine = 1, g_plant, g_fail, g_ready, g_check; /* --vdp1 check: both drawn, compared, the CPU's shown */
+static int g_given, g_auto; /* --vdp1 given; on by game.json vdp1 "gpu" (sat_v1g_play_start) */
 static u32 g_lists, g_fail_vb, g_bad;
 u32 sat_v1g_cmds, sat_v1g_big;
 static SatV1gRec *g_rec;
@@ -45,6 +48,7 @@ int sat_v1g_option(const char *a, const char *v)
 {
     if (!v) return 0;
     if (!strcmp(a, "--vdp1")) {
+        g_given = 1;
         g_want = !strcmp(v, "gpu") || !strcmp(v, "check"), g_check = !strcmp(v, "check"), g_choice = g_check ? 0 : g_choice;
         if (g_want) sat_gpu_warm();
     }
@@ -56,7 +60,18 @@ int sat_v1g_option(const char *a, const char *v)
 }
 
 int sat_v1g_wanted(void) { return g_want; }
-int sat_v1g_on(void) { return g_want && !g_fail && g_ready >= 0 && g_gfx.dev; }
+int sat_v1g_on(void) { return g_want && !g_fail && g_ready >= 0 && g_gfx.dev && (!g_auto || sat_display.resolution); }
+
+void sat_v1g_play_start(int play_run)
+{
+#ifdef SAT_VDP1_GPU
+    if (g_given || !play_run) return;
+    g_want = g_auto = 1, sat_gpu_warm();
+    port_log("vdp1 gpu: game.json vdp1 \"gpu\": drawn on the GPU at the picture's size while High Resolution is on\n");
+#else
+    (void)play_run, (void)g_auto;
+#endif
+}
 int sat_v1g_scale_get(void) { return g_choice < 0 ? 3 : g_choice; }
 void sat_v1g_scale_set(int choice) { g_choice = choice; } /* the next list's targets are made at it */
 int sat_v1g_mesh_fine(void) { return g_fine; }
@@ -155,6 +170,7 @@ static int targets(u32 sw, u32 h, int ox)
     if (custom || (c == 3 && g_gfx.frame_w && g_gfx.frame_h)) {
         if (!custom) gfx_screen_rect(g_gfx.frame_w, g_gfx.frame_h, g_gfx.wide_k, g_gfx.tall_k, r);
         m.nx = (int)r[2], m.dx = (int)sw, m.ny = (int)r[3], m.dy = (int)h;
+        if (custom && ox) m.nx = (int)sat_display_wide_w(r[2], sw + 2u * (u32)ox, sw), m.dx = (int)(sw + 2u * (u32)ox); /* the wide picture's own width */
         if (m.nx < m.dx || m.ny < m.dy) m.nx = m.dx = m.ny = m.dy = 1; /* never under the Saturn's own size */
     } else {
         m.nx = m.ny = c == 3 ? 1 : 1 << c, m.dx = m.dy = 1;

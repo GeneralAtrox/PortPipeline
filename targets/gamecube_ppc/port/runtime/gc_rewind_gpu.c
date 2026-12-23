@@ -1,9 +1,12 @@
 /* Snapshot render targets on the GPU. No staging, readback or guest writeback.
+ * Their surfaces come from a pool sized for the whole rewind window, so a
+ * capture in steady play is five copies and creates nothing.
  * Retain EFB-copy SRVs until the slot expires. The next copy to a shared
  * slot allocates a fresh resource, including the optional display mirror. */
 #include <stdlib.h>
 #include "gc_rewind_internal.h"
 #include "gc_rewind_gpu.h"
+#include "gc_gx_texstore.h"
 
 enum { COLOR, DEPTH, FRAME, DISPLAY, DISPLAY_Z, SURFACES };
 struct GcGpu {
@@ -11,6 +14,98 @@ struct GcGpu {
     EfbTex efb[EFB_SLOTS];
     DisplayCopy mirror[EFB_SLOTS];
 };
+
+/* The surfaces of each kind no snapshot holds, all of one description (the
+ * live surface's when last asked). Any other is released when given back:
+ * the window or the display options changed. */
+#define POOL 640u
+static struct Pool {
+    D3D11_TEXTURE2D_DESC d;
+    u32 made, n; /* made: of this description, in snapshots or here */
+    ID3D11Texture2D *spare[POOL];
+} s_pool[SURFACES];
+static u32 s_reserve;
+
+/* One spare fewer. The COM macros evaluate their argument twice, so no --n inside one */
+static void pool_free(struct Pool *q)
+{
+    ID3D11Texture2D *t = q->spare[--q->n];
+    ID3D11Texture2D_Release(t);
+}
+
+static struct Pool *pool_for(int kind, ID3D11Texture2D *live)
+{
+    struct Pool *q = &s_pool[kind];
+    D3D11_TEXTURE2D_DESC d;
+    ID3D11Texture2D_GetDesc(live, &d);
+    d.MiscFlags = 0;
+    if (memcmp(&d, &q->d, sizeof d)) {
+        while (q->n) pool_free(q);
+        q->d = d, q->made = 0;
+    }
+    return q;
+}
+
+static ID3D11Texture2D *pool_make(struct Pool *q)
+{
+    ID3D11Texture2D *t = NULL;
+    if (FAILED(ID3D11Device_CreateTexture2D(g_gfx.dev, &q->d, NULL, &t))) return NULL;
+    q->made++;
+    return t;
+}
+
+static void pool_give(int kind, ID3D11Texture2D *t)
+{
+    struct Pool *q = &s_pool[kind];
+    D3D11_TEXTURE2D_DESC d;
+    ID3D11Texture2D_GetDesc(t, &d);
+    if (!memcmp(&d, &q->d, sizeof d)) {
+        if (s_reserve && q->n < POOL) {
+            q->spare[q->n++] = t;
+            return;
+        }
+        if (q->made) q->made--;
+    }
+    ID3D11Texture2D_Release(t);
+}
+
+/* The surfaces a snapshot copies; the caller releases DISPLAY_Z's reference */
+static DisplayCopy *live_surfaces(ID3D11Texture2D *live[SURFACES])
+{
+    live[COLOR] = g_gxd.efb, live[DEPTH] = g_gxd.depth, live[FRAME] = g_gfx.frame, live[DISPLAY] = live[DISPLAY_Z] = NULL;
+    DisplayCopy *m = gx_rewind_display(&live[DISPLAY], 0);
+    if (gx_display_depth)
+        ID3D11DepthStencilView_GetResource(gx_display_depth, (ID3D11Resource **)&live[DISPLAY_Z]);
+    return m;
+}
+
+void gc_gpu_reserve(u32 points, int ahead)
+{
+    ID3D11Texture2D *live[SURFACES];
+    s_reserve = points;
+    if (!points) {
+        for (int i = 0; i < SURFACES; i++)
+            for (struct Pool *q = &s_pool[i]; q->n; q->made--) pool_free(q);
+        return;
+    }
+    if (!g_gxd.ready || !ahead) return;
+    live_surfaces(live);
+    for (int i = 0; i < SURFACES; i++) {
+        if (!live[i]) continue;
+        struct Pool *q = pool_for(i, live[i]);
+        if (q->made < points && q->n < POOL) {
+            ID3D11Texture2D *t = pool_make(q);
+            if (t) q->spare[q->n++] = t;
+            break; /* one a tick: the window fills over its first seconds, not in one frame */
+        }
+        if (q->made > points + 2u && q->n) {
+            pool_free(q);
+            q->made--;
+            break;
+        }
+    }
+    if (live[DISPLAY_Z]) ID3D11Texture2D_Release(live[DISPLAY_Z]);
+}
 
 /* Include native render targets and the EFB copies kept alive by references.
  * Charge shared textures conservatively to each slot that pins them. */
@@ -51,11 +146,9 @@ u64 gc_gpu_estimate(void)
 static void drop_copies(EfbTex *e, DisplayCopy *m)
 {
     for (u32 i = 0; i < EFB_SLOTS; i++) {
-        if (e[i].tex) ID3D11Texture2D_Release(e[i].tex);
-        if (e[i].srv) ID3D11ShaderResourceView_Release(e[i].srv);
+        gx_surface_give(&e[i].tex, &e[i].srv);
         free(e[i].dirty);
-        if (m[i].tex) ID3D11Texture2D_Release(m[i].tex);
-        if (m[i].view) ID3D11ShaderResourceView_Release(m[i].view);
+        gx_surface_give(&m[i].tex, &m[i].view);
     }
 }
 
@@ -63,7 +156,7 @@ void gc_gpu_release(GcGpu *p)
 {
     if (!p) return;
     for (int i = 0; i < SURFACES; i++)
-        if (p->rt[i]) ID3D11Texture2D_Release(p->rt[i]);
+        if (p->rt[i]) pool_give(i, p->rt[i]);
     drop_copies(p->efb, p->mirror);
     free(p);
 }
@@ -103,13 +196,11 @@ static int compatible(ID3D11Texture2D *a, ID3D11Texture2D *b)
 
 static int transfer(GcGpu *p, int load)
 {
-    ID3D11Texture2D *live[SURFACES] = {g_gxd.efb, g_gxd.depth, g_gfx.frame, NULL, NULL};
+    ID3D11Texture2D *live[SURFACES];
     GcGpu tmp = {0};
     EfbTex *e = gx_rewind_textures(0);
-    DisplayCopy *m = gx_rewind_display(&live[DISPLAY], 0);
+    DisplayCopy *m = live_surfaces(live);
     int ok = 0;
-    if (gx_display_depth)
-        ID3D11DepthStencilView_GetResource(gx_display_depth, (ID3D11Resource **)&live[DISPLAY_Z]);
     for (int i = 0; i < SURFACES; i++) {
         if (load) {
             /* The boot checkpoint has no visible picture. The window
@@ -117,10 +208,9 @@ static int transfer(GcGpu *p, int load)
             if (load == 2 && i >= FRAME) continue;
             if (!compatible(live[i], p->rt[i])) goto done; /* window or MSAA changed */
         } else if (live[i]) {
-            D3D11_TEXTURE2D_DESC d;
-            ID3D11Texture2D_GetDesc(live[i], &d);
-            d.MiscFlags = 0;
-            if (FAILED(ID3D11Device_CreateTexture2D(g_gfx.dev, &d, NULL, &p->rt[i]))) goto done;
+            struct Pool *q = pool_for(i, live[i]);
+            p->rt[i] = q->n ? q->spare[--q->n] : pool_make(q);
+            if (!p->rt[i]) goto done;
         }
     }
     if (load) {
@@ -152,7 +242,7 @@ int gc_gpu_capture(GcGpu **out)
     *out = calloc(1, sizeof **out);
     if (!*out) return 0;
     gfx_lock();
-    gx_submit_flush();
+    gx_submit_sync();
     int ok = transfer(*out, 0);
     gfx_unlock();
     return ok;

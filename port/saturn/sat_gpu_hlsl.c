@@ -12,7 +12,8 @@
  *  ps_comp: the picture at the target's size: the CPU's compose of the planes without the sprite (sat_v2g.c's stack)
  *  with the VDP1 word at this pixel decoded and placed as sat_vdp2.c's spr_dot, top and blend do; the word from the GPU's
  *  VDP1 target, or (--vdp1 soft, a list the CPU drew) from the CPU's framebuffer at 1x.
- *  ps_v2: the planes at the Saturn's resolution (sat_v2p.c), into the stack ps_comp reads, as sat_vdp2.c's rows() does.
+ *  ps_v2: the planes at the Saturn's resolution (sat_v2p.c), into the stack ps_comp reads, as sat_vdp2.c's rows() does;
+ *  or (vf.z, sat_v2s.c) at the target's size, each pixel sampling the planes at its own point inside the dot.
  *
  * Nearest existing: base/present_cpu.c's k_hlsl (a nearest-neighbour blit, compiled the same way); nothing draws VDP1. */
 #include <windows.h>
@@ -161,7 +162,7 @@ static const char sat_gpu_hlsl[] =
     "  return res & ((kmisc.z & 8) ? 255u : 65535u); }\n"
     /* ---- the compose ---- */
     "Texture2D<uint4> stk : register(t3); Texture2D<uint> v1 : register(t4); Buffer<uint> cram : register(t5); Texture2D<uint> sfb : register(t12);\n"
-    "cbuffer C : register(b1) { int4 cmap; int4 cm1; int4 cm2; int4 pr0, pr1, ra0, ra1, ofa, ofb; int4 cm3; };\n"
+    "cbuffer C : register(b1) { int4 cmap; int4 cm1; int4 cm2; int4 pr0, pr1, ra0, ra1, ofa, ofb; int4 cm3; int4 cm4; };\n"
     "float4 vs_comp(uint v : SV_VertexID) : SV_Position { float2 uv = float2((v << 1) & 2, v & 2); return float4(uv * float2(2, -2) + float2(-1, 1), 0, 1); }\n"
     "uint rgb555(uint w) { uint r = w & 31u, g = (w >> 5) & 31u, b = (w >> 10) & 31u; return ((r << 3 | r >> 2) << 16) | ((g << 3 | g >> 2) << 8) | (b << 3 | b >> 2); }\n"
     "int pick(int4 a, int4 b, uint i) { return i < 4u ? a[i] : b[i - 4u]; }\n"
@@ -169,44 +170,61 @@ static const char sat_gpu_hlsl[] =
     "uint addsat(uint a, uint b) { uint o = 0; [unroll] for (int s = 0; s <= 16; s += 8) o |= min(((a >> s) & 255u) + ((b >> s) & 255u), 255u) << s; return o; }\n"
     "uint offs(uint c, int sel) { uint o = 0; int4 f = sel ? ofb : ofa; [unroll] for (int i = 0; i < 3; i++) { int s = 16 - 8 * i;\n"
     "  o |= (uint)clamp((int)((c >> s) & 255u) + f[i], 0, 255) << s; } return o; }\n"
-    "float4 ps_comp(float4 pos : SV_Position) : SV_Target {\n"
-    "  int X = (int)pos.x, Y = (int)pos.y, wx = ((X + 1) * cmap.y - 1) / cmap.x, y = ((Y + 1) * cmap.w - 1) / cmap.z;\n"
-    "  uint4 s = stk.Load(int3(wx, y, 0)); uint rgb = s.x, meta = s.z;\n"
+    /* the stack's dot of target pixel (X, Y); the VDP1 word there: the CPU's framebuffer (sat_vdp2.c spr_dot's word; cm3: row shift, x offset, word mask, ox) or the GPU's target */
+    "int2 cdot(int X, int Y) { return int2(((X + 1) * cmap.y - 1) / cmap.x, ((Y + 1) * cmap.w - 1) / cmap.z); }\n"
+    "uint wordat(int X, int Y) { int2 d = cdot(X, Y); int wx = d.x, y = d.y; uint w;\n"
+    "  if (cm2.w & 4) { uint wi = (((uint)y << (uint)cm3.x) + (uint)(wx - cm3.w) + (uint)cm3.y) & (uint)cm3.z; w = sfb.Load(int3(wi & ((1u << (uint)cm3.x) - 1u), wi >> (uint)cm3.x, 0)); return ((w & 255u) << 8) | (w >> 8); }\n"
+    "  int xv = (cm2.w & 8) ? wx / 2 : (wx + cm1.x) * cmap.x / cmap.y + X - wx * cmap.x / cmap.y;\n"
+    "  if ((cm2.w & 16) && !(cm2.w & 32)) xv *= 2;\n"
+    "  int yv = (cm2.w & 64) ? 2 * Y + ((cm2.w >> 7) & 1) : Y; return v1.Load(int3(xv, yv, 0)); }\n"
+    /* a sprite word decoded as spr_dot does: shown, its colour, its priority number, colour calculation bits and MSB */
+    "void sdec(uint w, out bool ok, out uint sc, out int ps, out uint cc, out uint msb) {\n"
+    "  uint spctl = (uint)cm1.y, pr, dc; msb = 1u;\n"
+    "  ok = !(w == 0x8000u && (spctl & 0x10u) && (spctl & 15u) >= 2u && (spctl & 15u) <= 7u);\n"
+    "  if ((!(cm2.w & 256) || (spctl & 15u) < 8u) && (spctl & 0x20u) && (w & 0x8000u)) { sc = rgb555(w); pr = 0; cc = 0; }\n"
+    "  else { uint t = spctl & 15u;\n"
+    "    if (t == 0u) { pr = w >> 14; cc = (w >> 11) & 7u; dc = w & 0x7ffu; } else if (t == 1u) { pr = w >> 13; cc = (w >> 11) & 3u; dc = w & 0x7ffu; }\n"
+    "    else if (t == 2u) { pr = (w >> 14) & 1u; cc = (w >> 11) & 7u; dc = w & 0x7ffu; } else if (t == 3u) { pr = (w >> 13) & 3u; cc = (w >> 11) & 3u; dc = w & 0x7ffu; }\n"
+    "    else if (t == 4u) { pr = (w >> 13) & 3u; cc = (w >> 10) & 7u; dc = w & 0x3ffu; } else if (t == 5u) { pr = (w >> 12) & 7u; cc = (w >> 11) & 1u; dc = w & 0x7ffu; }\n"
+    "    else if (t == 6u) { pr = (w >> 12) & 7u; cc = (w >> 10) & 3u; dc = w & 0x3ffu; } else if (t == 7u) { pr = (w >> 12) & 7u; cc = (w >> 9) & 7u; dc = w & 0x1ffu; }\n"
+    "    else if (!(cm2.w & 256)) { pr = (w >> 7) & 1u; cc = 0u; dc = w & 0x7fu; }\n"
+    "    else { pr = t == 11u || t == 15u ? 0u : t == 10u || t == 14u ? (w >> 6) & 3u : (w >> 7) & 1u;\n"
+    "      cc = t == 11u || t == 15u ? (w >> 6) & 3u : t == 9u || t == 13u ? (w >> 6) & 1u : 0u;\n"
+    "      dc = w & (t >= 12u ? 0xffu : t == 8u ? 0x7fu : 0x3fu); }\n"
+    "    ok = dc != 0u; sc = ok ? cram[(dc + (uint)cm1.w) & (uint)cm2.z] : 0u; msb = sc >> 24; sc &= 0xffffffu; }\n"
+    "  ps = pick(pr0, pr1, pr & 7u); }\n"
+    /* one target pixel composed: the stack's dot (cm2.w 512: the target-sized stack, sat_v2s.c, at the pixel itself) with the
+     * sprite placed as top() and blend() do; w the sprite word (~0 none), top 1 where the sprite is the top layer, p1 the top plane's priority */
+    "uint cpx(int X, int Y, out uint w, out int top, out int p1) {\n"
+    "  int2 d = cdot(X, Y); uint4 s = (cm2.w & 512) ? stk.Load(int3(X, Y, 0)) : stk.Load(int3(d, 0)); uint rgb = s.x, meta = s.z;\n"
+    "  w = 0xffffffffu; top = 0; p1 = (int)(meta & 7u);\n"
     "  if ((cm2.w & 1) && (meta & 0x4000u)) {\n"
-    "    uint w; if (cm2.w & 4) {\n" /* the CPU's framebuffer: sat_vdp2.c spr_dot's word (cm3: row shift, x offset, word mask, ox) */
-    "      uint wi = (((uint)y << (uint)cm3.x) + (uint)(wx - cm3.w) + (uint)cm3.y) & (uint)cm3.z; w = sfb.Load(int3(wi & ((1u << (uint)cm3.x) - 1u), wi >> (uint)cm3.x, 0)); w = ((w & 255u) << 8) | (w >> 8); }\n"
-    "    else { int xv = (cm2.w & 8) ? wx / 2 : (wx + cm1.x) * cmap.x / cmap.y + X - wx * cmap.x / cmap.y;\n"
-    "      if ((cm2.w & 16) && !(cm2.w & 32)) xv *= 2;\n"
-    "      int yv = (cm2.w & 64) ? 2 * Y + ((cm2.w >> 7) & 1) : Y; w = v1.Load(int3(xv, yv, 0)); }\n"
-    "    uint spctl = (uint)cm1.y, pr, cc, dc, sc, msb = 1u;\n"
-    "    bool ok = !(w == 0x8000u && (spctl & 0x10u) && (spctl & 15u) >= 2u && (spctl & 15u) <= 7u);\n"
-    "    bool ccmd = ((uint)cm1.z & 0x100u) != 0u;\n"
-    "    if ((!(cm2.w & 256) || (spctl & 15u) < 8u) && (spctl & 0x20u) && (w & 0x8000u)) { sc = rgb555(w); pr = 0; cc = 0; }\n"
-    "    else { uint t = spctl & 15u;\n"
-    "      if (t == 0u) { pr = w >> 14; cc = (w >> 11) & 7u; dc = w & 0x7ffu; } else if (t == 1u) { pr = w >> 13; cc = (w >> 11) & 3u; dc = w & 0x7ffu; }\n"
-    "      else if (t == 2u) { pr = (w >> 14) & 1u; cc = (w >> 11) & 7u; dc = w & 0x7ffu; } else if (t == 3u) { pr = (w >> 13) & 3u; cc = (w >> 11) & 3u; dc = w & 0x7ffu; }\n"
-    "      else if (t == 4u) { pr = (w >> 13) & 3u; cc = (w >> 10) & 7u; dc = w & 0x3ffu; } else if (t == 5u) { pr = (w >> 12) & 7u; cc = (w >> 11) & 1u; dc = w & 0x7ffu; }\n"
-    "      else if (t == 6u) { pr = (w >> 12) & 7u; cc = (w >> 10) & 3u; dc = w & 0x3ffu; } else if (t == 7u) { pr = (w >> 12) & 7u; cc = (w >> 9) & 7u; dc = w & 0x1ffu; }\n"
-    "      else if (!(cm2.w & 256)) { pr = (w >> 7) & 1u; cc = 0u; dc = w & 0x7fu; }\n"
-    "      else { pr = t == 11u || t == 15u ? 0u : t == 10u || t == 14u ? (w >> 6) & 3u : (w >> 7) & 1u;\n"
-    "        cc = t == 11u || t == 15u ? (w >> 6) & 3u : t == 9u || t == 13u ? (w >> 6) & 1u : 0u;\n"
-    "        dc = w & (t >= 12u ? 0xffu : t == 8u ? 0x7fu : 0x3fu); }\n"
-    "      ok = dc != 0u; sc = ok ? cram[(dc + (uint)cm1.w) & (uint)cm2.z] : 0u; msb = sc >> 24; sc &= 0xffffffu; }\n"
-    "    int ps = pick(pr0, pr1, pr & 7u), ratio = 0; bool cce = false;\n"
+    "    bool ok; uint sc, cc, msb, spctl = (uint)cm1.y; int ps; w = wordat(X, Y); sdec(w, ok, sc, ps, cc, msb);\n"
+    "    bool ccmd = ((uint)cm1.z & 0x100u) != 0u, cce = false; int ratio = 0;\n"
     "    if ((uint)cm1.z & 0x40u) { int n = (int)((spctl >> 8) & 7u); uint mode = (spctl >> 12) & 3u; /* SPCCEN; SPCCCS on the priority number */\n"
     "      cce = mode == 0u ? ps <= n : mode == 1u ? ps == n : mode == 2u ? ps >= n : msb != 0u; ratio = pick(ra0, ra1, cc & 7u); }\n"
-    "    int p1 = (int)(meta & 7u), p2 = (int)((meta >> 3) & 7u);\n"
+    "    int p2 = (int)((meta >> 3) & 7u);\n"
     "    if (ok && ps) {\n"
-    "      if (p1 == 0 || ps >= p1) { rgb = !cce ? sc : ccmd ? addsat(sc, s.y) : blend(sc, s.y, ratio); if (cm2.x) rgb = offs(rgb, cm2.y); }\n"
+    "      if (p1 == 0 || ps >= p1) { top = 1; rgb = !cce ? sc : ccmd ? addsat(sc, s.y) : blend(sc, s.y, ratio); if (cm2.x) rgb = offs(rgb, cm2.y); }\n"
     "      else if (p2 == 0 || ps >= p2) { rgb = !(meta & 64u) ? s.y : ccmd ? addsat(s.y, sc) : blend(s.y, sc, (int)((meta >> 7) & 31u)); if (meta & 0x1000u) rgb = offs(rgb, (meta >> 13) & 1u); }\n"
     "    }\n"
     "  }\n"
+    "  return rgb; }\n"
+    "uint pshade(uint c) { uint o = 0; [unroll] for (int s = 0; s <= 16; s += 8) o |= ((((c >> s) & 255u) + (uint)cm4.y) / 2u) << s; return o; }\n"
+    "float4 ps_comp(float4 pos : SV_Position) : SV_Target {\n"
+    "  int X = (int)pos.x, Y = (int)pos.y, top, p1; uint w, rgb = cpx(X, Y, w, top, p1);\n"
+    /* the menu panel (sat_panel.c's sat_panel_dot at this pixel; cm4: its word + 1, its grey, its priority number): a mesh dot of
+     * the panel shows the hole beside it, a hole what it holds, each half and half with the panel's grey, as the presenter mixes */
+    "  if (cm4.x != 0 && w != 0xffffffffu) { uint P = (uint)cm4.x - 1u, l = wordat(X - 1, Y), r = wordat(X + 1, Y);\n"
+    "    if (w == P) { if (top != 0 && !(l == P && r == P)) { uint w2; int t2, q2; rgb = pshade(cpx(l != P ? X - 1 : X + 1, Y, w2, t2, q2)); } }\n"
+    "    else if ((l == P ? 1 : 0) + (r == P ? 1 : 0) + (wordat(X, Y - 1) == P ? 1 : 0) + (wordat(X, Y + 1) == P ? 1 : 0) >= 2 && p1 <= cm4.z) rgb = pshade(rgb);\n"
+    "  }\n"
     "  if ((cm2.w & 2) && X == 100 && Y == 100) rgb ^= 1u;\n"
-    "  return float4(((rgb >> 16) & 255u) / 255.0, ((rgb >> 8) & 255u) / 255.0, (rgb & 255u) / 255.0, 1); }\n"
+    "  return float4(((rgb >> 16) & 255u) / 255.0, ((rgb >> 8) & 255u) / 255.0, (rgb & 255u) / 255.0, 0); }\n" /* alpha 0: no panel mark (base/present_cpu.c ps_panel) */
     /* ---- the planes (sat_v2p.c): sat_vdp2.c's nbg_dot, nbg_prio, top, pick and gpu_put per dot, into the stack ---- */
     "ByteAddressBuffer v2ram : register(t6); ByteAddressBuffer plb : register(t7); ByteAddressBuffer lnb : register(t8);\n"
-    "Texture2D<uint> rot : register(t9); Texture2D<uint> tmap : register(t10); ByteAddressBuffer tb : register(t11);\n"
-    "cbuffer V : register(b2) { int4 vg; int4 vr; int4 va; int4 vb; int4 vf; };\n" /* ww h ox plant; ccctl clofen clofsl gen; act; act4 nact wintab winon; flags bm */
+    "Texture2D<uint> rot : register(t9); Texture2D<uint> tmap : register(t10); ByteAddressBuffer tb : register(t11); Texture2D<int2> rotf : register(t13);\n"
+    "cbuffer V : register(b2) { int4 vg; int4 vr; int4 va; int4 vb; int4 vf; int4 vh; };\n" /* ww h ox plant; ccctl clofen clofsl gen; act; act4 nact wintab winon; flags bm sharp; the target map */
     "uint vb2(uint a) { a &= 0x7ffffu; return (v2ram.Load(a & ~3u) >> ((a & 3u) * 8u)) & 255u; }\n"
     /* a word from one Load, as ps_v1's rw (every caller's address is even): two vb2 calls compiled (d3dcompiler_47) to the
      * even dot's low byte for odd dots of 2048-colour and RGB cells (sat_gpu_oracle.py --gpu, scene probe_cell_16bit) */
@@ -267,9 +285,23 @@ static const char sat_gpu_hlsl[] =
     "  else if (t.second < 0 || p > t.ps) { t.second = l; t.ps = p; t.cs = c; } }\n"
     "uint pk(Tp t, uint back) { uint u = t.second >= 0 ? t.cs : back, rgb = t.best < 0 ? back : t.cce == 0 ? t.cb : ((uint)vr.x & 0x100u) != 0u ? addsat(t.cb, u) : blend(t.cb, u, t.rat);\n"
     "  uint l = t.best < 0 ? 5u : (uint)t.best - 1u; return (((uint)vr.y >> l) & 1u) != 0u ? offs(rgb, (int)(((uint)vr.z >> l) & 1u)) : rgb; }\n"
+    /* the sharp pass (sat_v2s.c): an NBG's vertical step to the next line in 8.8 (the next line's scroll where it follows on, else its zoom);
+     * RBG0's coordinates at a point inside dot (x, y), carried on from the dot's toward the next dot's or line's, or from the one before where the next jumps */
+    "int vdy(uint n, uint y) { int zy = pli(n, 44u), d1 = y + 1u < (uint)vg.y ? (int)(lnu(y + 1u, 10u + n) - lnu(y, 10u + n)) : zy, d0 = y > 0u ? (int)(lnu(y, 10u + n) - lnu(y - 1u, 10u + n)) : d1;\n"
+    "  return abs(d1 - d0) <= abs(d0) / 4 + 2 ? d1 : zy; }\n"
+    "bool rok(int x, int y) { return x >= 0 && y >= 0 && x < vg.x && y < vg.y && (rot.Load(int3(x, y, 0)) >> 31) != 0u; }\n"
+    "int2 rsl(int2 dm, int2 dp, bool m, bool p) { if (!p) return m ? dm : int2(0, 0); if (!m) return dp;\n"
+    "  if (all(abs(dp - dm) <= (abs(dm) + abs(dp)) / 8 + 64)) return dp; return abs(dm.x) + abs(dm.y) < abs(dp.x) + abs(dp.y) ? dm : dp; }\n"
+    "int2 rfine(int x, int y, float fx, float fy) { int2 c = rotf.Load(int3(x, y, 0));\n"
+    "  int2 dx = rsl(c - rotf.Load(int3(x - 1, y, 0)), rotf.Load(int3(x + 1, y, 0)) - c, rok(x - 1, y), rok(x + 1, y));\n"
+    "  int2 dy = rsl(c - rotf.Load(int3(x, y - 1, 0)), rotf.Load(int3(x, y + 1, 0)) - c, rok(x, y - 1), rok(x, y + 1));\n"
+    "  return c + int2(floor(float2(dx) * fx + float2(dy) * fy)); }\n"
     "struct SO { uint4 s : SV_Target0; float4 c : SV_Target1; };\n"
     "SO ps_v2(float4 pos : SV_Position) {\n"
-    "  uint wx = (uint)pos.x, y = (uint)pos.y, x = wx - (uint)vg.z, back = lnu(y, 0u), xs0 = lnu(y, 1u), xs1 = lnu(y, 2u), xw0 = lnu(y, 3u), xw1 = lnu(y, 4u), act = lnu(y, 20u);\n"
+    "  uint wx = (uint)pos.x, y = (uint)pos.y; float fx = 0, fy = 0; bool sh = vf.z != 0;\n"
+    "  if (sh) { int X = (int)pos.x, Y = (int)pos.y; wx = (uint)(((X + 1) * vh.y - 1) / vh.x); y = (uint)(((Y + 1) * vh.w - 1) / vh.z);\n"
+    "    fx = clamp(pos.x * vh.y / vh.x - wx, 0.0, 0.996); fy = clamp(pos.y * vh.w / vh.z - y, 0.0, 0.996); }\n"
+    "  uint x = wx - (uint)vg.z, back = lnu(y, 0u), xs0 = lnu(y, 1u), xs1 = lnu(y, 2u), xw0 = lnu(y, 3u), xw1 = lnu(y, 4u), act = lnu(y, 20u);\n"
     "  if (vg.w == 3 && xs0 != 0x80000000u) xs0 -= 1u;\n" /* --vdp2-plant 3 */
     "  Tp t; t.best = -1; t.second = -1; t.pb = 0; t.ps = 0; t.cce = 0; t.rat = 0; t.cb = 0u; t.cs = 0u;\n"
     "  uint sa = ((act >> 8) & 1u) != 0u && !hide(0u, x, xs0, xs1, xw0, xw1) ? 1u : 0u;\n"
@@ -277,7 +309,10 @@ static const char sat_gpu_hlsl[] =
     "    if (((act >> n) & 1u) == 0u || hide(n + 1u, x, xs0, xs1, xw0, xw1)) continue;\n"
     "    if (n < 4u && pli(n, 1u) != 0 && x >= (uint)(vg.x - 2 * vg.z)) continue;\n" /* widened: an NBG bitmap shows over the screen alone (sat_wide.c, sat_vdp2.c); RBG0 carries on */
     "    uint sx = (lnu(y, 5u + n) + x * lnu(y, 15u + n)) >> 8, sy = lnu(y, 10u + n) >> 8, rgb, sf, lt; int cce;\n"
-    "    if (n == 4u) { uint r = rot.Load(int3(wx, y, 0)); if ((r >> 31) == 0u) continue; sx = r & 0x3fffu; sy = (r >> 14) & 0x3fffu; }\n"
+    "    if (sh && n < 4u) { uint f8 = (uint)(fx * 256.0); sx = (lnu(y, 5u + n) * 256u + (x * 256u + f8) * lnu(y, 15u + n)) >> 16;\n"
+    "      sy = (lnu(y, 10u + n) * 256u + (uint)((int)(fy * 256.0) * vdy(n, y))) >> 16; }\n"
+    "    if (n == 4u) { uint r = rot.Load(int3(wx, y, 0)); if ((r >> 31) == 0u) continue; sx = r & 0x3fffu; sy = (r >> 14) & 0x3fffu;\n"
+    "      if (sh) { int2 c = rfine((int)wx, (int)y, fx, fy); sx = (uint)(c.x >> 8) & 0x3fffu; sy = (uint)(c.y >> 8) & 0x3fffu; } }\n"
     "    if (!ndot(n, sx, sy, rgb, sf, lt)) continue;\n"
     "    int np = nprio(n, sf, cce); if (np <= 0) continue;\n"
     "    if ((vf.x & 2) != 0 && lt != 0u) { uint id = tmap.Load(int3(wx, y, 0)); if (id != 0u && tb.Load(id * 4u) == n) continue; }\n" /* the lettering, left out */

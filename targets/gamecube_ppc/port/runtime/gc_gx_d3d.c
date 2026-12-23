@@ -12,20 +12,18 @@
  * Nearest existing: targets/xbox360_ppc/port/runtime/xb_gpu.c (Xbox 360 draws onto the same base device). */
 #define COBJMACROS
 #include <windows.h>
-struct ID3D10Effect;
-#include <d3dcompiler.h>
 #include <math.h>
 #include <stdlib.h>
 #include <string.h>
 #include "gc_gx_fcap.h"
 #include "base.h"
 #include "gc_gx_display.h"
+#include "gc_gx_interp.h"
 
 #define MAX_VTX 65536u
 
 GxDev g_gxd;
 static ID3D11VertexShader *s_vs;
-static ID3D11PixelShader *s_ps, *s_ps_early;
 static ID3D11InputLayout *s_il;
 static ID3D11Buffer *s_vb, *s_cb;
 static ID3D11RasterizerState *s_rs[3];
@@ -36,45 +34,6 @@ static u64 s_vertex_bytes, s_clipped;
 static GxIn s_in[MAX_VTX];
 static GxVtx s_out[MAX_VTX];
 
-#ifdef GC_GPU_REPLAY
-#include "gx_tev_vs.h"
-#include "gx_tev_ps.h"
-#include "gx_tev_early.h"
-#include "gx_tev_logic.h"
-#include "gx_tev_logic_early.h"
-#endif
-
-ID3D10Blob *gx_compile_tev(const char *entry, const char *profile)
-{
-#ifdef GC_GPU_REPLAY
-    /* Each entry point by its exact name: an early-Z entry run as its late-Z twin would not write depth for a fragment
-     * the alpha test discards (gc_replay_build.py compiles all five) */
-    static const struct { const char *entry; const void *bytes; size_t size; } k_code[] = {
-        {"vs_main", gx_tev_vs, sizeof gx_tev_vs}, {"ps_main", gx_tev_ps, sizeof gx_tev_ps},
-        {"ps_early", gx_tev_early, sizeof gx_tev_early}, {"ps_logic", gx_tev_logic, sizeof gx_tev_logic},
-        {"ps_logic_early", gx_tev_logic_early, sizeof gx_tev_logic_early}};
-    ID3D10Blob *code = NULL;
-    u32 i = 0;
-    (void)profile;
-    while (i < _countof(k_code) && strcmp(entry, k_code[i].entry)) i++;
-    if (i == _countof(k_code)) {
-        port_log("gx: the replay has no compiled TEV entry point %s\n", entry);
-        return NULL;
-    }
-#ifdef GC_REPLAY_TESTS
-    if (gx_replay_plant == 5 && (i == 2u || i == 4u)) i--; /* plant: early-Z entries aliased to late-Z */
-#endif
-    if (SUCCEEDED(D3DCreateBlob(k_code[i].size, &code))) memcpy(ID3D10Blob_GetBufferPointer(code), k_code[i].bytes, k_code[i].size);
-    return code;
-#else
-    ID3D10Blob *code = NULL, *err = NULL;
-    HRESULT hr = D3DCompile(gx_tev_hlsl, strlen(gx_tev_hlsl), "gx_tev", NULL, NULL, entry, profile, D3DCOMPILE_OPTIMIZATION_LEVEL3, 0,
-                            &code, &err);
-    if (FAILED(hr)) port_log("gx: the TEV shader's %s does not compile: %s\n", entry, err ? (const char *)ID3D10Blob_GetBufferPointer(err) : "?");
-    if (err) ID3D10Blob_Release(err);
-    return SUCCEEDED(hr) ? code : NULL;
-#endif
-}
 extern const char gx_blit_hlsl[];
 static int make_buffer(UINT bytes, UINT bind, ID3D11Buffer **b)
 {
@@ -124,30 +83,10 @@ static int make_white(void)
 int gx_dev_ready(void)
 {
     static const D3D11_CULL_MODE cull[] = {D3D11_CULL_NONE, D3D11_CULL_BACK, D3D11_CULL_FRONT};
-    static const D3D11_INPUT_ELEMENT_DESC il[] = {
-        {"POSITION", 0, DXGI_FORMAT_R32G32B32A32_FLOAT, 0, 0, D3D11_INPUT_PER_VERTEX_DATA, 0},
-        {"COLOR", 0, DXGI_FORMAT_R8G8B8A8_UNORM, 0, 16, D3D11_INPUT_PER_VERTEX_DATA, 0},
-        {"COLOR", 1, DXGI_FORMAT_R8G8B8A8_UNORM, 0, 20, D3D11_INPUT_PER_VERTEX_DATA, 0},
-        {"TEXCOORD", 0, DXGI_FORMAT_R32G32B32_FLOAT, 0, 24, D3D11_INPUT_PER_VERTEX_DATA, 0},
-        {"TEXCOORD", 1, DXGI_FORMAT_R32G32B32_FLOAT, 0, 36, D3D11_INPUT_PER_VERTEX_DATA, 0},
-        {"TEXCOORD", 2, DXGI_FORMAT_R32G32B32_FLOAT, 0, 48, D3D11_INPUT_PER_VERTEX_DATA, 0},
-        {"TEXCOORD", 3, DXGI_FORMAT_R32G32B32_FLOAT, 0, 60, D3D11_INPUT_PER_VERTEX_DATA, 0},
-        {"TEXCOORD", 4, DXGI_FORMAT_R32G32B32_FLOAT, 0, 72, D3D11_INPUT_PER_VERTEX_DATA, 0},
-        {"TEXCOORD", 5, DXGI_FORMAT_R32G32B32_FLOAT, 0, 84, D3D11_INPUT_PER_VERTEX_DATA, 0},
-        {"TEXCOORD", 6, DXGI_FORMAT_R32G32B32_FLOAT, 0, 96, D3D11_INPUT_PER_VERTEX_DATA, 0},
-        {"TEXCOORD", 7, DXGI_FORMAT_R32G32B32_FLOAT, 0, 108, D3D11_INPUT_PER_VERTEX_DATA, 0}};
     D3D11_RASTERIZER_DESC rd;
-    ID3D10Blob *vs, *ps, *pse;
     if (g_gxd.ready || g_gxd.failed || !g_gfx.dev) return g_gxd.ready;
     g_gxd.failed = 1;
-    if ((vs = gx_compile_tev("vs_main", "vs_5_0")) == NULL) return 0;
-    if ((ps = gx_compile_tev("ps_main", "ps_5_0")) == NULL) return ID3D10Blob_Release(vs), 0;
-    if ((pse = gx_compile_tev("ps_early", "ps_5_0")) == NULL) return ID3D10Blob_Release(vs), ID3D10Blob_Release(ps), 0;
-    int ok = SUCCEEDED(ID3D11Device_CreateVertexShader(g_gfx.dev, ID3D10Blob_GetBufferPointer(vs), ID3D10Blob_GetBufferSize(vs), NULL, &s_vs)) &&
-         SUCCEEDED(ID3D11Device_CreatePixelShader(g_gfx.dev, ID3D10Blob_GetBufferPointer(ps), ID3D10Blob_GetBufferSize(ps), NULL, &s_ps)) &&
-         SUCCEEDED(ID3D11Device_CreatePixelShader(g_gfx.dev, ID3D10Blob_GetBufferPointer(pse), ID3D10Blob_GetBufferSize(pse), NULL, &s_ps_early)) &&
-         SUCCEEDED(ID3D11Device_CreateInputLayout(g_gfx.dev, il, _countof(il), ID3D10Blob_GetBufferPointer(vs), ID3D10Blob_GetBufferSize(vs), &s_il));
-    ID3D10Blob_Release(vs), ID3D10Blob_Release(ps), ID3D10Blob_Release(pse);
+    int ok = make_targets() && gx_shader_init(&s_vs, &s_il); /* the logic ops' shaders come with a view of the EFB */
     memset(&rd, 0, sizeof rd);
     rd.MultisampleEnable = TRUE; /* shared triangle state also covers the multisampled display pass */
     rd.FillMode = D3D11_FILL_SOLID, rd.DepthClipEnable = TRUE, rd.ScissorEnable = TRUE;
@@ -157,12 +96,11 @@ int gx_dev_ready(void)
     }
     ok = ok && make_buffer(GX_RING_BYTES, D3D11_BIND_VERTEX_BUFFER, &s_vb) &&
          make_buffer(GX_TEV_CB_WORDS * 4u, D3D11_BIND_CONSTANT_BUFFER, &s_cb) && make_buffer(32, D3D11_BIND_CONSTANT_BUFFER, &g_gxd.blit_cb) &&
-         make_targets() && make_white() && gfx_shaders(gx_blit_hlsl, "gx_blit", &g_gxd.blit_vs, &g_gxd.blit_ps);
+         make_white() && gfx_shaders(gx_blit_hlsl, "gx_blit", &g_gxd.blit_vs, &g_gxd.blit_ps);
     if (!ok) {
         port_log("gx: the device side could not be set up; draws are counted only\n");
         return 0;
     }
-    gx_logic_init();
     gx_submit_init(s_vb, s_cb, s_il, s_vs);
     g_gxd.failed = 0, g_gxd.ready = 1;
     gx_display_begin();
@@ -209,13 +147,13 @@ static u32 triangles(u32 prim, u32 n, u32 *idx)
     return k;
 }
 
-static void bind(u32 cull, u32 count, int clipped)
+/* 1 if the draw is to be drawn; 0 if it is outside the picture (clipped) and no add-on moves it */
+static int bind(u32 cull, u32 count, int clipped)
 {
     GxPipeline state;
     u64 key = 0;
-    u32 words[GX_TEV_CB_WORDS];
+    u32 serial;
     state.rt = gx_logic_rtv && gx_logic_on(g_gx.bp[0x41]) ? gx_logic_rtv : g_gxd.efb_rtv;
-    int early = g_gx.bp[0x43] >> 6 & 1u;
     u32 stages = (g_gx.bp[0x00] >> 10 & 15u) + 1u, done = 0;
     for (u32 i = 0; i < 8; i++) state.srv[i] = s_white, state.smp[i] = s_white_samp;
     gx_tex_views = gx_tex_prec = gx_tex_solid = 0;
@@ -231,19 +169,32 @@ static void bind(u32 cull, u32 count, int clipped)
     }
     /* Even a fully clipped draw can reinterpret a pending EFB texture.
      * Finish all texture lookups before eliding host pipeline work. */
-    if (clipped) return;
-    if (gx_display_rt || gx_draw_skip_hook || gx_scene_hook) gx_display_prepare(s_out, count, key);
-    gx_tev_constants(words);
+    int hooked = gx_draw_skip_hook || gx_scene_hook;
+    if (clipped && !hooked) return 0;
+    if (gx_display_rt || hooked) gx_display_prepare(s_out, count, key);
+    if (clipped && !gx_scene_edit) return 0; /* the add-ons have seen it */
+    const u32 *words = gx_tev_words(&serial);
     state.blend = gx_blend_state(state.factor);
     state.depth = gx_depth_state();
 #ifdef GC_REPLAY_TESTS
     if (gx_replay_plant == 2) cull = 0;
 #endif
     state.raster = s_rs[cull];
-    state.ps = early ? s_ps_early : s_ps;
-    if (state.rt == gx_logic_rtv) state.ps = early && gx_logic_ps_early ? gx_logic_ps_early : gx_logic_ps;
-    gx_submit_bind(&state, words);
+    state.ps = gx_shader_pick(state.rt == gx_logic_rtv);
+    gx_submit_bind(&state, words, serial);
+    return 1;
 }
+
+#ifndef GC_GPU_REPLAY
+/* Whether a draw outside the picture may be left out: not while a recording or an add-on's in-between wants every
+ * draw, and with a display picture only when its projection is the EFB's or Hor+, which gx_outside knows */
+static int may_cull(void)
+{
+    if (gx_recording() || gx_between_wanted()) return 0;
+    if (!gx_display_rt && !gx_draw_skip_hook && !gx_scene_hook) return 1;
+    return !scene_radar_active && (!gx_proj_hook || gx_proj_hook == gx_hor_plus);
+}
+#endif
 
 /* GX line width is in sixths of an EFB pixel. Widen along the minor screen
  * axis, scaling each endpoint by its own clip W to keep width independent
@@ -333,15 +284,14 @@ void gx_draw(u32 prim, u32 vat, u32 count, const u8 *data, u32 bytes)
     /* A strip reuses each interior vertex up to three times. Snap once before expanding. */
     if (!g_fcap_on)
         for (u32 i = 0; i < count; i++) gx_xf_snap(&s_out[i], vp.TopLeftX, vp.TopLeftY, vp.Width, vp.Height);
+    if (g_wide_check && gx_display_rt) gc_wide_check(s_out, count, vat); /* gc_wide_check.c */
     gfx_lock();
     if (gx_submit_batch_enabled && !g_fcap_on && !fcap_draw_sink && n <= GX_BATCH_VERTICES) {
         int clipped = 0;
 #ifndef GC_GPU_REPLAY
-        if (prim <= GX_DRAW_TRIFAN && !gx_display_rt && !gx_draw_skip_hook && !gx_scene_hook && !gx_pack_on && !gc_snapshot_on)
-            clipped = gx_outside(s_out, count, &vp, &sc);
+        if (prim <= GX_DRAW_TRIFAN && may_cull()) clipped = gx_outside(s_out, count, &vp, &sc);
 #endif
-        bind(cull, count, clipped);
-        if (clipped) { s_clipped++; gfx_unlock(); return; }
+        if (!bind(cull, count, clipped)) { s_clipped++; gfx_unlock(); return; }
         if (scene_radar_active) gx_radar(s_frame_draws, s_out, count, &vp, &sc);
         gx_submit_view(&vp, &sc);
         expand(gx_submit_batch(n), idx, n, &vp, prim);
@@ -349,11 +299,11 @@ void gx_draw(u32 prim, u32 vat, u32 count, const u8 *data, u32 bytes)
         s_triangles += n / 3u;
     } else {
         gx_submit_flush();
+        bind(cull, count, 0); /* first: it can draw the pending display pass, which takes the ring too */
         GxVtx *mapped = gx_submit_map(n);
         if (mapped) {
             expand(mapped, idx, n, &vp, prim);
             gx_submit_unmap();
-            bind(cull, count, 0);
             if (scene_radar_active) gx_radar(s_frame_draws, s_out, count, &vp, &sc);
             gx_submit_view(&vp, &sc);
             gx_submit_draw(n);
@@ -363,7 +313,7 @@ void gx_draw(u32 prim, u32 vat, u32 count, const u8 *data, u32 bytes)
                 if (copy) {
                     expand(copy, idx, n, &vp, prim);
                     gx_xf_display(copy, copy, n);
-                    gx_display_draw(copy, n, gx_logic_rtv && gx_logic_on(g_gx.bp[0x41]) ? gx_logic_rtv : g_gxd.efb_rtv, &vp, &sc);
+                    gx_submit_display(copy, n, &vp, &sc);
                     free(copy);
                 }
             }
@@ -393,6 +343,9 @@ void gx_d3d_report(void)
     port_log("%s\n", line);
     if (s_clipped) port_log("gx: %llu fully clipped draws omitted\n", (unsigned long long)s_clipped);
     gx_submit_report();
+    gx_pass_report();
+    gx_interp_report();
+    gx_shader_report();
     gx_efb_report();
     gx_tex_report();
 }

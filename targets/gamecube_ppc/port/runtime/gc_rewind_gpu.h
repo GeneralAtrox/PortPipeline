@@ -7,6 +7,7 @@ typedef struct EfbTex {
     u32 addr, w, h, view; /* view: copy_view, and bits 4..5 the EFB's format (gx_tex_prec) */
     u32 real; /* the copy's texture format (BP 0x52 bits 3..6 decoded) */
     u64 sig, full; /* first 64 bytes and entire footprint at copy time (full = 0 for restored packs) */
+    u64 stamp; /* gc_pages_stamp of the footprint when full was last right */
     u32 n, checked; /* checked: the frame full was last compared in */
     u32 seg, row, rows, half, gen; /* a tile row's bytes, the stride between rows (0: not known), rows, scaled down */
     u32 ctl;  /* BP 0x52 */

@@ -30,19 +30,16 @@
 #include "sat_gpu.h"
 #include "bands.h"
 #include "sat_hooks.h"
+#include "sat_display.h"
+#include "sat_v2s.h"
 
 typedef char sat_v2p_plane_words[sizeof(SatPlane) == 45 * 4 ? 1 : -1];  /* ps_v2 reads a plane as 45 words */
 typedef struct { u32 back, xs[2], xw[2], scx[5], scy[5], zx[5], act; } Ln; /* and a line as 21: act bit n plane n, bit 8 the sprite */
-typedef struct { int g[4], r[4], a[4], b[4], f[4]; } VKonst;             /* its cbuffer V */
+typedef struct { int g[4], r[4], a[4], b[4], f[4], h[4]; } VKonst;       /* its cbuffer V (h: the sharp pass's mapping) */
 enum { TL = 520, PG = 4096 };                                            /* the text buffer: the items' planes, then the names; a VRAM page */
 
-#ifdef SAT_VDP2_GPU
-static int g_mode = 1; /* game.json "vdp2": "gpu" */
-#else
-static int g_mode; /* --vdp2: 0 soft, 1 gpu, 2 check */
-#endif
-static int g_plant, g_ready;
-static u32 g_pics, g_decl[3], g_logged, g_cpu_shown, g_chk, g_bad, g_bad_kind[3], g_bad_dots;
+static int g_ready, g_sharp; /* g_sharp: this picture sampled at the target (sat_v2s.c) */
+static u32 g_pics, g_decl[4], g_logged, g_cpu_shown, g_chk, g_bad, g_bad_kind[3], g_bad_dots;
 static Ln g_ln[SAT_MAX_H];
 static u32 g_rotd[SAT_MAX_W * SAT_MAX_H], g_tl[TL + 4096 * 3], g_rbk[SAT_MAX_W * SAT_MAX_H];
 static u16 g_mix[0x40000]; /* Clearer text's sprite for the picture with the lettering, as rows() takes it */
@@ -59,23 +56,13 @@ static u8 g_vsh[0x80000], g_plsh[5 * sizeof(SatPlane)];
 static Ln g_lnsh[SAT_MAX_H];
 static u32 g_rotsh[SAT_MAX_W * SAT_MAX_H], g_rotk, g_lat_w[2], g_lat_h[2], g_lat_i, g_now_w, g_now_h, g_n_now, g_n_late, g_n_asked;
 static VKonst g_vksh;
-static int g_ok[5], g_sync, g_lat_ok[2], g_lazy, g_lazy1, g_rbk_ok;
+static int g_ok[5], g_lat_ok[2], g_lazy, g_lazy1, g_rbk_ok;
 static unsigned long long g_vup, g_up;
 static ID3D11Texture2D *g_lat[2], *g_now_src;
 static u32 g_why[8], g_fw, g_fh; /* read at once: 0 sync, 1 check, 2 lettering over the GPU's sprites, 3 the hook, 7 a new size; asked: 4 black or loading, 5 stand-ins, 6 others */
 static int g_tcpu;
 
-int sat_v2p_option(const char *a, const char *v)
-{
-    if (!strcmp(a, "--vdp2")) g_mode = !strcmp(v, "check") ? 2 : !strcmp(v, "gpu") ? 1 : 0;
-    else if (!strcmp(a, "--vdp2-plant")) g_plant = atoi(v);
-    else if (!strcmp(a, "--vdp2-sync")) g_sync = !strcmp(v, "1") || !strcmp(v, "on");
-    else return 0;
-    return 2;
-}
-
-int sat_v2p_wanted(void) { return g_mode != 0; }
-int sat_v2p_sync(void) { return g_sync; }
+int sat_v2p_sync(void) { return sat_v2p_sync_on; }
 
 /* a raw buffer of n bytes (a constant buffer when v is NULL) */
 static int raw(u32 n, ID3D11Buffer **b, ID3D11ShaderResourceView **v)
@@ -111,14 +98,16 @@ static int make(void)
 
 void sat_v2p_hold(void)
 {
-    for (int i = 0; g_mode == 2 && sat_gpu_pending() && i < 120000; i++) Sleep(1);
+    for (int i = 0; sat_v2p_mode == 2 && sat_gpu_pending() && i < 120000; i++) Sleep(1);
 }
 
 int sat_v2p_begin(u32 w, int ready)
 {
-    static const char *const why_s[3] = {"of high resolution", "while the menu panel shows", "until the shaders are compiled"};
-    int why = w > 512u && !sat_v1g_replay ? 0 : sat_panel_frame() ? 1 : !ready || !make() ? 2 : -1;
-    if (why < 0) return g_mode == 2 ? 6 : 2;
+    static const char *const why_s[4] = {"of high resolution", "while the menu panel shows", "until the shaders are compiled",
+                                         "while High Resolution is off or a list is the CPU's (game.json \"resolution\")"};
+    int why = w > 512u && !sat_v1g_replay ? 0 : sat_v2p_auto && (!sat_display.resolution || !sat_v2g_v1()) ? 3 : sat_panel_frame() && !sat_v2p_panel() ? 1
+              : !ready || !make() ? 2 : -1;
+    if (why < 0) return sat_v2p_mode == 2 ? 6 : 2;
     g_decl[why]++;
     if (!(g_logged >> why & 1u)) g_logged |= 1u << why, port_log("vdp2 planes: from vertical blank %u the CPU composes pictures %s\n", sat_vblank_count(), why_s[why]);
     return 0;
@@ -151,7 +140,7 @@ static void lines(void *ctx, unsigned band, unsigned bands)
             if (sat_win_span(&wl, n + 1, x0, f->ww, &each)) continue;
             if (n == 4) {
                 u32 *o = g_rotd + y * f->ww;
-                if (!sat_rbg0_row(&rot, sat_replay_v2_line(y), x0, f->ww, rx, ry, ok)) continue;
+                if (!sat_rbg0_row_fine(&rot, sat_replay_v2_line(y), x0, f->ww, rx, ry, ok, g_sharp ? sat_v2s_rot + y * f->ww * 2u : NULL)) continue;
                 for (u32 x = 0; x < f->ww; x++) o[x] = ok[x] ? (rx[x] & 0x3fffu) | (ry[x] & 0x3fffu) << 14 | 0x80000000u : 0u; /* later masks are 0xfff at most */
             }
             l->act |= 1u << n;
@@ -162,7 +151,7 @@ static void lines(void *ctx, unsigned band, unsigned bands)
 /* an input buffer updated only when it differs from what the GPU holds (sh), or always with --vdp2-sync 1 */
 static void up(ID3D11Buffer *b, const void *p, u32 n, void *sh, int *ok)
 {
-    if (*ok && !g_sync && !memcmp(sh, p, n)) return;
+    if (*ok && !sat_v2p_sync_on && !memcmp(sh, p, n)) return;
     ID3D11DeviceContext_UpdateSubresource(g_gfx.ctx, (ID3D11Resource *)b, 0, NULL, p, 0, 0);
     memcpy(sh, p, n), *ok = 1, g_up += n;
 }
@@ -171,7 +160,7 @@ static void up(ID3D11Buffer *b, const void *p, u32 n, void *sh, int *ok)
  * in-between frame's swap, a save state's load) */
 static void vram(void)
 {
-    int all = !g_ok[0] || g_sync;
+    int all = !g_ok[0] || sat_v2p_sync_on;
     for (u32 a = 0, b; a < 0x80000u; a = b) {
         D3D11_BOX x = {0, 0, 0, 0, 1, 1};
         if (!all && !memcmp(g_vsh + a, sat_v2_vram + a, PG)) {
@@ -218,17 +207,21 @@ int sat_frame_now_for(int why)
 
 int sat_frame_now(void) { return sat_frame_now_for(6); }
 
-/* ps_v2 over the picture into the stack; remove: Clearer text's lettering left out (the picture shown) */
-static void pass(const SatV2gFrame *f, int remove)
+/* ps_v2 over the picture into the stack; remove: Clearer text's lettering left out (the picture shown); hi: the sharp
+ * pass into the target-sized stack (sat_v2s.c), RBG0's fine coordinates at t13 */
+static void pass(const SatV2gFrame *f, int remove, ID3D11RenderTargetView *hi, ID3D11ShaderResourceView *rotf)
 {
     ID3D11DeviceContext *cx = g_gfx.ctx;
     ID3D11ShaderResourceView *none[6] = {NULL, NULL, NULL, NULL, NULL, NULL};
     D3D11_VIEWPORT vp;
-    g_k.f[0] = remove && f->v2on ? 3 : 0;
+    g_k.f[0] = remove && f->v2on ? 3 : 0, g_k.f[2] = hi != NULL;
+    g_k.h[0] = sat_gpu_map.nx, g_k.h[1] = sat_gpu_map.dx, g_k.h[2] = sat_gpu_map.ny, g_k.h[3] = sat_gpu_map.dy;
     up(g_vk, &g_k, (u32)sizeof g_k, &g_vksh, &g_ok[4]);
-    vp.TopLeftX = vp.TopLeftY = 0, vp.Width = (FLOAT)f->ww, vp.Height = (FLOAT)f->h, vp.MinDepth = 0, vp.MaxDepth = 1;
+    vp.TopLeftX = vp.TopLeftY = 0, vp.MinDepth = 0, vp.MaxDepth = 1;
+    vp.Width = (FLOAT)(hi ? (u32)sat_gpu_lox((int)f->ww) : f->ww), vp.Height = (FLOAT)(hi ? (u32)sat_gpu_loy((int)f->h) : f->h);
     ID3D11DeviceContext_PSSetShaderResources(cx, 3, 1, none); /* the stack is the target now */
-    ID3D11DeviceContext_OMSetRenderTargets(cx, 2, g_rtv, NULL);
+    if (hi) ID3D11DeviceContext_OMSetRenderTargets(cx, 1, &hi, NULL);
+    else ID3D11DeviceContext_OMSetRenderTargets(cx, 2, g_rtv, NULL);
     ID3D11DeviceContext_RSSetViewports(cx, 1, &vp);
     ID3D11DeviceContext_RSSetState(cx, NULL);
     ID3D11DeviceContext_OMSetBlendState(cx, NULL, NULL, 0xffffffffu);
@@ -238,8 +231,10 @@ static void pass(const SatV2gFrame *f, int remove)
     ID3D11DeviceContext_PSSetShader(cx, g_ps, NULL, 0);
     ID3D11DeviceContext_PSSetConstantBuffers(cx, 2, 1, &g_vk);
     ID3D11DeviceContext_PSSetShaderResources(cx, 6, 6, g_srv);
+    ID3D11DeviceContext_PSSetShaderResources(cx, 13, 1, hi ? &rotf : none);
     ID3D11DeviceContext_Draw(cx, 3, 0);
     ID3D11DeviceContext_PSSetShaderResources(cx, 6, 6, none);
+    ID3D11DeviceContext_PSSetShaderResources(cx, 13, 1, none);
     ID3D11DeviceContext_OMSetRenderTargets(cx, 0, NULL, NULL);
 }
 
@@ -286,15 +281,15 @@ void sat_v2p_draw(const SatV2gFrame *f, int how)
     D3D11_BOX box = {0, 0, 0, f->ww, f->h, 1};
     int check = (how & 4) != 0, v1 = sat_v2g_v1(), lett = f->tmask || f->v2on, with = lett && !v1 && check, rbg = 0, rb;
     /* a reader wants this picture in sat_frame at once (Clearer text reads its dots from the CPU, unless the GPU drew the sprites) */
-    int why = g_sync ? 0 : check ? 1 : lett && v1 ? 2 : sat_v2g_drew() ? 3 : -1, now = why >= 0;
+    int why = sat_v2p_sync_on ? 0 : check ? 1 : lett && v1 ? 2 : sat_v2g_drew() ? 3 : -1, now = why >= 0;
     if (now) g_why[why]++;
-    g_tcpu = 0, g_fw = f->ww, g_fh = f->h;
+    g_tcpu = 0, g_fw = f->ww, g_fh = f->h, g_sharp = !check && sat_v2s_wanted(f->ww, f->h);
     SatWinLine wl;
     for (int i = 0; i < f->nact; i++) rbg |= f->act[i] == 4;
     bands_run(lines, (void *)f);
     sat_win_line(&wl, 0, (const SatPlane *)f->pl); /* the windows' tables (the same on every line) */
     memset(&g_k, 0, sizeof g_k);
-    g_k.g[0] = (int)f->ww, g_k.g[1] = (int)f->h, g_k.g[2] = (int)f->ox, g_k.g[3] = g_plant;
+    g_k.g[0] = (int)f->ww, g_k.g[1] = (int)f->h, g_k.g[2] = (int)f->ox, g_k.g[3] = sat_v2p_plant;
     g_k.r[0] = (int)f->ccctl, g_k.r[1] = (int)f->clofen, g_k.r[2] = (int)f->clofsl;
     for (int i = 0; i < f->nact; i++) {
         if (i < 4) g_k.a[i] = f->act[i];
@@ -317,7 +312,7 @@ void sat_v2p_draw(const SatV2gFrame *f, int how)
     vram();
     up(g_plb, f->pl, 5u * (u32)sizeof(SatPlane), g_plsh, &g_ok[1]);
     up(g_lnb, g_ln, (u32)sizeof g_ln, g_lnsh, &g_ok[2]);
-    if (rbg && (g_sync || !g_ok[3] || g_rotk != (f->ww << 16 | f->h) || memcmp(g_rotsh, g_rotd, (size_t)f->ww * f->h * 4u))) {
+    if (rbg && (sat_v2p_sync_on || !g_ok[3] || g_rotk != (f->ww << 16 | f->h) || memcmp(g_rotsh, g_rotd, (size_t)f->ww * f->h * 4u))) {
         ID3D11DeviceContext_UpdateSubresource(cx, (ID3D11Resource *)g_rot, 0, &box, g_rotd, f->ww * 4u, 0);
         memcpy(g_rotsh, g_rotd, (size_t)f->ww * f->h * 4u), g_ok[3] = 1, g_rotk = f->ww << 16 | f->h, g_up += f->ww * f->h * 4u;
     }
@@ -326,16 +321,20 @@ void sat_v2p_draw(const SatV2gFrame *f, int how)
         ID3D11DeviceContext_UpdateSubresource(cx, (ID3D11Resource *)g_tb, 0, NULL, g_tl, 0, 0);
     }
     sat_v2g_consts(f, !v1);
-    pass(f, 1);
+    pass(f, 1, NULL, NULL);
     if (check) rd(g_stk, g_st16, f->ww, f->h, 4, g_cstk);
-    rb = sat_v2g_comp(f, g_stk_v, v1 ? NULL : f->fb, check && !v1 ? 2 : 0, check && !v1 ? g_cpic : now ? sat_frame : NULL);
+    ID3D11RenderTargetView *hi = g_sharp ? sat_v2s_target((u32)sat_gpu_lox((int)f->ww), (u32)sat_gpu_loy((int)f->h)) : NULL;
+    ID3D11ShaderResourceView *rotf = hi ? sat_v2s_rot_view(f->ww, f->h, rbg) : NULL;
+    if (hi && rotf) pass(f, 1, hi, rotf), sat_v2s_live = 1;
+    rb = sat_v2g_comp(f, sat_v2s_live ? sat_v2s_srv() : g_stk_v, v1 ? NULL : f->fb, check && !v1 ? 2 : 0, check && !v1 ? g_cpic : now ? sat_frame : NULL);
+    sat_v2s_live = 0;
     if (!rb && !check && now) rd(g_s0, g_st4, f->ww, f->h, 1, sat_frame); /* a picture at the VDP1 target's size: sat_frame without the sprite, as sat_v2g.c's */
     g_lazy = 0;
     if (!now) late(f);
     else g_lat_ok[0] = g_lat_ok[1] = 0, g_n_now++;
     if (with) {
         sat_v2g_consts(f, !v1); /* the colours again (t5): the compose unbinds them */
-        pass(f, 0);
+        pass(f, 0, NULL, NULL);
         const u8 *src = f->src;
         if (f->tmask && f->src && f->src != f->fb) { /* the lettering's dots from the framebuffer with it, the rest as shown (rows()' tw) */
             const u16 *a = (const u16 *)f->fb, *b = (const u16 *)f->src;
@@ -377,18 +376,19 @@ int sat_v2p_text_cpu(void) { return g_tcpu; }
 
 void sat_v2p_report(void)
 {
-    if (!g_mode) return;
+    if (!sat_v2p_mode) return;
+    sat_v2s_report();
     port_log("vdp2 planes: read back at once for --vdp2-sync %u, a check %u, lettering over the GPU's sprites %u, the frame hook drawing lately %u, "
              "a new size %u; asked for while black or loading %u, for Clearer text's stand-ins %u, by others (a kit screen, a capture, a shot) %u\n",
              g_why[0], g_why[1], g_why[2], g_why[3], g_why[7], g_why[4], g_why[5], g_why[6]);
     sat_v2_part_report();
     port_log("vdp2 planes: sat_frame read back at once for %u pictures, a blank late for %u, when asked for %u%s; uploaded a picture: VRAM %.1f KB, "
-             "the rest %.1f KB\n", g_n_now, g_n_late, g_n_asked, g_sync ? " (--vdp2-sync 1)" : "", g_pics ? (double)g_vup / 1024.0 / g_pics : 0.0,
+             "the rest %.1f KB\n", g_n_now, g_n_late, g_n_asked, sat_v2p_sync_on ? " (--vdp2-sync 1)" : "", g_pics ? (double)g_vup / 1024.0 / g_pics : 0.0,
              g_pics ? (double)g_up / 1024.0 / g_pics : 0.0);
     port_log("vdp2 planes: %u pictures composed on the GPU, %u shown as the CPU's (the game's frame hook or Clearer text's stand-ins drew over "
-             "them); the CPU composed %u of high resolution, %u while the menu panel showed, %u before the shaders were compiled\n",
-             g_pics, g_cpu_shown, g_decl[0], g_decl[1], g_decl[2]);
-    if (g_mode == 2)
+             "them); the CPU composed %u of high resolution, %u while the menu panel showed, %u before the shaders were compiled, %u with High Resolution off or a CPU list\n",
+             g_pics, g_cpu_shown, g_decl[0], g_decl[1], g_decl[2], g_decl[3]);
+    if (sat_v2p_mode == 2)
         port_log("vdp2 check: %u pictures compared, %u differ (the stack in %u, the picture in %u, the picture with the lettering in %u), %u dots%s\n", g_chk,
-                 g_bad, g_bad_kind[0], g_bad_kind[1], g_bad_kind[2], g_bad_dots, g_plant ? ", with a planted fault" : "");
+                 g_bad, g_bad_kind[0], g_bad_kind[1], g_bad_kind[2], g_bad_dots, sat_v2p_plant ? ", with a planted fault" : "");
 }

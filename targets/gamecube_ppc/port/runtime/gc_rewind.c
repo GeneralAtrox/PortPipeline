@@ -1,11 +1,14 @@
 /* Reverse deltas between XFB boundaries. One rolling RAM mirror supplies
  * the previous contents of watched pages, including repeated writes. Guest
- * stores stop while the manager fiber owns the console. No disk state. */
+ * stores stop while the manager fiber owns the console, long enough to copy
+ * the written pages: a worker compares and packs them (gc_rewind_pack.h).
+ * No disk state. */
 #include <windows.h>
 #include <stdlib.h>
 #include <malloc.h>
 #include "rewind_limits.h"
 #include "gc_rewind_internal.h"
+#include "host.h"
 #include "session.h"
 #include "frame_diag.h"
 #include "rewind.h"
@@ -32,7 +35,10 @@ static u32 s_count;
 static u64 retained;
 static u8 *s_shadow;
 static void *s_dirty[PAGES];
-static int s_watch, s_restored;
+static int s_watch, s_restored, s_reserved;
+/* The newest slot's undo link is still the worker's (settle); what its log line says of the capture */
+static int s_unsettled;
+static struct { size_t state, stacks; double ms; u32 vi; int baseline; } s_note;
 static volatile LONG s_request;
 static u32 s_target;
 static DWORD s_owner;
@@ -101,8 +107,11 @@ static void release(Slot *p)
     memset(p, 0, sizeof *p);
 }
 
+static void pack_abandon(void);
 static void discard_history(void)
 {
+    pack_abandon();
+    s_unsettled = 0;
     InterlockedExchange(&s_request, 0);
     s_target = 0;
     while (s_count) release(&s_ring[--s_count]);
@@ -153,43 +162,53 @@ static uintptr_t page_offset(const u8 *src)
     return off < GC_MEM1_SIZE ? off : GC_MEM1_SIZE + ((uintptr_t)src - (uintptr_t)gc_aram);
 }
 
-static int save_pages(Slot *p)
+#include "gc_rewind_pack.h"
+#include "gc_rewind_history.h"
+
+static int save_pages(void)
 {
-    if (!s_count) {
-        memcpy(s_shadow, gc_mem1, GC_MEM1_SIZE);
-        memcpy(s_shadow + GC_MEM1_SIZE, gc_aram, GC_ARAM_SIZE);
-        reset_watch();
-        return 1;
-    }
-    /* Write watch reports stores even when the final bytes did not
-     * change. Only distinct page contents belong in the undo chain. */
-    u32 dirty = harvest();
-    for (u32 i = 0; i < dirty; ++i) {
-        u8 *src = s_dirty[i];
-        uintptr_t off = page_offset(src);
-        if (!s_watch || memcmp(src, s_shadow + off, PAGE_BYTES)) s_dirty[p->pages++] = src;
-    }
-    if (!p->pages) return 1;
-    p->index = malloc(sizeof *p->index * p->pages);
-    p->delta = malloc((size_t)p->pages * PAGE_BYTES);
-    if (!p->index || !p->delta) return 0;
-    for (u32 i = 0; i < p->pages; i++) {
-        u8 *src = s_dirty[i];
-        uintptr_t off = page_offset(src);
-        p->index[i] = (u16)(off / PAGE_BYTES);
-        memcpy(p->delta + i * PAGE_BYTES, s_shadow + off, PAGE_BYTES);
-        memcpy(s_shadow + off, src, PAGE_BYTES);
-    }
+    if (s_count) return pack_stage(s_dirty, harvest());
+    memcpy(s_shadow, gc_mem1, GC_MEM1_SIZE);
+    memcpy(s_shadow + GC_MEM1_SIZE, gc_aram, GC_ARAM_SIZE);
+    reset_watch();
     return 1;
 }
 
-#include "gc_rewind_history.h"
+/* Wait for the worker and give the newest slot its undo link. Before the
+ * next capture, a restore or the budget: they need the mirror and the sizes. */
+static void settle(void)
+{
+    if (!s_unsettled) return;
+    pack_drain();
+    s_unsettled = 0;
+    if (pack.failed) {
+        gc_rewind_barrier();
+        port_log("gc rewind: dropped history, no memory for its pages\n");
+        return;
+    }
+    Slot *p = &s_ring[s_count - 1];
+    p->pages = pack.pages, p->index = pack.index, p->delta = pack.delta;
+    pack.pages = 0, pack.index = NULL, pack.delta = NULL;
+    u64 link = (u64)p->pages * (PAGE_BYTES + sizeof *p->index);
+    p->bytes += link;
+    retained += link;
+    fit_budget();
+    if (!s_count) return;
+    p = &s_ring[s_count - 1];
+    RewindUsage costs = rewind_usage();
+    port_log("gc rewind: frame=%u vi=%u %s pages=%u bytes=%u state=%zu stacks=%zu capture_ms=%.3f pack_ms=%.3f retained=%llu links=%u points=%u ram=%llu gpu=%llu span_ms=%llu\n",
+             p->frame, s_note.vi, s_note.baseline ? "baseline" : s_watch ? "watch" : "diff",
+             p->pages, s_note.baseline ? (u32)RAM : p->pages * PAGE_BYTES, s_note.state, s_note.stacks,
+             s_note.ms, s_note.baseline ? 0.0 : pack.ms, retained, s_count,
+             costs.points, costs.ram, costs.gpu, (u64)(p->tick - s_ring[0].tick) * 1000 / HZ);
+}
 
 static void capture(void)
 {
-    LARGE_INTEGER begin, end, freq;
+    LARGE_INTEGER begin;
     size_t stacks = 0;
     GcState state = {0};
+    settle();
     QueryPerformanceCounter(&begin);
     u32 tick = now();
     thin_history(tick);
@@ -208,7 +227,7 @@ static void capture(void)
     p->device = malloc(state.used);
     p->threads = gc_thread_capture(&stacks);
     p->rels = gc_rel_capture();
-    if (!p->device || !p->threads || !p->rels || !gc_gpu_capture(&p->gpu) || !save_pages(p)) {
+    if (!p->device || !p->threads || !p->rels || !gc_gpu_capture(&p->gpu) || !save_pages()) {
         release(p);
         gc_rewind_barrier();
         port_log("gc rewind: dropped history after capture failure\n");
@@ -219,25 +238,22 @@ static void capture(void)
     gc_devices(&state);
     session_cursor(&p->cursor);
     p->graphics = gc_gpu_bytes(p->gpu);
-    p->bytes = state.used + stacks + _msize(p->rels) + p->graphics
-             + (u64)p->pages * (PAGE_BYTES + sizeof *p->index);
+    p->bytes = state.used + stacks + _msize(p->rels) + p->graphics;
     retained += p->bytes;
+    s_note.baseline = !s_count;
+    s_note.state = state.used, s_note.stacks = stacks, s_note.vi = gc_vi_retraces();
     ++s_count;
-    fit_budget();
-    if (!s_count) return;
-    p = &s_ring[s_count - 1];
-    QueryPerformanceCounter(&end);
-    QueryPerformanceFrequency(&freq);
-    RewindUsage costs = rewind_usage();
-    port_log("gc rewind: frame=%u vi=%u %s pages=%u bytes=%u state=%zu stacks=%zu capture_ms=%.3f retained=%llu links=%u points=%u ram=%llu gpu=%llu span_ms=%llu\n",
-             p->frame, gc_vi_retraces(), s_count == 1 ? "baseline" : s_watch ? "watch" : "diff",
-             p->pages, s_count == 1 ? (u32)RAM : p->pages * PAGE_BYTES, state.used, stacks,
-             1000.0 * (double)(end.QuadPart - begin.QuadPart) / (double)freq.QuadPart, retained, s_count,
-             costs.points, costs.ram, costs.gpu, (u64)(tick - s_ring[0].tick) * 1000 / HZ);
+    s_unsettled = 1;
+    if (!s_note.baseline) pack_submit();
+    s_note.ms = ms_since(&begin);
+    /* A windowed run takes the result in at a later tick. Checks keep
+     * the ring's contents and log lines at the tick of the capture. */
+    if (s_note.baseline || host_headless()) settle();
 }
 
 static void restore(void)
 {
+    settle();
     u32 from = gc_frame_number(), keep = s_count;
     while (keep && (s_ring[keep - 1].frame > s_target || !s_ring[keep - 1].device)) keep--;
     if (!keep) return;
@@ -257,6 +273,7 @@ static void restore(void)
     /* Also discard uncheckpointed writes since the last boundary. */
     memcpy(gc_mem1, s_shadow, GC_MEM1_SIZE);
     memcpy(gc_aram, s_shadow + GC_MEM1_SIZE, GC_ARAM_SIZE);
+    gc_pages_mark(0, GC_MEM1_SIZE);
     reset_watch();
     GcState state = {p->device, 0, 1};
     gc_devices(&state);
@@ -317,6 +334,14 @@ void gc_rewind_tick(void)
     }
     int enabled = rewind_enabled();
     if (!enabled && s_shadow) discard_history();
+    if (enabled && !host_fixed_clock()) {
+        if (s_unsettled && !pack_busy()) settle();
+        s_reserved = 1;
+        gc_gpu_reserve(planned_points(), !host_headless());
+    } else if (s_reserved) {
+        s_reserved = 0;
+        gc_gpu_reserve(0, 0);
+    }
     if (gc_state_tick() || !enabled || host_fixed_clock()) return;
     u32 frame = gc_frame_number();
     s_target = (u32)InterlockedExchange(&s_request, 0);
@@ -343,7 +368,10 @@ void gc_rewind_shutdown(void)
     if (GetCurrentThreadId() != s_owner) return;
     gc_rewind_barrier();
     if (console_rewind_ops == &s_ops) console_rewind_ops = NULL;
+    pack_stop();
     gc_state_end();
+    gc_gpu_reserve(0, 0);
+    s_reserved = 0;
     gc_thread_finish();
     s_owner = 0;
 }

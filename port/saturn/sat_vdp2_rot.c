@@ -134,8 +134,9 @@ static u8 put(s64 X, s64 Y, u32 *px, u32 *py) /* the map dot (X, Y), 0 where the
 
 /* RBG0's map dots for n dots of line y from screen x x0 (signed: a widened picture's left side is below 0); ok[i] 0
  * where the dot is transparent, and 0 returned when none is shown. X and Y step by the line's per-dot change, exact
- * integers as the chip adds them; the coefficient is read once for the line unless it changes along it (dKAx). */
-int sat_rbg0_row(SatRotLine *l, u32 y, u32 x0, u32 n, u32 *px, u32 *py, u8 *ok)
+ * integers as the chip adds them; the coefficient is read once for the line unless it changes along it (dKAx). fine, if not
+ * NULL: each dot's X, Y before they are cut to whole map dots, in 1/256 of a dot (sat_v2s.c samples between them). */
+int sat_rbg0_row_fine(SatRotLine *l, u32 y, u32 x0, u32 n, u32 *px, u32 *py, u8 *ok, s32 *fine)
 {
     s64 x = (s64)(s32)x0, ka = g_r.kast + g_r.dkast * y, kx = 0, ky = 0, xp, bx, by;
     int any = 0, each = g_r.kte && g_r.dkax;
@@ -145,13 +146,22 @@ int sat_rbg0_row(SatRotLine *l, u32 y, u32 x0, u32 n, u32 *px, u32 *py, u8 *ok)
     bx = l->xsp + l->dxr * x, by = l->ysp + l->dyr * x;
     if (!each) { /* one scale for the line: kx (Xsp + dX x) steps by kx dX */
         s64 ax = kx * bx, ay = ky * by, dax = kx * l->dxr, day = ky * l->dyr;
-        for (u32 i = 0; i < n; i++, ax += dax, ay += day) any |= ok[i] = put(((ax >> 16) + xp) >> 16, ((ay >> 16) + l->yp) >> 16, px + i, py + i);
+        for (u32 i = 0; i < n; i++, ax += dax, ay += day) {
+            s64 X = (ax >> 16) + xp, Y = (ay >> 16) + l->yp;
+            any |= ok[i] = put(X >> 16, Y >> 16, px + i, py + i);
+            if (fine) fine[2 * i] = (s32)(X >> 8), fine[2 * i + 1] = (s32)(Y >> 8);
+        }
         return any;
     }
     for (u32 i = 0; i < n; i++, x++, bx += l->dxr, by += l->dyr) {
         xp = l->xp;
-        ok[i] = (u8)(coef(ka + g_r.dkax * x, &kx, &ky, &xp) && put((((kx * bx) >> 16) + xp) >> 16, (((ky * by) >> 16) + l->yp) >> 16, px + i, py + i));
+        int c = coef(ka + g_r.dkax * x, &kx, &ky, &xp);
+        s64 X = ((kx * bx) >> 16) + xp, Y = ((ky * by) >> 16) + l->yp;
+        ok[i] = (u8)(c && put(X >> 16, Y >> 16, px + i, py + i));
+        if (fine) fine[2 * i] = (s32)(X >> 8), fine[2 * i + 1] = (s32)(Y >> 8);
         any |= ok[i];
     }
     return any;
 }
+
+int sat_rbg0_row(SatRotLine *l, u32 y, u32 x0, u32 n, u32 *px, u32 *py, u8 *ok) { return sat_rbg0_row_fine(l, y, x0, n, px, py, ok, NULL); }

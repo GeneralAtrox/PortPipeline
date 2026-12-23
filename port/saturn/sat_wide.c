@@ -201,6 +201,7 @@ void sat_wide_seen(int black)
 }
 
 /* ---- the game's culling (sat_call.c, on entering a function) ---- */
+extern int g_wide_cull_off; /* base/present_wide.c */
 #ifdef SAT_WIDE_SGL
 static const u32 k_cull_at[] = SAT_WIDE_CULL_AT;
 static const u32 k_off[6] = {120, 124, 132, 140, 144, 152}; /* SGL's window words, from its work area */
@@ -219,6 +220,7 @@ void sat_wide_cull_at(u32 fn)
     u32 now[6];
     int ox = sat_wide_ox, i, ours;
     if (!ox && !g_have) return; /* the Saturn's picture: nothing to do, at the cost of one test a call */
+    if (g_wide_cull_off) return; /* --wide-check-cull-off: SGL's 4:3 window kept, the cull oracle's other run */
     for (i = 0; i < (int)(sizeof k_cull_at / sizeof k_cull_at[0]) && k_cull_at[i] != fn; i++) {}
     if (i == (int)(sizeof k_cull_at / sizeof k_cull_at[0])) return;
     for (i = 0; i < 6; i++) now[i] = sat_peek32(SAT_WIDE_SGL + k_off[i]);

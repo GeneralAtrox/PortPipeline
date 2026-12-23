@@ -39,7 +39,7 @@ import sat_ref_vdp1  # noqa: E402
 import sat_ref_vdp2  # noqa: E402
 
 KIT_C = ["sat_fcap.c", "sat_fcap_v2.c", "sat_fcap_pack.c", "sat_vdp1.c", "sat_vdp1_list.c", "sat_vdp2.c", "sat_vdp2_rot.c", "sat_vdp2_win.c",
-         "sat_v1g.c", "sat_v1g_rec.c", "sat_v2g.c", "sat_v2p.c", "sat_gpu_hlsl.c", "none/sat_hooks_none.c"]
+         "sat_v1g.c", "sat_v1g_rec.c", "sat_v2g.c", "sat_v2p.c", "sat_v2s.c", "sat_gpu_hlsl.c", "none/sat_hooks_none.c"]
 TOOL_C = ["sat_gpu_replay.c", "sat_gpu_stubs.c", "sat_gpu_warp.c"]
 FLAGS = ["/nologo", "/O1", "/fp:strict", "/W4", "/WX", "/MT", "/GS-", "/D_CRT_SECURE_NO_WARNINGS", "/DNOMINMAX", "/DWIN32_LEAN_AND_MEAN"]  # build_saturn.py's (its CXX_FLAGS reach the C files too)
 PLANTS = {  # name: (file, the kit's text, the fault)

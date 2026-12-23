@@ -19,9 +19,11 @@
 #include "console.h"
 #include "sat_game.h"
 #include "sat_display.h"
+#include "sat_screen.h"
 
 /* GPU oracle replays at the original size with no presenter. */
 SatDisplay sat_display;
+u32 sat_display_wide_w(u32 tw, u32 w, u32 sw) { return w == sw ? tw : (tw * w + sw / 2u) / sw; }
 int sat_display_target(u32 sw, u32 h, u32 *tw, u32 *th)
 {
     (void)sw; (void)h; (void)tw; (void)th;
@@ -61,9 +63,12 @@ u32 sat_vblank_count(void) { return 0u; }
 void sat_perf_phase(int phase) { (void)phase; }
 void sat_perf_v1(long long ticks) { (void)ticks; }
 
-/* the menu panel (sat_panel.c), off */
+/* A standalone replay has no kit screen or menu panel. */
+int sat_screen_on(void) { return 0; }
 void sat_panel_mark(u32 pmod, u32 colr) { (void)pmod, (void)colr; }
 int sat_panel_frame(void) { return 0; }
+int sat_panel_gpu(u32 *word, u32 *grey) { return *word = *grey = 0u, 0; }
+int sat_panel_prio(u32 spctl, const int *prio) { return (void)spctl, (void)prio, 0; }
 u32 sat_panel_dot(u32 (*word)(u32 x, u32 y), u32 x, u32 y, u32 rgb, int spr_pr, int pn, u32 under, u32 left)
 {
     (void)word, (void)x, (void)y, (void)spr_pr, (void)pn, (void)under, (void)left;
@@ -71,6 +76,9 @@ u32 sat_panel_dot(u32 (*word)(u32 x, u32 y), u32 x, u32 y, u32 rgb, int spr_pr, 
 }
 
 /* the picture at the screen's width (sat_wide.c), no twin */
+int g_wide_check;
+void sat_wide_check_begin(void) {}
+void sat_wide_check_cmd(u32 cmd, u32 ctrl) { (void)cmd; (void)ctrl; }
 u32 sat_wide_sw = 320u;
 int sat_wide_now;
 u32 sat_wide_width(u32 w) { return w; }

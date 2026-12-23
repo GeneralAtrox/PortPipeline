@@ -23,6 +23,9 @@ extern u32 sat_v1_dump_every; /* sat_vdp1_list.c */
 extern int sat_v1_ground_shadows; /* sat_vdp1_list.c: --ground-shadows (1 under, 0 the game's order, -1 not set) */
 void sat_v1_begin(u8 *fb);      /* sat_vdp1.c: the list's state at its top */
 void sat_v1_cmd(u32 cmd, u32 ctrl); /* sat_vdp1.c: one command */
+extern int g_wide_check; /* base/wide_check.c: --wide-check */
+void sat_wide_check_cmd(u32 cmd, u32 ctrl); /* sat_wide_check.c: a VDP1 polygon's box for the cull data */
+void sat_wide_check_begin(void);
 int sat_v1_first_band(void);       /* sat_vdp1.c: the band walking the list is the first (the one that logs) */
 void sat_v1_bands_set(int on);     /* --v1-bands on|off: VDP1 drawn in the bands VDP2 uses (on by default) */
 extern u32 sat_peek_addr[16];
@@ -81,6 +84,7 @@ typedef struct {
 } SatRotLine;
 void sat_rbg0_setup(SatPlane *g); /* sat_vdp2_rot.c: RBG0's registers and rotation parameter A, once a frame */
 int sat_rbg0_row(SatRotLine *l, u32 y, u32 x0, u32 n, u32 *px, u32 *py, u8 *ok); /* the map dots RBG0 shows on line y from screen x x0 */
+int sat_rbg0_row_fine(SatRotLine *l, u32 y, u32 x0, u32 n, u32 *px, u32 *py, u8 *ok, s32 *fine); /* and X, Y in 1/256 dot */
 
 /* one picture line's windows and scroll (sat_vdp2_win.c): each window's dots on the line (x - xs <= xw, unsigned; none:
  * xs 2^31, which no dot reaches), per layer (sprite, NBG0..NBG3, RBG0) whether it is hidden for (in W0) | (in W1) << 1, and each plane's scroll

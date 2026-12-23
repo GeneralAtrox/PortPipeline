@@ -40,6 +40,7 @@ u32 rgba16(u32 w);
 int ucode_s2dex(u32 addr,u32 size);
 extern int task_s2dex;
 void rdp_draw(Frame *f);
+void n64_wide_check(const Frame *f); /* n64_wide_check.c */
 void rdp_release(void);
 void gbi_present(void);
 void gbi_end_vi(void);

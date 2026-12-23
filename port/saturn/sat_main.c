@@ -327,6 +327,8 @@ int port_main(int argc, char **argv)
     sat_cdda_enable(realtime && !g_audio_off);
     sat_audio_enable(realtime && !g_audio_off);
     sat_display_start(play_run, sat_net_on() || (!MOD_REQUESTED() && (run.headless || host_fixed_clock())));
+    sat_v1g_play_start(play_run); /* game.json vdp1 "gpu" (sat_v1g.c) */
+    sat_v2p_play_start(play_run); /* game.json vdp2 "resolution" (sat_v2s.c) */
     if (sat_v1_ground_shadows < 0) sat_v1_ground_shadows = enhancements;
     if (!stock_replay) fast_loads_start(enhancements);
     port_speed_allow(!run.fast && !host_fixed_clock() && !run.det && !sat_net_on());

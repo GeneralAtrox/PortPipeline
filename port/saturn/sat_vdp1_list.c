@@ -55,6 +55,7 @@ static int walk(int pass, int dump)
 {
     u32 cmd = 0, ret = 0;
     int n = 0, called = 0, nd = 0;
+    if (g_wide_check) sat_wide_check_begin();
     while (n < 20000) {
         u32 ctrl = lw(cmd), link = lw(cmd + 2u) * 8u;
         if (ctrl & 0x8000u) break;
@@ -64,6 +65,8 @@ static int walk(int pass, int dump)
             int draw = pass == ALL || (pass == SHADOWS ? (ctrl & 15u) >= 8u || ground_shadow(cmd, ctrl) : !ground_shadow(cmd, ctrl));
             if (g_hide_size && (ctrl & 15u) <= 2u && lw(cmd + 8u) == g_hide_srca && lw(cmd + 0xau) == g_hide_size) draw = 0; /* sat_v1_hide */
             if (draw && (g_fcap_on | sat_fcap_cut)) draw = sat_fcap_v1(cmd, ctrl, n, &nd); /* the frame capture's record (sat_fcap.c) */
+            if (draw && g_wide_check && pass != SHADOWS && (sat_v1g_listing || sat_v1_first_band()))
+                sat_wide_check_cmd(cmd, ctrl); /* sat_wide_check.c: the cull data's boxes, --wide-check */
             if (draw) sat_v1_cmd(cmd, ctrl);
         }
         switch ((ctrl >> 12) & 3u) {

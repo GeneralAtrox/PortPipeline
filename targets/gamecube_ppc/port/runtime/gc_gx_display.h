@@ -35,16 +35,26 @@ extern int gx_display_span;
 /* In registration order, after resolve and before captures. One owner may filter draws. */
 int gx_overlay_add(u32 owner, GxOverlayFn fn);
 int gx_overlay_register(u32 owner, GxOverlayDrawFn fn, GxDrawSkipFn skip, void *ctx);
-void gx_overlay_draw(void);
+int gx_overlay_draw(void); /* 1 if one drew or copied anything */
 /* An optional intermediate view. The callback receives a copy of each
  * expanded display batch and returns true if any geometry moved. */
 typedef int (*GxBetweenFn)(GxVtx *, u32);
 int gx_between_add(u32 owner, GxBetweenFn fn);
 void gx_between_request(u32 owner, int enabled);
 int gx_between_active(void);
+int gx_between_wanted(void); /* active, or asked for from the next draw on */
 int gx_between_show(int on);
 extern ID3D11RenderTargetView *gx_between_rt;
 extern ID3D11DepthStencilView *gx_between_depth;
+/* Another target like the display's, for a second picture of a scene (gc_gx_blend.c) */
+typedef struct GxTwin {
+    ID3D11Texture2D *color, *resolve; /* resolve: with MSAA */
+    ID3D11RenderTargetView *rt, *logic;
+    ID3D11ShaderResourceView *srv; /* resolve's, or color's */
+    ID3D11DepthStencilView *depth;
+} GxTwin;
+int gx_display_twin(GxTwin *t); /* 0 and nothing kept if it cannot be made */
+void gx_display_twin_drop(GxTwin *t);
 void gx_display_remove(u32 owner);
 void gx_display_configure(u32 scale, u32 samples);
 /* Zero scale selects exact dimensions, or the window when both are zero. */
@@ -59,8 +69,11 @@ void gx_display_batch(u32 n);
 extern ID3D11RenderTargetView *gx_display_rt;
 extern ID3D11DepthStencilView *gx_display_depth;
 void gx_display_rect(D3D11_VIEWPORT *view, D3D11_RECT *sc);
-void gx_display_draw(const GxVtx *vertices, u32 n, ID3D11RenderTargetView *rt,
+/* Queued in the display pass (gc_gx_pass.h) */
+void gx_display_draw(const GxVtx *vertices, u32 n, const GxPipeline *state, const u32 *words, u32 serial,
                      const D3D11_VIEWPORT *view, const D3D11_RECT *sc);
 ID3D11ShaderResourceView *gx_display_resolve(void);
 void gx_xf_display(GxVtx *out, const GxVtx *in, u32 n);
+extern int g_wide_check; /* base/wide_check.c: --wide-check */
+void gc_wide_check(const GxVtx *v, u32 n, u32 vat); /* gc_wide_check.c: the cull data's boxes, while drawing wide */
 #endif

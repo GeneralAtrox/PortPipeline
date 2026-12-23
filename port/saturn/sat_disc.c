@@ -4,6 +4,8 @@
 #include <stdlib.h>
 #include <string.h>
 #include "sat_disc.h"
+#include "play_hitch.h"
+#include "play_stats.h"
 #include "work_count.h"
 #include "sat_sys.h"
 #include "path_utf8.h"
@@ -98,7 +100,10 @@ int sat_disc_read(u32 fad, u8 *raw) /* the sampler sees disc time as the kit's (
 {
     int was = sat_sec, r;
     sat_sec = SAT_SEC_DISC;
+    u64 start = hitch_begin();
     r = disc_read(fad, raw);
+    hitch_end(HT_FILE, start);
+    if (r && g_play_stats > 0) play_stats_disc(SAT_SECTOR);
     sat_sec = was;
     return r;
 }

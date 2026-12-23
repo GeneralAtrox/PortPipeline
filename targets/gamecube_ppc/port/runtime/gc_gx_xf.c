@@ -12,6 +12,7 @@
 #include <emmintrin.h>
 #include <string.h>
 #include "gc_gx_fcap.h"
+#include "gc_gx_interp.h"
 #include "gc_gx_display.h"
 
 f32 gx_xf_f(u32 addr)
@@ -239,7 +240,10 @@ void gx_xf_snap(GxVtx *v, f32 x0, f32 y0, f32 width, f32 height)
 
 /* All vertices must miss the same homogeneous clip plane. This works
  * across the eye plane, and only when the scissor excludes the viewport
- * guard band. Use the final snapped coordinates, including viewport flips. */
+ * guard band. Use the final snapped coordinates, including viewport flips.
+ * With a display picture they must miss its plane too, two pixels further out:
+ * Hor+ shows more on the left and right, and its scissor is rounded.
+ * Further still while in-between frames are made (gx_interp_slack). */
 int gx_outside(const GxVtx *vertices, u32 count, const D3D11_VIEWPORT *vp, const D3D11_RECT *sc)
 {
     if ((f32)sc->left < vp->TopLeftX || (f32)sc->right > vp->TopLeftX + vp->Width ||
@@ -249,6 +253,18 @@ int gx_outside(const GxVtx *vertices, u32 count, const D3D11_VIEWPORT *vp, const
         const f32 *p = vertices[i].pos;
         mask &= (p[0] < -p[3]) | (p[0] > p[3]) << 1 | (p[1] < -p[3]) << 2 |
                 (p[1] > p[3]) << 3 | (p[2] < 0) << 4 | (p[2] > p[3]) << 5;
+    }
+    if (!mask || !gx_display_rt) return mask != 0;
+    f32 scale = 1, shift = 0, slack = gx_interp_slack(), mx = 1 + slack / vp->Width, my = 1 + slack / vp->Height;
+    if (gx_proj_hook && g_gfx.wide_k > 1 && !g_gx.xf[0x1026]) { /* gx_xf_display with gx_hor_plus */
+        scale = 1 / g_gfx.wide_k;
+        shift = -gx_xf_f(0x1021) * (1 - scale);
+        if (gx_xf_f(0x101A) < 0) shift = -shift;
+    }
+    for (u32 i = 0; i < count && mask; ++i) {
+        const f32 *p = vertices[i].pos;
+        f32 x = p[0] * scale + p[3] * shift, w = p[3] * mx, h = p[3] * my;
+        mask &= (x < -w) | (x > w) << 1 | (p[1] < -h) << 2 | (p[1] > h) << 3 | 48u;
     }
     return mask != 0;
 }

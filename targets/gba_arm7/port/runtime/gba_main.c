@@ -4,6 +4,7 @@
 #include "game_log.h"
 #include "host.h"
 #include "perf.h"
+#include "play_stats.h"
 #include "qa_step.h"
 #include "present.h"
 #include "present_cpu.h"
@@ -45,7 +46,7 @@ static void frame_timing(unsigned frame)
     gba_machine.ppu_ticks = 0;
     if (frame < g_perf_from) return;
     const u32 us[] = {(u32)(cpu * 1000000u / s_perf_freq), (u32)(ppu * 1000000u / s_perf_freq)};
-    ++g_perf_tick;
+    if (g_play_stats < 0) ++g_perf_tick;
     perf_tick(us);
     s_cpu_ticks += cpu;
     s_ppu_ticks += ppu;
@@ -97,12 +98,14 @@ void gba_host_frame(void)
     if (!(frame % 60) && !session_replaying()) gba_save_flush(&gba_machine);
     if (s_limit && frame >= s_limit) port_exit("frame limit reached", PORT_EXIT_OK);
 
+    play_stats_wait(1);
     if (host_fixed_clock()) host_virt_to_tick();
     else if (!g_gfx.warp && speed == 1) pace_next_tick(port_console.tick_hz, NULL);
     else if (!g_gfx.warp && speed != PORT_SPEED_FREE) {
         pace_wait_us(16743u / speed);
         host_tick_real();
     }
+    play_stats_wait(0);
     input_frame();
     fcap_poll_frame(frame + 1);
     gba_capture_begin(&gba_machine);
@@ -171,7 +174,7 @@ _Noreturn void port_exit(const char *why, int code)
             port_log("gba perf: %u timed frames, %.6f guest fps, %.6f CPU-side ms/frame, %.6f PPU ms/frame\n",
                      s_timed_frames, fps, (double)s_cpu_ticks * ms, (double)s_ppu_ticks * ms);
         }
-        if (g_perf_frames || g_perf_on) perf_report();
+        play_stats_report();
         port_log("gba: %s (%d), %u frames\n", why, code, gba_machine.frames);
         game_log_end(why, code, code != 0);
         port_log_flush();
@@ -222,7 +225,7 @@ int port_main(int argc, char **argv)
             !(used = game_log_option(a, v)) && !(used = scene_dump_option(a, v)) &&
             !(used = cpu_present_option(a, v)) && !(used = fcap_option(a, v)) &&
             !(used = port_speed_option(a, v)) && !(used = pace_option(a, v)) &&
-            !(used = perf_option(a, v)))
+            !(used = play_stats_option(a, v)))
             used = 1;
     }
     port_log_open(log);
@@ -259,6 +262,7 @@ int port_main(int argc, char **argv)
             s_audio_active = 1;
         }
     }
+    play_stats_wait(0);
     input_frame();
     fcap_poll_frame(1);
     gba_capture_begin(&gba_machine);

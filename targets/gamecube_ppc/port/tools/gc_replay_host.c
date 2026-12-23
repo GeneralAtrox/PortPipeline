@@ -27,6 +27,11 @@ u8 *gc_ram(u32 a, u32 n)
     return o < GC_MEM1_SIZE && n <= GC_MEM1_SIZE - o ? s_mem + o : NULL;
 }
 
+/* A pack's blobs, and the display checks, write through kept pointers: no range ever counts as unchanged */
+const u8 *gc_ram_read(u32 a, u32 n) { return gc_ram(a, n); }
+u64 gc_pages_stamp(u32 offset, u32 n) { static u64 now; (void)offset; (void)n; return ++now; }
+int gc_pages_check(void) { return 0; }
+
 void port_log(const char *fmt, ...)
 {
     va_list args;

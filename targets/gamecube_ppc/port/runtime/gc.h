@@ -23,7 +23,18 @@ int gc_mem_init(void);
 void gc_mem_dma(u32 addr, u32 len, const char *who); /* a device wrote [addr, addr+len): EFB copy tiles, GC_WATCH */
 extern u64 gc_efb_pages[GC_MEM1_SIZE >> 12]; /* bit per kept EFB copy overlapping each 4 KB page */
 void gx_tex_efb_dirty(u32 phys, u32 len); /* the game (or a device) wrote these bytes: copy tiles there are its own */
-u8 *gc_ram(u32 addr, u32 len); /* host bytes of MEM1 at a cached, uncached or physical address; NULL if not all there */
+/* Host bytes of MEM1 at a cached, uncached or physical address; NULL if not all there. gc_ram's are for writing at once:
+ * their pages count as changed from here. Code that keeps the pointer to write later pins its pages (gc_pages_pin). */
+u8 *gc_ram(u32 addr, u32 len);
+const u8 *gc_ram_read(u32 addr, u32 len);
+/* gc_mem_pages.c: MEM1's changed pages */
+#define GC_PAGE_BITS 12u
+#define GC_PAGES (GC_MEM1_SIZE >> GC_PAGE_BITS)
+extern u8 gc_dirty_pages[GC_PAGES]; /* a store sets its page's byte */
+void gc_pages_mark(u32 offset, u32 len);
+void gc_pages_pin(u32 offset, u32 len);
+u64 gc_pages_stamp(u32 offset, u32 len); /* the same stamp again: not a byte of the range was written since */
+int gc_pages_check(void); /* GC_PAGE_CHECK=1: readers verify what an unchanged stamp lets them skip */
 void gc_put32(u32 addr, u32 v);  /* boot-time stores (big endian) */
 void gc_mem_report(void);
 
@@ -32,11 +43,14 @@ int gc_call_init(void);
 void gc_stop(const char *kind, const char *detail, u32 value);
 void gc_trace_dump(void);
 void gc_call_report(void);
+int gc_call_getter_loop(void); /* the last calls all read one small-data word: a wait on a counter an interrupt moves */
 u32 gc_call_depth(void);
 void gc_call_depth_set(u32 depth);
 u64 gc_call_count(void);
 
 /* ---- gc_main.c ---- */
+void gc_cadence_frame(void); /* console_gc.c: the rate this game shows frames at, for the play summary */
+u32 gc_cadence(void);         /* that rate as retraces a frame: 1 until enough frames agree on another */
 void gc_tick_end(void); /* a frame was shown (an EFB copy to the XFB): the base's per-frame work and the pace */
 u32 gc_frame_number(void);
 
@@ -135,6 +149,7 @@ void gc_irq_raise_later(u32 pi_cause); /* a device's completion, seen a few hund
 void gc_irq_drop_later(u32 pi_cause);  /* its device was acknowledged before the deferred raise: nothing to raise */
 void gc_irq_role(u32 role, const TcArgs *a, GcRet *o);
 void gc_irq_report(void);
+u64 gc_idle_ticks(void); /* host counter ticks slept so far while the guest waited (gc_spin, a status loop) */
 
 /* ---- gc_thread.c: the OS's threads as host fibers ---- */
 void gc_thread_init(void);

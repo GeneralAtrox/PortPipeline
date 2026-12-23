@@ -24,6 +24,7 @@ static char s_message[256];
 u32 gc_reg(u32 addr, int size) { assert(size == 4); return s_regs[(addr - csr) / 4]; }
 void gc_reg_set(u32 addr, u32 value, int size) { assert(size == 4); s_regs[(addr - csr) / 4] = value; }
 u8 *gc_ram(u32 addr, u32 count) { return addr == 0 && count <= sizeof s_ram ? s_ram : NULL; }
+const u8 *gc_ram_read(u32 addr, u32 count) { return gc_ram(addr, count); }
 void gc_mem_dma(u32 addr, u32 count, const char *source) { (void)addr; (void)count; (void)source; }
 void gc_irq_level(u32 cause, int on) { assert(cause == GC_PI_EXI); (void)on; }
 void gc_irq_raise_later(u32 cause) { gc_irq_level(cause, 1); }

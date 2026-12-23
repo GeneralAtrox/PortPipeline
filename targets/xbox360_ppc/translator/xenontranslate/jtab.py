@@ -19,8 +19,11 @@ Nearest existing: translate.jump_table / joined_table - they find the targets bu
 """
 from __future__ import annotations
 
+import bisect
+import struct
+
 from . import translate as T
-from .expr import q
+from .expr import band, q, u
 from .ir import Assign, Goto, Switch
 
 PURE = {"addi", "addis", "ori", "oris", "xori", "or", "add", "rlwinm", "rldicl", "extsw", "mtspr"}
@@ -61,7 +64,22 @@ def plan(ft, code, at, reg, targets):
         if None in vals or vals != tuple(hi["rv"].get(r) for r in writes):
             return None
         cases.append((t, vals))
-    return {"reg": reg, "writes": writes, "cases": cases, "loads": loads}
+    return {"reg": reg, "writes": writes, "cases": cases, "loads": loads, "mask": index_mask(ft, code, at, reg, writes, cases)}
+
+
+def index_mask(ft, code, at, reg, writes, cases):
+    """The index bits the dispatch reads: without bit 31 (and 30) when, for every case, the index with that bit set gives
+    the same target and registers. `rlwinm r0,rI,2,0,29` shifts bits 30 and 31 out, so r4 = 0x40000000 takes case 0 in
+    the original (Full Auto 8227aca0: a pointer-sized index); a switch on the whole low word took none."""
+    mask = 0xFFFFFFFF
+    for b in (31, 30):
+        for idx, (t, vals) in enumerate(cases):
+            tr = {"loads": []}
+            if ft.mini_eval(code, at, reg, idx | 1 << b, tr) != t or tuple(tr["rv"].get(r) for r in writes) != vals:
+                break
+        else:
+            mask &= ~(1 << b)
+    return mask
 
 
 def _inside(ft, ea):
@@ -99,7 +117,8 @@ def switch(ft, a, default):
             st = [Assign(f"r{r}", q(v)) for r, v in zip(p["writes"], vals)] + [Assign("ctr", q(t))]
             labels[(t, vals)] = ft.synth(st, Goto(ft.label(t)), f"{a:08x}_case")
         cases.append((idx, labels[(t, vals)]))
-    return Switch(T.lo32(T.R(p["reg"])), cases, default)
+    on = T.lo32(T.R(p["reg"]))
+    return Switch(on if p["mask"] == 0xFFFFFFFF else band(on, u(p["mask"])), cases, default)
 
 def bound_on_paths(ft, start, r, preds):
     """N + 1 when every way back from start meets the same cmplwi r,N before anything writes r (direct calls may preserve volatile registers); None otherwise, or when a way reaches the entry."""
@@ -163,13 +182,24 @@ def outline_count(ft, i, code, reg):
 
     A caller can bound the index before calling a leaf that contains the table. The leaf then has no local
     comparison. As with an inline table, the translated switch keeps a CTR tail call for unrecognised targets.
+    Without a bound the entries are counted while each is a target past the bctr in the body, and never past the start
+    of the next offset table any code indexes (offset_tables): MSVC packs the tables back to back in .rdata, and the
+    next table's halfwords also read as targets in the body, landing mid-case (Soulcalibur IV 823b7c80: 80 entries,
+    then 823af880's table at 820bda80 gave 823b7cbc and 823b90d0, inside cases 0 and 73). TcJumpTables uses the same end.
     """
     tr = {"loads": []}
-    if ft.mini_eval(code, 0, reg, 0, tr) is None or not any(
-            ft.dol.insn(p).op in ("lbzx", "lhzx", "lhax") and not _inside(ft, ea) for p, ea in tr["loads"]):
+    if ft.mini_eval(code, 0, reg, 0, tr) is None:
         return None
+    at = [(ea, 1 if ft.dol.insn(p).op == "lbzx" else 2) for p, ea in tr["loads"]
+          if ft.dol.insn(p).op in ("lbzx", "lhzx", "lhax") and not _inside(ft, ea)]
+    if not at:
+        return None
+    table, size = at[0]
+    starts = offset_tables(ft.dol)
+    k = bisect.bisect_right(starts, table)
+    limit = min(4096, (starts[k] - table) // size if k < len(starts) else 4096)
     n = 0
-    while n < 4096:
+    while n < limit:
         t = ft.mini_eval(code, 0, reg, n)
         if t is None or t & 3 or not ft.in_body(t) or t <= i.addr:
             break
@@ -206,3 +236,48 @@ def inline_table(ft, i):
             if n:
                 return keep(ft, i, code, 0, r, [ft.mini_eval(code, 0, r, j) for j in range(n)])
     return None
+
+
+def offset_tables(dol):
+    """The sorted start addresses of every out-of-line offset table the image's code indexes: for each unconditional bctr
+    word in the image, the table of the lis/addi T; lbzx|lhzx|lhax rE,T,rI; lis/addi B; add rT,B,rE; mtctr rT run
+    before it (TcJumpTables.offsetTables: the same walk over the same bytes, the whole image, so data cannot differ by
+    a section list; data matching that whole run is not met). Over 344 bounded tables of five games none reaches past
+    the next one's start. Computed once per image."""
+    got = getattr(dol, "_offset_tables", None)
+    if got is None:
+        words = struct.unpack_from(f">{len(dol.data) // 4}I", dol.data, 0)
+        found = {t for k, w in enumerate(words) if w & 0xFFE0FFFF == 0x4E800420
+                 for t in [_table_before(words, k)] if t is not None}
+        got = dol._offset_tables = sorted(found)
+    return got
+
+
+def _table_before(words, k):
+    """The offset table read by the straight-line words before words[k] (a bctr), or None (TcJumpTables.outline's walk)."""
+    j = 1
+    while j <= 12 and k - j >= 0 and not _branch(words[k - j]):
+        j += 1
+    val, known = [0] * 32, [False] * 32
+    table, entry, target = None, -1, -1
+    for w in words[k - j + 1:k]:
+        op, d, ra, rb, xo = w >> 26, (w >> 21) & 31, (w >> 16) & 31, (w >> 11) & 31, (w >> 1) & 0x3FF
+        imm = (w & 0xFFFF) - ((w & 0x8000) << 1)
+        if op == 15 and ra == 0 or op == 14 and (ra == 0 or known[ra]):
+            val[d] = ((imm << 16 if op == 15 else imm) + (0 if ra == 0 else val[ra])) & 0xFFFFFFFF
+            known[d] = True
+            continue
+        if op == 31 and xo in (87, 279, 343) and known[ra]:
+            table, entry = val[ra], d
+        elif op == 31 and xo == 266 and (ra == entry and known[rb] or rb == entry and known[ra]):
+            target = d
+        elif w & 0xFC1FFFFF == 0x7C0903A6 and d == target and table is not None:
+            return table
+        if w != 0x60000000:
+            known[d] = False
+    return None
+
+
+def _branch(w):
+    op, xo = w >> 26, (w >> 1) & 0x3FF
+    return op in (16, 18) or op == 19 and xo in (16, 528)

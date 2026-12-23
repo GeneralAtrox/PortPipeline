@@ -22,7 +22,7 @@ A retail game is an XDVDFS disc image holding `default.xex`, an XEX2 container a
 |---|---|---|
 | disc | `xiso.py` | Finds the game partition by probing 0, 0x18300000, 0xFD90000 (XGD2: Too Human) and 0x2080000 for the volume descriptor at sector 32. Walks the binary-tree directories and copies `default.xex` out. |
 | headers | `xex.py` | Reads the XEX2 header, the optional-header table (file format, entry point, image base, import libraries, TLS, execution ID, original PE name) and the security info (image size, load address, page descriptors, encrypted file key). |
-| decrypt | `aes.py` | Decrypts the file key with the console's retail key (then the devkit key, all zero). The retail key is **not in the repository**: it comes from the git-ignored `config.local.json` (`"xex_retail_key"`) or the environment variable `DP_XEX_RETAIL_KEY`, so a public push never carries it. Decrypts the payload with AES-128-CBC (IV 0) under the file key. Uses Windows bcrypt when present, else pure Python; both are tested against FIPS-197. |
+| decrypt | `aes.py` | Decrypts the file key with the console's retail key (then the devkit key, all zero). The retail key is **not in the repository**: it comes from the git-ignored `config.local.json` (`"xex_retail_key"`) or the environment variable `DP_XEX_RETAIL_KEY`, so a public push never carries it. A port build compiles it into its setup step (`port/runtime/x360_setup.c`, through the generated, never committed `xb_retail_key.h`). Decrypts the payload with AES-128-CBC (IV 0) under the file key. Uses Windows bcrypt when present, else pure Python; both are tested against FIPS-197. |
 | expand | `xex.py` | **Basic** compression is runs of (data, zero-fill) blocks. **Normal** (LZX) is expanded by `lzx.py` (every block's SHA-1 checked); **delta** patches are refused with a clear error. |
 | check | `xex.py` | The result must start with `MZ`, otherwise the key is wrong. It must also be a big-endian PowerPC PE (machine 0x1F2). |
 | facts | `xex.py` | Reads the PE sections (clipped to the image; `.reloc` lies past it and is not loaded), the `.pdata` function table (begin; length in words in bits 8..29 of the packed word) and the import records. |
@@ -75,7 +75,7 @@ system. Ghidra cannot be trusted to decode VMX128 at all (§5).
 | cache | dcbf, dcbst, dcbi, dcbz, dcbz128, icbi | refused (dcbt/dcbtst are hints and allowed) |
 | sys | sc, mftb, an SPR other than XER/LR/CTR, the MSR | refused |
 | trap | tw, twi, td, tdi | allowed: a trap that fires makes that vector invalid |
-| barrier | sync, lwsync, eieio, isync | allowed: no-ops for one thread (the port form makes sync, lwsync and eieio real fences: `runtime/tc_rt.h`) |
+| barrier | sync, lwsync, eieio, isync | allowed: no-ops for one thread (the port form makes sync and eieio real fences and lwsync a compiler barrier: `runtime/tc_rt.h`) |
 | fma, fconv, fpu, ld64, r13 | | allowed and counted (the proof picks use them) |
 
 **Too Human:**

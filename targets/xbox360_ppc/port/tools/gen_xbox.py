@@ -48,14 +48,14 @@ import reached  # noqa: E402
 import xb_nativise  # noqa: E402
 import xb_pool  # noqa: E402
 import x360_check  # noqa: E402
-from xb_build_flags import O2_FILES, native_defines, prof_flags, runtime_signature  # noqa: E402
+from xb_build_flags import compile_groups, fence_flags, hot_list, prof_flags, runtime_signature  # noqa: E402
 sys.path.insert(0, str(REPO / "port" / "tools"))
 import build_saturn, scene_map  # noqa: E402
-import shader_convert  # noqa: E402
+import shader_convert, shader_vpal  # noqa: E402,E401
 from xb_translate import Translation, code_pointers, eh, holes, jumps  # noqa: E402,F401  (public imports for handover)
 
 BASE = REPO / "port" / "base"                 # the port base every kit stands on (window, device, log, pads, pacing)
-KIT_RUNTIME = [KIT / "runtime" / n for n in ("xb_mem.c", "xb_call.c", "xb_imports.c", "xb_file.c", "xb_flow.c", "xb_prof.c", "xb_xact.c", "xb_sound.c", "xb_sound_out.c", "xb_xma_dll.c", "xb_xma_hw.c", "xb_state.c", "xb_content.c", "xb_d3d.c", "xb_vconv.c", "xb_gpu.c", "xb_main.c", "console_x360.c", "xb_wait.c")]
+KIT_RUNTIME = [KIT / "runtime" / n for n in ("xb_mem.c", "xb_call.c", "xb_imports.c", "xb_file.c", "xb_flow.c", "xb_prof.c", "xb_xact.c", "xb_sound.c", "xb_sound_out.c", "xb_xma_dll.c", "xb_xma_hw.c", "xb_state.c", "xb_content.c", "xb_d3d.c", "xb_vconv.c", "xb_gpu.c", "xb_main.c", "console_x360.c", "xb_wait.c", "x360_setup.c", "x360_source.c", "x360_stfs.c", "x360_xex.c", "x360_lzx.c")]
 KIT_RUNTIME += sorted((KIT / "runtime").glob("xb_net*.c"))
 SHARED_RUNTIME = [X360 / "runtime" / "tc_ppc.c"]
 BASE_LIBS = ["user32.lib", "gdi32.lib", "winmm.lib", "kernel32.lib", "shell32.lib", "advapi32.lib", "ole32.lib", "d3d11.lib", "dxgi.lib", "dxguid.lib",
@@ -129,6 +129,7 @@ class Kit(Translation):
         p = self.obj / "shader_dxbc.obj"
         if not p.exists() or p.read_bytes() != data:
             p.write_bytes(data)
+        self.palette_objs = shader_vpal.for_game(self, blobs, base) if code else []   # XB_VPAL (tools/shader_vpal.py)
         return fns
 
     def cfg_env(self):
@@ -170,23 +171,25 @@ class Kit(Translation):
                                                    {p.name for p in native})
         mode = ",".join(self.nativise) or "off"
         mode_path = self.out / "build-nativise.txt"
-        previous_mode = mode_path.read_text(encoding="utf-8") if mode_path.exists() else "off"
-        mode_changed = mode != previous_mode
+        mode_changed = mode != xb_nativise.built_mode(self.out)
         srcs = gen_c + KIT_RUNTIME + SHARED_RUNTIME + base + game_c
-        incs = [X360 / "runtime", KIT / "runtime", self.game, BASE, sdl / "include"]
+        incs = [X360 / "runtime", KIT / "runtime", self.game, BASE, sdl / "include", self.gen]
+        __import__("xex").write_key_header(self.gen / "xb_retail_key.h", warn="gen_xbox")   # setup's key (x360_setup.c): build output
         flags = ["/nologo", "/c", "/O1", "/fp:strict", "/W3", "/MP","/DTC_PORT", x360_check.fma_define(cfg),
-                 *prof_flags(),
+                 *prof_flags(), *fence_flags(),
                  *(["/DXB_VERTEX_UPLOAD"] if "vertex_upload" in self.nativise else []),
                  *(f"/I{i}" for i in incs), *CXX_FLAGS, f"/Fo{self.obj}\\"]
-        hdrs = [X360 / "runtime" / "tc_rt.h", *(KIT / "runtime").glob("*.h"), *self.game.glob("*.h")]
+        hdrs = [X360 / "runtime" / "tc_rt.h", *(KIT / "runtime").glob("*.h"), *self.game.glob("*.h"), *self.gen.glob("xb_retail_key.h")]
         hdrs.extend(KIT / "games" / v["kit_header"] for v in options if "kit_header" in v)
         import lua_kit
         newest_h = max(lua_kit.configure("xex_pe", self.out, srcs, flags, self.wsdir / "image.bin", self.game), max(p.stat().st_mtime for p in hdrs))
-        nativise_h = (KIT / "runtime" / "xb_nativise.h").stat().st_mtime
+        nativise_h = max((KIT / "runtime" / h).stat().st_mtime for h in ("xb_nativise.h", "xb_nativise_vmx.h"))
+        hot = hot_list(self.game)   # games/<game>/hot.txt: built for speed
+        hot_t = (self.game / "hot.txt").stat().st_mtime if hot else 0
         newest_base_h, kit_side = max(p.stat().st_mtime for p in BASE.glob("*.h*")), set(KIT_RUNTIME) | set(base) | set(game_c)
         # Both generated tables include xb.h. Reusing an older XbShader stride
         # makes the shader workers read the next row as a pointer.
-        kit_side.update((self.gen / "tables.c", self.gen / "shaders.c"))
+        kit_side.update((self.gen / "tables.c", self.gen / "shaders.c", self.gen / "vpal_table.c"))
         simd_h = X360 / "runtime" / "xv_simd.h"   # included only by the port-form files with a fast vector helper (vmx.SIMD)
         simd_t = simd_h.stat().st_mtime
         # Restored objects can be newer than their headers even when built with
@@ -207,15 +210,15 @@ class Kit(Translation):
                 stale.append(s)
             elif ot < simd_t and s not in kit_side and b"xv_simd.h" in s.read_bytes()[:600]:   # the include sits above the helpers
                 stale.append(s)
+            elif s.stem in hot and ot < hot_t:
+                stale.append(s)
             elif s in native and ot < nat_p.stat().st_mtime:   # listed after its last compile: compiled again under its _tx name
                 stale.append(s)
         if runtime_changed:
             signature_path.unlink(missing_ok=True)  # interrupted builds may leave a mix of old and new objects
         if mode_changed:
             mode_path.write_text("building", encoding="utf-8")
-        o2 =[s for s in stale if s.name in O2_FILES]
-        groups = [(flags, "cl.rsp", [s for s in stale if s.name not in O2_FILES and s not in native])] + ([(["/O2" if f == "/O1" else f for f in flags], "cl_o2.rsp", o2)] if o2 else [])
-        groups += [(flags + native_defines(s.stem, manifest), f"cl_{s.stem}.rsp", [s]) for s in stale if s in native]
+        groups = compile_groups(flags, stale, native, manifest, hot)
         for fl, name, part, at in ((fl, name, part, at) for fl, name, part in groups for at in range(0, len(part), 3000)):   # a game can have tens of thousands of files, and each call has a time limit
             rsp = self.out / name
             rsp.write_text("\n".join(fl + [str(s) for s in part[at:at + 3000]]), encoding="utf-8")
@@ -223,7 +226,7 @@ class Kit(Translation):
             errs = [ln for ln in log.splitlines() if re.search(r"error C\d+|fatal error", ln)]
             if rc != 0 or reason:
                 return False, errs[:20] or log.splitlines()[-15:], len(stale)
-        objs, exe = [self.obj / (s.stem + ".obj") for s in srcs] + [self.obj / "shader_dxbc.obj"], self.out / "xbox_run.exe"   # write_tables' compiled shaders
+        objs, exe = [self.obj / (s.stem + ".obj") for s in srcs] + [self.obj / "shader_dxbc.obj", *self.palette_objs], self.out / "xbox_run.exe"   # write_tables' compiled shaders
         if not stale and exe.exists() and max(o.stat().st_mtime for o in objs) <= exe.stat().st_mtime:
             return True, [], len(stale)   # nothing newer than the exe: at 88,000 objects a link is worth skipping
         rsp = self.out / "link.rsp"
@@ -242,9 +245,7 @@ class Kit(Translation):
         return True, [], len(stale)
 
     def run(self, entry, seconds, stop_at=0, fixed_clock=False):
-        mode_path = self.out / "build-nativise.txt"
-        built_mode = mode_path.read_text(encoding="utf-8") if mode_path.exists() else "off"
-        if built_mode != (",".join(self.nativise) or "off"):
+        if xb_nativise.built_mode(self.out) != (",".join(self.nativise) or "off"):
             raise SystemExit("the requested --nativise setting differs from the executable's build")
         log = self.out / "run.log"
         stop = pathlib.Path(str(log) + ".stop")
@@ -335,7 +336,7 @@ def main():
     ap.add_argument("--fixed-clock", action="store_true", help="run and bringup: the base's fixed clock (--fixed-clock 1), as checks and M1 runs use")
     ap.add_argument("--tries", type=int, default=1, help="bringup: runs per round while the stop is a fault or an address that is no function")
     ap.add_argument("--xma-dll", help="xma_decoder.dll to put beside the exe (a separate work, not in this repository)")
-    ap.add_argument("--nativise", default="off", help="build and bringup: off, on, or direct_call,stack_local,vertex_upload")
+    ap.add_argument("--nativise", help="on, off, or a list of xb_nativise.PASSES (build: on when not given; bringup and run: as OUT was built)")
     ap.add_argument("--all", action="store_true", help="translate: every catalogue function outside the boundary")
     ap.add_argument("--jobs", type=int, default=8, help="translate --all and --again: worker processes")
     ap.add_argument("--again", help="translate: the gen/ functions whose C matches this regex, again (after a translator change)")
@@ -344,7 +345,7 @@ def main():
     ap.add_argument("addrs", nargs="*")
     a = ap.parse_args()
     try:
-        passes = xb_nativise.parse_passes(a.nativise)
+        passes = xb_nativise.parse_passes(xb_nativise.choose(a.nativise, a.cmd, a.out))
     except ValueError as exc:
         ap.error(str(exc))
     k = Kit(a.ws, a.out, a.game_dir or a.game, passes)

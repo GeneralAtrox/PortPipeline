@@ -105,9 +105,11 @@ static __forceinline void tc_stdcx(u32 a, u64 v)
 }
 /* sync, lwsync, eieio (Power ISA Book II 4.4.3, 4.4.1). The host is x64, whose own ordering already keeps load-load,
  * load-store and store-store order; only a later load passing an earlier store is allowed (Intel SDM vol. 3, 8.2.2).
- * sync forbids that too, so it is a locked instruction. lwsync does not need one on this host, but the compiler must
- * also not move a guest load or store across it, and a locked instruction is the one thing it is sure to respect: it
- * is stronger than lwsync asks, never weaker. eieio orders stores only: a store fence. */
+ * sync forbids that too, so it is a locked instruction. lwsync leaves that one free (a store may still be waiting when a
+ * later load is done), so the host already gives all it asks: only the compiler must be kept from moving or keeping a
+ * guest load or store across it, which _ReadWriteBarrier does with no instruction (rd16 to rd64 are plain loads, read
+ * again after it). A build with TC_LWSYNC_FENCE (gen_xbox.py: XB_LWSYNC_FENCE=1) puts the locked instruction back.
+ * eieio orders stores only: a store fence. */
 static __forceinline void tc_sync(u32 a, u32 z)
 {
     (void)a; (void)z;
@@ -117,7 +119,11 @@ static __forceinline void tc_sync(u32 a, u32 z)
     __faststorefence();
 #endif
 }
+#ifdef TC_LWSYNC_FENCE
 static __forceinline void tc_lwsync(u32 a, u32 z) { tc_sync(a, z); }
+#else
+static __forceinline void tc_lwsync(u32 a, u32 z) { (void)a; (void)z; _ReadWriteBarrier(); }
+#endif
 static __forceinline void tc_eieio(u32 a, u32 z) { (void)a; (void)z; _mm_sfence(); }
 #else
 /* Guest memory, big endian. */

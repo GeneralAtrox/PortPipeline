@@ -12,6 +12,7 @@ void xb_lua_enter(u32, const u64 *);
 void xb_lua_leave(u64 *);
 #endif
 #include "xb_game.h"
+#include "xv_simd.h"
 #include "perf.h"   /* the Core's sampler: every guest thread is sampled with its own call stack (perf_thread_stack, PERF_ANY) */
 __declspec(thread) u32 tc_sp;
 __declspec(thread) u32 tc_fpscr;
@@ -352,30 +353,7 @@ static u64 tc_call_inner(u32 target, const TcArgs *args, unsigned thunks, const 
 }
 #include "xb_eh.h"    /* the game's C++ throw and catch: xb_eh_slot, xb_eh_landed, xb_eh_sp, xb_eh_raise */
 
-u64 tc_call(u32 target, const TcArgs *args)
-{
-    return call_traced(target, args, NULL);
-}
-
-/* Build time resolves the slot, so calling through it still honours a replaced
- * thunk and takes the same trace, profiling, suspension and unwinding path. */
-u64 xb_tc_call_slot(unsigned slot, const TcArgs *args)
-{
-    const XbFn *fn = &xb_fn_table[slot];
-    return call_traced(fn->addr, args, fn);
-}
-
-f64 xb_tc_callf_slot(unsigned slot, const TcArgs *args)
-{
-    (void)xb_tc_call_slot(slot, args);
-    return s_last_f;
-}
-
-f64 tc_callf(u32 target, const TcArgs *args)
-{
-    (void)tc_call(target, args);
-    return s_last_f;
-}
+#include "xb_call_fast.h"   /* tc_call, tc_callf and the slot entries */
 
 u64 tc_lastr(void) { return s_last_r; }
 f64 tc_lastf(void) { return s_last_f; }

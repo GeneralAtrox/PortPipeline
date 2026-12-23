@@ -20,9 +20,28 @@ static u32 lib_call(u32 target)
     return target;
 #else
     static const u32 calls[][2] = {XB_LIB_CALLS};
+    enum { CALLS = sizeof calls / sizeof calls[0], LUT = 1024 };   /* open addressing, never more than half full */
+    static struct { u32 from, to; } lut[LUT];
+    static volatile LONG ready;   /* 0 not made, 1 being made, 2 made, 3 not used (XB_LIB_LUT=0, or it disagreed with the list) */
     size_t i;
     if (target >= XB_XACT_BASE && target < XB_XACT_BASE + 0x2000) return target;   /* the kit's own methods (a game's entries are above them, 0x82...) */
-    for (i = 0; i < sizeof calls / sizeof calls[0]; i++)
+    if (ready == 2) {   /* the list below was scanned at every library call, tens of thousands a frame */
+        for (u32 h = (target >> 2) * 2654435761u >> 22; lut[h].from; h = (h + 1u) & (LUT - 1u))
+            if (lut[h].from == target) return lut[h].to;
+        return 0;
+    }
+    if (!InterlockedCompareExchange(&ready, 1, 0)) {
+        const char *e = getenv("XB_LIB_LUT");
+        LONG good = CALLS <= LUT / 2 && !(e && e[0] == '0');
+        for (i = 0; good && i < CALLS; i++) {
+            u32 h = (calls[i][0] >> 2) * 2654435761u >> 22;
+            while (lut[h].from && lut[h].from != calls[i][0]) h = (h + 1u) & (LUT - 1u);
+            if (!lut[h].from) lut[h].from = calls[i][0], lut[h].to = calls[i][1];   /* the first of a repeated entry, as the scan answers */
+            good = calls[i][0] != 0;
+        }
+        InterlockedExchange(&ready, good ? 2 : 3);
+    }
+    for (i = 0; i < CALLS; i++)
         if (calls[i][0] == target) return calls[i][1];
     return 0;
 #endif

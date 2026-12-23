@@ -177,9 +177,7 @@ static int krnl3_call(const XbImp *imp, const TcArgs *a, u64 *r3)
         if ((u32)a->r[1]) wr8((u32)a->r[1], 0);
         return 1;
     case 132: {   /* KeQuerySystemTime(u64 *out): first stop 821b9130, r3 an 8-byte stack slot the caller reads back with ld (CRT seed) */
-        FILETIME ft;
-        GetSystemTimeAsFileTime(&ft);
-        wr64((u32)a->r[0], ((u64)ft.dwHighDateTime << 32) | ft.dwLowDateTime);
+        wr64((u32)a->r[0], system_filetime());
         return 1;
     }
     case 32:      /* FscGetCacheElementCount: PQ2 82833990 scales by 4096. No guest disc cache (see 33). */

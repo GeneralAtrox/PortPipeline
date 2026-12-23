@@ -50,10 +50,13 @@ HELPERS = {
     # fctiw / fctiwz leave the 750CL's upper word: 0xfff80000, or 0xfff80001 for a negative operand giving 0
     "px_ctiw": "static f64 px_ctiw(f64 b, s32 w)\n{\n    u64 r = 0xfff8000000000000ull | (u32)w;\n"
                "    if (w == 0 && (px_f2b(b) >> 63) != 0) r |= 0x100000000ull;\n    return px_b2f(r);\n}",
-    # 1/sqrt(x) by Newton's method from a bit-level first guess (the estimate instructions' table is not modelled)
+    # 1/sqrt(x) by Newton's method from a bit-level first guess (the estimate instructions' table is not modelled).
+    # A subnormal is scaled by 2^54 first (exact) and the result by 2^27: the guess reads the exponent bits, which a
+    # subnormal does not have (2^-1074 came back 1.09e155, not 4.48e161). Normal inputs take the same path as before.
     "px_rsqrt": "static f64 px_rsqrt(f64 x)\n{\n    f64 y;\n    int k;\n    if (x != x) return px_b2f(px_f2b(x) | 0x0008000000000000ull);\n    if (x < 0.0) return px_b2f(0x7ff8000000000000ull);\n"
                 "    if (x == 0.0) return px_b2f((px_f2b(x) & 0x8000000000000000ull) | 0x7ff0000000000000ull);\n"
                 "    if (x > 1.7976931348623157e308) return 0.0;\n"
+                "    if (x < 2.2250738585072014e-308) return px_rsqrt(x * 18014398509481984.0) * 134217728.0;\n"
                 "    y = px_b2f(0x5fe6eb50c7b537a9ull - (px_f2b(x) >> 1));\n"
                 "    for (k = 0; k < 6; k++) y = y * (1.5 - 0.5 * x * y * y);\n    return y;\n}",
     # quantized store: scale, clamp to the type's range, truncate toward zero

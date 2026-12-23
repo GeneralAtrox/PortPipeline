@@ -97,6 +97,7 @@ public class TcPrepare extends TcVectors {
         Files.write(packet.resolve("ghidra.c"), cText.getBytes("UTF-8"));
         facts.tables = TcJumpTables.of(dres.decompileCompleted() ? dres.getHighFunction() : null,
             body.getMinAddress().getOffset(), body.getMaxAddress().getOffset() + 1);
+        facts.tables.inline(currentProgram.getMemory(), body);  // the bctrs whose table Ghidra did not resolve
         println("TcPrepare: switch tables read as data: " + facts.tables);
         Map<Function, Proto> called = new LinkedHashMap<>();
         for (Function c : calledBy()) called.put(c, c == fn ? proto : isImport(c) ? importProto(c) : prototypeOf(di, c));

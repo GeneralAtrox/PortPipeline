@@ -17,7 +17,11 @@ def prepare(game, out, *, workspace="pq2", config=None):
     base = root / "port/base"
     runtime = kit / "port/runtime"
     sdl = build / "vcpkg_installed/x64-windows"
-    includes = [kit / "runtime", runtime, port, base, sdl / "include"]
+    includes = [kit / "runtime", runtime, port, base, sdl / "include", out]
+    sys.path.insert(0, str(kit / "tools"))
+    import xex   # setup's retail key (x360_setup.c) beside the objects: build output, never committed
+    if not xex.write_key_header(out / "xb_retail_key.h"):
+        raise SystemExit("no Xbox 360 retail key (config.local.json xex_retail_key): setup could not read the package")
     jobs = min(20, max(6, (os.cpu_count() or 8) - 4))
     flags = ["/nologo", "/c", "/fp:strict", f"/MP{jobs}", "/DTC_PORT", "/DTC_FMA_FUSED=1",
              "/std:c++20", "/EHsc", "/permissive-", "/utf-8", "/DNOMINMAX",

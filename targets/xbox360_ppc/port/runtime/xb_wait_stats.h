@@ -7,10 +7,12 @@
  * vertical blank); 00000001: a section whose owner was not known. Off: one test of a flag per wait and per set.
  * Nearest existing: xb_cs_waits_dump (who holds a critical section now, for the watchdog) - a moment, not time summed per pair of threads. */
 
+#include "xb_timeline.h"   /* XB_WAIT_TRACE: the same waits as a timeline */
+
 static int ws_on(void)
 {
     static int on = -1;
-    if (on < 0) { const char *e = getenv("XB_WAIT_STATS"); on = e && e[0] == '1'; }
+    if (on < 0) { const char *e = getenv("XB_WAIT_STATS"); on = (e && e[0] == '1') || tl_on(); }
     return on;
 }
 
@@ -51,6 +53,7 @@ static void ws_signal(HANDLE h)
     if (!ws_on() || !h) return;
     k = ws_slot(h);
     s_ws_set[k].by = ws_me(), s_ws_set[k].h = h;
+    if (s_tl) tl_signal(k, h, s_ws_set[k].by);
 }
 
 #define WS_SIGNAL(e) (ws_on() ? ws_signal(e) : (void)0)   /* the object is looked up only when counting */
@@ -103,6 +106,7 @@ static void ws_waited(LONG64 t0, HANDLE h, unsigned long owner_tid)
     QueryPerformanceCounter(&t);
     me = ws_me();
     on = h ? (s_ws_set[ws_slot(h)].h == h ? s_ws_set[ws_slot(h)].by : 0u) : (ws_of(owner_tid) | (owner_tid ? 0u : 1u));
+    if (s_tl) tl_wait(t0, t.QuadPart, h, h && s_ws_set[ws_slot(h)].h == h ? ws_slot(h) : 0u, me, on, owner_tid);
     frame = xb_frame_number();
     AcquireSRWLockExclusive(&s_ws_lock);
     if (s_ws_from == ~0u) s_ws_from = frame;

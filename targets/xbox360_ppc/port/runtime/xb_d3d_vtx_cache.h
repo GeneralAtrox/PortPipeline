@@ -110,7 +110,10 @@ static size_t vc_size(unsigned n, unsigned nat, unsigned nu)   /* the block (n r
 static void vc_drop(unsigned i)   /* under s_vc_lock */
 {
     s_vc_bytes -= vc_size(s_vc[i].n, s_vc[i].nat, s_vc[i].nu);
-    free(s_vc[i].v), free(s_vc[i].ix), xb_gpu_buffer_free(s_vc[i].vb), xb_gpu_buffer_free(s_vc[i].ib);
+    size_t rows = (size_t)s_vc[i].n * (s_vc[i].nat ? s_vc[i].nat : 1u);
+    draw_release(s_vc[i].v, rows * 16u + 16u);
+    draw_release(s_vc[i].ix, (size_t)s_vc[i].n * 4u);
+    xb_gpu_buffer_free(s_vc[i].vb), xb_gpu_buffer_free(s_vc[i].ib);
     s_vc[i].v = 0, s_vc[i].ix = 0, s_vc[i].vb = 0, s_vc[i].ib = 0, s_vc[i].nu = 0;
 }
 
@@ -119,10 +122,10 @@ static int vcache_keep(unsigned long long key, unsigned n, unsigned nat, float *
     size_t bytes = vc_size(n, nat, nu);
     unsigned i, j, at = VC_SLOTS;
     u32 *own = 0;
-    if (nu && !(own = (u32 *)malloc((size_t)n * 4u))) return 0;   /* the remap is the pool's: a kept draw has its own copy */
+    if (nu && !(own = (u32 *)draw_alloc((size_t)n * 4u))) return 0;   /* the remap is the pool's: a kept draw has its own copy */
     if (own) memcpy(own, ix, (size_t)n * 4u);
     AcquireSRWLockExclusive(&s_vc_lock);
-    if (s_vc_bytes + bytes > VC_BUDGET && s_vc_swept != s_frame) {   /* once a frame: give up what the last two frames did not draw */
+    if ((s_vc_bytes + bytes > VC_BUDGET || vc_recycle()) && s_vc_swept != s_frame) {   /* XB_VC_RECYCLE: every frame */   /* once a frame: give up what the last two frames did not draw */
         s_vc_swept = s_frame;
         for (i = 0; i < VC_SLOTS; i++)
             if (s_vc[i].v && (unsigned)s_vc[i].frame + 2u <= s_frame) vc_drop(i);

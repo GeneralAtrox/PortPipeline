@@ -27,8 +27,10 @@ from pe import PE_MACHINE_POWERPCBE, PeError, pdata, pe_sections  # noqa: F401  
 
 MAGIC = b"XEX2"
 DEVKIT_KEY = bytes(16)
-# The console's retail key is never in this repository: it comes from DecompPipeline/config.local.json (git-ignored)
-# "xex_retail_key" (32 hex digits), or the environment variable DP_XEX_RETAIL_KEY.
+# The console's retail key is never in this repository: it comes from PortPipeline/config.local.json (git-ignored)
+# "xex_retail_key" (32 hex digits), or the environment variable DP_XEX_RETAIL_KEY. A port build bakes it into the
+# executable (write_key_header: the port's setup decrypts the player's own default.xex with it, x360_setup.c).
+# The header is build output, never committed.
 KEY_CONFIG = "xex_retail_key"
 KEY_ENV = "DP_XEX_RETAIL_KEY"
 DP_ROOT = pathlib.Path(__file__).resolve().parents[3]
@@ -52,6 +54,26 @@ def retail_key(root=DP_ROOT):
     if len(key) != 16:
         raise XexError(f"{KEY_CONFIG} must be 32 hex digits")
     return key
+
+def write_key_header(path, warn=None):
+    """Writes the C header x360_setup.c includes (xb_retail_key.h: the retail key as 16 bytes) at path; True when this
+    machine has the key. Without it the file is removed (warn names the caller in a warning): the build then has no key
+    and its setup says so. Prints nothing of the key."""
+    path = pathlib.Path(path)
+    key = retail_key()
+    if not key:
+        path.unlink(missing_ok=True)
+        if warn:
+            print(f"{warn}: no Xbox 360 retail key ({KEY_CONFIG} in config.local.json, or {KEY_ENV}): this build's setup "
+                  "cannot read a retail disc; do not release it", flush=True)
+        return False
+    text = ("/* Written at build time by tools/xex.py write_key_header from the git-ignored config.local.json. Never commit. */\n"
+            "static const u8 xb_retail_key[16] = {" + ", ".join(f"0x{b:02x}" for b in key) + "};\n")
+    if not path.exists() or path.read_text(encoding="ascii") != text:
+        path.parent.mkdir(parents=True, exist_ok=True)
+        path.write_text(text, encoding="ascii")
+    return True
+
 
 # Optional header keys (the low byte is the size in words: 0x00 or 0x01 = the value itself, 0xff = sized data).
 H_RESOURCE_INFO = 0x000002FF

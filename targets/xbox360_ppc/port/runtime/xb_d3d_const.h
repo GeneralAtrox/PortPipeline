@@ -89,7 +89,7 @@ static void constants_from_device(void)
             dirty[p] = const_dirty_on() && have_raw && !s_snap_mask && t_epoch[p] == xb_gpu_const_epoch((int)p);
             while (_BitScanForward64(&grp, use)) {
                 use &= use - 1u, k = 4u * grp;
-                if (dirty[p]) {   /* XB_CONST_DIRTY: four registers at one compare, most of them unchanged */
+                if (have_raw) {   /* four registers at one compare, most of them unchanged; in a recorded copy's draws too */
                     const __m128i *s4 = (const __m128i *)(src + 16u * k), *r4 = (const __m128i *)&raw[p][16u * k];
                     __m128i e = _mm_and_si128(_mm_and_si128(_mm_cmpeq_epi8(_mm_loadu_si128(s4), _mm_load_si128(r4)), _mm_cmpeq_epi8(_mm_loadu_si128(s4 + 1), _mm_load_si128(r4 + 1))),
                                               _mm_and_si128(_mm_cmpeq_epi8(_mm_loadu_si128(s4 + 2), _mm_load_si128(r4 + 2)), _mm_cmpeq_epi8(_mm_loadu_si128(s4 + 3), _mm_load_si128(r4 + 3))));
@@ -122,7 +122,21 @@ static void constants_from_device(void)
             t_epoch[p] = xb_gpu_const_epoch((int)p);
         } else {   /* a recorded copy's own registers; under XB_CONST_USE the next draw hands over all 256 again, as after another writer */
             if (const_use_on()) t_epoch[p] = -1;
-            for (k = 0; k < 256; k++)
+            if (draw_reuse()) {
+                for (unsigned block = 0; block < 4; ++block) {
+                    u64 bits;
+                    unsigned long bit;
+                    memcpy(&bits, s_snap_mask + p * 32u + block * 8u, 8);
+                    while (_BitScanForward64(&bit, bits)) {   /* a run of set registers the draw reads at one call */
+                        unsigned end = bit;
+                        k = block * 64u + bit;
+                        while (end < 64u && (bits >> end & 1u) && cuse_reads(p, block * 64u + end)) end++;
+                        if (end > bit) xb_gpu_set_constants((int)p, k, end - bit, &v[p][4 * k]);
+                        else end = bit + 1u;
+                        bits = end < 64u ? bits & ~0ull << end : 0;
+                    }
+                }
+            } else for (k = 0; k < 256; k++)
                 if ((s_snap_mask[(p * 256 + k) >> 3] >> ((p * 256 + k) & 7) & 1) && cuse_reads(p, k)) xb_gpu_set_constants((int)p, k, 1, &v[p][4 * k]);
         }
     }

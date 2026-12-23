@@ -30,12 +30,51 @@ static u32 made_shader_key(u32 h)
     return container_key(c, code, h);
 }
 
+/* XB_CONTAINER_KEPT (on by default; =0 every key hashed again; =check hashed again and compared, none differing is the proof): the hash of the
+ * container at c and its microcode at code, kept while no page of either was written since (xb_mem_write_gen, asked before the bytes are read, so a
+ * write while they are read is a later one). The game sets the same few hundred shaders every frame, each a hash of its container byte by byte */
+typedef struct { u32 c, code, key, size, micro; unsigned long long gen, micro_gen; } KeptKey;
+
+static u32 container_hash(u32 c, u32 code, u32 size, u32 micro)
+{
+    u32 i, key = 2166136261u;
+    for (i = 0; i < size; i++) key = (key ^ rd8(c + i)) * 16777619u;
+    for (i = 0; i < micro; i++) key = (key ^ rd8(code + i)) * 16777619u;
+    return XB_MADE_SHADER | (key & ~XB_MADE_SHADER);
+}
+
+static u32 container_hash_kept(u32 c, u32 code, u32 size, u32 micro)   /* micro: the microcode's bytes the key takes in, 0 for a vertex shader */
+{
+    static int mode = -1;
+    static volatile LONG64 asks, bad;
+    static __declspec(thread) KeptKey kept[1024];
+    KeptKey *e = &kept[((c * 2654435761u) ^ (code * 40503u)) >> 22];
+    unsigned long long now = 0, micro_now = 0, top, micro_top = 0;
+    u32 key;
+    if (mode < 0) { const char *v = getenv("XB_CONTAINER_KEPT"); mode = v && v[0] == '0' ? 0 : v && v[0] == 'c' ? 2 : 1; }
+    if (!mode) return container_hash(c, code, size, micro);
+    top = xb_mem_write_gen(c, size, &now);
+    if (micro && top != ~0ull) micro_top = xb_mem_write_gen(code, micro, &micro_now);
+    if (top == ~0ull || micro_top == ~0ull) return container_hash(c, code, size, micro);
+    if (e->key && e->c == c && e->code == code && e->size == size && e->micro == micro && top <= e->gen && micro_top <= e->micro_gen) {
+        if (mode == 2) {
+            LONG64 n = InterlockedIncrement64(&asks);
+            if (container_hash(c, code, size, micro) != e->key && InterlockedIncrement64(&bad) <= 8) port_log("container check (XB_CONTAINER_KEPT): %08x kept as %08x, its bytes give another key\n", c, e->key);
+            if (!(n & 0xffff)) port_log("container check (XB_CONTAINER_KEPT): %lld kept keys, %lld differ\n", n, bad);
+        }
+        return e->key;
+    }
+    key = container_hash(c, code, size, micro);
+    e->c = c, e->code = code, e->size = size, e->micro = micro, e->gen = now, e->micro_gen = micro_now, e->key = key;
+    return key;
+}
+
 /* The key of the container at c with its microcode at code (h the header that holds it, for the log; 0 for none): see made_shader_key. 0 when c is no container */
 static u32 container_key(u32 c, u32 code, u32 h)
 {
     static u32 said[1024];
     static unsigned said_n;
-    u32 size, x, key = 2166136261u, i;
+    u32 size, x, key, i;
     static const char *s_env;
     static volatile long s_env_read;   /* read once: getenv each draw cost 0.5 ms a gameplay frame */
     const char *dir;
@@ -53,10 +92,7 @@ static u32 container_key(u32 c, u32 code, u32 h)
     if (!container_magic(rd32(c))) return 0;
     size = rd32(c + 4);
     x = rd32(c + 8);
-    for (i = 0; i < size; i++) key = (key ^ rd8(c + i)) * 16777619u;
-    if (!(rd8(c + 3) & 1))   /* a pixel shader's microcode too (tools/shader_decode.py made_key) */
-        for (i = 0; i < x; i++) key = (key ^ rd8(code + i)) * 16777619u;
-    key = XB_MADE_SHADER | (key & ~XB_MADE_SHADER);
+    key = container_hash_kept(c, code, size, rd8(c + 3) & 1 ? 0 : x);   /* a pixel shader's microcode too (tools/shader_decode.py made_key) */
     for (i = 0; i < said_n; i++)
         if (said[i] == key) return key;
     if (said_n < sizeof said / sizeof *said) said[said_n++] = key;

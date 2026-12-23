@@ -22,6 +22,38 @@ static ID3D11PixelShader *resolve_clamp_shader(void)
  * shaders, input and raster state. Leave those bindings dirty for the next
  * draw. Preserve outputs and viewport (including a rejected guest viewport's
  * previous value), and blend because present can consume it before a draw. */
+/* XB_RESOLVE_KEEP (on by default; =0 every draw state set again after a blit, as before): the filter (XB_SET_FILTER) told what a blit left on the
+ * context, so the next draw sets those states only. A frame of many resolves set some 30 states again after each. The destination was unbound from
+ * every slot it was read through when it became the target. XB_SET_FILTER_CHECK=1 compares the filter with the context (none differing is the proof) */
+static int resolve_reads(ID3D11ShaderResourceView *view, const XbHostTex *dst)
+{
+    ID3D11Resource *r = 0;
+    if (!view) return 0;
+    if (view == dst->srv) return 1;
+    ID3D11View_GetResource((ID3D11View *)view, &r);
+    if (r) ID3D11Resource_Release(r);
+    return r == (ID3D11Resource *)dst->tex;
+}
+
+static void resolve_filter(const XbHostTex *dst, ID3D11PixelShader *ps)
+{
+    static int keep = -1;
+    unsigned i;
+    if (keep < 0) { const char *e = getenv("XB_RESOLVE_KEEP"); keep = !(e && e[0] == '0'); }
+    if (!keep) s_sf.valid = 0;
+    if (!s_sf.valid) return;
+    s_sf.rs = s_raster, s_sf.ds = s_depth_off, s_sf.sref = 0;
+    s_sf.topo = D3D11_PRIMITIVE_TOPOLOGY_TRIANGLELIST, s_sf.il = 0;
+    s_sf.vs = s_blit_vs, s_sf.gs = 0, s_sf.ps = ps;
+    s_sf.srv[0] = 0;
+    for (i = 1; i < XB_TEX_SLOTS; i++)
+        if (resolve_reads(s_sf.srv[i], dst)) s_sf.srv[i] = 0;
+#ifdef XB_VERTEX_UPLOAD
+    for (i = 0; i < 16; i++)
+        if ((s_sf.vertex_slots >> i & 1u) && resolve_reads(s_sf.vertex_view[i], dst)) s_sf.vertex_slots &= ~(1u << i);
+#endif
+}
+
 static void resolve_blit(XbHostTex *src, XbHostTex *dst, const D3D11_VIEWPORT *viewport, const float k[8], ID3D11PixelShader *ps)
 {
     ID3D11RenderTargetView *targets[4];
@@ -64,7 +96,7 @@ static void resolve_blit(XbHostTex *src, XbHostTex *dst, const D3D11_VIEWPORT *v
     ID3D11DeviceContext_OMSetRenderTargets(s_ctx, 4, targets, depth);
     ID3D11DeviceContext_RSSetViewports(s_ctx, nvp, previous);
     ID3D11DeviceContext_OMSetBlendState(s_ctx, blend, factor, mask);
-    s_sf.valid = 0;
+    resolve_filter(dst, ps);
     if (get_targets) {
         for (i = 0; i < 4; i++)
             if (targets[i]) ID3D11RenderTargetView_Release(targets[i]);

@@ -26,11 +26,11 @@ static int tex_all(void)
 
 static u32 tex_slots_used(const XbShader *vs)   /* bit i: slot i sampled; a draw's pair worked out once a thread */
 {
-    static __declspec(thread) struct { u32 vs, ps, mask; } c[256];
+    static __declspec(thread) struct { u32 vs, ps, mask; } c[4096];
     const XbShader *ps;
     u32 h, m;
     if (tex_all()) return ~0u;
-    h = ((s_vs_container * 2654435761u) ^ (s_ps_container * 40503u)) >> 24;
+    h = ((s_vs_container * 2654435761u) ^ (s_ps_container * 40503u)) >> 20;
     if (c[h].mask && c[h].vs == s_vs_container && c[h].ps == s_ps_container) return c[h].mask;
     ps = xb_shader_find(s_ps_container);
     m = !ps || !ps->hlsl || !vs->hlsl ? ~0u : hlsl_tex_mask(ps->hlsl) | hlsl_tex_mask(vs->hlsl) | ((vs->vertex_texture & 1u) ? 1u << 16 : 0u) | 0x80000000u;

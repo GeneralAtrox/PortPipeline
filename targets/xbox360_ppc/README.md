@@ -22,7 +22,8 @@ PortPipeline's Xbox 360 target. The baseline title is Too Human. It is built lik
 ## Commands
 
 Retail titles are encrypted with the console's key. It is never committed: put it in PortPipeline's git-ignored
-`config.local.json` as `"xex_retail_key": "<32 hex digits>"`, or set `DP_XEX_RETAIL_KEY`.
+`config.local.json` as `"xex_retail_key": "<32 hex digits>"`, or set `DP_XEX_RETAIL_KEY`. A port build bakes it into the executable's setup step (`port/runtime/x360_setup.c`),
+which reads the player's own disc image, game folder or Live Arcade package.
 
 Make a workspace in one command, from the disc or from `default.xex`: the catalog inputs, the roots (`--roots FILE`,
 or `--pick` for proof_pick's 50; none sets up the whole catalog), Ghidra's setup list, `project.json` and

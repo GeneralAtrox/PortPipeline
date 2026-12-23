@@ -56,14 +56,16 @@ static void package_dir(u32 data, char *out, unsigned room)
 }
 
 /* The overlapped block of a call that finishes at once: +0 the result the game's check watches (0x3e5 until done), +4 what it returned, +0xc an event to set
- * (82090c00 passes one), +0x18 the extended error (821b8780). A routine is written when a stop passes one */
+ * (82090c00 passes one), +0x18 the extended error (821b8780), which the console gives as an HRESULT: a Win32 error is 0x8007xxxx there, so a caller
+ * that tests its sign sees the failure (Too Human read an empty session search as a found one). error is a Win32 code, or an HRESULT, whose
+ * result word is then ERROR_FUNCTION_FAILED. A routine is written when a stop passes one */
 u32 xb_overlapped_finish(u32 overlapped, u32 error, u32 information)
 {
     if (!overlapped) return error;
     if (rd32(overlapped + 0x10)) xb_stop("content", "an overlapped call with a routine", overlapped);
     wr32(overlapped + 4, information);
-    wr32(overlapped + 0x18, error);
-    wr32(overlapped, error);
+    wr32(overlapped + 0x18, !error || (error & 0x80000000u) ? error : 0x80070000u | (error & 0xFFFFu));
+    wr32(overlapped, error & 0x80000000u ? 0x65Bu : error);
     if (rd32(overlapped + 0xC)) xb_token_set_event(rd32(overlapped + 0xC));
     return ERR_PENDING;
 }
@@ -186,9 +188,10 @@ static u32 profile_blob(u32 entry, int write)
                               write ? CREATE_ALWAYS : OPEN_EXISTING, FILE_ATTRIBUTE_NORMAL, NULL);
     if (h == INVALID_HANDLE_VALUE) return GetLastError();
     DWORD status = 0;
+    BOOL ok_read;
     if (write) {
         if (!WriteFile(h, tc_base + p, len, &n, NULL) || n != len) status = ERROR_WRITE_FAULT;
-    } else if (ReadFile(h, tc_base + p, 1000, &n, NULL)) {
+    } else if (xb_mem_host_write(p, 1000, 1), ok_read = ReadFile(h, tc_base + p, 1000, &n, NULL), xb_mem_host_write(p, 1000, 0), ok_read) {
         wr32(entry, 2);
         wr32(entry + 32, n);
     }

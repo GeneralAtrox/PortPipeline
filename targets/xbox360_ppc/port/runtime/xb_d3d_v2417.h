@@ -119,6 +119,13 @@ static int vtx_convert_2417(const XbDecl *d, unsigned n, unsigned nat, u32 p, u3
         for (k = 0; k < nat; k++)
             if (q[k].src == 1) q[k].src = 5, q[k].base = s_lazy.vb, q[k].step = stride;
     } else if (s_lazy.n) lazy_gather();   /* stream 0 is read from the gathered block, as the old loop does */
+    const u32 *vindex = s_vindex;
+    for (k = 0; k < nat && q[k].src != 1; k++) {}
+    if (k == nat && s_vindex) {   /* XB_VTX_UNIQUE: each row a function of its vertex number alone */
+        if (!have_span) v7_span(n, &lo, &hi);
+        u32 nu = vu_rows(n, lo, hi);
+        if (nu) s_vu.nu = n = nu, s_vu.at = s_vu.ix, vindex = s_vu.uv;
+    }
     for (k = 0; k < nat; k++) {
         const V7Plan *e = &q[k];
         float *o = v + (size_t)k * 4, f[4];
@@ -127,7 +134,7 @@ static int vtx_convert_2417(const XbDecl *d, unsigned n, unsigned nat, u32 p, u3
             continue;
         }
         for (i = 0; i < n; i++, o += (size_t)nat * 4) {
-            u32 vn = s_vindex ? s_vindex[i] : s_vfirst + i, at;
+            u32 vn = vindex ? vindex[i] : s_vfirst + i, at;
             switch (e->src) {
             case 1: at = p + i * stride + e->off; break;
             case 2: case 5: at = e->base + vn * e->step + e->off; break;
@@ -191,7 +198,7 @@ static unsigned long long v7_key_div(const XbDecl *d, unsigned n, unsigned nat, 
     if (vtx_old() || !n || nat > 32) return 0;
     v7_span(n, &lo, &hi);
     if (lo > hi) return 0;
-    h = vc_mix(vc_mix(vc_mix(h, (unsigned long long)n << 32 | nat), (unsigned long long)divisor << 32 | quotient), s_vs_container);
+    h = vc_mix(vc_mix(vc_mix(h, (unsigned long long)n << 32 | nat), (unsigned long long)divisor << 32 | quotient), key_shader());
     for (k = 0; k < nat; k++) {
         u32 s = d->el[k].stream, type = d->el[k].type, base, step, elo, ehi;
         unsigned long long a0, len;

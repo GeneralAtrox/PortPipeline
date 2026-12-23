@@ -5,12 +5,16 @@
 typedef struct {
     ID3D11Buffer *buffer;
     UINT capacity, used, bind;
+    u32 gen;   /* successful discards: a slice of an earlier one is gone */
 } GeometryRing;
 typedef struct {
     ID3D11Buffer *buffer;
     UINT offset;
     int release, reused;
 } GeometrySpan;
+static GeometrySpan s_gpal_span;   /* XB_GPU_PAL: the next draw's block, made by xb_gpu_pal_fill (xb_gpu_pal.h) */
+static int s_gpal_span_on;
+#include "xb_gpu_span.h"   /* XB_SPAN_MEMO: span_find, span_note */
 
 static GeometryRing s_vertex_ring = {0, 16u << 20, 0, D3D11_BIND_VERTEX_BUFFER};
 static GeometryRing s_index_ring = {0, 2u << 20, 0, D3D11_BIND_INDEX_BUFFER};
@@ -29,6 +33,7 @@ static int geometry_put(GeometryRing *ring, const void *data, UINT size, Geometr
 {
     D3D11_MAPPED_SUBRESOURCE map;
     UINT at = ring->used;
+    if (!ring->buffer && ring == &s_vertex_ring && ring_large()) ring->capacity = 32u << 20;   /* XB_RING_LARGE */
     if (!size || size > ring->capacity || !xb_draw_fast()) return 0;
     if (!ring->buffer) {
         D3D11_BUFFER_DESC desc = {0};
@@ -37,6 +42,11 @@ static int geometry_put(GeometryRing *ring, const void *data, UINT size, Geometr
         desc.BindFlags = ring->bind;
         desc.CPUAccessFlags = D3D11_CPU_ACCESS_WRITE;
         if (FAILED(ID3D11Device_CreateBuffer(s_dev, &desc, 0, &ring->buffer))) return 0;
+    }
+    if (span_find(ring == &s_index_ring, ring->gen, data, size, &span->offset)) {
+        span->buffer = ring->buffer;
+        span->reused = 1;
+        return 1;
     }
 #ifdef XB_VERTEX_UPLOAD
     const int vertex = ring == &s_vertex_ring;
@@ -50,6 +60,7 @@ static int geometry_put(GeometryRing *ring, const void *data, UINT size, Geometr
     if (size > ring->capacity - at) at = 0;
     if (FAILED(ID3D11DeviceContext_Map(s_ctx, (ID3D11Resource *)ring->buffer, 0,
                at ? D3D11_MAP_WRITE_NO_OVERWRITE : D3D11_MAP_WRITE_DISCARD, 0, &map))) return 0;
+    if (!at) ring->gen++;
 #ifdef XB_VERTEX_UPLOAD
     if (vertex) {
         if (!at) s_vertex_upload.size = 0;
@@ -64,6 +75,7 @@ static int geometry_put(GeometryRing *ring, const void *data, UINT size, Geometr
     memcpy((unsigned char *)map.pData + at, data, size);
     ID3D11DeviceContext_Unmap(s_ctx, (ID3D11Resource *)ring->buffer, 0);
     ring->used = (at + size + 15u) & ~15u;
+    span_note(ring == &s_index_ring, ring->gen, data, size, at);
     span->buffer = ring->buffer;
     span->offset = at;
     return 1;
@@ -130,10 +142,19 @@ static ID3D11ShaderResourceView *draw_srv_upload(DrawSrv *s, DXGI_FORMAT format,
     return s->view;
 }
 
-/* The extra draw constants in VS/DS b3. */
-static ID3D11Buffer *draw_words(const u32 words[4])
+/* The extra draw constants, bound to b3 of the vertex stage and, for a patch draw, the domain stage. After draw_bind, whose ring_room left the
+ * constant ring space for them; with no ring a buffer of their own */
+static void draw_words(const u32 words[4], int domain)
 {
     static ID3D11Buffer *cb;
+    if (s_ring && ring_large() && s_ring_at + 256u <= s_ring_bytes) {
+        UINT first = ring_put(words, 16u) / 16u, count = 16u;
+        if (first != ~0u / 16u && ring_flush()) {
+            ID3D11DeviceContext1_VSSetConstantBuffers1(s_ctx1, 3, 1, &s_ring, &first, &count);
+            if (domain) ID3D11DeviceContext1_DSSetConstantBuffers1(s_ctx1, 3, 1, &s_ring, &first, &count);
+            return;
+        }
+    }
     if (!cb) {
         D3D11_BUFFER_DESC d = {0};
         d.ByteWidth = 16;
@@ -142,7 +163,8 @@ static ID3D11Buffer *draw_words(const u32 words[4])
             xb_stop("d3d_draw", "cannot create the extra draw constant buffer", 0);
     }
     ID3D11DeviceContext_UpdateSubresource(s_ctx, (ID3D11Resource *)cb, 0, 0, words, 0, 0);
-    return cb;
+    ID3D11DeviceContext_VSSetConstantBuffers(s_ctx, 3, 1, &cb);
+    if (domain) ID3D11DeviceContext_DSSetConstantBuffers(s_ctx, 3, 1, &cb);
 }
 
 static GeometrySpan draw_vertex_geometry(HostShader *vs, unsigned nattr, unsigned nrows, const float *vdata, void **keep)
@@ -165,6 +187,7 @@ static GeometrySpan draw_vertex_geometry(HostShader *vs, unsigned nattr, unsigne
             xb_stop("d3d_draw", "input layout does not match the vertex shader", s_vs_addr);
         vs->layout_n = nattr;
     }
+    if (s_gpal_span_on) { s_gpal_span_on = 0; return s_gpal_span; }
     int upload = !keep || !*keep;
     GeometrySpan span = geometry_upload(&s_vertex_ring, vdata, nattr * 16u * nrows, keep);
     if (upload && !span.reused) s_up_verts += nrows;

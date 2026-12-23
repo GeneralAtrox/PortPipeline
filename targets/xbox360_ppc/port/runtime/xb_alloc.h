@@ -217,6 +217,17 @@ void *xb_host_object(u64 key, unsigned size)
     static SRWLOCK lock = SRWLOCK_INIT;
     unsigned i;
     void *o;
+    /* XB_HOST_OBJ_TLS (on by default, =0 off): a lookup this thread made before is answered from its own 256 slots, with no lock (the render thread waited on it
+     * about 0.12 ms a frame, behind the workers' critical sections). Nothing is ever removed from the table, so a key and size found once
+     * keep their object for the run. XB_HOST_OBJ_TLS_CHECK=1 still takes the table's answer and stops if the two differ */
+    static int tls = -1, tls_check;
+    static __declspec(thread) Slot t_hit[256];
+    Slot *c = 0;
+    if (tls < 0) tls_check = getenv("XB_HOST_OBJ_TLS_CHECK") != 0, tls = !(getenv("XB_HOST_OBJ_TLS") && getenv("XB_HOST_OBJ_TLS")[0] == '0');
+    if (tls) {
+        c = &t_hit[((((u32)key >> 2) ^ (u32)(key >> 32)) * 2654435761u) >> 24];
+        if (c->obj && c->key == key && c->size == size && !tls_check) return c->obj;
+    }
     AcquireSRWLockExclusive(&lock);
     if ((used + 1) * 4u > cap * 3u) {
         unsigned ncap = cap ? cap * 2u : 4096u, nbits = cap ? bits + 1u : 12u, k;
@@ -245,5 +256,9 @@ void *xb_host_object(u64 key, unsigned size)
         }
     }
     ReleaseSRWLockExclusive(&lock);
+    if (c) {
+        if (tls_check && c->obj && c->key == key && c->size == size && c->obj != o) xb_stop("host_object", "XB_HOST_OBJ_TLS_CHECK: the thread's slot names another object", (u32)key);
+        c->key = key, c->size = size, c->obj = o;
+    }
     return o;
 }

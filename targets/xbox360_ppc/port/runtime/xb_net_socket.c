@@ -185,6 +185,8 @@ static int scatter(SOCKET s, unsigned ord, const TcArgs *a)
     if (!sending) r->from = addr, r->from_len = len;
     struct sockaddr *sa = addr ? (struct sockaddr *)&r->addr : NULL;
     WSAOVERLAPPED *ov = key ? &r->ov : NULL;
+    for (u32 i = 0, at = arg(a,2); !sending && i < n; ++i, at += 8)   /* the kernel writes the guest's buffers when it completes (overlapped) or now */
+        xb_mem_host_async(rd32(at+4),rd32(at));
     int rc = sending ? WSASendTo(s,vec,n,&r->bytes,r->flags,sa,addr ? r->size : 0,ov,NULL)
                      : WSARecvFrom(s,vec,n,&r->bytes,&r->flags,sa,addr ? &r->size : NULL,ov,NULL);
     int err = rc ? WSAGetLastError() : 0;
@@ -286,7 +288,9 @@ static int socket_call(unsigned ord, const TcArgs *a)
         u32 v = n == 4 && ord == 7 ? rd32(z) : 0;
         char *data = n == 4 ? (char *)&v : (char *)guest(z);
         if (ord == 7) return setsockopt(s,(int)x,(int)y,data,n);
+        if (data != (char *)&v) xb_mem_host_write(z,(u32)n,1);
         rc = getsockopt(s,(int)x,(int)y,data,&n);
+        if (data != (char *)&v) xb_mem_host_write(z,0,0);
         if (!rc) { if (data == (char *)&v) wr32(z,v); wr32(p,(u32)n); }
         return rc;
     }
@@ -324,7 +328,7 @@ static int socket_call(unsigned ord, const TcArgs *a)
         if (y && (!valid(x,y) || y > INT_MAX)) return fail(WSAEFAULT);
         char *data = (char *)guest(x);
         if (ord == 22) return send(s,data,(int)y,(int)z);
-        if (ord == 18) return recv(s,data,(int)y,(int)z);
+        if (ord == 18) { xb_mem_host_write(x,y,1); rc = recv(s,data,(int)y,(int)z); xb_mem_host_write(x,y,0); return rc; }
         if (ord == 24) {
             if (!load_addr(&addr,p,len)) return fail(WSAEFAULT);
             if (!xb_route(s,&addr)) return fail(WSAENOBUFS);
@@ -332,7 +336,9 @@ static int socket_call(unsigned ord, const TcArgs *a)
             if (rc >= 0) xb_flush_send(&addr);
             return rc;
         }
+        xb_mem_host_write(x,y,1);
         rc = recvfrom(s,data,(int)y,(int)z,sa,&size);
+        xb_mem_host_write(x,y,0);
         if (rc >= 0) save_addr(&addr,p,len);
         return rc;
     }

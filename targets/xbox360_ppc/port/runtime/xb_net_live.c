@@ -5,15 +5,16 @@ static u32 stats(u32 p)
     if (!valid(p,28)) return ERROR_INVALID_PARAMETER;
     u32 count = rd32(p+12), specs = rd32(p+16), out = rd32(p+24);
     if (count > 64 || (specs && !valid(specs,count*0x88))) return ERROR_INVALID_PARAMETER;
-    u32 need = 8+16*count;
-    if (!out || rd32(p+20) < need) {
+    u32 need = 8+16*count, size = rd32(p+20);
+    if (!out || size < need) {
         wr32(p+20,need);
         return ERROR_INSUFFICIENT_BUFFER;
     }
     if (!valid(out,need)) return ERROR_INVALID_PARAMETER;
-    memset(guest(out),0,need);
+    /* All of the caller's buffer, so the first view reads as zeros even when there is none. */
+    memset(guest(out),0,valid(out,size) ? size : need);
     wr32(out,count);
-    wr32(out+4,count ? out+8 : 0);
+    wr32(out+4,out+8);
     if (specs) for (u32 i = 0; i < count; ++i) wr32(out+8+16*i,rd32(specs+0x88*i));
     return 0;
 }

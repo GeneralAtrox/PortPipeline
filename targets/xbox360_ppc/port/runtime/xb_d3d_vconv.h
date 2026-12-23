@@ -12,7 +12,7 @@ static float *vtx_out(unsigned n, unsigned nat, int own)
 {
     size_t nf = (size_t)n * (nat ? nat : 1) * 4;
     float *v;
-    if (own) v = (float *)malloc(nf * sizeof(float) + 16);
+    if (own) v = (float *)draw_alloc(nf * sizeof(float) + 16);
     else {
         if (nf > s_vpool_n) {
             free(s_vpool);
@@ -195,6 +195,21 @@ static int vtx_unique_on(void)
 
 static __declspec(thread) struct { u32 *ix, *uv, *map; unsigned cap_n, cap_span, nu; const u32 *at; } s_vu;   /* nu: the draw's rows (0: one an entry), at: its remap */
 
+/* The draw's distinct vertex numbers (all in lo..hi) in s_vu.uv and each entry's row in s_vu.ix: how many, or 0 when every entry keeps a row */
+static u32 vu_rows(unsigned n, u32 lo, u32 hi)
+{
+    u32 span = hi - lo + 1u, nu;
+    if (!vtx_unique_on() || s_ix_track || !s_vindex || n <= 3u || (s_draw_prim != 4u && s_draw_prim != 6u) || hi < lo || hi - lo >= 4u * n) return 0;
+    if (n > s_vu.cap_n) {
+        free(s_vu.ix), free(s_vu.uv);
+        s_vu.cap_n = n + n / 2u, s_vu.ix = (u32 *)malloc((size_t)s_vu.cap_n * 4u), s_vu.uv = (u32 *)malloc((size_t)s_vu.cap_n * 4u);
+    }
+    if (span > s_vu.cap_span) free(s_vu.map), s_vu.cap_span = span + span / 2u, s_vu.map = (u32 *)malloc((size_t)s_vu.cap_span * 4u);
+    if (!s_vu.ix || !s_vu.uv || !s_vu.map) xb_stop("d3d_draw", "no memory for a draw's distinct vertices", n);
+    nu = xb_vconv_unique(s_vindex, n, lo, span, s_vu.map, s_vu.uv, s_vu.ix);
+    return nu < n ? nu : 0;
+}
+
 static u32 vc_slow(unsigned k, u32 index)   /* an index past the reach asked about once: the element as stream_indexed finds it */
 {
     return stream_element(s_from_stream[k], index, s_from_fetch.el[k].offset, s_from_w2[k]);
@@ -231,18 +246,15 @@ static void vconv_planned(const VxPlan *q, unsigned n, unsigned nat, u32 p, u32 
             x->absent[m] = sel == 5 || sel == 3 ? 0x3f800000u : 0u;               /* an absent element is (0, 0, 0, 1) */
         }
     }
-    if (vtx_unique_on() && s_vindex && s_lazy.vok && nat && n > 3u && (s_draw_prim == 4u || s_draw_prim == 6u) && s_lazy.vhi - s_lazy.vlo < 4u * n) {
+    if (t_gp_el) {   /* XB_GPU_PAL (xb_d3d_gpal.h): the plan, and with t_gp_plan nothing converted */
+        memcpy(t_gp_el, el, (size_t)nat * sizeof *el);
+        if (t_gp_plan) return;
+    }
+    if (s_vindex && s_lazy.vok && nat) {
         for (k = 0; k < nat && el[k].mode != 0; k++) {}
         if (k == nat) {   /* every input by the vertex number (mode 1), or an indexed fetch from those (mode 2) */
-            u32 span = s_lazy.vhi - s_lazy.vlo + 1u, nu;
-            if (n > s_vu.cap_n) {
-                free(s_vu.ix), free(s_vu.uv);
-                s_vu.cap_n = n + n / 2u, s_vu.ix = (u32 *)malloc((size_t)s_vu.cap_n * 4u), s_vu.uv = (u32 *)malloc((size_t)s_vu.cap_n * 4u);
-            }
-            if (span > s_vu.cap_span) free(s_vu.map), s_vu.cap_span = span + span / 2u, s_vu.map = (u32 *)malloc((size_t)s_vu.cap_span * 4u);
-            if (!s_vu.ix || !s_vu.uv || !s_vu.map) xb_stop("d3d_draw", "no memory for a draw's distinct vertices", n);
-            nu = xb_vconv_unique(s_vindex, n, s_lazy.vlo, span, s_vu.map, s_vu.uv, s_vu.ix);
-            if (nu < n) {
+            u32 nu = vu_rows(n, s_lazy.vlo, s_lazy.vhi);
+            if (nu) {
                 vkeep_run(el, nat, nu, s_vu.uv, v, s_vx_half, (const float (*)[256])s_vx_byte, vc_slow);
                 s_vu.nu = nu, s_vu.at = s_vu.ix;
                 return;
@@ -312,7 +324,7 @@ static int vtx_convert_fast(unsigned n, unsigned nat, u32 p, u32 stride, float *
     if (direct) {
         for (k = 0; k < nat; k++)
             if (q[k].src == 0) q[k].src = 3, q[k].base = s_lazy.vb;
-    } else if (s_lazy.n) lazy_gather();
+    } else if (s_lazy.n && !t_gp_plan) lazy_gather();   /* XB_GPU_PAL's plan alone reads no row */
     if (vtx_conv_new() && !s_ix_track) vconv_planned(q, n, nat, p, stride, v);   /* one input over every vertex (xb_vconv.c) */
     else for (i = 0; i < n; i++) {
         u32 vi = s_vindex ? s_vindex[i] : s_vfirst + i;

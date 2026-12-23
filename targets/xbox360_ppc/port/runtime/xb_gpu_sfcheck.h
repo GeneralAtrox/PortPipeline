@@ -91,6 +91,17 @@ static void sf_check(ID3D11Buffer *ixb)
     if (s_ring && s_sf.vcb[0] == s_ring)
         bad[7] |= vn[0] != s_sf.vcount[0] || vn[2] != s_sf.vcount[2] ||
                   pn[1] != s_sf.pcount[1] || pn[2] != s_sf.pcount[2];
+    if (s_ctx1 && s_sf.vcb[5]) {   /* the bone palettes' descriptors and rows (xb_gpu_vpal.h) */
+        ID3D11Buffer *b = 0;
+        ID3D11ShaderResourceView *rows = 0;
+        UINT f5 = 0, n5 = 0;
+        ID3D11DeviceContext1_VSGetConstantBuffers1(s_ctx1, 5, 1, &b, &f5, &n5);
+        ID3D11DeviceContext_VSGetShaderResources(s_ctx, 19, 1, &rows);
+        bad[7] |= b != s_sf.vcb[5] || (s_sf.vcount[5] && (f5 != s_sf.vfirst[5] || n5 != s_sf.vcount[5]));
+        bad[3] |= rows != s_sf.vp_srv;
+        if (b) ID3D11Buffer_Release(b);
+        if (rows) ID3D11ShaderResourceView_Release(rows);
+    }
     for (i = 0; i < 4; i++)
         if (rtv[i]) ID3D11RenderTargetView_Release(rtv[i]);
     if (dsv) ID3D11DepthStencilView_Release(dsv);

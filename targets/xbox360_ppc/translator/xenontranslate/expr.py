@@ -562,6 +562,8 @@ def lit(v, ty):
         v &= 0xFFFFFFFFFFFFFFFF
         return f"{v}ull" if v < 10 else f"0x{v:x}ull"
     if ty == "s64":
+        if v == -0x8000000000000000:   # no C literal holds it: -9223372036854775808ll overflows (clang -Winteger-overflow)
+            return "(-9223372036854775807ll - 1)"
         return f"{v}ll"
     if ty in SIGNED or ty == "bool":
         if ty == "s32" and v == -0x80000000:

@@ -44,6 +44,9 @@ u32 xb_search(u32 msg, u32 p)
         if (!rd32(p+offset-12) && rd32(p+offset-8) <= 16) nctx = rd32(p+offset-8);
         if (nctx > 16 || (nctx && !valid(contexts,8*nctx))) return ERROR_INVALID_PARAMETER;
     }
+    /* An empty result still names a readable, zeroed first entry: Too Human reads it without looking at the count. */
+    memset(guest(out),0,size);
+    wr32(out+4,out+8);
     XbRoom rooms[32];
     u32 synthetic;
     int n = xb_find_rooms(rooms,32,&synthetic);
@@ -76,7 +79,6 @@ u32 xb_search(u32 msg, u32 p)
         memcpy(guest(ctx),r->contexts,r->nctx*8u);
     }
     wr32(out,count);
-    wr32(out+4,count ? out+8 : 0);
     port_log("XSession: search returned %u room(s)\n",count);
     return 0;
 }

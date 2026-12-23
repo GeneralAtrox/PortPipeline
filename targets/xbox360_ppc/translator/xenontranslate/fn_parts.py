@@ -224,7 +224,11 @@ def fill_auto_args(ft, blocks):
     for s_ in all_stmts(blocks[1:]):
         if not isinstance(s_, Clobber):   # a mocked callee sets r3 and f1 (passes.other_result gives the other one)
             defined |= {"r3", "f1"} if isinstance(s_, CallS) else s_.writes()
-    regs = [r for r in ARG_REGS if r in defined]
+    # The judge form passes every argument register: the original hands on whatever r3..r10 / f1..f13 hold, its
+    # caller's entry values included (Kameo 82540728's r4..r6 on to 82540548 through ctr), and the vector seeds them
+    # (exit_form.seed_judge reads one not set here with tcx_in_r / tcx_in_f; 0 where the oracle seeds none, as on the
+    # original). The port form keeps the set its own code writes.
+    regs = [r for r in ARG_REGS if r in defined or not ft.facts.port]
     for s_ in all_stmts(blocks):
         if isinstance(s_, CallS) and s_.auto:
             s_.args = [("r", int(r[1:]) - 3, R(int(r[1:]))) if r[0] == "r" else ("f", int(r[1:]) - 1, F(int(r[1:])))

@@ -54,6 +54,7 @@ static SRWLOCK s_handle_lock = SRWLOCK_INIT;
 static volatile LONG s_handle_n;
 /* Armed relative NT timers by handle slot, protected by s_handle_lock. */
 static struct { s64 next; LONG period; } s_timer[HANDLE_MAX];
+static struct { u32 up[2]; } s_handle_by[HANDLE_MAX];   /* the guest callers that made each handle (xb_long_wait.h) */
 
 static u32 handle_new(HANDLE h)
 {
@@ -68,6 +69,7 @@ static u32 handle_new(HANDLE h)
     if (n < HANDLE_MAX) {
         s_handles[n] = h;
         s_handle_live[n] = 1;
+        s_handle_by[n].up[0] = xb_caller(0), s_handle_by[n].up[1] = xb_caller(1);
     }
     ReleaseSRWLockExclusive(&s_handle_lock);
     if (n >= HANDLE_MAX) xb_stop("out_of_memory", "kernel handles", n);
@@ -99,6 +101,8 @@ static void handle_drop_source(u32 guest)
     ReleaseSRWLockExclusive(&s_handle_lock);
 }
 
+static void thread_done_forget(HANDLE h);   /* xb_imports_thread.h */
+
 static u32 handle_close(u32 guest)
 {
     u32 n = (guest - HANDLE_BASE) >> 2;
@@ -117,6 +121,7 @@ static u32 handle_close(u32 guest)
     if (!live) return 0xC0000008u;
     xb_content_token_closed(guest);
     xb_net_closed(guest);
+    thread_done_forget(h);
     if (h) CloseHandle(h);
     return 0;
 }
@@ -198,6 +203,7 @@ static void suspend_thread_exit(void)
 void xb_thread_safe_point(void)
 {
     XbSuspend *s;
+    if (s_check) check_safe_point();
     if (t_cs_depth > 0 || !xb_suspends) return;
     s = t_suspend;
     if (!s) {
@@ -207,11 +213,13 @@ void xb_thread_safe_point(void)
     if (s->count <= 0) return;
     AcquireSRWLockExclusive(&s_suspend_lock);
     if (s->count > 0 && t_cs_depth == 0) {
+        if (t_guest && !s->in_wait) InterlockedDecrement(&s_running);
         s->parked = 1;
         WakeAllConditionVariable(&s->parked_cv);
         while (s->count > 0)
-            SleepConditionVariableSRW(&s->wake_cv, &s_suspend_lock, INFINITE, 0);
+            serial_cv_wait(&s->wake_cv, &s_suspend_lock);
         s->parked = 0;
+        if (t_guest && !s->in_wait) InterlockedIncrement(&s_running);
     }
     ReleaseSRWLockExclusive(&s_suspend_lock);
 }
@@ -226,6 +234,7 @@ static void xb_wait_enter(void)
 {
     XbSuspend *s = t_suspend ? t_suspend : (t_suspend = suspend_of(GetCurrentThreadId(), 1));
     AcquireSRWLockExclusive(&s_suspend_lock);
+    if (t_guest && !s->in_wait) InterlockedDecrement(&s_running);
     s->in_wait++;
     if (s->count > 0) WakeAllConditionVariable(&s->parked_cv);
     ReleaseSRWLockExclusive(&s_suspend_lock);
@@ -237,12 +246,15 @@ static void xb_wait_leave(void)
     if (!s) return;
     AcquireSRWLockExclusive(&s_suspend_lock);
     s->in_wait--;
+    if (t_guest && !s->in_wait) InterlockedIncrement(&s_running);
     if (s->count > 0 && t_cs_depth == 0 && s->in_wait == 0) {
+        if (t_guest && !s->in_wait) InterlockedDecrement(&s_running);
         s->parked = 1;
         WakeAllConditionVariable(&s->parked_cv);
         while (s->count > 0)
-            SleepConditionVariableSRW(&s->wake_cv, &s_suspend_lock, INFINITE, 0);
+            serial_cv_wait(&s->wake_cv, &s_suspend_lock);
         s->parked = 0;
+        if (t_guest && !s->in_wait) InterlockedIncrement(&s_running);
     }
     ReleaseSRWLockExclusive(&s_suspend_lock);
 }
@@ -255,7 +267,7 @@ static u32 thread_suspend(HANDLE h)
     AcquireSRWLockExclusive(&s_suspend_lock);
     prev = (u32)InterlockedIncrement(&s->count) - 1u;
     if (!prev) InterlockedIncrement(&xb_suspends);
-    if (tid != self) {
+    if (tid != self && !s_serial) {
         while (s->count > 0 && !s->parked && !s->in_wait)
             if (!SleepConditionVariableSRW(&s->parked_cv, &s_suspend_lock, 250, 0)) break;
     }
@@ -294,7 +306,7 @@ static void cs_enter_guest(u32 guest)
             LONG64 t0 = ws_start();
             if (w) *w = guest;
             xb_wait_enter();
-            EnterCriticalSection(c);
+            serial_enter_cs(c);
             if (w) *w = 0;
             ws_waited(t0, 0, owner);
             if (t_cs_depth == 0 && c->RecursionCount == 1 && xb_suspends && thread_held()) {

@@ -30,7 +30,7 @@
 #pragma auto_inline(off)
 #endif
 #include "frame_capture.h"     /* g_fcap_on: the frame capture records stream 0 and the fetch constants (xb_d3d_th.h stream0_at) */
-
+#include "xb_draw_reuse.h"
 /* What the game asked the device to be (the D3DPRESENT_PARAMETERS it passed). The D3D11 device and swap chain are made from the
  * window the shared base provides, at the size the base's aspect option gives; this record is what the game believes. */
 typedef struct { u32 width, height, format, back_buffers, depth_format, interval; } XbGpuMode;
@@ -197,27 +197,7 @@ static void edram_diag_header(u32 h)
  * the loading screen in one and the flight in another) and the kit and Xenia are compared at one scene, not one frame number. The game's XB_MARK_PS
  * (xb_game.h; Too Human's fog pass) or XB_MARK=key; XB_MARK=0 none. A start is a draw after 30 frames without one; each is logged, and XB_DUMP_AT
  * and XB_DIAG_PS count from the latest */
-static unsigned s_mark_at, s_mark_last, s_mark_n;
-unsigned xb_mark_frame(void) { return s_mark_n ? s_mark_at : ~0u; }
-static void mark_draw(void)
-{
-    static int got;
-    static u32 key;
-    if (!got) {
-        const char *e = getenv("XB_MARK");
-        got = 1;
-#ifdef XB_MARK_PS
-        key = XB_MARK_PS;
-#endif
-        if (e) key = (u32)strtoul(e, 0, 16);
-    }
-    if (!key || s_ps_container != key) return;
-    if (!s_mark_n || s_frame > s_mark_last + 30) {
-        s_mark_at = s_frame, s_mark_n++;
-        if (s_mark_n <= 50) port_log("scene marker %u: pixel shader %08x drawn from frame %u\n", s_mark_n, key, s_frame);
-    }
-    s_mark_last = s_frame;
-}
+#include "xb_d3d_diag.h"   /* mark_draw, diag_vtx */
 
 static void edram_diag_draw(void)
 {
@@ -253,45 +233,70 @@ static void draw_constants(const XbShader *vs)
 #endif
 }
 
+/* A draw with its rows: v made or kept (vb, ib: its host buffers' places), or gp: on the host GPU. draw_vertices and an XB_DRAW_CACHE hit end here */
+static void draw_issue(unsigned prim, unsigned n, unsigned nat, u32 p, u32 stride, const XbShader *vs, const XbDecl *d, unsigned long long key, float *v, void **vb, void **ib,
+                       int kept, int hit, int gp, LONG64 t0)
+{
+    if (vtx_check_on() && v) vtx_check_draw(d, n, nat, p, stride, v, hit);   /* XB_VTX_CHECK=1: these bytes against a fresh conversion by the old loop */
+    if (vtx_stats_on()) vtx_stats_draw(d, n, nat, key, kept, hit);   /* XB_VTX_STATS=1: the cache's hits and misses every 50 frames */
+    if (v) D3D_LOG("d3d draw vs %08x ps %08x, target %08x, viewport %ux%u, vte off %u, blend %u %u %u, attr 2 %g %g %g %g, first vertex %g %g %g %g | %g %g %g %g | %g %g %g %g\n", s_vs_container, s_ps_container, s_target[0], s_view.w, s_view.h, xb_rs(304), xb_rs(60), xb_rs(72), xb_rs(76),
+            nat > 2 ? v[8] : 0, nat > 2 ? v[9] : 0, nat > 2 ? v[10] : 0, nat > 2 ? v[11] : 0, v[0], v[1], v[2], v[3], nat > 1 ? v[4] : 0, nat > 1 ? v[5] : 0, nat > 1 ? v[6] : 0, nat > 1 ? v[7] : 0,
+            n > 1 ? v[nat * 4] : 0, n > 1 ? v[nat * 4 + 1] : 0, n > 2 ? v[nat * 8] : 0, n > 2 ? v[nat * 8 + 1] : 0);
+    D3D_LOG("d3d DrawVerticesUP prim %u, %u vertices, stride %u, %u inputs\n", prim, n, stride, nat);
+    if (v) diag_vtx(prim, n, nat, p, stride, v);   /* XB_DIAG_VTX */
+    PART_END(PART_CONVERT, t0), t0 = PART_START(PART_TEXTURES);
+    textures_for_draw(vs);
+    PART_END(PART_TEXTURES, t0), t0 = PART_START(PART_CONSTANTS);
+    draw_constants(vs);
+    PART_END(PART_CONSTANTS, t0), t0 = PART_START(PART_HOST);
+    edram_diag_draw();
+    mark_draw();
+    if (vs->memexport) {
+        if (prim == 5 || prim == 13 || s_strip.active)
+            xb_stop("d3d_memexport", "vertex exports require an unexpanded primitive", prim);
+        xb_gpu_memexport_indices(s_vfirst, s_vindex);
+    }
+    /* XB_SPAN_MEMO: the rows and indices sent below are the kept entry's own, named by its key */
+    xb_gpu_span_key(!gp && kept && xb_draw_fast() ? vc_mix(vc_mix(key, (u64)n << 32 | nat), s_vu.nu) | 1u : 0);
+    if (gp) gpal_issue(prim, n, nat, v);
+    else if (prim == 13 || prim == 5)   /* a quad list (first stop the UI library) or a fan (first stop at frame 635): the host has neither */
+        expand_draw(prim == 13, n, nat, v, kept && xb_draw_fast() ? vb : 0, kept && xb_draw_fast() ? ib : 0);
+    else if (s_strip.active) {
+        u32 count;
+        const u32 *tri = strip_triangles(n, s_vu.nu ? s_vu.at : 0, &count);
+        if (count) xb_gpu_draw_indexed(4, s_vu.nu ? s_vu.nu : n, nat, v, count, tri, kept && xb_draw_fast() ? vb : 0, kept && xb_draw_fast() ? ib : 0);
+    } else if (s_vu.nu)   /* XB_VTX_UNIQUE: the distinct rows, each entry by its row's index */
+        xb_gpu_draw_indexed(prim, s_vu.nu, nat, v, n, s_vu.at, kept && xb_draw_fast() ? vb : 0, kept && xb_draw_fast() ? ib : 0);
+    else
+        xb_gpu_draw_kept(prim, n, nat, v, kept && xb_draw_fast() ? vb : 0);
+    xb_gpu_span_key(0);
+    PART_END(PART_HOST, t0), s_part_now = 0;
+    stage_dump("after_draw", s_target[0], 0);
+    if (!kept) vtx_out_done(v);
+}
+
 static void draw_vertices(unsigned prim, unsigned n, u32 p, u32 stride)
 {
     LONG64 t0;
-    static XbDecl empty_decl;
     XbDecl *d;
-#if defined(XB_D3D_HEADERS_2417) || defined(XB_GUEST_VERTEX_DECL)
-    XbDecl mapped;
-#endif
     const XbShader *vs = xb_shader_find(s_vs_container);
     float *v = NULL;
-    unsigned k, nat;
+    unsigned nat;
     unsigned long long key;
-    int kept, hit = 0;
+    int kept, vp, hit = 0, gp = 0;   /* gp: XB_GPU_PAL made the rows on the host GPU (xb_d3d_gpal.h); v is then 0, or their bytes read back */
     void **vb = 0, **ib = 0;   /* where the kept vertices' host buffer stays (vcache), and a unique draw's index buffer */
     if (xb_gpu_draw_nothing()) return;   /* no pixel shader, z off: before its vertices are read */
     if (!made_shaders_converted()) return;
-    d = vs && !vs->n_inputs ? &empty_decl : draw_decl(vs, p, stride);
+    d = draw_layout(vs, p, stride);
     if (!d) return;
     nat = vs->n_inputs;
-#if defined(XB_D3D_HEADERS_2417) || defined(XB_GUEST_VERTEX_DECL)
-    if (d != &s_from_fetch && vs->fetch_semantics[0]) {
-        mapped.n = nat;
-        for (k = 0; k < nat; k++) {
-            unsigned e;
-            for (e = 0; e < d->n; e++)
-                if (1u + (d->el[e].usage | (d->el[e].index << 4)) == vs->fetch_semantics[k]) break;
-            if (e < d->n) mapped.el[k] = d->el[e];
-            else memset(&mapped.el[k], 0, sizeof mapped.el[k]), mapped.el[k].type = 0xffu;
-#ifdef XB_GUEST_VERTEX_DECL
-            if (e < d->n) mapped.el[k].type = guest_fetch_type(vs, k, mapped.el[k].type);
-#endif
-        }
-        d = &mapped;
-    }
-#endif
     if (nat > d->n) xb_stop("d3d_draw", "the shader fetches more vertex inputs than the declaration has", nat);
+    vp = vpal_begin(vs, d, prim, n, &nat) != 0;   /* XB_GPU_SKIN: from here to vpal_end the draw has its primary inputs only */
     if (prim != 1 && prim != 8 && prim != 13 && prim != 4 && prim != 6 && prim != 5 && prim != 3) xb_stop("d3d_draw", "a primitive type the host has no case for", prim);
     s_draw_n = n, s_draw_inputs = nat, s_draw_prim = prim, s_part_draws++, s_part_verts += n, t0 = PART_START(PART_CONVERT);
-    s_vr_key = 0;
+    s_vr_key = 0, t_vk_s = 0;   /* v7_key_div makes no S: the draw before's must not stand in for this one's */
+    if (begin_bypass(n)) key = 0;   /* XB_BEGIN_BYPASS */
+    else
 #ifdef XB_STREAM_VERTEX_MIN
     /* PQ2's changing sprite batches fill the 512 MB cache every ~2500 frames.
      * Stream them through vtx_out's pool instead of sweeping all old buffers. */
@@ -308,88 +313,32 @@ static void draw_vertices(unsigned prim, unsigned n, u32 p, u32 stride)
 #endif
     if (key && s_vr_key) key = vrows_key(s_vr_key);   /* XB_VTX_REUSE: a palette draw by the rows it read (xb_d3d_vconv.h) */
     if (key && vtx_unique_on() && (prim == 4 || prim == 6)) key = vc_mix(key, 0x756e6971ull << 32 | prim) | 1u;   /* XB_VTX_UNIQUE: kept apart from a quad list's or fan's */
+    if (key && (prim == 13 || prim == 5) && quad_index_on()) key = vc_mix(key, 0x71756164ull << 32 | prim) | 1u;   /* XB_QUAD_INDEX: its index list is kept with it */
     if (key && s_strip.active) {
         /* Gathered vertices can be identical for different restart positions. */
         key = vc_mix(vc_mix(key, 0x100000000ull | s_strip.cut), vc_span(s_strip.at, n * (s_strip.wide ? 4u : 2u))) | 1u;
     }
+    fdraw_seen(vs, d, key, nat);   /* XB_DRAW_CACHE */
     s_vu.nu = 0, s_vu.at = 0;   /* one row an entry, unless vconv_planned or the cache says it has distinct rows */
     if ((kept = key && (v = vcache_find(key, n, nat, &vb, &ib, &s_vu.nu, &s_vu.at)) != 0)) { hit = 1; goto converted; }   /* made from the same before */
+    if (key && !vp && d == &s_from_fetch && gpal_try(prim, n, nat, p, stride, vs, &v)) { gp = 1; goto converted; }
     v = vtx_out(n, nat, key != 0), vkeep_begin(key, n, nat);   /* every byte is written by the conversion (xb_d3d_vconv.h vtx_out) */
     if (s_vr_key) vrows_begin(nat);
     if (vtx_old() || (d == &s_from_fetch ? !vtx_convert_fast(n, nat, p, stride, v) : !vtx_convert_2417(d, n, nat, p, stride, v))) {   /* the per-draw plan, else the old loop */
-        if (s_lazy.n) lazy_gather();   /* an indexed draw's vertices, read only now that they must be converted */
-        vtx_convert_old(d, n, nat, p, stride, v);
+        if (!vtx_unique_old(d, n, nat, p, stride, v)) {
+            if (s_lazy.n) lazy_gather();   /* an indexed draw's vertices, read only now that they must be converted */
+            vtx_convert_old(d, n, nat, p, stride, v);
+        }
     }
     if (s_vr_key && !vrows_note(nat)) key = 0;   /* rows not known before, or read outside them: not kept this time */
     s_vc_conv += n, kept = key && vcache_keep(key, n, nat, v, s_vu.nu, s_vu.at);
     if (!kept) *(key ? &s_vc_full : &s_vc_nokey) += n;
 converted:
-    if (vtx_check_on()) vtx_check_draw(d, n, nat, p, stride, v, hit);   /* XB_VTX_CHECK=1: these bytes against a fresh conversion by the old loop */
-    if (vtx_stats_on()) vtx_stats_draw(d, n, nat, key, kept, hit);   /* XB_VTX_STATS=1: the cache's hits and misses every 50 frames */
-    D3D_LOG("d3d draw vs %08x ps %08x, target %08x, viewport %ux%u, vte off %u, blend %u %u %u, attr 2 %g %g %g %g, first vertex %g %g %g %g | %g %g %g %g | %g %g %g %g\n", s_vs_container, s_ps_container, s_target[0], s_view.w, s_view.h, xb_rs(304), xb_rs(60), xb_rs(72), xb_rs(76),
-            nat > 2 ? v[8] : 0, nat > 2 ? v[9] : 0, nat > 2 ? v[10] : 0, nat > 2 ? v[11] : 0, v[0], v[1], v[2], v[3], nat > 1 ? v[4] : 0, nat > 1 ? v[5] : 0, nat > 1 ? v[6] : 0, nat > 1 ? v[7] : 0,
-            n > 1 ? v[nat * 4] : 0, n > 1 ? v[nat * 4 + 1] : 0, n > 2 ? v[nat * 8] : 0, n > 2 ? v[nat * 8 + 1] : 0);
-    D3D_LOG("d3d DrawVerticesUP prim %u, %u vertices, stride %u, %u inputs\n", prim, n, stride, nat);
-    {   /* XB_DIAG_VTX=<pixel shader key> (bring-up): the first 6 draws with that pixel shader log their vertices as converted, every input, up to 8 vertices,
-         * and the guest words they came from (Too Human's post pass fea9caac, P1) */
-        static int on = -1, said;
-        static u32 diag_key;
-        if (on < 0) { const char *e = getenv("XB_DIAG_VTX"); on = e && *e; diag_key = on ? (u32)strtoul(e, 0, 16) : 0; }
-        if (on && s_ps_container == diag_key && said < 6) {
-            unsigned q, a;
-            said++;
-            port_log("diag vtx frame %u: vs %08x ps %08x prim %u, %u vertices, stride %u, %u inputs, from %08x:", s_frame, s_vs_container, s_ps_container, prim, n, stride, nat, p);
-            for (q = 0; q < n && q < 8; q++) {
-                port_log(" |");
-                for (a = 0; a < nat; a++) port_log(" (%g %g %g %g)", v[(q * nat + a) * 4], v[(q * nat + a) * 4 + 1], v[(q * nat + a) * 4 + 2], v[(q * nat + a) * 4 + 3]);
-            }
-            port_log("\n   guest words:");
-            for (q = 0; p && stride && q < (n < 3 ? n : 3) * stride / 4 && q < 24; q++) port_log(" %08x", rd32(p + 4 * q));
-            port_log("\n");
-        }
-    }
-    PART_END(PART_CONVERT, t0), t0 = PART_START(PART_TEXTURES);
-    textures_for_draw(vs);
-    PART_END(PART_TEXTURES, t0), t0 = PART_START(PART_CONSTANTS);
-    draw_constants(vs);
-    PART_END(PART_CONSTANTS, t0), t0 = PART_START(PART_HOST);
-    edram_diag_draw();
-    mark_draw();
-    if (vs->memexport) {
-        if (prim == 5 || prim == 13 || s_strip.active)
-            xb_stop("d3d_memexport", "vertex exports require an unexpanded primitive", prim);
-        xb_gpu_memexport_indices(s_vfirst, s_vindex);
-    }
-    if (prim == 13) {   /* a quad list (first stop the UI library), two triangles each: the host has no quads */
-        unsigned q, nq = n / 4, sz = nat * 4;
-        float *t = (float *)malloc((size_t)nq * 6 * sz * sizeof(float));
-        static const unsigned char corner[6] = {0, 1, 2, 0, 2, 3};
-        for (q = 0; q < nq; q++)
-            for (k = 0; k < 6; k++) memcpy(t + (q * 6 + k) * sz, v + (q * 4 + corner[k]) * sz, sz * sizeof(float));
-        xb_gpu_draw(4, nq * 6, nat, t);
-        free(t);
-    } else if (prim == 5) {   /* a triangle fan (first stop at frame 635): triangles 0, i, i+1, the host has no fans */
-        unsigned f, nf = n > 2 ? n - 2 : 0, sz = nat * 4;
-        float *t = (float *)malloc(((size_t)nf * 3 + 1) * sz * sizeof(float));
-        for (f = 0; f < nf; f++) {
-            memcpy(t + (f * 3) * sz, v, sz * sizeof(float));
-            memcpy(t + (f * 3 + 1) * sz, v + (f + 1) * sz, sz * sizeof(float));
-            memcpy(t + (f * 3 + 2) * sz, v + (f + 2) * sz, sz * sizeof(float));
-        }
-        if (nf) xb_gpu_draw(4, nf * 3, nat, t);
-        free(t);
-    } else if (s_strip.active) {
-        u32 count;
-        const u32 *tri = strip_triangles(n, s_vu.nu ? s_vu.at : 0, &count);
-        if (count) xb_gpu_draw_indexed(4, s_vu.nu ? s_vu.nu : n, nat, v, count, tri, kept && xb_draw_fast() ? vb : 0, kept && xb_draw_fast() ? ib : 0);
-    } else if (s_vu.nu)   /* XB_VTX_UNIQUE: the distinct rows, each entry by its row's index */
-        xb_gpu_draw_indexed(prim, s_vu.nu, nat, v, n, s_vu.at, kept && xb_draw_fast() ? vb : 0, kept && xb_draw_fast() ? ib : 0);
-    else
-        xb_gpu_draw_kept(prim, n, nat, v, kept && xb_draw_fast() ? vb : 0);
-    PART_END(PART_HOST, t0), s_part_now = 0;
-    stage_dump("after_draw", s_target[0], 0);
-    if (!kept) vtx_out_done(v);
+    if (vp) vpal_ready(key, n, p, stride, v);
+    draw_issue(prim, n, nat, p, stride, vs, d, key, v, vb, ib, kept, hit, gp, t0);
+    if (vp) vpal_end();
 }
+
 #include "xb_d3d_resolve.h"
 #include "xb_d3d_edram.h"   /* XB_EDRAM: colour targets keyed by their EDRAM tiles */
 #include "xb_d3d_res.h"

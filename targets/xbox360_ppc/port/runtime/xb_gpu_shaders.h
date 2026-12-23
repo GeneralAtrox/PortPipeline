@@ -90,12 +90,14 @@ static DWORD WINAPI precreate_worker(LPVOID unused)
     return 0;
 }
 
+static void gpal_make_cs(void);   /* xb_gpu_pal.h: XB_GPU_PAL's compute shader, before play */
 static void shaders_precreate_start(void)
 {
     const char *e = getenv("XB_SHADER_PRECREATE");
     unsigned i, n, with_code = 0;
     SYSTEM_INFO si;
     if (s_shader) return;
+    gpal_make_cs();
     s_shader = (HostShader *)calloc(xb_shader_count ? xb_shader_count : 1, sizeof *s_shader);
     s_shader_state = (volatile LONG *)calloc(xb_shader_count ? xb_shader_count : 1, sizeof *s_shader_state);
     if (!s_shader || !s_shader_state) xb_stop("d3d_host", "no memory for the shader table's host objects", xb_shader_count);

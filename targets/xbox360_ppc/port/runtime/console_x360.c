@@ -124,11 +124,15 @@ void console_watch(u32 word, u32 tick)
 int console_poke(u32 addr, u8 value)
 {
     MEMORY_BASIC_INFORMATION mi;
-    u8 *p = tc_base + addr;
-    if (!VirtualQuery(p, &mi, sizeof mi) || mi.State != MEM_COMMIT || (mi.Protect & PAGE_GUARD) ||
-        !(mi.Protect & (PAGE_READWRITE | PAGE_WRITECOPY | PAGE_EXECUTE_READWRITE | PAGE_EXECUTE_WRITECOPY))) return 0;
-    *p = value;
-    return 1;
+    u8 *p;
+    int ok;
+    addr = tc_port_address(addr), p = tc_base + addr;
+    xb_mem_host_write(addr, 1, 1);   /* a page XB_WW_PROTECT holds read-only is writable to the game: open it before asking Windows */
+    ok = VirtualQuery(p, &mi, sizeof mi) && mi.State == MEM_COMMIT && !(mi.Protect & PAGE_GUARD) &&
+         (mi.Protect & (PAGE_READWRITE | PAGE_WRITECOPY | PAGE_EXECUTE_READWRITE | PAGE_EXECUTE_WRITECOPY));
+    if (ok) *p = value;
+    xb_mem_host_write(addr, 1, 0);
+    return ok;
 }
 
 /* ---- the answer-key emulator: none ---- */
@@ -298,49 +302,8 @@ void xb_pad_log(u32 user, const XbPadState *pad)
     ReleaseSRWLockExclusive(&lock);
 }
 
-extern const char xb_expected_sha256[];
-extern const u32 xb_expected_entry, xb_expected_title, xb_expected_media;
-
-static int verify_xex(const char *image)
-{
-    /* Match the game's mount precedence in xb_file.c. With no mount use
-     * catalog_inputs.py's workspace layout, next to image.bin. */
-    char path[2048], detected[128], supported[128];
-    const char *dir = getenv("XB_GAME_DIR");
-    if (!dir) dir = host_arg("--game-dir");
-    int len;
-    if (dir && *dir) len = snprintf(path, sizeof path, "%s\\default.xex", dir);
-    else {
-        const char *leaf = image + strlen(image);
-        while (leaf > image && leaf[-1] != '\\' && leaf[-1] != '/') --leaf;
-        len = snprintf(path, sizeof path, "%.*sdefault.xex", (int)(leaf-image), image);
-    }
-    if (len < 0 || (size_t)len >= sizeof path) return port_media_fail(4, "The path to default.xex is too long.");
-    FILE *f = port_fopen(path, "rb");
-    if (!f) return port_media_fail(4, "Cannot open %s.", path);
-    u8 head[24];
-    int ok = fread(head, 1, sizeof head, f) == sizeof head;
-    u32 size = ok ? (u32)head[8]<<24 | (u32)head[9]<<16 | (u32)head[10]<<8 | head[11] : 0;
-    u8 *data = NULL;
-    if (ok && !memcmp(head, "XEX2", 4) && size >= sizeof head && size <= 16u*1024u*1024u) {
-        data = malloc(size);
-        if (data) {
-            memcpy(data, head, sizeof head);
-            ok = fread(data + sizeof head, 1, size - sizeof head, f) == size - sizeof head;
-        } else ok = 0;
-    }
-    fclose(f);
-    if (!ok) {
-        free(data);
-        return port_media_fail(4, "Cannot read the outer XEX header from %s.", path);
-    }
-    u32 title, media;
-    int valid = port_desc_xex2(data, size, detected, sizeof detected, &title, &media);
-    free(data);
-    if (valid && title == xb_expected_title && media == xb_expected_media) return 0;
-    snprintf(supported, sizeof supported, "XEX2 title %08X, media %08X", xb_expected_title, xb_expected_media);
-    return port_media_mismatch(detected, supported);
-}
+#define XB_XEX_CHECK_BODY
+#include "xb_xex_check.h" /* verify_xex: the default.xex beside the image is one this build takes; setup asks xb_xex_check too */
 
 int xb_verify_media(const char *image, u32 entry, void **guard)
 {
@@ -365,14 +328,6 @@ int xb_verify_media(const char *image, u32 entry, void **guard)
     if (code) CloseHandle(f);
     else *guard = f;
     return code;
-}
-
-int console_install(const char *image, const char *work, const char *assets) /* the disc copy (install.c) */
-{
-    (void)image;
-    (void)work;
-    (void)assets;
-    return -1;
 }
 
 int console_check_image(const char *image)

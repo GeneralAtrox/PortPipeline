@@ -227,20 +227,14 @@ static u32 guest_fetch_type(const XbShader *vs, unsigned k, u32 type)
 }
 #endif
 
-/* The last declaration made at guest address g, or 0. Declarations are only added (each at its own new address), so with the same g and the same count
- * the answer is the last one's (XB_VTX_MEMO): the walk over every declaration made, about 390 bytes apart, ran at every draw */
 static XbDecl *decl_find(u32 g)
 {
-    static __declspec(thread) u32 last_g, last_n;
-    static __declspec(thread) XbDecl *last_d;
-    unsigned i, n = s_decl_n;
-    XbDecl *d = 0;
 #ifdef XB_GUEST_VERTEX_DECL
     /* XGSetVertexDeclaration at 82921448 constructs the header in guest
      * memory. Re-read it on each draw as the allocator can reuse it. */
     if (g && (rd32(g) & 15u) == 5u) {
         static __declspec(thread) XbDecl guest;
-        u32 count = rd32(g + 0x18u);
+        u32 i, count = rd32(g + 0x18u);
         if (count > 32) xb_stop("d3d_draw", "oversized guest vertex declaration", g);
         guest.guest = g;
         guest.n = count;
@@ -255,11 +249,7 @@ static XbDecl *decl_find(u32 g)
         return &guest;
     }
 #endif
-    if (n && n == last_n && g == last_g && vtx_memo()) return last_d;
-    for (i = 0; i < n; i++)
-        if (s_decl[i].guest == g) d = &s_decl[i];
-    last_g = g, last_n = n, last_d = d;
-    return d;
+    return kit_decl_find(g);
 }
 
 /* draw_decl's fetches from the shader (s_from_*) are filled again only when what they are read from changed: the shader, its microcode's address, the fetch
@@ -304,7 +294,7 @@ static XbDecl *draw_decl(const XbShader *vs, u32 p, u32 stride)
         static int said;
         d = decl_find(g);
         if (!d && said++ < 4)
-            port_log("d3d draw: declaration %08x is not one the kit made (%u made): %08x %08x %08x %08x %08x %08x %08x %08x | %08x %08x %08x %08x %08x %08x %08x %08x\n", g, s_decl_n,
+            port_log("d3d draw: declaration %08x is not one the kit made (%u made): %08x %08x %08x %08x %08x %08x %08x %08x | %08x %08x %08x %08x %08x %08x %08x %08x\n", g, (unsigned)ReadAcquire(&s_decl_n),
                 g ? rd32(g) : 0, g ? rd32(g + 4) : 0, g ? rd32(g + 8) : 0, g ? rd32(g + 12) : 0, g ? rd32(g + 16) : 0, g ? rd32(g + 20) : 0, g ? rd32(g + 24) : 0, g ? rd32(g + 28) : 0,
                 g ? rd32(g + 32) : 0, g ? rd32(g + 36) : 0, g ? rd32(g + 40) : 0, g ? rd32(g + 44) : 0, g ? rd32(g + 48) : 0, g ? rd32(g + 52) : 0, g ? rd32(g + 56) : 0, g ? rd32(g + 60) : 0);
     }

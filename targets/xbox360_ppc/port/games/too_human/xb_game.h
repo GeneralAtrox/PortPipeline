@@ -10,6 +10,7 @@ void xb_th_move_trace_start(void);
 #define XB_XMA_WINDOW 1
 #define XB_XMA_SUBMIT 0x82a06a90u
 #define XB_MIX_PARTIAL_RECOVERY 1
+#define XB_VPAL 1   /* its made skinning shaders read their bone palettes on the host GPU (xb_vpal.h): the build makes gen/vpal_table.c */
 /* The intro logos are WMV3 (Windows Media Video 9) 720p movies in Video\ (MSGS_Logo_whtFadeOut_720p30_5.1AUD, sk_valkrye_logo, Dolby_bumper_argon),
  * decoded by the game's own player into three 8-bit planes (Y 1280x720, U and V 640x360) and drawn by one full-screen quad with this run-time
  * pixel shader. Since a970b91c the translated decoder's planes match Xenia's (40-43 dB, no macroblock off), so the quad shows the movie;

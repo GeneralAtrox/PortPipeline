@@ -80,3 +80,67 @@ static void watch_poll(void)
         p = *end ? end + 1 : end;
     }
 }
+
+/* XB_INTERVAL=1: each Swap is paced by the presentation interval the game asked for (2: every second blank, 30 a second), as on the
+ * console; unset or 0: every Swap to the next 1/60 s, as before. For the 30-against-60 speed checks and the rate census */
+u32 xb_present_per(void)
+{
+    static int on = -1;
+    static u32 said;
+    u32 v = s_mode.interval & 0x7fffffffu, per;
+    if (on < 0) on = getenv("XB_INTERVAL") && atoi(getenv("XB_INTERVAL")) > 0;
+    if (!on) return 1u;
+    per = v == 2u ? 2u : v == 4u ? 3u : v == 8u ? 4u : 1u;
+    if (said != per + 1u) port_log("XB_INTERVAL: interval %x paced as %u blanks a Swap\n", s_mode.interval, per), said = per + 1u;
+    return per;
+}
+
+/* XB_RATE=addr:type,... (f f32, d f64, w u32; up to 8): read at every Swap on the real clock. Once a second of host time the log gets
+ * "rate", the host seconds, the Swap count and per word its value and (f, d) the sum of its values over the Swaps: the game's own clock
+ * against the real one. Read only; nothing without XB_RATE */
+void xb_rate_tick(void)
+{
+    static int n = -1;
+    static u32 at[8];
+    static char ty[8];
+    static double sum[8];
+    static LONGLONG t0, last, hz;
+    static unsigned long long swaps;
+    LARGE_INTEGER q;
+    double v[8];
+    int i;
+    if (n < 0) {
+        const char *p = getenv("XB_RATE");
+        char *e;
+        for (n = 0; p && *p && n < 8; n++) {
+            at[n] = (u32)strtoul(p, &e, 16);
+            ty[n] = *e == ':' ? e[1] : 'w';
+            while (*e && *e != ',') e++;
+            p = *e ? e + 1 : e;
+        }
+    }
+    if (!n) return;
+    QueryPerformanceCounter(&q);
+    if (!t0) {
+        LARGE_INTEGER f;
+        QueryPerformanceFrequency(&f), hz = f.QuadPart, t0 = last = q.QuadPart;
+    }
+    swaps++;
+    for (i = 0; i < n; i++) {
+        union { u32 w; float f; } x;
+        union { u64 w; double d; } y;
+        if (ty[i] == 'd') y.w = rd64(at[i]), v[i] = y.d;
+        else if (ty[i] == 'f') x.w = rd32(at[i]), v[i] = x.f;
+        else v[i] = rd32(at[i]);
+        if (ty[i] != 'w') sum[i] += v[i];
+    }
+    if (q.QuadPart - last >= hz) {
+        char line[900];
+        int k = sprintf_s(line, sizeof line, "rate %.4f s swaps %llu", (double)(q.QuadPart - t0) / (double)hz, swaps);
+        last = q.QuadPart;
+        for (i = 0; i < n && k > 0 && k < (int)sizeof line - 80; i++)
+            k += ty[i] == 'w' ? sprintf_s(line + k, sizeof line - k, " %08x=%08x", at[i], (u32)v[i])
+                              : sprintf_s(line + k, sizeof line - k, " %08x=%.7g sum %.6f", at[i], v[i], sum[i]);
+        port_log("%s\n", line);
+    }
+}

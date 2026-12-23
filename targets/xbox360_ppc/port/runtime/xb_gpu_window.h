@@ -43,22 +43,50 @@ static void window_frame_shown(void)   /* xb_gpu_present */
 /* The XDK can hand the presenting device from the intro thread to the game. Keep the base's
  * window and message pump on one host thread while guest threads submit the offscreen frame. */
 static HANDLE s_window_ready, s_window_frame;
+static HANDLE s_window_ack;
+static int s_window_pending;
+
+/* Only a captured frame needs a handoff. Swap still owns gfx_lock while
+ * xb_tick_end stores the corresponding history entry. Yield only after it. */
+static void window_scrub_ready_3529(void)
+{
+    if (g_gfx.headless || !scrub_pick_has_frame()) return;
+    if (!s_window_ack) s_window_ack = CreateEventW(NULL, FALSE, FALSE, NULL);
+    if (!s_window_ack) xb_stop("d3d_host", "cannot create Scrubber event", GetLastError());
+    /* A modal can outlast the timed wait. Discard its late signal. */
+    ResetEvent(s_window_ack);
+    s_window_pending = 1;
+}
+
+void xb_gpu_wait_scrub_3529(void)
+{
+    if (!s_window_pending) return;
+    gfx_unlock();
+    DWORD result = WaitForSingleObject(s_window_ack, 250);
+    DWORD error = result == WAIT_FAILED ? GetLastError() : 0;
+    xb_gfx_lock(); /* the window retains the lock throughout the modal */
+    if (result == WAIT_FAILED) xb_stop("d3d_host", "waiting for Scrubber failed", error);
+}
 
 static DWORD WINAPI window_thread_3529(void *unused)
 {
     (void)unused;
     gfx_lock_present_thread();
-    gfx_lock();
+    xb_gfx_lock();
     if (!gfx_open_window()) xb_stop("d3d_host", "the base's window did not open", 0);
     rewind_scrub_on_window();
     SetEvent(s_window_ready);
     gfx_unlock();
     for (;;) {
         if (WaitForSingleObject(s_window_frame, 8) == WAIT_OBJECT_0) {
-            gfx_lock();
+            xb_gfx_lock();
             present_show();
             /* Only the SDL owner can pump the modal. History is stable under gfx_lock. */
             (void)rewind_scrub_paused();
+            if (s_window_pending) {
+                s_window_pending = 0;
+                SetEvent(s_window_ack);
+            }
             gfx_unlock();
         }
         gfx_pump();
@@ -78,7 +106,7 @@ static void window_start_3529(void)
     if (WaitForSingleObject(s_window_ready, 0) == WAIT_OBJECT_0) return;
     gfx_unlock();
     DWORD ready = WaitForSingleObject(s_window_ready, INFINITE);
-    gfx_lock();
+    xb_gfx_lock();
     if (ready != WAIT_OBJECT_0) xb_stop("d3d_host", "waiting for the window failed", GetLastError());
 }
 #endif

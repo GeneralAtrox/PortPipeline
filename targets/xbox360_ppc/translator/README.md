@@ -62,7 +62,7 @@ it does, but it is untested.
   - VSCR[SAT] is not recorded.
 - **Notes.** What the C cannot model exactly is written as a note beside the function. Examples: traps,
   lwarx / stwcx. (judge form: a plain load and an always-successful store, as one thread runs; port form: a compare and
-  swap, and sync / lwsync / eieio are real fences there), the time base, the MSR, mfocrf, and
+  swap, sync / eieio are real fences and lwsync a compiler barrier there), the time base, the MSR, mfocrf, and
   the vector estimates.
 
 - **Exit-state form** (`Facts.exit_state`, `exit_form.py`; judge form only, refused with the port form). The same C,

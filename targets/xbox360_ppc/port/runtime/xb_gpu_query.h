@@ -79,7 +79,7 @@ void xb_gpu_wait_commands(void)
 #endif
         SwitchToThread();
 #ifdef XB_D3D_STATES_3529
-        gfx_lock();
+        xb_gfx_lock();
 #endif
     }
     if (FAILED(hr)) gpu_fail("wait for command completion", hr);

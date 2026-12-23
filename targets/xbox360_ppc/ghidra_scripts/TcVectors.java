@@ -107,9 +107,9 @@ public abstract class TcVectors extends TcOracle {
             repairs++;
             r = runOracle(v);
         }
-        if (r.ok && !patchesMapped(v)) {
+        if (r.ok && !(patchesMapped(v) && TcRun.inputsMayWrite(facts, v.patchAddr, v.patchData))) {  // the image: TcRun
             r.ok = false;
-            r.reason = "input patches memory outside RAM";
+            r.reason = "input patches memory outside RAM or the image's read-only bytes";
         }
         budget.note(r.ok, r.stepLimited, r.steps);
         if (!r.ok) {

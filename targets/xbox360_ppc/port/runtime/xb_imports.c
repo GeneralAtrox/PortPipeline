@@ -12,17 +12,20 @@
 #include "xb_game.h"
 #include "xb_wait_stats.h"   /* XB_WAIT_STATS=1: each thread's waits by the thread it waited on */
 
+#include "xb_serial.h"       /* XB_SERIAL=1: check runs' guest threads take turns */
+
 #define KRNL(imp) (xb_lib_name[(imp)->lib][1] == 'b')
 #define KRNL_LIB(imp) (KRNL(imp) ? 1u : 0u)
 
 /* Measure finite guest waits against the same counter as mftb, including
  * transitions while a long wait is blocked. Keep polls and infinite waits
  * native. Signal exactly once, even when a timeout takes several slices. */
-static DWORD guest_wait(HANDLE signal, DWORD n, const HANDLE *objects, BOOL all, DWORD ms)
+static DWORD guest_wait_body(HANDLE signal, DWORD n, const HANDLE *objects, BOOL all, DWORD ms)
 {
     LARGE_INTEGER f = {0};
     s64 due = 0;
     DWORD slice = ms;
+    if (s_check) return check_guest_wait(signal, n, objects, all, ms);
     if (ms && ms != INFINITE && (ms > 16 || port_speed_rate() > 1u)) {
         QueryPerformanceFrequency(&f);
         due = port_speed_counter() + ms * f.QuadPart / 1000;
@@ -41,9 +44,10 @@ static DWORD guest_wait(HANDLE signal, DWORD n, const HANDLE *objects, BOOL all,
         signal = NULL;
     }
 }
-
+static DWORD guest_wait(HANDLE signal, DWORD n, const HANDLE *objects, BOOL all, DWORD ms);   /* xb_long_wait.h: the body, timed */
 #include "xb_imports_sync.h"
-
+#include "xb_check_clock.h"
+#include "xb_long_wait.h"   /* guest_wait, and a guest wait over 2 s logged with its object */
 /* Relative kernel timers follow the same virtual counter as timed waits. Rebase
  * only pending deadlines on a speed transition. Absolute FILETIME and already
  * expired one-shots belong to the host. No callback or wait under the handle lock. */
@@ -74,10 +78,11 @@ static BOOL timer_change(u32 token, LARGE_INTEGER *due, LONG period)
     if (h && h == s_handles[i]) {
         s64 now = timer_now();
         int relative = due && due->QuadPart < 0 && due->QuadPart >= now - INT64_MAX;
-        if (!due) ok = CancelWaitableTimer(h);
+        if (s_check) ok = check_arm(i, h, due, period);
+        else if (!due) ok = CancelWaitableTimer(h);
         else if (relative) ok = timer_arm(h, due->QuadPart, period);
         else ok = SetWaitableTimer(h, due, period, NULL, NULL, FALSE);
-        if (ok) {
+        if (ok && !s_check) {
             s_timer[i].next = relative ? now - due->QuadPart : 0;
             s_timer[i].period = period;
         }
@@ -152,36 +157,6 @@ static u32 object_handle(u32 obj)
     return obj;   /* a token 272 gave for a handle that is no thread */
 }
 
-/* A thread's end, returned or ExTerminateThread: the exit status, then the signal state a wait or GetExitCodeThread reads */
-static void thread_ended(u32 pcr, u32 status)
-{
-    u32 kt = pcr ? rd32(pcr + 0x100u) : 0;
-    suspend_thread_exit();
-    if (!kt) return;
-    wr32(kt + 0x140u, status);
-    MemoryBarrier();
-    wr32(kt + 4u, 1);
-}
-
-/* A guest thread: a host thread, its own guest stack, and its own processor block. */
-typedef struct { u32 entry, r3, r4, sp, pcr, start; } XbThread;   /* start: ExCreateThread's own start routine (XB_WAIT_STATS names) */
-
-static DWORD WINAPI guest_thread(LPVOID p)
-{
-    XbThread t = *(XbThread *)p;
-    TcArgs a;
-    free(p);
-    ws_thread_start(t.start);
-    xb_databp_thread();
-    tc_r13 = t.pcr;
-    memset(&a, 0, sizeof a);
-    a.r[0] = t.r3;
-    a.r[1] = t.r4;
-    a.sp[0] = t.sp;
-    thread_ended(t.pcr, (u32)tc_call(t.entry, &a));
-    return 0;
-}
-
 /* The console's audio output: one client, whose routine is called on the real clock for each frame (256 samples at 48 kHz) and which submits
  * the frame, which goes to the sound output (xb_sound_driver_frame). The driver logs the peaks before and after mixing. */
 #define AUDIO_DRIVER 0x41550000u
@@ -197,14 +172,14 @@ static int s_audio_busy;
 static void clock_wait(s64 due, s64 freq)
 {
     for (;;) {
+        if (s_serial && t_ser >= 0) { serial_until(due); return; }
+        if (s_check) { check_until(due); return; }
         s64 left = due - port_speed_counter();
         if (left <= 0) return;
-        u32 rate = port_speed_rate();
-        if (rate == 1u) Sleep(1); /* not the tick: independent audio and VBlank interrupt threads */
-        else {
-            s64 us = left * 1000000 / (freq * rate);
-            pace_sleep_us(us > 1000 ? 1000u : us > 0 ? (u64)us : 1u);
-        }
+        /* Not the tick: the independent audio and VBlank interrupt threads. Sleep(1) woke on the system timer's tick,
+         * up to 15.6 ms late. Slices of 1 ms at most, so a new speed applies at once. */
+        s64 us = left * 1000000 / (freq * port_speed_rate());
+        pace_sleep_us(us > 1000 ? 1000u : us > 0 ? (u64)us : 1u);
     }
 }
 
@@ -213,21 +188,22 @@ static DWORD WINAPI audio_clock(LPVOID p)
     LARGE_INTEGER f, next = {0};
     u32 generation = 0;
     TcArgs a;
-    (void)p;
+    xb_serial_attach((int)(INT_PTR)p);
     xb_databp_thread();
-    tc_r13 = new_processor_block(GetCurrentThreadId());
+    tc_r13 = new_processor_block(serial_tid(t_ser, GetCurrentThreadId()));
     memset(&a, 0, sizeof a);
     a.sp[0] = xb_alloc(0x40000u) + 0x40000u - 0x100u;
     QueryPerformanceFrequency(&f);
+    if (s_check) f.QuadPart = VIRT_HZ;
     for (;;) {
         AcquireSRWLockExclusive(&s_audio_lock);
         while (!s_audio_routine)
-            SleepConditionVariableSRW(&s_audio_changed, &s_audio_lock, INFINITE, 0);
+            serial_cv_wait(&s_audio_changed, &s_audio_lock);
         u32 routine = s_audio_routine;
         if (generation != s_audio_generation) {
             generation = s_audio_generation;
             wr32(a.sp[0] + 0x80u, s_audio_context);   /* 82282ad8 takes the address of the context word */
-            next.QuadPart = port_speed_counter();
+            next.QuadPart = s_check ? check_now() : port_speed_counter();
         }
         s_audio_busy = 1;
         ReleaseSRWLockExclusive(&s_audio_lock);
@@ -251,7 +227,7 @@ static u32 audio_register(u32 client, u32 out)
         return 0x800700AAu;
     }
     if (!s_audio_thread) {
-        HANDLE h = CreateThread(NULL, 16u << 20, audio_clock, NULL, STACK_SIZE_PARAM_IS_A_RESERVATION, &s_audio_thread);
+        HANDLE h = CreateThread(NULL, 16u << 20, audio_clock, (LPVOID)(INT_PTR)serial_reserve(0), STACK_SIZE_PARAM_IS_A_RESERVATION, &s_audio_thread);
         if (!h) xb_stop("import_failed", "XAudio driver thread", GetLastError());
         CloseHandle(h);
     }
@@ -275,7 +251,7 @@ static u32 audio_unregister(u32 driver)
     u32 generation = s_audio_generation;
     s_audio_routine = 0;
     while (s_audio_busy && generation == s_audio_generation && GetCurrentThreadId() != s_audio_thread)
-        SleepConditionVariableSRW(&s_audio_changed, &s_audio_lock, INFINITE, 0);
+        serial_cv_wait(&s_audio_changed, &s_audio_lock);
     port_log("import XAudioUnregisterRenderDriverClient driver %08x\n", driver);
     ReleaseSRWLockExclusive(&s_audio_lock);
     return 0;
@@ -293,15 +269,16 @@ static DWORD WINAPI vblank_clock(LPVOID p)
     LARGE_INTEGER f, next;
     TcArgs a;
     u32 dev = s_vblank_device, cb, data;
-    (void)p;
+    xb_serial_attach((int)(INT_PTR)p);
     s_interrupt = 1;
     xb_databp_thread();
-    tc_r13 = new_processor_block(GetCurrentThreadId());
+    tc_r13 = new_processor_block(serial_tid(t_ser, GetCurrentThreadId()));
     memset(&a, 0, sizeof a);
     a.sp[0] = xb_alloc(0x40000u) + 0x40000u - 0x100u;
     data = a.sp[0] + 0x50u;
     QueryPerformanceFrequency(&f);
-    next.QuadPart = port_speed_counter();
+    if (s_check) f.QuadPart = VIRT_HZ;
+    next.QuadPart = s_check ? check_now() : port_speed_counter();
     for (;;) {
         next.QuadPart += f.QuadPart / 60;
         clock_wait(next.QuadPart, f.QuadPart); /* not the tick: the console's display clock */
@@ -322,12 +299,14 @@ void xb_vblank_start(u32 device)
 #ifdef XB_VBLANK_CALLBACK
     if (s_vblank_device) return;
     s_vblank_device = device;
-    CreateThread(NULL, 16u << 20, vblank_clock, NULL, STACK_SIZE_PARAM_IS_A_RESERVATION, NULL);
+    CreateThread(NULL, 16u << 20, vblank_clock, (LPVOID)(INT_PTR)serial_reserve(0), STACK_SIZE_PARAM_IS_A_RESERVATION, NULL);
     port_log("vblank: 60 a second, the callback at device %08x + %x\n", device, XB_VBLANK_CALLBACK);
 #else
     (void)device;
 #endif
 }
+
+#include "xb_pace_single.h"   /* XB_SINGLE_PACER */
 
 /* An import the game calls for an effect nothing in the front end reads: answered with 0 and logged once, so the table of
  * what the port does stays honest. */

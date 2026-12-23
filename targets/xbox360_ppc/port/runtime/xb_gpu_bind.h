@@ -68,6 +68,7 @@ static int draw_bind(int legacy, HostShader *vs, HostShader *ps, const XbShader 
     ID3D11GeometryShader *projection = scene_projection(prim, psd, input);
     float adjusted[256 * 4];
     const float *data[2] = {s_const[0], s_const[1]};
+    const UINT was[5] = {s_cb_first[0], s_cb_first[1], s_cb_count[0], s_cb_count[1], s_kit_first};   /* what the ring held, should ring_flush fail */
 #ifdef XB_TITLE_FADE_PS
     if (s_ps_addr == XB_TITLE_FADE_PS && xb_title_matte(s_const[1][0])) {
         memcpy(adjusted, s_const[1], sizeof adjusted);
@@ -87,7 +88,7 @@ static int draw_bind(int legacy, HostShader *vs, HostShader *ps, const XbShader 
         xb_gpu_filter_reset();
         for (i = 0; i < 2; i++) cb_fill(s_cb[i], data[i], 256u * 16u);
     } else {
-        ring_room(2u * 256u * 16u + 256u);   /* XB_CB_RING: this draw's blocks fit before any is written */
+        ring_room(2u * 256u * 16u + 3u * 256u);   /* XB_CB_RING: this draw's blocks (and draw_words' and vpal_bind's) fit before any is written */
         /* ring_room may create the ring on this draw. Fill the buffers we are about to bind. */
         ring = s_ring != NULL;
         for (i = 0; i < (ps ? 2u : 1u); i++) {
@@ -139,6 +140,10 @@ static int draw_bind(int legacy, HostShader *vs, HostShader *ps, const XbShader 
             memcpy(s_kit_last, kb, sizeof s_kit_last), s_kit_have = 1;
     }
     if (ring) {
+        if (!ring_flush()) {   /* XB_RING_BATCH: the last blocks sent stay bound, and these go again at the next draw */
+            s_cb_first[0] = was[0], s_cb_first[1] = was[1], s_cb_count[0] = was[2], s_cb_count[1] = was[3], s_kit_first = was[4];
+            s_const_dirty[0] = s_const_dirty[1] = 1, s_kit_have = 0;
+        }
         bind_cb(sf, 0, 0, s_ring, s_cb_first[0], s_cb_count[0]);
         /* The context can retain a previous pixel binding across a filter
          * reset. Re-establish it even when the first draw only writes Z. */

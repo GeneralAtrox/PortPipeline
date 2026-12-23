@@ -157,6 +157,15 @@ int xb_mem_readable(u32 a, u32 n)
     return 1;
 }
 
+/* How many bytes from a on, up to n, are committed guest memory with no gap */
+u32 xb_mem_readable_len(u32 a, u32 n)
+{
+    u64 end = (u64)a + n, at = a;
+    if (end > 0x100000000ull) end = 0x100000000ull;
+    while (at < end && ((u64)s_page_bits[at >> 18] >> ((at >> 12) & 63u) & 1u)) at = (at | 0xFFFu) + 1u;
+    return (u32)((at < end ? at : end) - a);
+}
+
 /* Write generations (XB_HASH_KEPT, on by default; =0 reserves without write watch, as before 2026-11-14). The 4 GB reserve is made with
  * MEM_WRITE_WATCH, so Windows notes every page written since its note was last reset, by any thread, the kit's own writes and the system's
  * (a file read into guest memory) included. xb_mem_write_gen collects the notes of a range's pages into s_wgen, one number a page: the
@@ -172,13 +181,19 @@ static u64 s_wgen[0x100000000ull >> 12], s_gen = 1;
 static SRWLOCK s_ww_lock = SRWLOCK_INIT;
 static PVOID s_ww_at[XB_WW_PAGES];
 
+/* Under s_ww_lock: page p was written at s_gen. ~0: a page the kernel writes when it likes (xb_mem_host_async), never answered */
+static void ww_new(u32 p)
+{
+    if (s_wgen[p] != ~0ull) s_wgen[p] = s_gen;
+}
+
 static void ww_written(u32 lo, u32 size)   /* every page of lo..lo+size-1 counts as written now */
 {
     u32 p0 = lo >> 12, p1 = (u32)(((u64)lo + size - 1u) >> 12), i;
     if (!s_ww || !size) return;
     AcquireSRWLockExclusive(&s_ww_lock);
     s_gen++;
-    for (i = p0; i <= p1; i++) s_wgen[i] = s_gen;
+    for (i = p0; i <= p1; i++) ww_new(i);
     ReleaseSRWLockExclusive(&s_ww_lock);
 }
 
@@ -190,52 +205,16 @@ static u64 ww_top(u32 first, u32 last)
     return top;
 }
 
-u64 xb_mem_write_gen(u32 a, u32 n, u64 *now)
-{
-    u32 p0 = a >> 12, p1, i;
-    u64 top = 0;
-    ULONG_PTR count = 1;
-    DWORD gran;
-    PVOID one;
-    u8 *lo;
-    size_t size;
-    if (!s_ww || !n || (u64)a + n > 0x100000000ull) return ~0ull;
-    p1 = (u32)(((u64)a + n - 1u) >> 12);
-    if (p1 - p0 >= XB_WW_PAGES) return ~0ull;
-    lo = tc_base + ((size_t)p0 << 12), size = (size_t)(p1 - p0 + 1u) << 12;
-    AcquireSRWLockShared(&s_ww_lock);
-    if (!GetWriteWatch(0, lo, size, &one, &count, &gran) && !count) {
-        top = ww_top(p0, p1);
-        *now = s_gen;
-        ReleaseSRWLockShared(&s_ww_lock);
-        return top;
-    }
-    ReleaseSRWLockShared(&s_ww_lock);
+#include "xb_mem_protect.h"
 
-    /* The one-address probe can also fail if it cannot report all writes.
-     * Always collect under the writer lock, even if another caller collected
-     * the same range while this caller was acquiring it. */
-    AcquireSRWLockExclusive(&s_ww_lock);
-    count = XB_WW_PAGES;
-    if (GetWriteWatch(WRITE_WATCH_FLAG_RESET, lo, size, s_ww_at, &count, &gran)) {
-        ++s_gen;
-        for (i = p0; i <= p1; i++) s_wgen[i] = s_gen;
-        top = ~0ull;
-    } else {
-        if (count) ++s_gen;
-        for (i = 0; i < (u32)count; i++) s_wgen[(size_t)((u8 *)s_ww_at[i] - tc_base) >> 12] = s_gen;
-        top = ww_top(p0, p1);
-    }
-    *now = s_gen;
-    ReleaseSRWLockExclusive(&s_ww_lock);
-    return top;
-}
+#include "xb_mem_ww.h"   /* xb_mem_write_gen, XB_WW_FRAME */
 
 static int commit(u32 lo, u32 size)
 {
     if (VirtualAlloc(tc_base + lo, size, MEM_COMMIT, PAGE_READWRITE) == NULL) return 0;
     pages_mark(lo, size, 1);
     ww_written(lo, size);
+    wp_commit(lo, size);
     return 1;
 }
 
@@ -245,6 +224,7 @@ void xb_mem_uncommit(u32 at, u32 size)
     u32 lo = at & ~0xFFFu, hi = (u32)(((u64)at + size + 0xFFFu) & ~0xFFFull);
     pages_mark(lo, hi - lo, 0);
     ww_written(lo, hi - lo);
+    wp_commit(lo, hi - lo);
     VirtualFree(tc_base + lo, hi - lo, MEM_DECOMMIT);
 }
 
@@ -277,6 +257,7 @@ int xb_mem_init(const char *image_path, u32 load_addr)
     }
     if (!tc_base) return 0;
     AddVectoredExceptionHandler(1, on_fault);
+    wp_init();
     if (fopen_s(&f, image_path, "rb") || !f) return 0;
     fseek(f, 0, SEEK_END);
     n = ftell(f);
@@ -349,3 +330,21 @@ u64 tc_timebase(void)
 }
 
 #include "xb_alloc.h"
+
+/* XB_STATE_HASH: the loaded image's bytes, code and static data, as 64-bit words (FNV-1a over words). */
+u64 xb_image_hash(void)
+{
+    u64 h = 1469598103934665603ull;
+    const u64 *w = (const u64 *)(tc_base + s_image_base);
+    for (u32 i = 0; i < s_image_size / 8u; i++) h = (h ^ w[i]) * 1099511628211ull;
+    return h;
+}
+
+void xb_image_dump(const char *path)
+{
+    FILE *f = NULL;
+    if (fopen_s(&f, path, "wb") || !f) return;
+    fwrite(&s_image_base, 4, 1, f);
+    fwrite(tc_base + s_image_base, 1, s_image_size, f);
+    fclose(f);
+}

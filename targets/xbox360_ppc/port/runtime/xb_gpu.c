@@ -98,6 +98,9 @@ static int s_ramp_on, s_ramp_dirty;
 static u32 s_ramp_sum;
 static unsigned s_frames, s_draws, s_draws0, s_draws_last, s_draws_nothing, s_up_verts;   /* s_up_verts: vertices sent to the host GPU in new buffers */   /* s_draws0: s_draws when the last frame was shown; s_draws_last: the draws of that frame */
 
+#ifndef XB_GPU_REPLAY
+#include "scrub_pick.h"
+#endif
 #include "xb_gpu_window.h"   /* the window kept answering while its thread waits */
 static void fcap_clear(const char *kind, u32 flags, const float *rgba, float z, u32 stencil, unsigned rects);   /* xb_gpu_fcap.h */
 static void fcap_resolve(XbHostTex *src, XbHostTex *dst, int exp_bias, u32 dst_guest, XbResolveMode mode, const D3D11_BOX *box, UINT x, UINT y);
@@ -347,6 +350,7 @@ void xb_gpu_clear_rects(u32 flags, const float *rgba, float z, u32 stencil, u32 
 
 #include "xb_gpu_query.h"
 #include "xb_gpu_draw.h"
+#include "xb_gpu_pal.h"   /* XB_GPU_PAL: palette inputs filled by a compute shader */
 #include "xb_gpu_fcap.h"   /* the frame capture's records */
 
 #ifdef XB_GPU_REPLAY

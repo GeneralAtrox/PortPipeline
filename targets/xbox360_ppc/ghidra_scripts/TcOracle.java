@@ -323,9 +323,9 @@ public abstract class TcOracle extends TcInputs {
                     stepped = stepVector(emu, vm, vop, pc);
                     if (stepped && vm.event != null && body.contains(pca)) res.cases.add(hex(pc) + ":" + vm.event);
                 } else {
-                    if (TcSwitchHits.isBcctr(in.getInt(0) & 0xffffffffL) && body.contains(pca)) {
-                        res.bctrs.add(new long[] {pc, reg(emu, "CTR")});  // where this run's switch went (TcSwitchHits)
-                    }
+                    // a bctr's target (TcSwitchHits); a switch's jump to none of its cases is invalid input (TcJumpTables.stray)
+                    if (TcSwitchHits.isBcctr(in.getInt(0) & 0xffffffffL) && body.contains(pca)
+                        && !(res.reason = facts.tables.stray(res.bctrs, pc, in.getInt(0), reg(emu, "CTR"))).isEmpty()) return res;
                     fix.before(emu, in);
                     bank.beginStep(pc);
                     prev = pc;

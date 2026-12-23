@@ -35,7 +35,7 @@ static const XbFn *find_fn(u32 a)
 /* The generated table and replacement ranges are immutable. Remember only
  * translations reached after the range check. An import, a replaced entry
  * or a hash collision always takes the normal lookup path. */
-static const XbFn *resolve_fn(u32 target, unsigned *boundary)
+static const XbFn *resolve_scan(u32 target, unsigned *boundary)
 {
 #ifdef XB_CACHE_TRANSLATED
     static __declspec(thread) const XbFn *cache[4096];
@@ -55,6 +55,8 @@ static const XbFn *resolve_fn(u32 target, unsigned *boundary)
 #endif
     return fn;
 }
+
+#include "xb_call_table.h"
 
 #define DYN_BASE 0x7FFD0000u   /* dynamic import addresses: 16 bytes apart, never mapped */
 static XbImp s_dyn[256];

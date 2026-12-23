@@ -19,8 +19,7 @@ static void memexport_bind_indices(const u32 *remap, unsigned nverts, unsigned n
 {
     ID3D11ShaderResourceView *view = 0;
     const u32 draw[4] = {s_mx_first, s_mx_indices != 0, 0, 0};
-    ID3D11Buffer *cb = draw_words(draw);
-    ID3D11DeviceContext_VSSetConstantBuffers(s_ctx, 3, 1, &cb);
+    draw_words(draw, 0);
     if (s_mx_indices) {
         const u32 *indices = s_mx_indices;
         u32 *by_row = 0;

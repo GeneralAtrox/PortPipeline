@@ -5,7 +5,7 @@
  * were the draw before's (gpu_draw and the driver under it, about 15 ms of a 63 ms gameplay frame on MAGNUS, 2026-11-15). The context holds a
  * reference to each bound object, so a pointer the filter kept is the object still bound. Anything else that sets states (the depth
  * rectangles, showing the frame, a device reset) clears the filter, and so does bind_targets when the targets change: the runtime unbinds a
- * shader resource that becomes a target. A resolve restores the outputs, viewport and blend, then marks the draw state dirty. XB_SET_FILTER_CHECK=N compares the filter with the context every Nth draw (xb_gpu_draw.h sf_check) */
+ * shader resource that becomes a target. A resolve restores the outputs, viewport and blend, then notes what it left (XB_RESOLVE_KEEP). XB_SET_FILTER_CHECK=N compares the filter with the context every Nth draw (xb_gpu_draw.h sf_check) */
 typedef struct {
     int valid, tgt_valid, blend_valid;
     ID3D11RenderTargetView *rtv[4];
@@ -22,10 +22,11 @@ typedef struct {
     ID3D11BlendState *bs;
     float bf[4];
     ID3D11DepthStencilState *ds;
-    UINT vcount[3], pcount[3];
-    UINT sref, vstride, voffset, ioffset, vfirst[3], pfirst[3];
+    UINT vcount[6], pcount[3];
+    UINT sref, vstride, voffset, ioffset, vfirst[6], pfirst[3];
     ID3D11InputLayout *il;
-    ID3D11Buffer *vb, *ib, *vcb[3], *pcb[3];
+    ID3D11Buffer *vb, *ib, *vcb[6], *pcb[3];
+    ID3D11ShaderResourceView *vp_srv;   /* t19 of the vertex stage (xb_gpu_vpal.h, with vcb[5]) */
     D3D11_PRIMITIVE_TOPOLOGY topo;
     ID3D11VertexShader *vs;
     ID3D11GeometryShader *gs;

@@ -222,366 +222,10 @@ static unsigned long long data_hash(u32 a, size_t n)
     return (h[0] ^ (h[1] << 1 | h[1] >> 63) ^ (h[2] << 2 | h[2] >> 62) ^ (h[3] << 3 | h[3] >> 61)) | 1u;   /* never 0, which is "not hashed" */
 }
 
-/* XB_HASH_KEPT (on by default; =0 off, =N: ranges of N bytes and more, 16384 when unset or 1): data_hash's answer is kept per range for a
- * range no byte of which was written since it was hashed, which the guest memory's write generations decide over every page of the whole
- * range (xb_mem_write_gen: the reserve's write watch, which sees every writer). Never a sample or part of the range: a 4 KB check once kept a
- * stale picture (the blue title frame). The vertex and texture hashes read whole buffers every draw: 6.8 ms of every 123 ms gameplay frame
- * on MAGNUS (2026-11-14). Each thread keeps its own table. XB_HASH_KEPT_CHECK=1: every kept answer is hashed again and compared, the
- * disagreements counted and logged every 100 frames (none is the proof) */
-static size_t hash_kept_min(int geometry)
-{
-    static long long m = -1;
-    if (m == -1) {
-        const char *e = getenv("XB_HASH_KEPT");
-        long long n = e ? _atoi64(e) : 1;
-        m = e && e[0] == '0' && !e[1] ? 0 : n <= 1 ? -2 : n;
-    }
-    return m == -2 ? (geometry ? 4096u : 16384u) : (size_t)m;
-}
+#include "xb_d3d_hash.h"
+#include "xb_d3d_resolved.h"
 
-static int hash_kept_check_on(void)
-{
-    static int on = -1;
-    if (on < 0) { const char *e = getenv("XB_HASH_KEPT_CHECK"); on = e && e[0] == '1'; }
-    return on;
-}
-
-typedef struct { u32 a, n; unsigned long long gen, h; } HashKept;
-static __declspec(thread) HashKept t_hash_kept[4096];
-static LONG64 s_hk_asks, s_hk_kept, s_hk_bad, s_hk_rehash_same;   /* XB_HASH_KEPT_CHECK: asks, answers kept, kept answers that differ, rehashes that found the same */
-
-static unsigned long long data_hash_kept(u32 a, size_t n, int geometry)
-{
-    size_t min = hash_kept_min(geometry);
-    unsigned long long now = 0, top, h;
-    HashKept *e;
-    int check;
-    if (!min || n < min || n > 0xffffffffu || (top = xb_mem_write_gen(a, (u32)n, &now)) == ~0ull) return data_hash(a, n);
-    e = &t_hash_kept[((a >> 12) * 2654435761u ^ (u32)n * 40503u ^ a) & 4095u];
-    check = hash_kept_check_on();
-    if (check) InterlockedIncrement64(&s_hk_asks);
-    if (e->a == a && e->n == (u32)n && e->gen && top <= e->gen) {   /* no page of the range written since it was hashed */
-        if (check) {
-            static unsigned said_frame = ~0u;
-            InterlockedIncrement64(&s_hk_kept);
-            if (data_hash(a, n) != e->h) InterlockedIncrement64(&s_hk_bad);
-            if (s_frame % 100u == 0u && said_frame != s_frame) {
-                said_frame = s_frame;
-                port_log("hash kept check (XB_HASH_KEPT_CHECK) at frame %u: %lld asks, %lld kept, %lld kept answers differ from a fresh hash; %lld written ranges hashed the same\n",
-                         s_frame, s_hk_asks, s_hk_kept, s_hk_bad, s_hk_rehash_same);
-            }
-        }
-        return e->h;
-    }
-    h = data_hash(a, n);
-    if (check && e->a == a && e->n == (u32)n && e->h == h) InterlockedIncrement64(&s_hk_rehash_same);
-    e->a = a, e->n = (u32)n, e->gen = now, e->h = h;
-    return h;
-}
-/* Geometry often redraws the same mid-sized ranges in several passes. Use
- * write watch there at one page and above. Untracked ranges still hash all their bytes. */
-#define geometry_hash(a, n) data_hash_kept((a), (n), 1)
-#define data_hash(a, n) data_hash_kept((a), (n), 0)
-/* Every Resolve's destination by the memory its fetch constant names (+0x20, as a fetch slot's second word): the host's Resolve copies into the host
- * texture of that header and writes no guest memory, so a texture the game samples there is that host copy. Too Human renders its frame to textures
- * (the composite into 4047f9e4, then a copy into the front buffer's target) and every frame read the empty memory: black. The hash of the first 4 KB
- * at the Resolve tells when the game has put other data there since */
-typedef enum { RESOLVED_COLOUR, RESOLVED_DEPTH, RESOLVED_SCALAR, RESOLVED_CUBE, RESOLVED_FACE } ResolvedBacking;
-typedef struct {
-    u32 base, header;
-    unsigned long long sum;
-    ResolvedBacking backing;
-    unsigned size, format, face, level;
-} ResolvedTexture;
-static ResolvedTexture s_resolved_mem[128];
-static unsigned s_resolved_mem_next;
-
-/* XB_DIAG_RESOLVE=frame, a diagnostic: every Resolve's destination header and memory, and every fetch that finds a Resolve's host copy, in that frame and
- * the next, at most 600 lines: which copy each pass samples */
-static int resolve_diag(void)
-{
-    static long from = -2;
-    static unsigned n;
-    unsigned f;
-    if (from == -2) { const char *e = getenv("XB_DIAG_RESOLVE"); from = e ? atol(e) : -1; }
-    if (from < 0) return 0;
-    f = xb_frame_number();
-    return f >= (unsigned)from && f < (unsigned)from + 2u && n++ < 600u;
-}
-
-static unsigned long long resolved_sum(u32 base)
-{
-    u32 g = base | 0x20000000u;
-    return guest_readable(g, 0x1000u) ? geometry_hash(g, 0x1000u) : 0ull;   /* the same hash, kept while no byte of the 4 KB is written (XB_HASH_KEPT) */
-}
-
-/* XB_ENDTILING_NOTE: see EndTiling (xb_d3d_res.h); on unless set to 0 */
-static int endtiling_note(void)
-{
-    static int on = -1;
-    if (on < 0) { const char *e = getenv("XB_ENDTILING_NOTE"); on = !(e && e[0] == '0'); }
-    return on;
-}
-
-static void resolved_store(ResolvedTexture entry)
-{
-    unsigned k, at = ~0u;
-    static int said;
-    if (!entry.base) return;
-    if (said++ < 6) port_log("d3d Resolve into %08x: its memory %08x, kept for the textures sampled there\n", entry.header, entry.base);
-    for (k = 0; k < 128u; k++) {
-        ResolvedTexture *old = &s_resolved_mem[k];
-        if (old->base != entry.base) continue;
-        if ((old->backing == entry.backing && old->size == entry.size) ||
-            (entry.backing < RESOLVED_CUBE && old->backing < RESOLVED_CUBE)) at = k;
-        else if ((entry.backing < RESOLVED_CUBE) != (old->backing < RESOLVED_CUBE)) old->base = 0;
-    }
-    if (at == ~0u) at = s_resolved_mem_next++ & 127u;
-    entry.sum = resolved_sum(entry.base);
-    s_resolved_mem[at] = entry;
-    if (resolve_diag()) port_log("diag resolve frame %u: into %08x, memory %08x, face %u level %u size %u\n",
-                                 xb_frame_number(), entry.header, entry.base, entry.face, entry.level, entry.size);
-}
-
-static void resolved_note(u32 header, ResolvedBacking backing)
-{
-    ResolvedTexture entry = {0};
-    entry.base = rd32(header + HDR_BASE) & 0x1ffff000u;
-    entry.header = header;
-    entry.backing = backing;
-    resolved_store(entry);
-}
-
-#include "xb_d3d_cube_layout.h"
-
-/* XB_ZVIEW_COLOUR=1 brings back the old binding; unset or 0 (the default since 2026-11-14), a fetch in a depth format (22 k_24_8, 23 k_24_8_FLOAT)
- * over memory a colour Resolve copied last is not given that colour copy. Too Human's title and menu fog pass (vertex shader f425d113, pixel shader
- * fb4b1c78) reads its slot 0 as the scene's depth, 24_8_FLOAT at 019c8000, where each frame the game resolves render target 0 right after clearing
- * it to white (Resolve flags 100 into 4046f9b0, then flags 0 into 4046f9e4, both over 019c8000). The host's copy of that is white, depth 1
- * everywhere: the fog covered the whole frame, flat pale blue on the title and grey on the menu. Whether it was bound turned on the 4 KB hash below,
- * which other writes to that memory change in some runs and not in others: 2 title runs in 8 at vblank 280 (MAGNUS, 2026-11-14). The slot is left
- * unbound now, as in the runs that looked right and the live pictures; the console gives the pass the real depth, which the host does not copy yet
- * (XB_DEPTH_RESOLVE, an experiment) */
-static int zview_colour(void)
-{
-    static int on = -1;
-    if (on < 0) { const char *e = getenv("XB_ZVIEW_COLOUR"); on = e && e[0] == '1'; }
-    return on;
-}
-
-/* XB_ZVIEW_FORCE_BOUND=1, a diagnostic that never ships on: a depth-format fetch over a colour Resolve's copy skips the 4 KB written-since check, so
- * the copy is found every time (a fetch of another format that finds the memory written since gets no copy, as before, but no longer drops the
- * record, which the fog pass's own fetch then missed); with XB_ZVIEW_COLOUR=1 it is then bound every time (the pale-blue title frame on demand),
- * without it refused */
-static int zview_force(void)
-{
-    static int on = -1;
-    if (on < 0) { const char *e = getenv("XB_ZVIEW_FORCE_BOUND"); on = e && e[0] == '1'; }
-    return on;
-}
-
-/* Each depth-format fetch over a colour copy, by its draw's shaders: the first time a pair meets one it is logged with the running count, so a
- * run's log names every draw that loses (or, under XB_ZVIEW_COLOUR=1, is given) a colour copy */
-static void zview_note(unsigned slot, u32 base, u32 fmt, u32 header, int bound)
-{
-    static u32 pairs[64][2];
-    static unsigned npairs, total;
-    unsigned k;
-    total++;
-    for (k = 0; k < npairs; k++)
-        if (pairs[k][0] == s_vs_container && pairs[k][1] == s_ps_container) break;
-    if (k == npairs && npairs < 64) {
-        pairs[npairs][0] = s_vs_container, pairs[npairs][1] = s_ps_container, npairs++;
-        port_log("d3d zview frame %u: vs %08x ps %08x, fetch slot %u at %08x, depth format %u over the colour copy Resolve made into %08x: %s (pair %u, %u such fetches so far)\n",
-                 xb_frame_number(), s_vs_container, s_ps_container, slot, base, fmt, header, bound ? "bound (XB_ZVIEW_COLOUR=1)" : "left unbound", npairs, total);
-    }
-    if (!(total % 500u)) port_log("d3d zview: %u depth-format fetches over colour copies so far, %u shader pairs\n", total, npairs);
-}
-
-static XbHostTex *resolved_texture(unsigned slot, u32 base, u32 fmt, u32 dim, u32 w, u32 h)
-{
-    unsigned k;
-    static int said;
-    for (k = 0; k < 128u; k++)
-        if (s_resolved_mem[k].base == base) {
-            ResolvedTexture *entry = &s_resolved_mem[k];
-            if (entry->backing == RESOLVED_CUBE && (dim != 3 || !xb_cube_on())) continue;
-            if (entry->backing == RESOLVED_FACE &&
-                (dim != 1 || entry->format != fmt || entry->size != w || w != h || !xb_cube_on())) continue;
-            if (dim == 3 && xb_cube_on() && entry->backing != RESOLVED_CUBE) continue;
-            if (!((fmt == 22 || fmt == 23) && zview_force()) && s_resolved_mem[k].sum != resolved_sum(base)) { if (resolve_diag()) port_log("diag fetch frame %u: slot %u at %08x, written since the Resolve into %08x: the game's own\n", xb_frame_number(), slot, base, s_resolved_mem[k].header); if (!zview_force()) s_resolved_mem[k].base = 0; return 0; }   /* written since: a texture of the game's own (kept under XB_ZVIEW_FORCE_BOUND) */
-            if (entry->backing == RESOLVED_CUBE) return xb_gpu_resolved_cube(entry->header);
-            if (entry->backing == RESOLVED_FACE) {
-                if (resolve_diag()) port_log("diag fetch frame %u: slot %u at %08x, cube %08x face %u level %u\n",
-                                             xb_frame_number(), slot, base, entry->header, entry->face, entry->level);
-                return xb_gpu_resolved_face(entry->header, entry->face, entry->level);
-            }
-            if ((fmt == 22 || fmt == 23) && s_resolved_mem[k].backing != RESOLVED_DEPTH) {
-                zview_note(slot, base, fmt, s_resolved_mem[k].header, zview_colour());
-                if (!zview_colour()) return 0;
-            }
-            if (said++ < 8) port_log("d3d texture in fetch slot %u at %08x: the host copy Resolve made into %08x\n", slot, base, s_resolved_mem[k].header);
-            if (resolve_diag()) {   /* the copy's host size and the draw's shaders: which pass binds which copy */
-                XbHostTex *hc = s_resolved_mem[k].backing != RESOLVED_COLOUR ? host_tex_zf(s_resolved_mem[k].header) : host_tex(s_resolved_mem[k].header, 0);
-                port_log("diag fetch frame %u: slot %u at %08x, the host copy of %08x (%ux%u), vs %08x ps %08x\n", xb_frame_number(), slot, base,
-                         s_resolved_mem[k].header, hc ? xb_gpu_tex_w(hc) : 0, hc ? xb_gpu_tex_h(hc) : 0, s_vs_container, s_ps_container);
-            }
-            return s_resolved_mem[k].backing != RESOLVED_COLOUR ? host_tex_zf(s_resolved_mem[k].header) : host_tex(s_resolved_mem[k].header, 0);   /* a depth copy: its R32F texture */
-        }
-    return 0;
-}
-
-
-
-typedef struct { u32 x, y; } XbBlockOrigin;
-
-/* The base level of a packed 2D texture starts 16 texels along its shorter dimension, with square storage using X.
- * Compare the dimensions rounded to powers of two, as in Xenia's GetPackedMipOffset. */
-static XbBlockOrigin packed_base_origin(u32 w, u32 h, u32 bw)
-{
-    XbBlockOrigin origin = {0};
-    u32 height = 1;
-    while (height < h) height <<= 1;
-    if (w > height) origin.y = 16 / bw;
-    else origin.x = 16 / bw;
-    return origin;
-}
-
-#include "xb_d3d_texel.h"
-
-/* One face (or the only image) of w x h texels from base, rows pitch texels apart, into rgba: the slot's format, byte order and swizzle.
- * This is the reference route, texel by texel (XB_TEX_FAST=0 selects it); decode_image below picks it or the fast route */
-static void decode_image_ref(u32 *rgba, u32 base, u32 w, u32 h, u32 pitch, u32 tiled, u32 fmt, u32 endian, u32 swz, u32 bw, u32 bpb, XbBlockOrigin origin, u32 signed_lanes)
-{
-    u32 x, y;
-    for (y = 0; y < h; y += bw)
-        for (x = 0; x < w; x += bw) {
-            u32 bx = origin.x + x / bw, by = origin.y + y / bw, rowb = pitch / bw;
-            u32 at = base + (tiled ? tiled_block(bx, by, rowb, bpb) : by * rowb + bx) * bpb, c[16], a[16], m;
-            if (bw == 1) {
-                if (signed_lanes) {
-                    texel_signed((float *)rgba + 4 * ((size_t)y * w + x), fmt, bpb, at, endian, swz, signed_lanes);
-                    continue;
-                }
-                u32 v = gpu_word(at & ~3u, endian), px;
-                if (bpb == 1) v = (v >> (8 * (at & 3))) & 255, c[0] = v | v << 8 | v << 16 | v << 24;
-                else if (bpb == 2) {
-                    v = (v >> (8 * (at & 2))) & 0xffff;
-                    c[0] = fmt == 4 ? rgb565(v) | 0xff000000u
-                         : fmt == 3 ? ((v & 31) * 255 / 31) | (((v >> 5) & 31) * 255 / 31) << 8 | (((v >> 10) & 31) * 255 / 31) << 16 | (v >> 15 ? 0xff000000u : 0)
-                         : fmt == 15 ? (v & 15) * 17 | ((v >> 4) & 15) * 17 << 8 | ((v >> 8) & 15) * 17 << 16 | (v >> 12) * 17 << 24
-                         : (v & 255) | ((v >> 8) & 255) << 8 | 0xff000000u;   /* 10: two bytes */
-                } else c[0] = fmt == 7 ? ((v & 1023) >> 2) | (((v >> 10) & 1023) >> 2) << 8 | (((v >> 20) & 1023) >> 2) << 16 | (v >> 30) * 85 << 24 : v;
-                px = 0;
-                for (m = 0; m < 4; m++) {   /* the slot's swizzle: 0..3 a component, 4 zero, 5 one */
-                    u32 sel = (swz >> (3 * m)) & 7;
-                    px |= (sel < 4 ? (c[0] >> (8 * sel)) & 255 : sel == 5 ? 255 : 0) << (8 * m);
-                }
-                rgba[(size_t)y * w + x] = px;
-                continue;
-            }
-            if (fmt == 18) dxt_colours(gpu_word(at, endian), gpu_word(at + 4, endian), (gpu_word(at, endian) & 0xffff) <= (gpu_word(at, endian) >> 16), c);
-            else if (fmt == 49) {   /* DXN: two DXT5 alpha blocks, x then y */
-                dxt_alpha(gpu_word(at, endian), gpu_word(at + 4, endian), a);
-                dxt_alpha(gpu_word(at + 8, endian), gpu_word(at + 12, endian), c);
-                for (m = 0; m < 16; m++) c[m] = a[m] | c[m] << 8 | 0xff000000u;
-            } else {
-                dxt_colours(gpu_word(at + 8, endian), gpu_word(at + 12, endian), 0, c);
-                if (fmt == 19) for (m = 0; m < 16; m++) a[m] = ((gpu_word(at + 4 * (m >> 3), endian) >> (4 * (m & 7))) & 15) * 17;
-                else dxt_alpha(gpu_word(at, endian), gpu_word(at + 4, endian), a);
-                for (m = 0; m < 16; m++) c[m] = (c[m] & 0xffffff) | a[m] << 24;
-            }
-            for (m = 0; m < 16; m++) {
-                u32 px = 0, q, tx = x + (m & 3), ty = y + (m >> 2);
-                if (tx >= w || ty >= h) continue;
-                if (signed_lanes) {
-                    texel_float((float *)rgba + 4 * ((size_t)ty * w + tx), c[m], 0x8888u, swz, signed_lanes);
-                    continue;
-                }
-                for (q = 0; q < 4; q++) {
-                    u32 sel = (swz >> (3 * q)) & 7;
-                    px |= (sel < 4 ? (c[m] >> (8 * sel)) & 255 : sel == 5 ? 255 : 0) << (8 * q);
-                }
-                rgba[(size_t)ty * w + tx] = px;
-            }
-        }
-}
-
-/* The fast decoder specializes the word loads by byte order and decodes a block once for all its texels. */
-static __forceinline void decode_core(u32 *rgba, u32 base, u32 w, u32 h, u32 pitch, u32 tiled, u32 fmt, u32 swz, u32 bw, u32 bpb, XbBlockOrigin origin, const u32 e, u32 signed_lanes)
-{
-    XbSwz t;
-    u32 x, y, rowb = pitch / bw;
-    swz_init(&t, swz);
-    if (bw == 1) {
-        for (y = 0; y < h; y++) {
-            u32 by = origin.y + y;
-            u32 *dst = rgba + (size_t)y * w, row0 = base + by * rowb * bpb;
-            for (x = 0; x < w; x++) {
-                u32 bx = origin.x + x;
-                u32 at = tiled ? base + tiled_block(bx, by, rowb, bpb) * bpb : row0 + bx * bpb;
-                if (signed_lanes) texel_signed((float *)rgba + 4 * ((size_t)y * w + x), fmt, bpb, at, e, swz, signed_lanes);
-                else dst[x] = swz_apply(&t, texel_c(fmt, bpb, at, e));
-            }
-        }
-        return;
-    }
-    for (y = 0; y < h; y += 4)
-        for (x = 0; x < w; x += 4) {
-            u32 bx = origin.x + x / 4, by = origin.y + y / 4, c[16], a[16], m, r, q;
-            u32 at = base + (tiled ? tiled_block(bx, by, rowb, bpb) : by * rowb + bx) * bpb;
-            u32 w0 = gw(raw_at(at), e), w1 = gw(raw_at(at + 4), e), w2 = 0, w3 = 0;
-            if (bpb == 16) w2 = gw(raw_at(at + 8), e), w3 = gw(raw_at(at + 12), e);
-            if (fmt == 18) dxt_colours(w0, w1, (w0 & 0xffff) <= (w0 >> 16), c);
-            else if (fmt == 49) {   /* DXN: two DXT5 alpha blocks, x then y */
-                dxt_alpha(w0, w1, a);
-                dxt_alpha(w2, w3, c);
-                for (m = 0; m < 16; m++) c[m] = a[m] | c[m] << 8 | 0xff000000u;
-            } else {
-                dxt_colours(w2, w3, 0, c);
-                if (fmt == 19) for (m = 0; m < 16; m++) a[m] = (((m >> 3) ? w1 : w0) >> (4 * (m & 7)) & 15) * 17;
-                else dxt_alpha(w0, w1, a);
-                for (m = 0; m < 16; m++) c[m] = (c[m] & 0xffffff) | a[m] << 24;
-            }
-            if (signed_lanes) {
-                for (m = 0; m < 16; m++) {
-                    u32 tx = x + (m & 3), ty = y + (m >> 2);
-                    if (tx < w && ty < h) texel_float((float *)rgba + 4 * ((size_t)ty * w + tx), c[m], 0x8888u, swz, signed_lanes);
-                }
-            } else if (x + 4 <= w && y + 4 <= h) {
-                for (r = 0; r < 4; r++) {
-                    u32 *dst = rgba + (size_t)(y + r) * w + x;
-                    for (q = 0; q < 4; q++) dst[q] = swz_apply(&t, c[r * 4 + q]);
-                }
-            } else
-                for (m = 0; m < 16; m++) {
-                    u32 tx = x + (m & 3), ty = y + (m >> 2);
-                    if (tx < w && ty < h) rgba[(size_t)ty * w + tx] = swz_apply(&t, c[m]);
-                }
-        }
-}
-
-static void decode_image_fast(u32 *rgba, u32 base, u32 w, u32 h, u32 pitch, u32 tiled, u32 fmt, u32 endian, u32 swz, u32 bw, u32 bpb, XbBlockOrigin origin, u32 signed_lanes)
-{
-    switch (endian & 3u) {
-    case 0: decode_core(rgba, base, w, h, pitch, tiled, fmt, swz, bw, bpb, origin, 0, signed_lanes); break;
-    case 1: decode_core(rgba, base, w, h, pitch, tiled, fmt, swz, bw, bpb, origin, 1, signed_lanes); break;
-    case 3: decode_core(rgba, base, w, h, pitch, tiled, fmt, swz, bw, bpb, origin, 3, signed_lanes); break;
-    default: decode_core(rgba, base, w, h, pitch, tiled, fmt, swz, bw, bpb, origin, 2, signed_lanes); break;
-    }
-}
-
-/* XB_TEX_FAST=0 keeps the reference route (read once) */
-static void decode_image(u32 *rgba, u32 base, u32 w, u32 h, u32 pitch, u32 tiled, u32 fmt, u32 endian, u32 swz, u32 bw, u32 bpb, XbBlockOrigin origin, u32 signed_lanes)
-{
-    static int fast = -1;
-    if (fast < 0) {
-        const char *e = getenv("XB_TEX_FAST");
-        fast = !(e && e[0] == '0');
-    }
-    if (fast) decode_image_fast(rgba, base, w, h, pitch, tiled, fmt, endian, swz, bw, bpb, origin, signed_lanes);
-    else decode_image_ref(rgba, base, w, h, pitch, tiled, fmt, endian, swz, bw, bpb, origin, signed_lanes);
-}
+#include "xb_d3d_decode.h"
 
 u32 xb_slot_fetch[XB_TEX_SLOTS][4];
 u32 xb_slot_fetch_w05[XB_TEX_SLOTS][3];
@@ -590,9 +234,11 @@ u32 xb_tex_bias[XB_TEX_SLOTS];
 
 #include "xb_d3d_tex3d.h"   /* 3D textures: fetch_volume */
 
+static struct { u64 key; u32 frame; unsigned long long sum; } s_tex_seen[4096];
+static __declspec(thread) unsigned t_tex_at;   /* the entry fetch_texture last answered from (xb_d3d_texmemo.h) */
+
 static XbHostTex *fetch_texture(unsigned i)
 {
-    static struct { u64 key; u32 frame; unsigned long long sum; } seen[4096];
     unsigned long long sum = 0;
     static unsigned said[64];
     u32 at = s_fetch_dev + XB_D3D_FETCH_OFFSET + 24u * i;
@@ -660,10 +306,10 @@ static XbHostTex *fetch_texture(unsigned i)
         u32 h0 = (((u32)key ^ (u32)(key >> 32)) * 2654435761u) >> 20, spare = ~0u, j;
         for (j = 0; j < 16; j++) {
             k = (h0 + j) & 4095u;
-            if (seen[k].key == key && seen[k].key) break;
-            if (spare == ~0u && (!seen[k].key || seen[k].frame != s_frame)) spare = k;
+            if (s_tex_seen[k].key == key && s_tex_seen[k].key) break;
+            if (spare == ~0u && (!s_tex_seen[k].key || s_tex_seen[k].frame != s_frame)) spare = k;
         }
-        if (j < 16 && seen[k].frame == s_frame) return t;
+        if (j < 16 && s_tex_seen[k].frame == s_frame) { t_tex_at = k; return t; }
         if (pitch < w) pitch = (w + 31) & ~31u;
         if (packed_base && !tiled) pitch = (pitch + 32 * bw - 1) & ~(32 * bw - 1);
         {   /* the bytes the decode reads: whole 32 x 32 tiles of blocks when tiled, else the rows */
@@ -681,8 +327,8 @@ static XbHostTex *fetch_texture(unsigned i)
             }
             if (bytes < 0x10000000u && guest_readable(base, (u32)bytes)) sum = data_hash(base, bytes);
         }
-        if (j < 16 && sum && seen[k].sum == sum) {   /* unchanged since its last decode: the host copy stands */
-            seen[k].frame = s_frame;
+        if (j < 16 && sum && s_tex_seen[k].sum == sum) {   /* unchanged since its last decode: the host copy stands */
+            s_tex_seen[k].frame = s_frame, t_tex_at = k;
             s_tex_same++;
             return t;
         }
@@ -691,14 +337,14 @@ static XbHostTex *fetch_texture(unsigned i)
             s_td_n[why]++, s_td_tx[why] += (LONG64)w * h;
         }
         if (j == 16) k = spare != ~0u ? spare : h0;   /* all 16 used this frame: decoded again, as the old table did */
-        seen[k].key = key;
-        seen[k].frame = s_frame;
-        seen[k].sum = sum;
+        s_tex_seen[k].key = key, t_tex_at = k;
+        s_tex_seen[k].frame = s_frame;
+        s_tex_seen[k].sum = sum;
     }
     s_tex_decodes++;
     s_tex_texels += (LONG64)w * h;
     rgba = (u32 *)malloc((size_t)w * h * pixel_bytes);
-    if (!rgba) { seen[k].key = 0; return 0; }
+    if (!rgba) { s_tex_seen[k].key = 0; return 0; }
     if (cube) {
         for (face = 0; face < 6; face++) {
             decode_image(rgba, base + face * stride, w, h, pitch, tiled, fmt, endian, swz, bw, bpb, origin, signed_lanes);
@@ -742,3 +388,5 @@ static XbHostTex *fetch_texture(unsigned i)
     (void)said;
     return t;
 }
+
+#include "xb_d3d_texmemo.h"   /* XB_TEX_DIRTY: slot_texture */

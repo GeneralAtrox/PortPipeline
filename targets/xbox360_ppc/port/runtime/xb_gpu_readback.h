@@ -62,6 +62,28 @@ static unsigned char *tex_read_rgba8(ID3D11Texture2D *tex, unsigned *w, unsigned
     return p;
 }
 
+#include "region_guard.h"
+
+/* Hash the same scan-out bytes as a PNG capture, without writing thousands of pictures. */
+void xb_check_picture(u32 frame)
+{
+    static int enabled = -1;
+    if (enabled < 0) {
+        const char *flag = getenv("XB_FRAME_HASH");
+        enabled = g_gfx.headless && flag && !strcmp(flag, "1");
+    }
+    if (!enabled) return;
+    unsigned w = 0, h = 0;
+    char digest[65];
+    u8 *pixels = g_gfx.frame ? tex_read_rgba8(g_gfx.frame, &w, &h) : NULL;
+    if (!pixels) xb_stop("frame_hash", "no frame to read", frame);
+    for (size_t i = 3; i < (size_t)w * h * 4; i += 4) pixels[i] = 255;
+    if (!port_sha256_hex(pixels, (size_t)w * h * 4, digest))
+        xb_stop("frame_hash", "hash failed", frame);
+    free(pixels);
+    port_log("frame hash %u %ux%u %s\n", frame, w, h, digest);
+}
+
 int xb_gpu_capture_png(const char *path)
 {
     unsigned w = 0, h = 0;

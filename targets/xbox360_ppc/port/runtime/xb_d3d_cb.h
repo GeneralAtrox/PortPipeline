@@ -7,7 +7,7 @@
  * rects, a colour) is copied when it is recorded, as the packets would hold it. Calls that make, lock or read something back still run
  * at once: the game uses their answers while it records. */
 
-typedef struct { u32 entry, snap, dc, dw[3], up[3]; TcArgs a; } CbCall;   /* dw: its colour mask, colour control and mode control words (XB_DEV_COLORMASK ..) */   /* dc: the device's depth-control word when it was recorded (XB_DEV_DEPTHCONTROL) */   /* snap: cb_snap's copy of the device's constants, or with cb_delta (XB_CB_DELTA) where its difference is kept, or 0; up: the guest callers as recorded (lib_up) */
+typedef struct { u32 entry, snap, dc, dw[3], up[3], parts; TcArgs a; } CbCall;   /* parts: which of a.f, a.s and a.ip hold something (cb_parts) */   /* dw: its colour mask, colour control and mode control words (XB_DEV_COLORMASK ..) */   /* dc: the device's depth-control word when it was recorded (XB_DEV_DEPTHCONTROL) */   /* snap: cb_snap's copy of the device's constants, or with cb_delta (XB_CB_DELTA) where its difference is kept, or 0; up: the guest callers as recorded (lib_up) */
 #define CB_CHUNKS 16        /* a buffer's copies grow a chunk at a time, up to 16 (1 MB); the chunks are kept for its next recording */
 #define CB_SNAPS 64
 #define CB_SNAP_CHUNK 0x100000u   /* cb_snap's copies, a megabyte (113 draws) at a time */
@@ -362,13 +362,21 @@ static int cb_entry(u32 target, const TcArgs *a, u64 *r3)
         cb_delta_start(l, scratch);
     }
     t_replay++;
+    int reuse = draw_reuse();
+    TcArgs c;
+    unsigned held = CB_PART_F | CB_PART_S;
+    if (reuse) c = *a;   /* nv, r12 and sp belong to this run, including its callbacks */
     for (i = 0; i < l->n; i++) {
-        TcArgs c = l->call[i].a;
         u64 r = 0;
         f64 f = 0.0;
         u32 snap = l->call[i].snap;
-        c.sp[0] = a->sp[0], c.r12[0] = a->r12[0];   /* the running thread's frame: InsertCallback calls guest code below it */
-        memcpy(c.nv, a->nv, sizeof c.nv);
+        if (reuse) {
+            cb_args(&c, &l->call[i], i + 1u < l->n ? &l->call[i + 1u] : NULL, &held);
+        } else {
+            c = l->call[i].a;
+            c.sp[0] = a->sp[0], c.r12[0] = a->r12[0];
+            memcpy(c.nv, a->nv, sizeof c.nv);
+        }
         s_cb_run = l->cb, s_cb_at = i, s_cb_n = l->n, s_cb_at_entry = l->call[i].entry;
         if (snap && scratch) cb_delta_apply(l, snap, scratch), snap = scratch - CB_SNAP_AT;   /* this draw's copy, as cb_snap would have kept it */
         t_snap = snap, t_up = l->call[i].up, t_dc = l->call[i].dc, t_dc_on = 1, memcpy(t_dw, l->call[i].dw, sizeof t_dw);

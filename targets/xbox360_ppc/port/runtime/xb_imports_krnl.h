@@ -191,7 +191,7 @@ static int krnl_call(const XbImp *imp, const TcArgs *a, u64 *r3, f64 *f1)
     case 77:      /* KeAcquireSpinLockAtRaisedIrql(lock): first stop 82a10228 under the XMA driver, r3 8337e878, right after 133. A real lock between processors, so a real one here, on the
                    * guest word. A host thread holding it can be preempted, which a raised console one cannot: the waiter yields */
     case 177:     /* KfAcquireSpinLock(lock): the same, answering the old level */
-        while (InterlockedCompareExchange((volatile LONG *)(tc_base + (u32)a->r[0]), 1, 0)) SwitchToThread();
+        while (InterlockedCompareExchange((volatile LONG *)(tc_base + (u32)a->r[0]), 1, 0)) if (!serial_spin()) SwitchToThread();
         t_cs_depth++;
         *r3 = 0;
         return 1;
@@ -208,7 +208,7 @@ static int krnl_call(const XbImp *imp, const TcArgs *a, u64 *r3, f64 *f1)
     case 245: {   /* NtResumeThread(handle, u32 *previous): 821b94c0, starts a thread ExCreateThread made suspended, or one NtSuspendThread stopped */
         HANDLE h = host_handle((u32)a->r[0]);
         u32 prev;
-        if (!thread_resume(h, &prev)) prev = ResumeThread(h);
+        if (!thread_resume(h, &prev)) serial_started(GetThreadId(h)), prev = ResumeThread(h);
         if ((u32)a->r[1]) wr32((u32)a->r[1], prev);
         *r3 = 0;
         return 1;
@@ -226,7 +226,7 @@ static int krnl_call(const XbImp *imp, const TcArgs *a, u64 *r3, f64 *f1)
     case 146: {   /* KeResumeThread(object): first stop 82a04330 under the XMA driver's start 82a03a30, r3 7ffe2084, the object 272 gave for a thread made suspended. Answers the previous count */
         HANDLE h = host_handle(object_handle((u32)a->r[0]));
         u32 prev;
-        if (!thread_resume(h, &prev)) prev = ResumeThread(h);
+        if (!thread_resume(h, &prev)) serial_started(GetThreadId(h)), prev = ResumeThread(h);
         *r3 = prev;
         return 1;
     }
@@ -273,7 +273,8 @@ static int krnl_call(const XbImp *imp, const TcArgs *a, u64 *r3, f64 *f1)
         *r3 = XB_STATUS(audio_unregister((u32)a->r[0]));
         return 1;
     case 215: {   /* NtCreateTimer(HANDLE *out, attributes, type): first stop 82ec6840 (the XDK's CreateWaitableTimer, type 1 when its manual-reset argument is 0) on the thread 82d1fdb8, r3 a stack word, r5 1 */
-        HANDLE h = CreateWaitableTimerA(NULL, (u32)a->r[2] == 0, NULL);
+        BOOL manual = (u32)a->r[2] == 0;
+        HANDLE h = s_check ? CreateEventA(NULL, manual, FALSE, NULL) : CreateWaitableTimerA(NULL, manual, NULL);
         if (!h) xb_stop("import_failed", "CreateWaitableTimer", GetLastError());
         wr32((u32)a->r[0], handle_new(h));
         *r3 = 0;

@@ -13,7 +13,8 @@
 // many loads were logged before it; Result.seen counts them all). Hints can seed a call's result too: "genptr
 // ret2+0x20" (TcInputs.genPlace, the GameCube's retN). A store outside RAM stops the run where it happens
 // (TcBank.badWrite), so repair sees the loads that led to it (8263d428: 8/3 valid vectors without it, 26/17 with it).
-// pick is pure; tests/java/X360PtrSeedStub.java checks it all.
+// pick is pure; tests/java/X360PtrSeedStub.java checks it all. repairVec is offered only the loads of words an input
+// may set (TcRun.inputMayWrite): never a word of the image's code or read-only data.
 // LOCKED like the other oracle scripts.
 import java.util.*;
 
@@ -62,7 +63,9 @@ public final class TcPtrSeed {
     // The repair order: the newest call near the fault, repairVec, then any call near the fault.
     static TcInputs.Vec repair(TcVectors g, TcInputs.Vec v, TcOracle.Result r, List<long[]> loads) {
         if (repairRet(g, v, r, loads, true)) return v;
-        TcInputs.Vec nv = g.repairVec(v, r.faultAddr, r.faultWrite, loads);
+        List<long[]> settable = new ArrayList<>();
+        for (long[] ld : loads) if (TcRun.inputMayWrite(g.facts, ld[1], ld[2])) settable.add(ld);
+        TcInputs.Vec nv = g.repairVec(v, r.faultAddr, r.faultWrite, settable);
         return nv != null ? nv : repairRet(g, v, r, loads, false) ? v : null;
     }
 

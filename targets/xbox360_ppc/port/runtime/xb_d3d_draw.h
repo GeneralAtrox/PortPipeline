@@ -17,9 +17,9 @@ static void begin_flush(void)
             for (k = 0; k < st; k += 4) wr32(gather + i * st + k, rd32(s_begin_data + idx * st + k));
         }
         s_begin_index = 0, s_begin_iwide = 0;
-        draw_vertices(s_begin_prim, n, gather, st);
+        begin_draw(s_begin_prim, n, gather, st);
     } else
-        draw_vertices(s_begin_prim, s_begin_n, s_begin_data, s_begin_stride);
+        begin_draw(s_begin_prim, s_begin_n, s_begin_data, s_begin_stride);
     s_draw_decl = 0;
 }
 
@@ -105,16 +105,12 @@ static int entry_draw(u32 target, const TcArgs *a, u64 *r3)
                           * with 0x8247f1e0: 12-byte elements {stream 0 offset 0 type 002a23b9 (three floats), stream 0 offset 12
                           * type 00182886 usage 10 (colour)} and the end marker (stream 0xff, type ffffffff) */
         static SRWLOCK lock = SRWLOCK_INIT;   /* Too Human makes them from its loader and render threads */
-        static u32 pool, left;                /* the guest objects, 0x100 each from shared 64 KB blocks (xb_alloc's grain) */
+        unsigned id;
         XbDecl *d;
         u32 p = (u32)a->r[0];
         AcquireSRWLockExclusive(&lock);
-        if (s_decl_n >= sizeof s_decl / sizeof *s_decl) xb_stop("d3d_resources", "more than 4096 vertex declarations", target);
-        d = &s_decl[s_decl_n];
-        if (left < 0x100u) { pool = xb_alloc(0x10000u); left = 0x10000u; }
-        d->guest = pool;
-        pool += 0x100u;
-        left -= 0x100u;
+        id = (unsigned)ReadAcquire(&s_decl_n);
+        d = decl_reserve(id, target);
         for (d->n = 0; d->n < 16 && (rd32(p) >> 16) != 0xFF; d->n++, p += 12) {
             d->el[d->n].stream = (u16)(rd32(p) >> 16);
             d->el[d->n].offset = (u16)rd32(p);
@@ -135,9 +131,10 @@ static int entry_draw(u32 target, const TcArgs *a, u64 *r3)
             wr32(d->guest + 0x18u, d->n);
             wr32(d->guest + 0x1cu, top);
         }
-        s_decl_n++;   /* counted once filled: a draw on another thread looks it up by s_decl_n */
+        WriteRelease(&s_decl_pages[d->guest >> 16].ready, (LONG)(id % DECL_SLOTS + 1));
+        WriteRelease(&s_decl_n, (LONG)(id + 1));
         ReleaseSRWLockExclusive(&lock);
-        D3D_LOG("d3d vertex declaration %u at %08x: %u elements\n", s_decl_n - 1, d->guest, d->n);
+        D3D_LOG("d3d vertex declaration %u at %08x: %u elements\n", id, d->guest, d->n);
         {
             unsigned k;
             for (k = 0; k < d->n; k++)
@@ -247,6 +244,7 @@ static int entry_draw(u32 target, const TcArgs *a, u64 *r3)
                           * (the start-up object +252). The body copies the 24 bytes of fetch constant at texture +28 to a local, edits them, keeps a ring of fence
                           * counters at device +21624/+21628 (it waits when more than six are in flight) and appends packets: it queues the front buffer for scan-out.
                           * XB_DUMP names a folder for one frame in every XB_DUMP_EVERY (60), so a test run shows the picture with no window */
+        xb_tl_mark(8);   /* XB_WAIT_TRACE: the game's Swap reaches the kit */
         const char *dir = getenv("XB_DUMP"), *every = getenv("XB_DUMP_EVERY");
         u32 front = (u32)a->r[1], shown = front, base = rd32(front + HDR_BASE) & ~0xfffu, match = 0;
         XbHostTex *t;
@@ -272,8 +270,10 @@ static int entry_draw(u32 target, const TcArgs *a, u64 *r3)
         }
         front = shown;
         t = host_tex(front, 0);
+        xb_tl_mark(9);   /* XB_WAIT_TRACE: the host present starts */
         present_gamma((u32)a->r[0], (u32)a->r[1]);
         xb_gpu_present(t);
+        xb_tl_mark(10);   /* and has returned */
         if (getenv("XB_LOG_FROM") && s_frame == (unsigned)atoi(getenv("XB_LOG_FROM"))) s_log_left = getenv("XB_LOG_N") ? atoi(getenv("XB_LOG_N")) : 400;   /* the order of calls at a later frame; XB_LOG_N for more than 400 */
         {   /* XB_DUMP_AT: more frames to dump, comma apart (2885,3100): moments off the XB_DUMP_EVERY grid, compared side by side between runs. A name and an
              * offset (fog+0,fog+50) count from the scene marker's latest start (xb_d3d.c mark_draw) and are dumped as mark_<offset>_frame_<frame>.bmp */
@@ -308,8 +308,14 @@ static int entry_draw(u32 target, const TcArgs *a, u64 *r3)
         kit_census(s_frame);
         cb_reclaim();
         if (s_vre_n) vfetch_row_recheck();
-        s_frame++;
+        s_frame++, xb_mem_frame_end();
+        xb_tl_mark(4);   /* XB_WAIT_TRACE: the swap */
+        xb_check_picture(s_frame);
         xb_tick_end();
+#ifdef XB_D3D_STATES_3529
+        xb_gpu_wait_scrub_3529();
+#endif
+        xb_tl_mark(7);   /* and the kit's tick end (present, pacing) */
         *r3 = 0;
         return 1;
     }

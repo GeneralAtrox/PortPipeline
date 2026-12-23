@@ -108,8 +108,8 @@ void xb_address(u32 p, u32 ip)
 int xb_key(u32 kid, u32 key, int live)
 {
     if (!valid(kid, 8) || !valid(key, 16)) return WSAEFAULT;
-    if (BCryptGenRandom(NULL, guest(kid), 8, BCRYPT_USE_SYSTEM_PREFERRED_RNG) ||
-        BCryptGenRandom(NULL, guest(key), 16, BCRYPT_USE_SYSTEM_PREFERRED_RNG)) return WSASYSCALLFAILURE;
+    if ((!xb_check_random(guest(kid), 8) && BCryptGenRandom(NULL, guest(kid), 8, BCRYPT_USE_SYSTEM_PREFERRED_RNG)) ||
+        (!xb_check_random(guest(key), 16) && BCryptGenRandom(NULL, guest(key), 16, BCRYPT_USE_SYSTEM_PREFERRED_RNG))) return WSASYSCALLFAILURE;
     wr8(kid, (u8)((rd8(kid) & 15) | (live ? 0x90 : 0)));
     return 0;
 }

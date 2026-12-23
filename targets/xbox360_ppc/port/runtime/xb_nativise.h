@@ -5,6 +5,8 @@
 
 u64 xb_tc_call_slot(unsigned slot, const TcArgs *args);
 f64 xb_tc_callf_slot(unsigned slot, const TcArgs *args);
+u64 xb_tc_call_slot_nv(unsigned slot, const TcArgs *args);   /* a callee that cannot reach a vector register (vector_carry) */
+f64 xb_tc_callf_slot_nv(unsigned slot, const TcArgs *args);
 
 /* The translated SP may contain any guest address. A host pointer is safe only
  * when every selected effective address shares its 512 MB mapping window.
@@ -27,7 +29,9 @@ static __forceinline u8 *xb_stack_at(u8 *local, u32 sp, int offset)
     static __forceinline void xb_stack_wr##bits(u8 *local, u32 sp, int offset, type value) \
     { *(type *)xb_stack_at(local, sp, offset) = swap(value); }
 
-XB_STACK_ACCESS(8, u8, )
+/* Bytes stay observable, as tc_rt.h's rd8 and wr8 are: a thread can poll a byte of its own stack that another one sets */
+static __forceinline u8 xb_stack_rd8(u8 *local, u32 sp, int offset) { return *(const volatile u8 *)xb_stack_at(local, sp, offset); }
+static __forceinline void xb_stack_wr8(u8 *local, u32 sp, int offset, u8 value) { *(volatile u8 *)xb_stack_at(local, sp, offset) = value; }
 XB_STACK_ACCESS(16, u16, _byteswap_ushort)
 XB_STACK_ACCESS(32, u32, _byteswap_ulong)
 XB_STACK_ACCESS(64, u64, _byteswap_uint64)

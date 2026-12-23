@@ -17,6 +17,48 @@ static int cb_recorded(u32 target)
     return 0;
 }
 
+/* XB_CB_PARTS (on by default; =0 a kept call's whole arguments read at each run; =check also compared with the record): most setters pass integers
+ * only, so which of the float and stack arguments are not all zero is worked out once, when the call is recorded, and a run reads the lines that
+ * hold something. The record was written on the recorder's core: every line of it is a miss on the runner's */
+enum { CB_PART_F = 1, CB_PART_S = 2 };
+
+static int cb_parts_mode(void)
+{
+    static int mode = -1;
+    if (mode < 0) { const char *e = getenv("XB_CB_PARTS"); mode = e && e[0] == '0' ? 0 : e && e[0] == 'c' ? 2 : 1; }
+    return mode;
+}
+
+static u32 cb_parts(const TcArgs *a)
+{
+    static const TcArgs none = {0};
+    if (!cb_parts_mode()) return CB_PART_F | CB_PART_S;
+    return (memcmp(a->f, none.f, sizeof a->f) ? CB_PART_F : 0u) | (memcmp(a->s, none.s, sizeof a->s) ? CB_PART_S : 0u);
+}
+
+/* A run's arguments for the kept call k, as copying them whole gives; *held: the parts c has something in from the call before. next: the call after */
+static void cb_args(TcArgs *c, const CbCall *k, const CbCall *next, unsigned *held)
+{
+    if (next) _mm_prefetch((const char *)next, _MM_HINT_T0), _mm_prefetch((const char *)next + 64, _MM_HINT_T0);
+    memcpy(c->r, k->a.r, sizeof c->r);
+    if (k->parts & CB_PART_F) memcpy(c->f, k->a.f, sizeof c->f);
+    else if (*held & CB_PART_F) memset(c->f, 0, sizeof c->f);
+    if (k->parts & CB_PART_S) memcpy(c->s, k->a.s, sizeof c->s);
+    else if (*held & CB_PART_S) memset(c->s, 0, sizeof c->s);
+    c->ip[0] = k->a.ip[0];
+    *held = k->parts;
+    if (cb_parts_mode() == 2 && (memcmp(c, &k->a, offsetof(TcArgs, nv)) || c->ip[0] != k->a.ip[0])) xb_stop("d3d_cb", "a kept call's arguments differ from its record (XB_CB_PARTS)", k->entry);
+}
+
+/* Whether 64 bytes (four constant registers) are the same */
+static __forceinline int cb_same4(const void *x, const void *y)
+{
+    const __m128i *a = (const __m128i *)x, *b = (const __m128i *)y;
+    __m128i e = _mm_and_si128(_mm_and_si128(_mm_cmpeq_epi8(_mm_loadu_si128(a), _mm_loadu_si128(b)), _mm_cmpeq_epi8(_mm_loadu_si128(a + 1), _mm_loadu_si128(b + 1))),
+                              _mm_and_si128(_mm_cmpeq_epi8(_mm_loadu_si128(a + 2), _mm_loadu_si128(b + 2)), _mm_cmpeq_epi8(_mm_loadu_si128(a + 3), _mm_loadu_si128(b + 3))));
+    return _mm_movemask_epi8(e) == 0xffff;
+}
+
 /* Copies what argument k points at into the buffer's arena and points the kept call there */
 static void cb_copy(CbList *l, CbCall *c, unsigned k, u32 size)
 {
@@ -52,6 +94,10 @@ static void cb_constant_mask(CbList *l, u32 dev, const u8 *data, u8 *mask)
     memset(mask, 0, 64);
     for (unsigned r = 0; r < 512; r++) {
         unsigned offset = XB_D3D_FLOAT_OFFSET - CB_SNAP_AT + 16u * r;
+        if (l->baseg && !(r & 3u) && cb_same4(data + offset, tc_base + l->baseg + offset)) {   /* most groups of four are the baseline's */
+            r += 3u;
+            continue;
+        }
         if (!l->baseg || memcmp(data + offset, tc_base + l->baseg + offset, 16))
             mask[r >> 3] |= (u8)(1u << (r & 7));
     }
@@ -108,7 +154,19 @@ static u32 cb_delta(CbList *l, u32 dev)
     if (!dev) return 0;
     memcpy(cur, tc_base + dev + CB_SNAP_AT, CB_SNAP_SIZE);   /* once: the recorder may write the device inline, but not during this call */
     cb_constant_mask(l, dev, cur, cur + CB_SNAP_SIZE);
-    for (r = 0; r < CB_VECS; r++) n += memcmp(cur + 16u * r, l->dprev + 16u * r, 16) != 0;
+    u32 changed[CB_VECS];
+    int reuse = draw_reuse();
+    if (reuse) {
+        for (r = 0; r < CB_VECS; ++r) {
+            if (!(r & 3u) && r + 4u <= CB_VECS && cb_same4(cur + 16u * r, l->dprev + 16u * r)) {
+                r += 3u;
+                continue;
+            }
+            __m128i a = _mm_loadu_si128((const __m128i *)(cur + 16u * r));
+            __m128i b = _mm_loadu_si128((const __m128i *)(l->dprev + 16u * r));
+            if (_mm_movemask_epi8(_mm_cmpeq_epi8(a, b)) != 0xffff) changed[n++] = r;
+        }
+    } else for (r = 0; r < CB_VECS; r++) n += memcmp(cur + 16u * r, l->dprev + 16u * r, 16) != 0;
     need = 4u + 20u * n;
     if (!l->dnchunk || l->dused + need > CB_DCHUNK) {   /* the next chunk: kept from an earlier recording, or new */
         if (l->dnchunk) l->dcur++;
@@ -121,11 +179,14 @@ static u32 cb_delta(CbList *l, u32 dev)
     }
     rec = l->dchunk[l->dcur] + l->dused;
     memcpy(rec, &n, 4);
-    for (r = 0, k = 4; r < CB_VECS; r++)
-        if (memcmp(cur + 16u * r, l->dprev + 16u * r, 16)) {
+    k = 4;
+    for (u32 i = 0; i < (reuse ? n : CB_VECS); ++i) {
+        r = reuse ? changed[i] : i;
+        if (reuse || memcmp(cur + 16u * r, l->dprev + 16u * r, 16)) {
             memcpy(rec + k, &r, 4), memcpy(rec + k + 4, cur + 16u * r, 16), k += 20;
             memcpy(l->dprev + 16u * r, cur + 16u * r, 16);
         }
+    }
     at = (l->dcur << 16) | l->dused | 1u;
     l->dused += need, l->dbytes += need;
     return at;
@@ -191,6 +252,7 @@ static int cb_record(u32 entry, u32 target, const TcArgs *a, u32 device, u64 *r3
     c = &l->call[l->n++];
     c->entry = entry;
     c->a = *a;
+    c->parts = cb_parts(a);
     c->up[0] = xb_caller(1), c->up[1] = xb_caller(2), c->up[2] = xb_caller(3);
     /* every draw kind keeps its copy: a replayed draw reads its fetch constants (textures, streams) and constants from it, never from the device the
      * recorder is changing (DrawVertices read them live until 2026-11-13). With cb_delta (XB_CB_DELTA, on) it keeps the difference from the draw before */

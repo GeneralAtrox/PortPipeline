@@ -44,6 +44,7 @@ static HostShader *shader_for(const XbShader *s)
 #include "xb_gpu_geometry.h"
 #include "xb_gpu_projection.h"
 #include "xb_gpu_bind.h"   /* draw_bind, draw_issue: a draw's constants, states and call, the play path or the old */
+#include "xb_gpu_scrub.h"  /* needs GeometrySpan and draw_issue, also used by patch draws */
 static void draw_colour_written(const XbShader *psd)
 {
     if (psd && xb_edram_on())   /* XB_EDRAM: each target whose write mask lets a channel through is now the newest writer of its tiles */
@@ -51,6 +52,7 @@ static void draw_colour_written(const XbShader *psd)
             if (s_target[i] && ((dev_words_on() ? s_dw[0] >> (4 * i) : xb_rs(212 + 4 * i)) & 15u)) xb_edram_written(s_target[i]);
 }
 #include "xb_gpu_memexport.h"
+#include "xb_gpu_vpal.h"   /* XB_GPU_SKIN: bone palettes read by the vertex shader */
 #include "xb_gpu_patch.h"
 #ifdef XB_GAMMA_REINTERPRET
 static void colour_view_transition(void);
@@ -98,7 +100,12 @@ static void gpu_draw(unsigned prim, unsigned nverts, unsigned nattr, const float
     } else if (!psd) xb_stop("d3d_draw", "the bound pixel shader is not one of the converted containers", s_ps_addr);
     if (!vsd->hlsl) xb_stop("d3d_draw", "the vertex shader has an opcode the converter cannot do (shaders.json names it)", s_vs_addr);
     if (psd && !psd->hlsl) xb_stop("d3d_draw", "the pixel shader has an opcode the converter cannot do (shaders.json names it)", s_ps_addr);
-    if (vsd->n_inputs != nattr) xb_stop("d3d_draw", "the declaration has a different number of elements than the shader fetches", nattr);
+#ifdef XB_VPAL
+    const unsigned fetches = s_vp_on ? s_vpd.info->n_prim : vsd->n_inputs;
+#else
+    const unsigned fetches = vsd->n_inputs;
+#endif
+    if (fetches != nattr) xb_stop("d3d_draw", "the declaration has a different number of elements than the shader fetches", nattr);
     if (prim == 8 && !vsd->gs_rect) xb_stop("d3d_draw", "no rectangle-list geometry shader for this vertex shader", s_vs_addr);
 #ifdef XB_MOVIE_PS
     if (psd && psd->addr == XB_MOVIE_PS) xb_flow_movie_picture();
@@ -113,7 +120,11 @@ static void gpu_draw(unsigned prim, unsigned nverts, unsigned nattr, const float
         return;
     }
 #endif
+#ifdef XB_VPAL
+    vs = s_vp_on ? vpal_host(vsd) : shader_for(vsd);
+#else
     vs = shader_for(vsd);
+#endif
     ps = psd ? shader_for(psd) : 0;
     if (nattr) {
         vb = draw_vertex_geometry(vs, nattr, nrows, vdata, keep);
@@ -134,6 +145,14 @@ static void gpu_draw(unsigned prim, unsigned nverts, unsigned nattr, const float
     if (psd) shadow_fetch();
 #endif
     sf = draw_bind(0, vs, ps, psd, vb, stride, prim, &input);   /* constants and states (xb_gpu_bind.h) */
+#ifdef XB_VPAL
+    if (s_vp_on && !vpal_bind()) {
+        static unsigned n;
+        if (n++ < 8u) port_log("d3d draw left: its bone palettes could not be sent (vs %08x, %u so far)\n", s_vs_addr, n);
+        geometry_done(vb), geometry_done(ib);
+        s_draws++; xb_fcap_draw(prim, nverts, nattr, "bone palettes not sent"); return;
+    }
+#endif
     if (zlog_frame()) {
         XbHostTex *dz = depth_tex();
         port_log("zdraw %u: vs %08x ps %08x prim %u verts %u, z %u func %u write %u, cull %x, blend %u, vp %g,%g %gx%g z %g..%g, target %ux%u, depth %ux%u%s\n",
@@ -214,8 +233,11 @@ static void gpu_draw(unsigned prim, unsigned nverts, unsigned nattr, const float
         fcap_draw_data(nverts, nattr, vdata);   /* XB_FCAP_DRAWS: before its record takes the number */
     xb_fcap_draw(prim, nverts, nattr, 0);
     if (vsd->memexport) memexport_draw(sf, ib, nverts, idx, nrows);
-    else if (ab_pick()) ab_issue(sf, vs, ps, psd, vb, stride, prim, ib, &input);   /* XB_DRAW_AB: drawn both ways and compared (xb_gpu_ab.h) */
-    else draw_issue(sf, 0, ib, nverts);
+    else {
+        xb_scrub_draw(prim, nverts, psd, ib, sf);
+        if (ab_pick()) ab_issue(sf, vs, ps, psd, vb, stride, prim, ib, &input);   /* XB_DRAW_AB */
+        else draw_issue(sf, 0, ib, nverts);
+    }
     fcap_draw_after();
     region_after(prim, nverts);
     geometry_done(vb);
@@ -260,6 +282,10 @@ void xb_gpu_present(XbHostTex *src)
     float ar = (float)s_game_w / (float)s_game_h, w, h;
     ID3D11ShaderResourceView *srv;
     gpu_init();
+    ring_frame();   /* XB_RING_LARGE */
+#ifdef XB_VPAL
+    vpal_frame_log();
+#endif
     xb_gpu_filter_reset();   /* XB_SET_FILTER: showing the frame (and the base's window) binds states of its own */
     window_prepare_frame();
     xb_flow_frame();
@@ -315,6 +341,7 @@ void xb_gpu_present(XbHostTex *src)
     ID3D11DeviceContext_Draw(s_ctx, 3, 0);
     srv = 0;
     ID3D11DeviceContext_PSSetShaderResources(s_ctx, 0, 1, &srv);
+    xb_scrub_present(&vp);
     window_show_frame();
     window_frame_shown();
     s_frames++, s_draws_last = s_draws - s_draws0, s_draws0 = s_draws;

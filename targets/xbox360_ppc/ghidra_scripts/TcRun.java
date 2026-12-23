@@ -57,6 +57,21 @@ final class TcRun {
         return prev < 0 && calls > 0 && wordBeforeInBody;
     }
 
+    // May a vector's input set the len bytes at a? Below the image, the regions decide (TcBase.mapped). In the image only
+    // a writable section the vectors randomise may (project.json global_ranges, TcFacts.randomGlobal): never machine
+    // code, a switch table or a read-only constant. The game never changes those, so a run on other bytes there is one
+    // the game never makes: Soulcalibur IV 82275590's pointer repair set two jump-table words in .text (82275614,
+    // 822757e4) to heap chunks, and the original then "called" the heap.
+    static boolean inputMayWrite(TcFacts facts, long a, long len) {
+        return a + len <= TcBase.IMAGE_LO || facts.randomGlobal(a) && facts.randomGlobal(a + len - 1);
+    }
+
+    // Every patch of a vector (whatever TcInputs or a hint made): TcVectors.attempt refuses the vector otherwise.
+    static boolean inputsMayWrite(TcFacts facts, java.util.List<Long> at, java.util.List<byte[]> data) {
+        for (int i = 0; i < at.size(); i++) if (!inputMayWrite(facts, at.get(i), data.get(i).length)) return false;
+        return true;
+    }
+
     // The PC left the body for an address below the image: the heap, the scratch window, the stack or the kernel words
     // hold no code, so the branch went through a word this input supplied (a return address its own stores overwrote,
     // or a pointer it passed). The input is invalid; the body is not incomplete, so the function is not refused. Too

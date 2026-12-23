@@ -88,7 +88,7 @@ static int entry_vertices(u32 target, const TcArgs *a, u64 *r3)
         return 1;
     }
     case 0x821d0e48:     /* EndVertices(device): the pair of 821d0e58 */
-        draw_vertices(s_begin_prim, s_begin_n, s_begin_data, s_begin_stride);
+        begin_draw(s_begin_prim, s_begin_n, s_begin_data, s_begin_stride);
         *r3 = 0;
         return 1;
     case 0x821d12f0: {   /* DrawVerticesUP(device, primitive type, vertex count, vertex data, stride): first stop, 82093a98 after the shaders are
@@ -126,6 +126,7 @@ static int entry_vertices(u32 target, const TcArgs *a, u64 *r3)
         data = rd32(ib + HDR_BUF_DATA) & ~3u, wide = rd32(ib) >> 31;
         if (xb_gpu_draw_nothing()) { *r3 = 0; return 1; }   /* no pixel shader, z off: before its indices and vertices are read */
         vb = stream0_at(b, &vsize, stride);
+        if (!calculated_fetches && fdraw_try(prim, base, first, n, data, wide, stride, vb)) { *r3 = 0; return 1; }   /* XB_DRAW_CACHE */
         t0 = PART_START(PART_CHECK), k = check_indexed(b, ib, first, n, base, calculated_fetches ? 0 : stride, wide, data, vb, vsize, prim), PART_END(PART_CHECK, t0);   if (!k) { *r3 = 0; return 1; }
         if ((stride & 3) || (!calculated_fetches && n * stride > 0x1000000u))
             xb_stop("d3d_draw", "an indexed draw past 16 MB or with a stride not of words", n << 8 | stride);
@@ -151,6 +152,7 @@ static int entry_vertices(u32 target, const TcArgs *a, u64 *r3)
             }
             s_vindex = index;
             if (!calculated_fetches) {
+                fdraw_arm((top + 1u) * stride);
                 s_lazy.vb = vb, s_lazy.stride = stride, s_lazy.n = n, s_lazy.to = gather, s_lazy.hash = 0;
                 s_lazy.base = base, s_lazy.vlo = base + lo, s_lazy.vhi = base + top, s_lazy.vok = !vtx_old() && n && base + top >= base;   /* no index wraps past 2^32 */
                 if (n && top - lo < 4u * n)   /* the new path's vx_span hashes every index byte (vc_span left the first index out of a 3-index draw) */
@@ -168,7 +170,7 @@ static int entry_vertices(u32 target, const TcArgs *a, u64 *r3)
             s_vindex = index;
         }
         PART_END(PART_GATHER, t0);
-        draw_vertices(prim, n, gather, stride);
+        draw_vertices(prim, n, gather, stride), fdraw_done();
         s_vindex = 0, s_lazy.n = 0, s_lazy.hash = 0, s_lazy.vok = 0, s_strip.active = 0;
         *r3 = 0;
         return 1;

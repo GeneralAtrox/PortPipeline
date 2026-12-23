@@ -25,6 +25,7 @@
 #include <math.h>
 #include "xb_display_options.h"
 #include "xb_audio_stems.h"
+#include "xb_shot.h"
 int pg_native_menu_take(int *tag, int *index);
 void xb_report(void)
 {
@@ -144,7 +145,7 @@ static DWORD WINAPI sampler(LPVOID p)
 }
 /* Keep KeTimeStampBundle moving when a title polls GetTickCount between Swaps. */
 static u32 s_time_stamp;
-static void time_stamp_update(void)
+void xb_time_stamp_update(void)
 {
     if (!s_time_stamp) return;
     u64 ms = tc_timebase() / 49875u;
@@ -155,7 +156,7 @@ static void time_stamp_update(void)
 static void CALLBACK time_stamp_timer(void *unused, BOOLEAN fired)
 {
     (void)unused, (void)fired;
-    time_stamp_update();
+    xb_time_stamp_update();
 }
 static void time_stamp_start(void)
 {
@@ -163,7 +164,7 @@ static void time_stamp_start(void)
         if (xb_var_table[i].ord == 173 && !strcmp(xb_lib_name[xb_var_table[i].lib], "xboxkrnl.exe"))
             s_time_stamp = xb_var_table[i].value;
     if (!s_time_stamp) return;
-    time_stamp_update();
+    xb_time_stamp_update();
     HANDLE timer;
     if (!host_fixed_clock() && !CreateTimerQueueTimer(&timer, NULL, time_stamp_timer, NULL, 4, 4, WT_EXECUTEINTIMERTHREAD))
         xb_stop("time_stamp", "cannot start the kernel clock", GetLastError());
@@ -232,7 +233,7 @@ static void arm_frame_capture(u32 frame)
 }
 void xb_tick_end(void)
 {
-    if (stepping) { gfx_lock(); xb_step_blank(1); }
+    if (stepping) { xb_gfx_lock(); xb_step_blank(1); }
     u32 frame = xb_frame_number();
     xb_xam_ui_tick(frame);
     xb_net_tick();
@@ -243,21 +244,12 @@ void xb_tick_end(void)
     dump_presented_frame(frame);
     scene_dump_poll(frame);
     arm_frame_capture(frame);
-    {   /* XB_SHOT_AT=from:to:step saves a picture series in XB_SHOT_DIR. */
-        static int set = -1;
-        static unsigned long from, to, step;
-        if (set < 0) set = getenv("XB_SHOT_DIR") && getenv("XB_SHOT_AT") && sscanf_s(getenv("XB_SHOT_AT"), "%lu:%lu:%lu", &from, &to, &step) == 3 && step;
-        if (set > 0 && frame >= from && frame <= to && !((frame - from) % step)) {
-            char path[400];
-            port_create_directory(getenv("XB_SHOT_DIR"), NULL);
-            sprintf_s(path, sizeof path, "%s\\shot_%05u.bmp", getenv("XB_SHOT_DIR"), frame);
-            console_capture_bmp(path);
-        }
-    }
+    shot_frame(frame);
     xb_sound_tick();
     play_stats_shown();
-    play_stats_wait(1);
-    if (host_fixed_clock()) host_virt_to_tick();
+    int single = xb_pace_single();
+    if (!single) play_stats_wait(1);
+    if (host_fixed_clock()) xb_check_tick();
     else {
         static u32 last_rate = 1u;
         port_speed();
@@ -265,13 +257,14 @@ void xb_tick_end(void)
             last_rate = port_speed_rate();
             xb_timer_rate_changed();
         }
-        pace_next_tick(port_console.tick_hz, NULL);
+        xb_rate_tick();
+        if (!single) pace_next_rate(port_console.tick_hz, xb_present_per(), NULL);
     }
-    play_stats_wait(0);
+    if (!single) play_stats_wait(0);
     xb_pads_poll();
     int tag, index;
     while (pg_native_menu_take(&tag, &index)) port_addons_pick(tag, index);
-    if (host_fixed_clock()) time_stamp_update();
+    if (host_fixed_clock()) xb_time_stamp_update();
     if (stepping) { step_last = GetTickCount64(); gfx_unlock(); }
 }
 typedef struct KitRun {
@@ -292,8 +285,8 @@ static int kit_option(const char *a, const char *v, KitRun *r)
     else if (!strcmp(a, "--volume")) audio_set_volume(atoi(v), 0);
     else if (!strcmp(a, "--fixed-clock")) host_set_fixed_clock(atoi(v) != 0);
     else if (!strcmp(a, "--wait-loops")) xb_wait_option(v);   /* the nativiser's wait_loops: pause (default) or off (xb_wait.c) */
-    else if (!strcmp(a, "--game-dir")) (void)0;
-    else return 0;
+    else if (!strcmp(a, "--disc")) xb_assets_run(v, &r->image, &r->entry);   /* --assets: setup's image.bin (x360_setup.c) */
+    else if (strcmp(a, "--game-dir")) return 0;
     return 2;
 }
 int port_main(int argc, char **argv)
@@ -338,7 +331,7 @@ int port_main(int argc, char **argv)
     HANDLE guard;
     int code = xb_verify_media(run.image, run.entry, &guard);
     if (code) return code;
-    port_speed_allow(1);
+    port_speed_allow(1), xb_thread_pool_start();   /* before display_init: the driver's own threads slow a thread's start */
     xb_net_init();
     display_init(argc, argv);
     if ((g_gfx.headless || host_fixed_clock()) && !g_gfx.aspect_set) { /* checks and dumps stay at the game's own shape */
@@ -379,6 +372,7 @@ int port_main(int argc, char **argv)
     }
 #endif
     xb_prof_start();
+    xb_check_begin();
     time_stamp_start();
     if (host_arg("--step-ipc")) {
 #ifndef XB_D3D_STATES_3529

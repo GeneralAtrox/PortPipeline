@@ -24,6 +24,21 @@ static __declspec(thread) int t_replay;    /* this thread runs a command buffer'
 static __declspec(thread) const u32 *t_up;   /* on a replay, the guest callers the kept call was recorded under (xb_d3d_cb.h) */
 /* The guest function k + 1 calls up from the library entry being handled (0 the one that called it), or on a command buffer's replay the one it was recorded under */
 static u32 lib_up(unsigned k) { return t_replay && t_up ? (k < 3 ? t_up[k] : 0) : xb_caller(k + 1); }
+
+unsigned xb_d3d_draw_callers(u32 out[8])
+{
+    unsigned n = 0;
+    if (t_replay && t_up)
+        for (unsigned i = 0; i < 3 && t_up[i]; i++) out[n++] = t_up[i];
+    /* The innermost entry is Draw or RunCommandBuffer. Start with its caller. */
+    for (unsigned up = 1; n < 8; up++) {
+        u32 pc = xb_caller(up);
+        if (!pc) break;
+        out[n++] = pc;
+    }
+    return n;
+}
+
 static __declspec(thread) u32 t_dc; static __declspec(thread) int t_dc_on;   /* the kept call being run: its device depth-control word (CbCall dc) */
 static __declspec(thread) u32 t_dw[3];     /* and its colour mask, colour control and mode control words (CbCall dw) */
 static __declspec(thread) u32 t_snap;      /* the kept call being run: its copy of the device's constants (cb_snap), or 0 */
@@ -80,7 +95,7 @@ int xb_lib_entry(u32 target, const TcArgs *a, u64 *r3, f64 *f1)
      * Do not re-enter it for every recorded call. */
     if (t_replay) return timed_lib_entry(target, a, r3, f1);
     if (record_draw_3529(target, a, r3)) return 1;
-    gfx_lock();
+    xb_gfx_lock();
 #endif
     int handled = timed_lib_entry(target, a, r3, f1);
 #ifdef XB_D3D_STATES_3529

@@ -27,6 +27,10 @@ static int vkeep_on(void)
     return on;
 }
 
+static int gpal_on(void);   /* XB_GPU_PAL (xb_d3d_gpal.h): S is made for it too, but nothing here is used by it */
+static __declspec(thread) XbVcEl *t_gp_el;   /* XB_GPU_PAL: vconv_planned copies its plan here; with t_gp_plan set it converts nothing */
+static __declspec(thread) int t_gp_plan;
+
 static int vkeep_check_on(void)
 {
     static int on = -1;
@@ -42,7 +46,7 @@ static LONG64 s_vk_draws, s_vk_rows, s_vk_copied, s_vk_conv, s_vk_miss, s_vk_ck_
 
 static unsigned long long vk_pal(unsigned long long h, unsigned long long reach_sz, unsigned long long bytes)   /* vcache_key_fast: a palette */
 {
-    if (!vkeep_on()) return vc_mix(vc_mix(h, reach_sz), bytes);   /* as before: in the key where it is read */
+    if (!vkeep_on() && !gpal_on()) return vc_mix(vc_mix(h, reach_sz), bytes);   /* as before: in the key where it is read */
     t_vk_pal = vc_mix(t_vk_pal ^ 0x70616c65ull, bytes) | 1u;
     return vc_mix(h, reach_sz);
 }
@@ -59,7 +63,7 @@ static void vkeep_begin(unsigned long long key, unsigned n, unsigned nat)
 {
     unsigned i, j, s;
     t_vk_src.v = 0, t_vk_key = key;
-    if (!key || !t_vk_s) return;
+    if (!key || !t_vk_s || !vkeep_on()) return;
     AcquireSRWLockShared(&s_vc_lock);
     for (s = (unsigned)(t_vk_s >> 52), j = 0; j < 8 && s_vk[s].s != t_vk_s; j++) s = (s + 1u) & (VK_SLOTS - 1u);
     if (j < 8)
@@ -75,7 +79,7 @@ static void vkeep_begin(unsigned long long key, unsigned n, unsigned nat)
 static void vkeep_note(void)   /* the draw was converted: its S now goes with its full key */
 {
     unsigned s, j, at;
-    if (!t_vk_s || !t_vk_key) return;
+    if (!t_vk_s || !t_vk_key || !vkeep_on()) return;
     AcquireSRWLockExclusive(&s_vc_lock);
     for (s = at = (unsigned)(t_vk_s >> 52), j = 0; j < 8; j++, s = (s + 1u) & (VK_SLOTS - 1u))
         if (s_vk[s].s == t_vk_s || !s_vk[s].s) { at = s; break; }

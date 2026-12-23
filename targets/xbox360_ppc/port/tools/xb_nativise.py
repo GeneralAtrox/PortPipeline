@@ -1,7 +1,12 @@
 """Optional build-time passes over the Xbox 360 port translator's C."""
+import pathlib
 import re
+from concurrent.futures import ThreadPoolExecutor
 
-PASSES = ("direct_call", "stack_local", "vertex_upload")
+import xb_nativise_vmx
+
+PASSES = ("direct_call", "stack_local", "vertex_upload", "vector_inline", "vector_carry")
+TEXT_PASSES = set(PASSES) - {"vertex_upload"}
 
 
 def parse_passes(value):
@@ -15,19 +20,38 @@ def parse_passes(value):
     return tuple(name for name in PASSES if name in selected)
 
 
-DIRECT_CALL = re.compile(r"\b(tc_callf?)\(0x([0-9a-f]{8})u, &a\)")
+def built_mode(out):
+    """The setting OUT's executable was built with; a folder from before the record, or with no build, is off."""
+    path = pathlib.Path(out) / "build-nativise.txt"
+    return path.read_text(encoding="utf-8") if path.exists() else "off"
+
+
+def choose(value, cmd, out):
+    """--nativise when it is not given: on for build. run and bringup keep what OUT was built with. A bringup round adds
+    functions, which moves the call slots, so with direct_call on every round would compile most of the game again."""
+    if value or cmd == "build":
+        return value or "on"
+    mode = built_mode(out)
+    if mode == "building" and cmd == "run":
+        raise ValueError("the last build in --out did not finish; build it again")
+    return "off" if mode == "building" else mode
+
+
+# The translator writes its largest functions without optional spaces (emit.compact), so every pattern takes both forms
+DIRECT_CALL = re.compile(r"\b(tc_callf?)\(0x([0-9a-f]{8})u,\s*&a\)")
 STACK_ACCESS = re.compile(
     r"\b(rd8|rd16|rd32|rd64|rdf32|rdf64|wr8|wr16|wr32|wr64|wrf32d|wrf64)"
-    r"\((?:\(u32\)\(\(u64\)sp0 ([+-]) (0x[0-9a-f]+|[0-9]+)ull\)|(sp0))(?=[,)])"
+    r"\((?:\(u32\)\(\(u64\)sp0\s*([+-])\s*(0x[0-9a-f]+|[0-9]+)ull\)|(sp0))(?=[,)])"
 )
-STACK_ORIGIN = "    u32 sp0 = tc_sp;\n"
+STACK_ORIGIN = re.compile(r"\bu32 sp0\s*=\s*tc_sp;\n?")
 
 
 def stack_local(text):
     """Use a host pointer local for constant offsets from the saved incoming SP."""
-    if text.count(STACK_ORIGIN) != 1:
+    origins = [m.end() for m in STACK_ORIGIN.finditer(text)]
+    if len(origins) != 1:
         return text
-    start = text.index(STACK_ORIGIN) + len(STACK_ORIGIN)
+    start = origins[0]
     body = text[start:]
     offsets = []
 
@@ -50,33 +74,45 @@ def stack_local(text):
 
 def optimised_sources(sources, out, passes, slots, excluded):
     """Produce alternate compile inputs beside gen/. A build off still reads gen/."""
-    if not {"direct_call", "stack_local"}.intersection(passes):
+    if not TEXT_PASSES.intersection(passes):
         return sources
     folder = out / "nativised" / ",".join(passes)
     folder.mkdir(parents=True, exist_ok=True)
-    result = []
-    changed = 0
+    work = [s for s in sources if s.name.startswith("fn_") and s.name not in excluded and s.parent.name == "gen"]
+    clean = set()
 
     def call(match):
         target = int(match[2], 16)
         return (f"xb_{match[1]}_slot({slots[target]}u, &a)" if target in slots else match[0])
 
-    for source in sources:
-        if not source.name.startswith("fn_") or source.name in excluded or source.parent.name != "gen":
-            result.append(source)
-            continue
-        original = source.read_text(encoding="utf-8")
-        translated = DIRECT_CALL.sub(call, original) if "direct_call" in passes else original
+    def one(source):
+        """The file to compile for SOURCE, how many reloads vector_carry dropped, and whether vector_inline changed it."""
+        original = translated = source.read_text(encoding="utf-8")
+        dropped, inlined = 0, False
+        if clean and "xv_ldv(" in translated:
+            translated, dropped = xb_nativise_vmx.vector_carry(translated, clean, slots)
+        if "direct_call" in passes:
+            translated = DIRECT_CALL.sub(call, translated)
         if "stack_local" in passes:
             translated = stack_local(translated)
+        if "vector_inline" in passes:
+            before = translated
+            translated = xb_nativise_vmx.vector_inline(translated)
+            inlined = translated != before
         if translated == original:
-            result.append(source)
-            continue
+            return source, 0, False
         dest = folder / source.name
         translated = '#include "xb_nativise.h"\n' + translated
         if not dest.exists() or dest.read_text(encoding="utf-8") != translated:
             dest.write_text(translated, encoding="utf-8")
-        result.append(dest)
-        changed += 1
-    print(f"nativise: {','.join(passes)} applied to {changed} translated files", flush=True)
-    return result
+        return dest, dropped, inlined
+
+    with ThreadPoolExecutor(16) as pool:
+        if "vector_carry" in passes:
+            outlines = pool.map(lambda s: xb_nativise_vmx.outline(s.read_text(encoding="utf-8")), work)
+            clean = xb_nativise_vmx.without_vectors({int(s.stem[3:], 16): o for s, o in zip(work, outlines)}, slots)
+        made = dict(zip(work, pool.map(one, work)))
+    counts = [made[s] for s in work]
+    print(f"nativise: {','.join(passes)} applied to {sum(d is not s for s, (d, _, _) in zip(work, counts))} translated files; "
+          f"vector helpers inlined in {sum(c[2] for c in counts)}, {sum(c[1] for c in counts)} vector reloads dropped", flush=True)
+    return [made[s][0] if s in made else s for s in sources]

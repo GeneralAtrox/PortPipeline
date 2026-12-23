@@ -33,6 +33,13 @@ The log (`OUT/run.log`) ends with `first calls`, `last calls`, `call stack` and 
   base (`port/base/console.h`). The window, device, log, pads, pacing, menu, settings and play stats are the base's, not copied.
 - `games/<game>/` what the kit knows of one game by address: `boundary.json`, `kept.json`, and `xb_game.h` (its name, its library's state rows, whether the
   network code applies, and its library entries mapped onto the case labels of `xb_d3d_*.h`). `gen_xbox.py --game` picks it, Mega Man 10 by default.
+  An optional `xb_regions.h` beside `xb_game.h` lists the `default.xex` files of several pressings one build takes (`runtime/xb_xex_check.h`).
+  Setup, `--verify-assets` and boot all ask that one check.
+- `runtime/x360_setup.c` the launcher path (`x360_source.c`, `x360_stfs.c`, `x360_xex.c`, `x360_lzx.c` beside it): `--setup-only` takes the
+  player's disc image, extracted game folder (or its `default.xex`) or Live Arcade package, decrypts and expands `default.xex` with the retail
+  key built into the executable (exit 4: missing or unreadable, 5: another game or version) and writes `assets/image.bin` and `assets/data`;
+  `--assets` then plays from them, with no Python on the player's machine. A build script of a game's own must compile those five files and
+  call `tools/xex.py` `write_key_header` for a folder on its include path; `gen_xbox.py` does both.
 - `tools/gen_xbox.py` the demand loop; `tools/survey.py` the survey (`../DESIGN_PORT.md` section 1).
 - `tools/boundary.py` finds the statically linked Direct3D library in an image (writes `boundary.json`: ranges that are never
   translated); `runtime/xb_d3d.c` is the host side of its entry points, one case per stop. `tools/library_share.py` compares a
@@ -144,20 +151,23 @@ are logged locally without changing a profile or contacting a service.
 
 ### Optional build passes
 
-`gen_xbox.py build --nativise off` is the reference and the default. Generate the
+`gen_xbox.py build` applies every pass (`--nativise on`). `--nativise off` is the reference. Generate the
 usual `gen/fn_*.c` sources first. The build compiles any selected rewrites from
 `out/nativised/`, leaving those generated sources available for comparison.
 Use `--nativise direct_call,stack_local` to enable the two C passes, or select one
-pass by name. The setting also applies to `bringup`. Give `run` the same setting
-used to build its executable.
+pass by name. `run` and `bringup` keep the setting the folder was built with (a new
+folder: off, as each bring-up round would compile most of the game again).
+The first `build` of an existing `off` folder compiles every game function again.
 
 | Pass | Effect |
 |---|---|
 | `direct_call` | Resolves literal calls to translated functions to a slot in the generated dispatch table. The runtime still uses the slot's current thunk and records the normal call state. |
 | `stack_local` | Uses a local host pointer for constant offsets from the incoming stack pointer when they share its address mapping. All loads and stores still access guest memory. |
 | `vertex_upload` | Reuses a transient vertex ring slice when the upload bytes match and filters unchanged vertex texture and sampler bindings. |
+| `vector_inline` | Calls the exact inlined forms of the vector helpers in `runtime/xb_nativise_vmx.h`. |
+| `vector_carry` | Leaves out a vector register's reload where the function still holds the value it just stored; every store stays. |
 
-`--nativise on` selects all three.
+`--nativise on` selects all five.
 
 ### Full Auto Gauntlet gate
 
@@ -179,12 +189,29 @@ for Game Monitor. The scripted route and screenshot fingerprints are for the Eng
 
 | Variable | What it does |
 |---|---|
-| `XB_GAME_DIR` | the extracted package, `game:` (`tools/stfs.py` extracts it; the XEX key stays out of the repo) |
+| `XB_GAME_DIR` | the extracted package, `game:` (`tools/stfs.py` extracts it; the XEX key stays out of the repo). A run with `--assets` sets it to setup's `data` folder beside `image.bin` |
 | `XB_SAVE_DIR` | where saved content goes, default `save` beside the executable. A new folder tests the path a first run takes |
 | `XB_NETPLAY=1` | enable the [XNet and XSession bridge](NETPLAY.md) before title startup. Offline launches keep the existing local profile |
 | `XB_INPUT` | `gen_xbox.py` passes it as the base's `--input` script (`port/base/input.c`), by frame. Without it the pad is idle; a test run reads no real input |
 | `XB_DUMP`, `XB_DUMP_EVERY`, `XB_DUMP_STAGES` | write the shown frame, and the textures each draw uses (at the frames `XB_DUMP_STAGES` lists, commas between), as BMP files |
 | `XB_PROF` | every N microseconds each guest thread's instruction pointer, written to `<log>.prof` at the end for reading against `xbox_run.map` (`runtime/xb_prof.c`): where real-clock time goes |
+| `XB_GPU_PAL`, `XB_DRAW_REUSE`, `XB_CALL_TABLE`, `XB_WW_PROTECT`, `XB_WW_HOT`, `XB_VC_RECYCLE`, `XB_HASH_WIDE`, `XB_HOST_OBJ_TLS` | exact speed switches, each on by default; `=0` turns one off (`docs/RUNTIME_TARGET.md`) |
+| `XB_RING_BATCH=0` | map the constant ring once for each block of a draw, in place of once for all of them (`runtime/xb_gpu_ring.h`) |
+| `XB_DRAW_CACHE` | an indexed draw whose arguments, layout and bytes are unchanged goes straight to its kept rows; `=0` gathers and hashes every draw. `XB_DRAW_CACHE_CHECK=1` makes every hit's key again and logs any that differ (`runtime/xb_d3d_draw_cache.h`) |
+| `XB_WW_FRAME` | guest pages found written are collected once, after the frame's Swap; `=0` collects each at its first ask. `XB_HASH_KEPT_CHECK=1` hashes every kept answer again (`runtime/xb_mem_ww.h`) |
+| `XB_RING_LARGE` | a 64 MB constant ring and a 32 MB vertex ring; `=0` 4 MB and 16 MB (`runtime/xb_gpu_ring.h`) |
+| `XB_KEY_SHARE`, `XB_BEGIN_BYPASS`, `XB_QUAD_INDEX` | one conversion shared by a mesh's shadow, depth and colour passes; BeginVertices draws not kept; quads and fans drawn by index. `=0` turns one off (`runtime/xb_d3d_vconv_cache.h`, `runtime/xb_d3d_unique.h`) |
+| `XB_CALL_FAST`, `XB_LIB_LUT` | the shorter guest call path and the library entries' lookup table; `=0` turns one off (`runtime/xb_call_fast.h`, `runtime/xb_d3d_entry.h`) |
+| `XB_GEN_HOT=0` | for `gen_xbox.py build`, not a run: a game's `hot.txt` functions at `/O1` like the rest |
+| `XB_CONTAINER_KEPT`, `XB_RESOLVE_KEEP`, `XB_CB_PARTS` | a shader's identity kept while its bytes are unwritten; a resolve notes the states it leaves; a replayed command copies only the argument blocks in use. `=0` turns one off; `XB_CONTAINER_KEPT=check` and `XB_CB_PARTS=check` compare each time, `XB_SET_FILTER_CHECK=1` checks the resolve (`runtime/xb_d3d_container.h`, `runtime/xb_gpu_resolve.h`, `runtime/xb_d3d_cb_record.h`) |
+| `XB_SINGLE_PACER` | a game that waits for the vertical blank itself (`XB_VBLANK_CALLBACK`) is not held a second time in Swap; `=0` both waits (`runtime/xb_pace_single.h`) |
+| `XB_TH_PRESENT` | Too Human: its frame limiter sees a frame that finished while it waited for the blank; `=0` the original order (`games/too_human/xb_native_present.c`) |
+| `XB_GPU_SKIN` | a game with `XB_VPAL`: skinned meshes stay converted and their vertex shaders read the bones on the host GPU; `=0` converts them as before. `XB_GPU_SKIN_CHECK=1` compares what the shaders read with the old conversion, `XB_VPAL_WGEN=check` the kept palettes with guest memory (`runtime/xb_vpal.h`, `tools/shader_vpal.py`) |
+| `XB_SPAN_MEMO` | a mesh drawn again in its first frame reads the vertices and indices its first draw sent; `=0` sends them every draw, `=check` hashes the bytes at every hit and logs any that differ (`runtime/xb_gpu_span.h`) |
+| `XB_TEX_DIRTY` | a fetch slot unchanged since this frame's last draw keeps the texture it found; `=0` works every sampled slot out at every draw, `=check` does both and logs any that differ (`runtime/xb_d3d_texmemo.h`) |
+| `XB_LWSYNC_FENCE=1`, `XB_GEN_GS=1`, `XB_GEN_OPT=O2` | for `gen_xbox.py build`, not a run: `lwsync` a locked instruction again, stack cookies in translated code again, and (an experiment) translated files up to 64 KB at `/O2`. A change of any compiles every file again (`tools/xb_build_flags.py`) |
+| `XB_VMX_SCALAR=1`, `XB_VMX_CHECK=1` | the vector helpers by their scalar bodies, or both ways with the calls that differ counted per helper in the log (`../runtime/xv_simd.h`) |
+| `XB_THREAD_POOL=0` | make each guest thread's host thread when the game asks, with none parked beforehand (`runtime/xb_imports_thread.h`) |
 | `XB_LOG_FROM` | the frame the per-call log starts at |
 | `XB_WATCH` | hex guest addresses of bytes, logged when they change |
 | `XB_TRACE` | every call, for a hang or a crash in a function |

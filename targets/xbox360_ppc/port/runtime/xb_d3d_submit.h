@@ -44,7 +44,7 @@ static void textures_for_draw(const XbShader *vs)
         if (s_fetch_dev) s_texture[i] = rd32(s_fetch_dev + XB_DEV_TEXTURE_SLOTS + 4u * i);
 #endif
         r = s_texture[i] ? find_res(s_texture[i]) : 0;
-        if (!r && s_fetch_dev) t = fetch_texture(i);
+        if (!r && s_fetch_dev) t = slot_texture(i);
         else if (r && r->data) {
             t = xb_gpu_tex_plain(r->guest, r->arg[0], r->arg[1]);
             if (r->dirty) {
@@ -70,8 +70,37 @@ static void textures_for_draw(const XbShader *vs)
 /* A vertex declaration: the elements the game described (D3DVERTEXELEMENT9, 12 bytes each on this platform: stream and offset, a
  * format word, then method, usage and usage index), kept for the host input layout made when a draw pairs it with a shader. */
 typedef struct { u32 guest, n; struct { u16 stream, offset; u32 type; u8 usage, index; } el[32]; } XbDecl;
-static XbDecl s_decl[4096];   /* Too Human made more than 64 by frame 6 */
-static unsigned s_decl_n;
+
+/* Mirror each aligned 64 KB xb_alloc page with 256 permanent host slots. The high 16 bits select the page
+ * even when other allocations intervene. Recorded draws keep guest addresses and readers can hold slot pointers. */
+#define DECL_BYTES 0x100u
+#define DECL_SLOTS (0x10000u / DECL_BYTES)
+static struct { XbDecl *slots; volatile LONG ready; } s_decl_pages[1u << 16];
+static volatile LONG s_decl_n;
+
+/* Called under the creator lock. Publish the page pointer and each slot through ready only after both
+ * the host elements and guest header are complete. No reader needs the lock or a scan. */
+static XbDecl *decl_reserve(unsigned id, u32 target)
+{
+    static u32 base;
+    unsigned slot = id % DECL_SLOTS;
+    XbDecl *d;
+    if (!slot) {
+        base = xb_alloc(0x10000u);
+        s_decl_pages[base >> 16].slots = (XbDecl *)calloc(DECL_SLOTS, sizeof *d);
+        if (!s_decl_pages[base >> 16].slots) xb_stop("d3d_resources", "cannot allocate vertex declarations", target);
+    }
+    d = &s_decl_pages[base >> 16].slots[slot];
+    d->guest = base + slot * DECL_BYTES;
+    return d;
+}
+
+static XbDecl *kit_decl_find(u32 g)
+{
+    unsigned page = g >> 16, slot = (g & 0xffffu) / DECL_BYTES;
+    if (!g || g % DECL_BYTES || slot >= (unsigned)ReadAcquire(&s_decl_pages[page].ready)) return 0;
+    return &s_decl_pages[page].slots[slot];
+}
 
 static u32 kit_get(u32 size);          /* xb_d3d_res.h: the kit's own guest memory, pooled */
 static void res_drain(void);            /* xb_d3d_res.h: released resources given back once no recorded call can reach them */
@@ -160,3 +189,8 @@ done:
 #include "xb_d3d_vkeep.h"   /* XB_VTX_KEEP: a palette draw converts only its palette inputs when the rest is unchanged */
 #include "xb_d3d_vconv.h"  /* the vertex conversion: the old loop (XB_VTX_OLD=1), the per-draw one, and the byte check (XB_VTX_CHECK=1) */
 #include "xb_d3d_v2417.h"  /* the per-draw conversion of a 2417 declaration's draw */
+static void draw_vertices(unsigned prim, unsigned n, u32 p, u32 stride);
+#include "xb_d3d_unique.h"  /* XB_VTX_UNIQUE without a plan, XB_BEGIN_BYPASS, XB_QUAD_INDEX */
+#include "xb_d3d_gpal.h"   /* XB_GPU_PAL: a skinned draw's palette inputs filled on the host GPU */
+#include "xb_d3d_vpal.h"   /* XB_GPU_SKIN: a skinned draw's palettes read by its vertex shader */
+#include "xb_d3d_draw_cache.h"   /* draw_layout, and XB_DRAW_CACHE: an unchanged indexed draw given its last key */

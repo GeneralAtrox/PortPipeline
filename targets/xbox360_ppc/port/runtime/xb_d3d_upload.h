@@ -45,6 +45,35 @@ static XbHostTex *host_tex_zf(u32 guest)
     return xb_gpu_tex(type == 3 ? resolve_texture_key(guest) : guest, w, h, 41, 1, 0);
 }
 
+/* Which host texture host_tex(guest, 0) gives, or host_tex_zf(guest) with zf set, as the header reads now: what xb_gpu_tex is asked for,
+ * kept so that the same texture can be had later without the header (resolved_note). The rules are those two functions' own */
+typedef struct {
+    u64 key;
+    u32 w, h;
+    int format, target;
+} XbHostTexId;
+
+static XbHostTexId host_tex_id(u32 guest, int zf)
+{
+    XbHostTexId id = {0};
+    XbRes *r = find_res(guest);
+    id.key = guest, id.format = zf ? 41 : 10, id.target = 1;
+    if (r) {
+        id.w = r->arg[0], id.h = r->arg[1];
+        if (!zf && strcmp(r->kind, "texture")) id.target = 2;
+        return id;
+    }
+    u32 type = header_decode(guest, &id.w, &id.h);
+    if (type == 3) id.key = resolve_texture_key(guest);
+    if (!zf && type == 4) id.target = 2;
+    return id;
+}
+
+static XbHostTex *host_tex_of(const XbHostTexId *id)
+{
+    return xb_gpu_tex(id->key, id->w, id->h, id->format, id->target, 0);
+}
+
 /* A texture the game fills through a lock. The data stays in guest memory in rows of the host's choosing (the lock tells the game the pitch), so it is linear whatever
  * the format's tiled bit says, and it becomes the host's RGBA when a draw samples it. The format word: bits 0..5 the layout, 6..7 the byte order, 18..29 three bits each
  * for which component red, green, blue and alpha read (4 is 0, 5 is 1). A component is numbered from the low end of the texel's word (82092cd0 fills an A4R4G4B4 with

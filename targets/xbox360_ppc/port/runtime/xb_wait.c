@@ -101,6 +101,7 @@ void xb_wait_report(void)
 {
     LARGE_INTEGER f;
     LONG n = g_nsite, i;
+    xb_tl_dump();   /* XB_WAIT_TRACE (xb_timeline.h): nothing when off */
     if (!n) return;
     QueryPerformanceFrequency(&f);
     port_log("wait loops: %ld loop(s) over %u blanks (%ld not kept: table full)%s\n", n,

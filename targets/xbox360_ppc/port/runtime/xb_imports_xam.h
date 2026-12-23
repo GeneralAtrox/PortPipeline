@@ -178,7 +178,7 @@ static int xam_call(const XbImp *imp, const TcArgs *a, u64 *r3, f64 *f1)
         *r3 = 0;
         if (guest && length) {
             if ((u64)start + length > 0x100000000ull) *r3 = 10014u;   /* WSAEFAULT */
-            else if (BCryptGenRandom(NULL, tc_base + start, length, BCRYPT_USE_SYSTEM_PREFERRED_RNG) < 0)
+            else if (!xb_check_random(tc_base + start, length) && BCryptGenRandom(NULL, tc_base + start, length, BCRYPT_USE_SYSTEM_PREFERRED_RNG) < 0)
                 *r3 = 10107u;   /* WSASYSCALLFAILURE */
         }
         return 1;

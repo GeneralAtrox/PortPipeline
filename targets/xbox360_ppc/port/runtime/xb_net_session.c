@@ -291,6 +291,8 @@ static u32 dispatch(unsigned ord, u32 msg, u32 p, u32 len, int *stop)
         if (!rd32(p+4)) return ERROR_INVALID_PARAMETER;
         memcpy(guest(rd32(p+4)),invitation.info,XB_INFO);
         return 0;
+    /* 0x20 resets a leaderboard: its block is two words (title, view) and names no output (Too Human 82a462e0
+     * passes 8 bytes). Never give it to the 0x21 reader, which would take an output pointer from past the block. */
     case 0x1f: case 0x20: case 0x25: case 0x26: return 0;
     }
     for (unsigned i = 0; i < XB_COUNT(sessions); ++i)

@@ -16,6 +16,16 @@ static unsigned long long vx_span(u32 a, u32 n)
  * The lowest and highest come once a draw, from the gather's own loop when it had them. Every other input is hashed exactly as vcache_key does */
 static __declspec(thread) unsigned long long s_vr_key;   /* XB_VTX_REUSE: the draw's key without its palette rows (K), 0 when it reads none */
 
+/* XB_KEY_SHARE (on by default; =0 the shader's address is in the key, as before): a mesh drawn by its shadow, depth and colour shaders is converted and
+ * sent once. The key hashes everything the conversion reads: the layout, each fetch's words, stream, index source and base, and the bytes. The one
+ * other thing a shader gives it, a fetch divisor, has a key of its own (v7_key_div) */
+static u32 key_shader(void)
+{
+    static int on = -1;
+    if (on < 0) { const char *e = getenv("XB_KEY_SHARE"); on = !(e && e[0] == '0'); }
+    return on ? 0 : s_vs_container;
+}
+
 static unsigned long long vcache_key_fast(const XbDecl *d, unsigned n, unsigned nat, u32 p, u32 stride)
 {
     unsigned long long h = 0xcbf29ce484222325ull, ix;
@@ -23,7 +33,7 @@ static unsigned long long vcache_key_fast(const XbDecl *d, unsigned n, unsigned 
     u32 lo = ~0u, hi = 0;
     s_vr_key = 0, t_vk_pal = t_vk_s = 0;   /* XB_VTX_KEEP: the palettes' bytes and S (xb_d3d_vkeep.h) */
     if (!n || (unsigned long long)n * stride > 0x4000000u || !guest_readable(p, n * stride)) return 0;
-    h = vc_mix(vc_mix(vc_mix(h, s_lazy.hash ? s_lazy.hash : vc_bytes(p, n * stride)), (unsigned long long)n << 32 | nat), (unsigned long long)stride << 32 | s_vs_container);
+    h = vc_mix(vc_mix(vc_mix(h, s_lazy.hash ? s_lazy.hash : vc_bytes(p, n * stride)), (unsigned long long)n << 32 | nat), (unsigned long long)stride << 32 | key_shader());
     h = vc_mix(h, d == &s_from_fetch);
     for (k = 0; k < nat; k++) {
         u32 base, sz, at;

@@ -91,6 +91,15 @@ SIMD["xv_vnmsubfp"] = ("a", "b", "c")  # g4
 SIMD["xv_vmsum3fp"] = _AB  # g4
 SIMD["xv_vmsum4fp"] = _AB  # g4
 SIMD_MASK = {"xv_vmaddfp", "xv_vnmsubfp", "xv_vmsum3fp", "xv_vmsum4fp"}
+# g5: the word logic, merges and splat, and the single-operation floats. Written word by word and read back whole by an SSE
+# helper, a vector also costs the host a failed store forward. The arithmetic leaves lanes with a NaN or infinite operand,
+# the maximum and minimum those with a NaN. Still scalar: vrefp and vrsqrtefp, the conversions, vrlimi and vpermwi.
+for _n in ("vand", "vandc", "vor", "vxor", "vnor", "vmrghw", "vmrglw", "vcmpeqfp", "vcmpgefp", "vcmpgtfp", "vcmpbfp",  # g5
+           "vaddfp", "vsubfp", "vmulfp", "vmaxfp", "vminfp"):  # g5
+    SIMD[f"xv_{_n}"] = _AB  # g5
+SIMD["xv_vsel"] = ("a", "b", "c")  # g5
+SIMD["xv_vspltw"] = ("b", "n")  # g5
+SIMD_MASK |= {"xv_vaddfp", "xv_vsubfp", "xv_vmulfp", "xv_vmaxfp", "xv_vminfp"}  # g5
 SIMD_INCLUDE = '#include "xv_simd.h"'
 
 

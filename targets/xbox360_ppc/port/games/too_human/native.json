@@ -1,3 +1,4 @@
 {
- "82a03608": "xb_native_th.c: thread 82a041b8 mix loop, dst += src * ramped gain (XB_NATIVE_82A03608=0 the translated route)"
+ "82a03608": "xb_native_th.c: thread 82a041b8 mix loop, dst += src * ramped gain (XB_NATIVE_82A03608=0 the translated route)",
+ "82a6ee60": "xb_native_present.c: the frame limiter reads finished frames again after the blank (XB_TH_PRESENT=0 the original order)"
 }

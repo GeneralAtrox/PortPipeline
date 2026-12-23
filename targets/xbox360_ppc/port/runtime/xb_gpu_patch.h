@@ -117,15 +117,14 @@ void xb_gpu_draw_patches(unsigned prim, unsigned first, unsigned count, unsigned
     draw_bind(0, &input, ps, psd, empty, 0, prim, NULL);
     ID3D11ShaderResourceView *rows_view = draw_srv_upload(&s_patch_rows, DXGI_FORMAT_R32G32B32A32_FLOAT, 16, count * stride, rows);
     const u32 draw[4] = {stride, first, 0, 0};
-    ID3D11Buffer *cb = draw_words(draw);
     patch_constants();
-    ID3D11DeviceContext_VSSetConstantBuffers(s_ctx, 3, 1, &cb);
-    ID3D11DeviceContext_DSSetConstantBuffers(s_ctx, 3, 1, &cb);
+    draw_words(draw, 1);
     ID3D11DeviceContext_VSSetShaderResources(s_ctx, 17, 1, &rows_view);
     ID3D11DeviceContext_DSSetShaderResources(s_ctx, 17, 1, &rows_view);
     ID3D11DeviceContext_HSSetShader(s_ctx, hs, 0, 0);
     ID3D11DeviceContext_DSSetShader(s_ctx, ds, 0, 0);
     xb_fcap_draw(prim, count, stride - (quad ? 1u : 2u), 0);
+    if (!vsd->memexport) xb_scrub_draw(prim, count, psd, empty, 1);
     ID3D11DeviceContext_Draw(s_ctx, count, 0);
     ID3D11DeviceContext_HSSetShader(s_ctx, 0, 0, 0);
     ID3D11DeviceContext_DSSetShader(s_ctx, 0, 0, 0);

@@ -311,7 +311,7 @@ static int entry_device(u32 target, const TcArgs *a, u64 *r3)
         do old = _byteswap_ulong((u32)*p);
         while ((u32)InterlockedCompareExchange(p, (long)_byteswap_ulong(old - 1), (long)_byteswap_ulong(old)) != _byteswap_ulong(old));
         *r3 = old - 1;
-        if (old - 1) return 1;
+        if (old - 1 || kit_decl_find(h)) return 1;   /* A pooled declaration never goes to the game's XMemFree. */
         w = rd32(h);
         if ((w & 15) == 4 && (w & 0x40000000u)) {
             TcArgs c = *a;

@@ -265,6 +265,7 @@ static u32 idx_top(u32 at, u32 n, u32 wide)
     unsigned long long now = 0, g;
     IdxKept *e = 0;
     int check = idx_kept_check_on(), kept = 0;
+    if (xb_mem_stats_on() && bytes >= idx_kept_min()) InterlockedIncrement64(&xb_hash_stats[29]);
     if (bytes >= idx_kept_min() && (g = xb_mem_write_gen(at, bytes, &now)) != ~0ull) {
         e = &t_idx_kept[((at >> 2) * 2654435761u ^ n * 40503u ^ wide) & 1023u];
         if (e->a == at && e->n == n && e->wide == wide && e->gen && g <= e->gen) top = e->top, kept = 1;   /* no page written since it was read */

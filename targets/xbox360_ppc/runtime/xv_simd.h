@@ -175,7 +175,8 @@ static __forceinline __m128i xs_fflush(__m128i x)
 {
     return _mm_andnot_si128(_mm_andnot_si128(XB32, _mm_cmpeq_epi32(_mm_and_si128(x, XFX), _mm_setzero_si128())), x);
 }
-/* a * b + c (neg: -(a * b - c)) rounded once, by FMA3; kept apart (noinline) so its VEX code runs only after xs_fma_ok.
+/* a * b + c (neg: -(a * b - c)) rounded once, by FMA3. Its only callers test xs_fma_ok first. Inlined (a call and three stores a multiply-add
+ * before): the intrinsic is one fused instruction wherever it stands, so /fp:strict and inlining change no bit.
  * Proof: a, b, c are normal or zero here (no NaN, no infinity, denormals flushed as the scalar body does), and FMA3 rounds the
  * exact a * b + c once to single. The scalar body (xv_fma1) forms the exact product in double, the double sum s and its error
  * e (TwoSum), and moves s off an exact single tie by e before rounding to single (xv_rnd1): that is the single rounding of
@@ -186,7 +187,7 @@ static __forceinline __m128i xs_fflush(__m128i x)
  * then the result is c exactly (or a zero of the sign IEEE gives a sum of zeros, which the scalar body's double sum gives
  * too). A NaN result needs a NaN or infinite operand, so none is kept. fmsub is a * b + (-c) with the same zero signs as the
  * scalar body's xv_fma1(a, b, c ^ sign); the negation comes after the rounding in both. */
-static __inline __declspec(noinline) int xs_fma4(u32 *r, const u32 *pa, const u32 *pb, const u32 *pc, int neg)
+static __forceinline int xs_fma4(u32 *r, const u32 *pa, const u32 *pb, const u32 *pc, int neg)
 {
     __m128i a = XVL(pa), b = XVL(pb), c = XVL(pc), q, bad, tiny, pz;
     __m128 x;
@@ -256,5 +257,56 @@ static __forceinline int xs_dot(u32 *r, const u32 *pa, const u32 *pb, int n)
 static __forceinline int xs_vmsum3fp(u32 *r, const u32 *pa, const u32 *pb) { return xs_dot(r, pa, pb, 3); }
 static __forceinline int xs_vmsum4fp(u32 *r, const u32 *pa, const u32 *pb) { return xs_dot(r, pa, pb, 4); }
 /* group 4 end */
+
+/* group 5 begin: the word logic, merges and splat, and the single-operation floats. Lane-wise, words in their loaded order.
+ * The scalar model (vmx_float.py) flushes denormal operands and results to zero of the same sign.
+ * Proof, add, subtract and multiply: the scalar body is one single-precision operation a lane on the flushed operands, and the
+ * packed instruction is that operation on each lane, with the same rounding and overflow. A NaN can only come from a NaN or
+ * infinite operand, and those lanes are left to the scalar body (its NaN rules differ from the host's).
+ * Maximum and minimum: the larger (smaller) operand by an ordered compare; equal operands differ at most in a zero's sign, and
+ * the scalar body takes their AND (OR). Lanes with a NaN are left to the scalar body.
+ * Compares: the host's ordered compares are false on a NaN, as the scalar body's; vcmpbfp's two bits are "not <=" and
+ * "not >=", which the unordered forms make true on a NaN. No lane is left */
+XS2(vand, _mm_and_si128(a, b))
+XS2(vandc, _mm_andnot_si128(b, a))
+XS2(vor, _mm_or_si128(a, b))
+XS2(vxor, _mm_xor_si128(a, b))
+XS2(vnor, _mm_xor_si128(_mm_or_si128(a, b), _mm_set1_epi32(-1)))
+XS2(vmrghw, _mm_unpacklo_epi32(a, b))
+XS2(vmrglw, _mm_unpackhi_epi32(a, b))
+static __forceinline void xs_vsel(u32 *r, const u32 *pa, const u32 *pb, const u32 *pc)
+{
+    __m128i c = XVL(pc);
+    XVS(r, _mm_or_si128(_mm_andnot_si128(c, XVL(pa)), _mm_and_si128(XVL(pb), c)));
+}
+static __forceinline void xs_vspltw(u32 *r, const u32 *pb, int n) { XVS(r, _mm_set1_epi32((int)pb[n & 3])); }
+
+#define XSF_ARITH(n, op) \
+    static __forceinline int xs_##n(u32 *r, const u32 *pa, const u32 *pb) \
+    { __m128i a = XVL(pa), b = XVL(pb); \
+      __m128 x = op(_mm_castsi128_ps(xs_fflush(a)), _mm_castsi128_ps(xs_fflush(b))); \
+      XVS(r, xs_fflush(_mm_castps_si128(x))); \
+      return _mm_movemask_ps(_mm_castsi128_ps(_mm_or_si128(xs_fnan(a), xs_fnan(b)))); }
+XSF_ARITH(vaddfp, _mm_add_ps)
+XSF_ARITH(vsubfp, _mm_sub_ps)
+XSF_ARITH(vmulfp, _mm_mul_ps)
+/* x where gt, y where lt, tie(x, y) where neither */
+#define XSF_PICK(n, gt, lt, tie) \
+    static __forceinline int xs_##n(u32 *r, const u32 *pa, const u32 *pb) \
+    { __m128 x = _mm_castsi128_ps(xs_fflush(XVL(pa))), y = _mm_castsi128_ps(xs_fflush(XVL(pb))); \
+      __m128 g = gt(x, y), l = lt(x, y); \
+      XVS(r, _mm_castps_si128(_mm_or_ps(_mm_or_ps(_mm_and_ps(g, x), _mm_and_ps(l, y)), _mm_andnot_ps(_mm_or_ps(g, l), tie(x, y))))); \
+      return _mm_movemask_ps(_mm_cmpunord_ps(x, y)); }
+XSF_PICK(vmaxfp, _mm_cmpgt_ps, _mm_cmplt_ps, _mm_and_ps)
+XSF_PICK(vminfp, _mm_cmplt_ps, _mm_cmpgt_ps, _mm_or_ps)
+#define XSF_CMP(n, e) \
+    static __forceinline void xs_##n(u32 *r, const u32 *pa, const u32 *pb) \
+    { __m128 x = _mm_castsi128_ps(xs_fflush(XVL(pa))), y = _mm_castsi128_ps(xs_fflush(XVL(pb))); XVS(r, _mm_castps_si128(e)); }
+XSF_CMP(vcmpeqfp, _mm_cmpeq_ps(x, y))
+XSF_CMP(vcmpgefp, _mm_cmpge_ps(x, y))
+XSF_CMP(vcmpgtfp, _mm_cmpgt_ps(x, y))
+XSF_CMP(vcmpbfp, _mm_or_ps(_mm_and_ps(_mm_cmpnle_ps(x, y), _mm_castsi128_ps(XB32)),
+                           _mm_and_ps(_mm_cmpnge_ps(x, _mm_xor_ps(y, _mm_castsi128_ps(XB32))), _mm_castsi128_ps(_mm_set1_epi32(0x40000000)))))
+/* group 5 end */
 
 #endif

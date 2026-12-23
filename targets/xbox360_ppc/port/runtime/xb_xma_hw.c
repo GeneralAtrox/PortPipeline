@@ -334,7 +334,7 @@ void xb_xma_submitted(u32 batch)
 #else
 static DWORD WINAPI decoder(LPVOID p)
 {
-    (void)p;
+    xb_serial_attach((int)(INT_PTR)p);
     for (;;) {
         for (u32 i = 0; i < XMA_CONTEXTS; i++) {
             if (s_voice_state[i] != VOICE_ENABLED) continue;
@@ -342,7 +342,7 @@ static DWORD WINAPI decoder(LPVOID p)
             if (s_voice_state[i] == VOICE_ENABLED) work(i);
             ReleaseSRWLockExclusive(&s_lock);
         }
-        Sleep(1);
+        if (!xb_serial_sleep_ms(1)) Sleep(1);
     }
 }
 #endif
@@ -363,7 +363,7 @@ u32 xb_xma_create(u32 out_p)
         s_array = xb_alloc_block(XMA_CONTEXTS * 64u, 0x1000u);
         *(u32 *)(tc_base + XMA_REGS + 0x1800u) = phys_of(s_array);   /* little-endian, as the driver reads it (lwbrx at 829fdbdc) */
 #ifndef XB_XMA_SUBMIT
-        CreateThread(NULL, 1u << 20, decoder, NULL, STACK_SIZE_PARAM_IS_A_RESERVATION, NULL);
+        CreateThread(NULL, 1u << 20, decoder, (LPVOID)(INT_PTR)xb_serial_reserve(), STACK_SIZE_PARAM_IS_A_RESERVATION, NULL);
 #endif
         port_log("xma: %u contexts at %08x (register 0x1800 = %08x): %s\n", XMA_CONTEXTS, s_array, phys_of(s_array),
                  s_silent ? "every voice silent (XB_XMA_SILENT)" : "voices decoded when xma_decoder.dll can (stereo ones need its xma_packets_open_channels)");

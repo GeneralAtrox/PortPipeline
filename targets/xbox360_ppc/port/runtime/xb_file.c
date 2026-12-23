@@ -302,7 +302,7 @@ int xb_file_import(unsigned ord, const TcArgs *a, u64 *r3)
             at.QuadPart = (LONGLONG)rd64(off);
             SetFilePointerEx(f->h, at, NULL, FILE_BEGIN);
         }
-        if (len) ok = ReadFile(f->h, tc_base + buf, len, &got, NULL);
+        if (len) xb_mem_host_write(buf, len, 1), ok = ReadFile(f->h, tc_base + buf, len, &got, NULL), xb_mem_host_write(buf, len, 0);
         if (ok && got) {
             LARGE_INTEGER zero, now;
             unsigned k = (unsigned)(InterlockedIncrement(&s_read_n) - 1) & (READ_RING - 1);

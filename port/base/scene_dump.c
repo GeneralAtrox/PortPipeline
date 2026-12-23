@@ -23,6 +23,7 @@
 #include "scene_json.h"
 #include "netplay_ui.h"
 #include "session.h"
+#include "play_stats.h"
 #include "frame_diag.h"
 #include "rewind.h"
 #include "qa_force.h"
@@ -30,6 +31,8 @@
 #include "qa_step.h"
 #include "live_agent_ipc.h"
 #include "scene_dump_doc.h"
+#include "scrub_pick.h"
+#include "rewind_preview.h"
 
 #define SCENE_STATE_WAIT 60u /* vertical blanks a dump waits for its state's safe point */
 
@@ -103,11 +106,27 @@ static int dump_base(char *base)
     return 1;
 }
 
+/* The newest frame was recorded with its draw ids: its native picture replaces the thumbnail, and the id map and the
+ * silhouette overlay are written beside it (scrub_pick.h). */
+static void native_pick_pictures(const char *base, const char *picture, int *bmp)
+{
+    char path[PATH_CAP];
+    if (!scrub_pick_has_frame()) return;
+    scrub_pick_headless_select();
+    *bmp = scrub_pick_write_bmp(picture, -1);
+    if (scrub_pick_selected_count() || host_headless()) {
+        sprintf_s(path, sizeof path, "%s_idmap.bmp", base);
+        scrub_pick_write_bmp(path, 1);
+        sprintf_s(path, sizeof path, "%s_overlay.bmp", base);
+        scrub_pick_write_bmp(path, 0);
+    }
+}
+
 static int dump(u32 frame, const char *base, const DumpState *st, clock_t t0, int age)
 {
     char path[PATH_CAP], picture[PATH_CAP], header[1024];
     const FrameInfo *hist = frame_history(age, NULL);
-    u32 vb = hist ? hist->vb : port_vblank_count();
+    u32 vb = hist ? rewind_preview_vblank(age) : port_vblank_count(); /* the Scrubber may show a frame beside the sample */
     Json j = {0};
     FILE *f = NULL;
     int rec = 0, bmp;
@@ -115,10 +134,14 @@ static int dump(u32 frame, const char *base, const DumpState *st, clock_t t0, in
     sprintf_s(picture, sizeof picture, "%s.bmp", base);
     sprintf_s(path, sizeof path, "%s.ptrec", base);
     sprintf_s(header, sizeof header, "%s\nframe %u vblank %u\n", port_console.version, frame, vb);
-    if (hist) bmp = frame_history_save(age, picture, path, header, &rec);
-    else {
+    if (hist) {
+        bmp = frame_history_save(age, picture, path, header, &rec);
+        if (rewind_preview_native(age)) native_pick_pictures(base, picture, &bmp);
+        sprintf_s(path, sizeof path, "%s.ptrec", base);
+    } else {
         bmp = console_capture_bmp(picture);
         rec = session_write(path, header);
+        native_pick_pictures(base, picture, &bmp); /* --scrub-at with an immediate dump (fixed clock, replays) */
     }
     sprintf_s(path, sizeof path, "%s_replay", base);
     if (rec) scene_make_dir(path);
@@ -147,6 +170,7 @@ static int dump(u32 frame, const char *base, const DumpState *st, clock_t t0, in
  * the clipboard and leave scripted captures and pending saves alone. */
 void scene_dump_request(void)
 {
+    play_stats_capture(1);
     if (!host_scene_paused() && !np_ui_wanted()) {
         g_requested = 1;
         return;
@@ -161,10 +185,11 @@ void scene_dump_request(void)
         sprintf_s(picture, sizeof picture, "%s.bmp", base);
         if (!frame_diag_latest(picture, &frame)) picture[0] = 0;
     }
-    json_put(&j, "{\n  \"format\":\"dcport_scene_dump_v1\",\"schema_rev\":2,\"task\":");
+    json_put(&j, "{\n  \"format\":\"dcport_scene_dump_v1\",\"schema_rev\":" SCENE_DUMP_SCHEMA_REV_TEXT ",\"task\":");
     json_str(&j, port_console.game, 128);
     json_put(&j, ",\"problem\":\"\"");
     frame_diag_json(&j, -1, NULL);
+    scrub_pick_write_json(&j, 0, 0);
     json_put(&j, ",\n  \"how_to_reach\":[\"Open the indicated menu or pause during play.\"],\n  \"scene\":{");
     json_f(&j, "\"vblank\":%u,\"paused\":%s,\"online_menu\":%s},\n  \"capture\":{\"json\":",
            port_vblank_count(), host_scene_paused() ? "true" : "false", np_ui_wanted() ? "true" : "false");
@@ -186,6 +211,7 @@ void scene_dump_request(void)
     port_log("scene: immediate dump %s at vblank %u, %s, %s\n", path, port_vblank_count(),
              written ? "written" : "write failed", clip ? "copied to the clipboard" : "clipboard unavailable");
     free(j.p);
+    play_stats_capture(g_requested || g_waiting || g_fcap_on);
 }
 
 int scene_history_dump(int age)
@@ -193,7 +219,10 @@ int scene_history_dump(int age)
     const FrameInfo *p = frame_history(age, NULL);
     char base[PATH_CAP];
     DumpState st = {0, 0, 0, "scrub history"};
-    return p && dump_base(base) && dump(p->frame, base, &st, clock(), age);
+    play_stats_capture(1);
+    int ok = p && dump_base(base) && dump(p->frame, base, &st, clock(), age);
+    play_stats_capture(g_requested || g_waiting || g_fcap_on);
+    return ok;
 }
 
 int scene_dump_pending(void) { return g_at || g_requested || g_waiting; }
@@ -204,6 +233,7 @@ int scene_dump_due(void) { return g_requested || (g_at && port_vblank_count() >=
 void scene_dump_poll(u32 frame)
 {
     if (g_at && port_vblank_count() >= g_at) {
+        play_stats_capture(1);
         g_at = 0;
         g_requested = 1;
     }
@@ -236,10 +266,12 @@ void scene_dump_poll(u32 frame)
     screenshot_poll();
     frame_diag_poll(frame);
     np_ui_capture_frame();
+    scrub_pick_poll(port_vblank_count());
     rewind_frame();
     live_agent_poll(frame); /* --agent-tools: the frame tap and fail-safes; detached, a branch */
     qa_step_poll();
     if (g_requested && !g_waiting) {
+        audio_hold(AUDIO_CAPTURE, 1); /* the save and the dump stall the game: silence, not a dry queue */
         g_requested = 0;
         g_wait_t0 = clock();
         if (dump_base(g_base)) {
@@ -265,6 +297,10 @@ void scene_dump_poll(u32 frame)
             g_waiting = 0;
             dump(frame, g_base, &st, g_wait_t0, -1);
         }
+    }
+    if (!g_requested && !g_waiting && !g_fcap_on) {
+        audio_hold(AUDIO_CAPTURE, 0);
+        if (play_stats_capturing()) play_stats_capture(0);
     }
     if (g_stop && port_vblank_count() >= g_stop && !g_requested && !g_waiting) port_exit("--stop-at reached", 0);
 }

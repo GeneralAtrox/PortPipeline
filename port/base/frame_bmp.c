@@ -9,19 +9,24 @@ int frame_write_bmp(const char *path, const u32 *rgba, u32 w, u32 h)
 {
     BITMAPFILEHEADER fh = {0};
     BITMAPINFOHEADER ih = {0};
-    u8 row[THUMB_W*3] = {0};
-    if (w != THUMB_W || h != THUMB_H) return 0;
-    FILE *f = port_fopen(path, "wb");
-    if (!f) return 0;
-    fh.bfType = 0x4d42, fh.bfOffBits = sizeof fh + sizeof ih, fh.bfSize = fh.bfOffBits + w*h*3;
+    if (!rgba || !w || !h || w > 16384u || h > 16384u) return 0;
+    u32 pitch = (w*3 + 3) & ~3u;
+    u8 *row = calloc(1, pitch);
+    FILE *f = row ? port_fopen(path, "wb") : NULL;
+    if (!f) {
+        free(row);
+        return 0;
+    }
+    fh.bfType = 0x4d42, fh.bfOffBits = sizeof fh + sizeof ih, fh.bfSize = fh.bfOffBits + pitch*h;
     ih.biSize = sizeof ih, ih.biWidth = (LONG)w, ih.biHeight = (LONG)h, ih.biPlanes = 1, ih.biBitCount = 24;
     int ok = fwrite(&fh, sizeof fh, 1, f) && fwrite(&ih, sizeof ih, 1, f);
     for (u32 y = h; ok && y; y--) {
-        const u8 *src = (const u8 *)(rgba + (y-1)*w);
+        const u8 *src = (const u8 *)(rgba + (size_t)(y-1)*w);
         for (u32 x = 0; x < w; x++, src += 4)
             row[x*3] = src[2], row[x*3+1] = src[1], row[x*3+2] = src[0];
-        ok = fwrite(row, sizeof row, 1, f) == 1;
+        ok = fwrite(row, pitch, 1, f) == 1;
     }
+    free(row);
     return fclose(f) == 0 && ok;
 }
 

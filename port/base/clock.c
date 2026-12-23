@@ -9,6 +9,7 @@
 #include "console.h"
 #include "session.h"
 #include "perf.h"
+#include "play_hitch.h"
 
 /* --fixed-clock: a virtual clock in units of 1/46,875,000 s (both 60 Hz and the 781,250 Hz TMU divide it). It only
  * moves when the game looks at it (a microsecond per look, so polling loops end) and at each vertical blank (to the
@@ -197,12 +198,14 @@ static int save_read(const char *name, void *buf, u32 size)
     int ok;
     u64 began;
     if (!save_path(name, path, sizeof path)) return -1;
+    u64 start = hitch_begin();
     began = perf_timer_begin();
     f = port_create_file(path, GENERIC_READ, FILE_SHARE_READ, NULL, OPEN_EXISTING, FILE_ATTRIBUTE_NORMAL, NULL);
-    if (f == INVALID_HANDLE_VALUE) return 0;
+    if (f == INVALID_HANDLE_VALUE) { hitch_end(HT_FILE, start); return 0; }
     ok = GetFileSizeEx(f, &len) && len.QuadPart == size && ReadFile(f, buf, size, &got, NULL) && got == size;
     CloseHandle(f);
     perf_timer_end(PERF_T_FILE, began);
+    hitch_end(HT_FILE, start);
     return ok;
 }
 
@@ -238,12 +241,15 @@ int host_save_write(const char *name, const void *buf, u32 size)
     int ok;
     if (np_silent()) return 1;
     if (!save_path(name, path, sizeof path)) return -1;
+    u64 start = hitch_begin();
     make_parents(path);
     sprintf_s(tmp, sizeof tmp, "%s.new", path);
     f = port_create_file(tmp, GENERIC_WRITE, 0, NULL, CREATE_ALWAYS, FILE_ATTRIBUTE_NORMAL, NULL);
-    if (f == INVALID_HANDLE_VALUE) return 0;
+    if (f == INVALID_HANDLE_VALUE) { hitch_end(HT_FILE, start); return 0; }
     ok = WriteFile(f, buf, size, &put, NULL) && put == size && FlushFileBuffers(f);
     CloseHandle(f);
-    return ok && port_move_file(tmp, path, MOVEFILE_REPLACE_EXISTING | MOVEFILE_WRITE_THROUGH);
+    ok = ok && port_move_file(tmp, path, MOVEFILE_REPLACE_EXISTING | MOVEFILE_WRITE_THROUGH);
+    hitch_end(HT_FILE, start);
+    return ok;
 }
 

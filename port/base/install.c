@@ -1,10 +1,13 @@
 /* The launcher contract (Lodoss's, so one launcher drives every port; port/README.md "Launcher contract"):
  *
  *   port.exe --setup-only [--no-dialog] --data-directory WORK --disc IMAGE
- *       checks the image is this game (game.json boot_sha256), copies it (the .cue or .gdi and its track files) into
- *       WORK\assets\disc, checks the copy, then writes WORK\installation.json {"version", "assets"} last.
+ *       checks the image is this game (game.json boot_sha256), copies it (the .cue or .gdi and its track files, or the
+ *       single .iso or .ciso) into WORK\assets\disc, checks the copy, then writes WORK\installation.json
+ *       {"version", "assets"} last.
  *   port.exe --assets DIR --verify-assets
  *       checks the image in DIR. Neither opens a window or the sound device.
+ *   A kit whose setup builds its own files (console_install: the Xbox 360 kit's x360_setup.c) leaves an image.bin in
+ *   DIR instead of a disc; port_find_image finds that too, and a play run is given it as --disc.
  *
  * Exit codes: 0 done, 1 another failure (a copy that failed), 4 the disc is missing or unreadable, 5 it is another
  * game or region. A failure prints one plain line to stderr and the log. base/host_main.cpp calls these. */
@@ -76,7 +79,15 @@ static void add_name(FileList *l, const char *dir, const char *raw, size_t len)
     l->name[l->n++][len] = 0;
 }
 
-/* The track files a .cue (FILE "name" lines) or a .gdi (the fifth field of each track line) names. */
+/* A disc that is one file, naming no tracks: Original Xbox (.iso, .xiso, .xiso.iso), GameCube (.iso, .ciso). */
+static int single_file(const char *image)
+{
+    const char *dot = strrchr(base_of(image), '.');
+    return dot && (!_stricmp(dot, ".iso") || !_stricmp(dot, ".xiso") || !_stricmp(dot, ".ciso"));
+}
+
+/* The track files a .cue (FILE "name" lines) or a .gdi (the fifth field of each track line) names; none for a
+ * single-file disc. 0 when a sheet cannot be read or names no file. */
 static int list_files(const char *image, FileList *l)
 {
     FILE *f = NULL;
@@ -84,6 +95,7 @@ static int list_files(const char *image, FileList *l)
     size_t n = strlen(image);
     int gdi = n > 4 && !_stricmp(image + n - 4, ".gdi"), first = 1;
     l->n = 0;
+    if (single_file(image)) return 1;
     if ((f = port_sheet_open(image)) == NULL) return 0;
     folder_of(image, dir, sizeof dir);
     while (fgets(line, sizeof line, f)) {
@@ -133,13 +145,12 @@ static int check_image(const char *image)
     return console_check_image(image);
 }
 
-/* The first .cue, else the first .gdi, in dir or one folder below it. */
-int port_find_image(const char *dir, char *out, size_t cap)
+/* The first file in dir matching one of kinds, in their order. */
+static int find_in(const char *dir, const char *const *kinds, int n, char *out, size_t cap)
 {
-    static const char *const kinds[] = {"*.cue", "*.gdi"};
-    char pattern[PATH_CAP], sub[PATH_CAP];
+    char pattern[PATH_CAP];
     WIN32_FIND_DATAA fd;
-    for (int k = 0; k < 2; k++) {
+    for (int k = 0; k < n; k++) {
         _snprintf_s(pattern, sizeof pattern, _TRUNCATE, "%s\\%s", dir, kinds[k]);
         HANDLE h = port_find_first_file(pattern, &fd);
         if (h != INVALID_HANDLE_VALUE) {
@@ -147,6 +158,15 @@ int port_find_image(const char *dir, char *out, size_t cap)
             return _snprintf_s(out, cap, _TRUNCATE, "%s\\%s", dir, fd.cFileName) > 0;
         }
     }
+    return 0;
+}
+
+/* find_in on dir, then on each folder one below it. */
+static int find_near(const char *dir, const char *const *kinds, int n, char *out, size_t cap)
+{
+    char pattern[PATH_CAP], sub[PATH_CAP];
+    WIN32_FIND_DATAA fd;
+    if (find_in(dir, kinds, n, out, cap)) return 1;
     _snprintf_s(pattern, sizeof pattern, _TRUNCATE, "%s\\*", dir);
     HANDLE h = port_find_first_file(pattern, &fd);
     if (h == INVALID_HANDLE_VALUE) return 0;
@@ -154,17 +174,20 @@ int port_find_image(const char *dir, char *out, size_t cap)
     do {
         if (!(fd.dwFileAttributes & FILE_ATTRIBUTE_DIRECTORY) || fd.cFileName[0] == '.') continue;
         _snprintf_s(sub, sizeof sub, _TRUNCATE, "%s\\%s", dir, fd.cFileName);
-        for (int k = 0; k < 2 && !found; k++) {
-            WIN32_FIND_DATAA f2;
-            _snprintf_s(pattern, sizeof pattern, _TRUNCATE, "%s\\%s", sub, kinds[k]);
-            HANDLE h2 = port_find_first_file(pattern, &f2);
-            if (h2 == INVALID_HANDLE_VALUE) continue;
-            FindClose(h2);
-            found = _snprintf_s(out, cap, _TRUNCATE, "%s\\%s", sub, f2.cFileName) > 0;
-        }
+        found = find_in(sub, kinds, n, out, cap);
     } while (!found && port_find_next_file(h, &fd));
     FindClose(h);
     return found;
+}
+
+/* The first .cue, else the first .gdi, else image.bin (a code image setup made: console_install), in dir or one folder
+ * below it; without any, a .iso, .xiso, or .ciso, the same way. Sheets come first everywhere: a .gdi's own track files
+ * may be .iso. */
+int port_find_image(const char *dir, char *out, size_t cap)
+{
+    static const char *const sheets[] = {"*.cue", "*.gdi", "image.bin"};
+    static const char *const singles[] = {"*.iso", "*.xiso", "*.ciso"};
+    return find_near(dir, sheets, 3, out, cap) || find_near(dir, singles, 3, out, cap);
 }
 
 int port_verify_assets(const char *assets)
@@ -173,7 +196,7 @@ int port_verify_assets(const char *assets)
     int own = console_install(NULL, NULL, assets);
     if (own >= 0) return own;
     if (!port_find_image(assets, image, sizeof image))
-        return port_install_fail(4, "no disc image (.cue or .gdi) in %s", assets);
+        return port_install_fail(4, "no disc image (.cue, .gdi, .iso, .xiso or .ciso) in %s", assets);
     int code = check_image(image);
     if (!code) port_log("setup: %s verified\n", image);
     return code;
@@ -232,7 +255,7 @@ int port_setup(const char *image, const char *work)
     folder_of(image, src_dir, sizeof src_dir);
     _snprintf_s(dst_dir, sizeof dst_dir, _TRUNCATE, "%s\\%s\\", work, ASSETS);
     if (!make_dirs(dst_dir)) code = port_install_fail(1, "cannot create %s", dst_dir);
-    for (int i = -1; !code && i < l->n; i++) { /* -1: the .cue or .gdi itself */
+    for (int i = -1; !code && i < l->n; i++) { /* -1: the image itself (.cue, .gdi, .iso or .ciso) */
         const char *name = i < 0 ? base_of(image) : l->name[i];
         if (strchr(name, ':') || name[0] == '\\' || name[0] == '/' || strstr(name, "..")) {
             code = port_install_fail(1, "the image names a track file outside its folder: %s", name);

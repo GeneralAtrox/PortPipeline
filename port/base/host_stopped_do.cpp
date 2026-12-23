@@ -82,7 +82,7 @@ bool stopped_copy(void *hwnd)
     if (host_headless()) return false;
     Json j{};
     std::string log = utf8(g_log), kind = utf8(g_kind);
-    json_put(&j, "{\"format\":\"dcport_scene_dump_v1\",\"schema_rev\":2,\"task\":");
+    json_put(&j, "{\"format\":\"dcport_scene_dump_v1\",\"schema_rev\":" SCENE_DUMP_SCHEMA_REV_TEXT ",\"task\":");
     json_str(&j, utf8(g_title).c_str(), 256);
     json_put(&j, ",\"problem\":");
     json_str(&j, utf8(g_tech).c_str(), 512);

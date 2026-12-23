@@ -10,6 +10,10 @@
 #ifndef SCENE_DUMP_H
 #define SCENE_DUMP_H
 
+/* capture.json's schema_rev: 3 adds capture_resolution and selected_draws before how_to_reach (scrub_pick.h) */
+#define SCENE_DUMP_SCHEMA_REV 3
+#define SCENE_DUMP_SCHEMA_REV_TEXT "3"
+
 #include "base.h"
 #include "console.h"
 

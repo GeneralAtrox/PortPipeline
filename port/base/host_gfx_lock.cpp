@@ -11,6 +11,7 @@
 #include "base.h"
 #include "host.h"
 #include "frame_diag.h"
+#include "play_hitch.h"
 
 // The game's thread is the window's: while it waits it answers messages sent to the window, since a present on the other
 // thread can wait for those. It says it is waiting, so the other thread, which draws frame after frame, cannot keep it out.
@@ -24,6 +25,15 @@ extern "C" void gfx_lock_on(void)
     g_gfx_mt = 1;
 }
 
+extern "C" int present_defer_flipping(void); // present_defer.c: the CPU presenter's flip, made with the lock let go
+
+static void answer_sent(void)
+{
+    MSG m;
+    PeekMessageW(&m, NULL, 0, 0, PM_NOREMOVE | PM_QS_SENDMESSAGE);
+    SwitchToThread();
+}
+
 extern "C" void gfx_lock(void)
 {
     if (!g_gfx_mt) return;
@@ -33,16 +43,17 @@ extern "C" void gfx_lock(void)
     }
     InterlockedIncrement(&g_gfx_takes);
     InterlockedIncrement(&g_gfx_wanted);
-    if (!TryEnterCriticalSection(&g_gfx_cs)) {
+    // A flip starts only under the lock, so once it is held no new one can; one already in flight still uses the
+    // device context, so wait for it to end (answering sent messages, as for the lock) before using the context.
+    int busy = !TryEnterCriticalSection(&g_gfx_cs);
+    if (busy || present_defer_flipping()) {
         LARGE_INTEGER a, b, f;
         QueryPerformanceCounter(&a);
-        do {
-            MSG m;
-            PeekMessageW(&m, NULL, 0, 0, PM_NOREMOVE | PM_QS_SENDMESSAGE);
-            SwitchToThread();
-        } while (!TryEnterCriticalSection(&g_gfx_cs));
+        if (busy) do answer_sent(); while (!TryEnterCriticalSection(&g_gfx_cs));
+        while (present_defer_flipping()) answer_sent();
         QueryPerformanceCounter(&b);
         QueryPerformanceFrequency(&f);
+        hitch_add(HT_GPU, (u64)(b.QuadPart - a.QuadPart));
         InterlockedIncrement(&g_gfx_waits);
         InterlockedAdd64(&g_gfx_wait_us, (b.QuadPart - a.QuadPart) * 1000000 / f.QuadPart);
         if ((b.QuadPart - a.QuadPart) * 10 >= f.QuadPart)
@@ -55,6 +66,10 @@ extern "C" int gfx_try_lock(void)
 {
     if (!g_gfx_mt) return 1;
     if (!TryEnterCriticalSection(&g_gfx_cs)) return 0;
+    if (!g_gfx_present_thread && !g_gfx_depth && present_defer_flipping()) { // the context is still the flip's
+        LeaveCriticalSection(&g_gfx_cs);
+        return 0;
+    }
     if (!g_gfx_present_thread) g_gfx_depth++;
     return 1;
 }

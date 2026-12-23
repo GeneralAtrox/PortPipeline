@@ -12,6 +12,8 @@
 #include "frame_diag.h"
 #include "scene_dump.h"
 #include "scene_dump_doc.h"
+#include "scrub_pick.h"
+#include "rewind_preview.h"
 
 static void strings(Json *j, char *const *list, int n)
 {
@@ -27,13 +29,13 @@ void scene_dump_document(Json *j, const char *base, u32 frame, int bmp, int rec,
 {
     char exe[PATH_CAP], env[PATH_CAP], path[PATH_CAP], rdir[PATH_CAP];
     const FrameInfo *hist = frame_history(age, NULL);
-    u32 vb = hist ? hist->vb : port_vblank_count();
+    u32 vb = hist ? rewind_preview_vblank(age) : port_vblank_count();
     int argc = 0;
     char *const *argv = host_args(&argc);
     PortView v;
     scene_exe_path(exe, sizeof exe);
     sprintf_s(rdir, sizeof rdir, "%s_replay", base);
-    json_put(j, "{\n  \"format\": \"dcport_scene_dump_v1\", \"schema_rev\": 2,\n  \"task\": ");
+    json_put(j, "{\n  \"format\": \"dcport_scene_dump_v1\", \"schema_rev\": " SCENE_DUMP_SCHEMA_REV_TEXT ",\n  \"task\": ");
     Json task = {0};
     json_f(&task, "%s", port_console.game);
     for (u32 i = 0; i < scene_task_count; i++) {
@@ -48,6 +50,7 @@ void scene_dump_document(Json *j, const char *base, u32 frame, int bmp, int rec,
     sprintf_s(path, sizeof path, "%s.bmp", base);
     frame_diag_json(j, age, bmp ? path : NULL);
     scene_last_crash(j, port_log_path(), NULL);
+    scrub_pick_write_json(j, 0, !hist || rewind_preview_native(age));
     json_put(j, ",\n  \"how_to_reach\": [\n    ");
     if (st->have) {
         sprintf_s(path, sizeof path, "%s.state", base);
@@ -75,12 +78,13 @@ void scene_dump_document(Json *j, const char *base, u32 frame, int bmp, int rec,
     json_str(j, "Play it live: build.command_line.", 64);
     json_put(j, "\n  ],\n  \"scene\": {\n");
     json_f(j, "    \"vblank\": %u,\n    \"frame\": %u,\n    \"pad_reads\": %u,\n    \"replaying\": %s", vb,
-           frame, hist ? hist->reads : session_reads(), session_replaying() ? "true" : "false");
+           frame, hist ? hist->reads : session_reads(), session_replaying() && !g_scrub_replaying ? "true" : "false");
     for (u32 i = 0; i < scene_field_count; i++) {
         json_f(j, ",\n    \"%s\": ", scene_fields[i].key);
         scene_field_value(j, &scene_fields[i], 0);
     }
-    if (hist) json_f(j, ",\"historical\":true,\"log_offset\":%llu,\"thumbnail\":\"320x180\"", hist->log_offset);
+    if (hist) json_f(j, ",\"historical\":true,\"log_offset\":%llu,\"thumbnail\":\"%s\"", hist->log_offset,
+                     rewind_preview_native(age) ? "native (capture_resolution)" : "320x180");
     else console_scene_extra(j); /* the console's own state (a Saturn's VDP registers) */
     json_put(j, "\n  },\n  \"files\": {\n    \"root\": ");
     json_str(j, scene_root, PATH_CAP);

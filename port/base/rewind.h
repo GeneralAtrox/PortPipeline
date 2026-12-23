@@ -44,6 +44,9 @@ void rewind_live_present(void);
 void rewind_live_paused(void); /* present.c, under the graphics lock */
 void rewind_live_close(void);
 void rewind_resume(u32 vb);
+int rewind_resuming(void); /* a selected checkpoint waits for the next safe point */
+void *rewind_token(u32 vb); /* rewind_history.h: the provider's own checkpoint at or before vb, for a read-only preview */
+unsigned rewind_token_bounds(u32 *oldest, u32 *newest); /* how many there are, 0 if none */
 int scene_history_dump(int age);
 #ifdef __cplusplus
 }

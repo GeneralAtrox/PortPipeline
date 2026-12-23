@@ -24,6 +24,7 @@ extern int g_pads_max; /* input_device.c: --pads N, else 0 (port_pads_max: the g
 int port_game_max_pads(void); /* port_addon.h */
 
 int input_sdl_ready(void);              /* SDL's gamepad side is up (0 headless: scripted input only) */
-void input_scan_devices(int pads_max);  /* drops unplugged devices; about once a second opens new ones */
+void input_scan_devices(int pads_max);  /* adopt completed opens and retire unplugged devices */
+void pad_virtual_init(void);
 
 #endif

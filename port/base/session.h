@@ -45,6 +45,11 @@ typedef struct SessionCursor {
 } SessionCursor;
 void session_cursor(SessionCursor *c);
 void session_truncate(const SessionCursor *c);
+/* The Scrubber's preview (session_preview.c): between begin and end the game is given the live recording again, and
+ * session_cursor and session_truncate read and set the replay's position in it. */
+int session_preview_begin(void); /* 0: the recording was off or cut short, so it cannot be replayed */
+void session_preview_end(void);  /* the recording goes on where it was */
+int session_preview_clean(void); /* a cursor taken now can be returned to */
 int session_write_prefix(const char *path, const char *header, const SessionCursor *c, u32 vb);
 u32 session_reads(void);                                /* pad reads so far */
 int session_replaying(void);

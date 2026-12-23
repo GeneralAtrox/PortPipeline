@@ -5,8 +5,9 @@
 
 #include <stdio.h>
 #include "session.h"
-extern char session_marks[256];
-extern char session_header[4096];
+enum { MARKS = 1024, SESSION_HEADER = 4096 };
+extern char session_marks[MARKS];
+extern char session_header[SESSION_HEADER];
 void session_other_cursor(SessionCursor *out, const SessionCursor *in);
 void session_events_cursor(SessionCursor *out, const SessionCursor *in);
 
@@ -15,6 +16,7 @@ typedef struct Buf {
     u32 n, cap, at; /* at: the replay's read position */
 } Buf;
 
+#define SAVE_NAME 32u /* the name before each entry of the saves section */
 enum { PAD, TIMER, RTC, SAVES, SECTIONS, OTHERS = SECTIONS, ALL };
 
 /* Player 0..7 (1..8): the host's pads A..D, and a game's own players beyond them. Player 0's entry holds only its
@@ -34,6 +36,21 @@ extern u32 session_play_reads;                   /* the replayed recording's pad
 extern int g_session_replay;                     /* --replay given */
 void session_put(Buf *b, const void *p, u32 n);  /* appends to a section being recorded */
 const u8 *session_take(int s, u32 n);            /* the replay's next n bytes of a section, or NULL at its end */
+/* session_preview.c: the replay's own state, apart from the sections */
+typedef struct SessionPlayState {
+    int replay, ended, out_of_step;
+    u32 until, reads;
+    s32 timer, timer_live;
+    HostPad pad;
+} SessionPlayState;
+extern int g_scrub_replaying; /* scrub_pick.c: the Scrubber's preview is replaying the live recording */
+void session_play_swap(SessionPlayState *s);
+void session_play_seek(const SessionCursor *c);
+void session_preview_from(const SessionCursor *c); /* the replay goes on from c, a cursor of the live recording */
+void session_preview_cursor(SessionCursor *c, s32 timer, const HostPad *pad);
+void session_other_play(SessionCursor *out, const SessionCursor *in);
+void session_events_play(SessionCursor *out, const SessionCursor *in, const SessionCursor *end);
+void session_events_preview(int on); /* sets aside the file replay's state and the tick the game has, or gives them back */
 int session_events_write(FILE *f, const SessionCursor *c);
 int session_events_load(FILE *f);                /* 1: read, or the file has none; 0: cut short */
 int session_clock_write(FILE *f, const SessionCursor *c);

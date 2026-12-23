@@ -10,7 +10,8 @@
 // The launcher contract (Lodoss's, port/README.md) is handled here, before the kit starts:
 //   --version                       prints the build's identity and exits
 //   --data-directory DIR            the data folder (settings, saves, logs, dumps) instead of data\ beside the exe
-//   --assets DIR                    the disc image is the .cue or .gdi in DIR (what --setup-only copied)
+//   --assets DIR                    the disc image is the .cue or .gdi in DIR (what --setup-only copied), or the image.bin
+//                                   a kit's own setup made (console_install), passed on as --disc
 //   --setup-only, --verify-assets   runtime/install.c, without a window or sound
 //   --no-dialog                     no message box, even for a crash
 #include <clocale>

@@ -2,6 +2,7 @@
  * mip log2(K) of the larger draw target into the frame before copying. */
 #include <string.h>
 #include "present.h"
+#include "wide_check.h"
 #include "netplay_ui.h"
 #include "console.h"
 #include "host.h"
@@ -9,11 +10,12 @@
 #include "base.h"
 #include "show_count.h"
 #include "frame_diag.h"
+#include "play_hitch.h"
 #include "rewind.h"
 #include "audio_stems.h"
 #include "renderdoc_cap.h"
 static ID3D11RenderTargetView *g_back_rtv;
-ID3D11RenderTargetView *gfx_back_rtv(void) { return g_back_rtv; }
+ID3D11RenderTargetView *gfx_back_rtv(void) { present_defer_sync(); return g_back_rtv; }
 static u32 g_border = 0xff000000u;
 void gfx_set_border(u32 argb) { g_border = argb; }
 u32 gfx_border(void) { return g_border; }
@@ -96,7 +98,7 @@ int gfx_resize(unsigned out_w, unsigned out_h)
     HRESULT hr;
     g_gfx.client_w = out_w, g_gfx.client_h = out_h;
     gfx_output_shape(&g_gfx, &out_w, &out_h, gfx_aspect(), &sh);
-    release_frame();
+    present_defer_sync(), release_frame(), present_defer_drop(); /* present_defer.c: the back buffers are new */
     if (g_gfx.swap) {
         hr = IDXGISwapChain1_ResizeBuffers(g_gfx.swap, 0, out_w, out_h, DXGI_FORMAT_UNKNOWN, g_gfx.swap_flags);
         if (FAILED(hr)) {
@@ -106,8 +108,7 @@ int gfx_resize(unsigned out_w, unsigned out_h)
         if (!create_back_rtv()) return 0;
         gfx_present_resume();
     }
-    g_gfx.out_w = out_w;
-    g_gfx.out_h = out_h;
+    g_gfx.out_w = out_w, g_gfx.out_h = out_h;
     g_gfx.frame_w = sh.w;
     g_gfx.frame_h = sh.h;
     g_gfx.frame_x = sh.x;
@@ -251,10 +252,9 @@ static void note_presented(LARGE_INTEGER now, LARGE_INTEGER freq)
              host_window_state(), g_gfx.vsync ? "on" : "off", (double)g_present_worst * 1000.0 / (double)freq.QuadPart,
              port_vblank_count());
     start = now;
-    shown = 0;
-    worst = 0;
+    shown = 0, worst = 0;
     g_present_worst = 0;
-    gfx_lock_report(secs); /* the game's thread's waits for the device context and takes of it (host_gfx_lock.cpp) */
+    gfx_lock_report(secs), present_cpu_line(secs);
     static unsigned ww0;
     if (g_nowait && g_would_wait != ww0)
         port_log("gfx: %u Present(s) in those %.1f s would have waited for the display; made again with gfx_lock let go\n",
@@ -263,7 +263,7 @@ static void note_presented(LARGE_INTEGER now, LARGE_INTEGER freq)
     static unsigned fb0;
     static LONGLONG fbh0;
     if (g_fallbacks != fb0)
-        port_log("gfx: the 250 ms fallback fired %u time(s) in those %.1f s, held the device context %.1f ms in all\n",
+        port_log("gfx: the 250 ms fallback fired %u time(s) in those %.1f s, took %.1f ms in all\n",
                  g_fallbacks - fb0, secs, (double)(g_fallback_held - fbh0) * 1000.0 / (double)freq.QuadPart);
     fb0 = g_fallbacks, fbh0 = g_fallback_held;
 }
@@ -281,13 +281,13 @@ int gfx_present_pending(void) { return g_pending; }
 void gfx_present_resume(void)
 {
     gfx_lock();
-    g_pending = g_occluded = 0;
+    present_defer_sync(), present_defer_drop(), g_pending = g_occluded = 0;
     g_present_at = g_pending_at = g_rate_start = 0;
     g_fps = 0;
     gfx_unlock();
 }
 
-static void present_made(void)
+int gfx_present_made(void)
 {
     LARGE_INTEGER before, after, f;
     int test = g_occluded;
@@ -310,11 +310,12 @@ static void present_made(void)
         port_log("gfx: a Present that does not wait was refused with vsync off; it waits from now on\n"), g_nowait = 1,
         hr = IDXGISwapChain1_Present(g_gfx.swap, 0u, flags);
     QueryPerformanceCounter(&after), perf_timer_since(PERF_T_PRESENT, (u64)before.QuadPart); /* base/perf.c, when on */
-    if (gfx_on_present_thread()) g_split_present += after.QuadPart - before.QuadPart; /* gfx_lock_split */
+    if (gfx_on_present_thread()) g_split_present += after.QuadPart - before.QuadPart;
+    else hitch_add(HT_PRESENT, (u64)(after.QuadPart - before.QuadPart));
     if (hr == DXGI_ERROR_WAS_STILL_DRAWING) { /* nothing queued, no count used: tried again with gfx_lock let go */
         if (!g_pending) g_would_wait++;
         g_pending = 1;
-        return;
+        return 0;
     }
     g_pending = 0;
     if (fallback) g_fallbacks++, g_fallback_held += after.QuadPart - before.QuadPart;
@@ -325,25 +326,25 @@ static void present_made(void)
         g_occluded = hr == DXGI_STATUS_OCCLUDED;
         port_log("gfx: the window is %s\n", g_occluded ? "hidden: frames are not presented" : "visible again");
     }
-    if (test || g_occluded) return; /* no queued frame, keep the latency count */
+    if (test || g_occluded) return 0; /* no queued frame, keep the latency count */
     show_count_used(g_gfx.latency), gfx_note_shown();
     g_present_at = after.QuadPart;
     note_presented(after, f);
     host_window_frame();
+    return 1;
 }
-
 /* --present-thread's thread, holding no lock: the frame whose Present would have waited, again. 1 if it still waits. */
 int gfx_present_retry(void)
 {
     if (!g_pending) return 0;
     gfx_lock();
-    if (g_pending && g_gfx.swap) present_made();
+    if (g_pending && g_gfx.swap) present_defer_flip();
     gfx_unlock();
     return g_pending;
 }
 void rewind_live_paused(void)
 {
-    if (g_back_rtv && gfx_can_show()) rewind_live_present(), present_made();
+    if (gfx_back_rtv() && gfx_can_show()) rewind_live_present(), gfx_present_made();
 }
 static void show_inner(void)
 {
@@ -373,14 +374,14 @@ static void show_inner(void)
     rewind_live_present();
     ID3D11Resource_Release(back);
     if (QueryPerformanceCounter(&c1) && gfx_on_present_thread()) g_split_copy += c1.QuadPart - c0.QuadPart;
-    present_made();
+    if (!present_defer(gfx_on_present_thread())) gfx_present_made();
     if (!gfx_on_present_thread()) gfx_pump();
 }
-void present_show(void) { show_inner(); rdc_frame_end(); }
+void present_show(void) { if (g_wide_check) wide_check_present(); show_inner(); rdc_frame_end(); }
 void gfx_shutdown(void)
 {
     gfx_lock(); /* kept to the end of the process: the thread that shows in-between frames draws no more */
-    rewind_live_close();
+    present_defer_sync(), rewind_live_close();
     np_ui_shutdown();
     if (g_gfx.dropped) port_log("gfx: %u frame(s) dropped in all\n", g_gfx.dropped);
     unsigned n;

@@ -37,6 +37,7 @@ float audio_out_trim(AudioOut *a);                       /* the steady part of t
 u32 audio_out_device_us(AudioOut *a);                  /* the sound the device itself holds beyond the queue (its buffer), in microseconds */
 u64 audio_out_now_ns(void);                             /* the clock the device's play position is judged against */
 
+extern int g_audio_preview_mute; /* rewind_preview.c: what the Scrubber's replay mixes is dropped */
 void audio_set_volume(int percent, int muted);          /* --volume 0..100 and the menu; muted silences every output */
 int audio_volume(void);
 

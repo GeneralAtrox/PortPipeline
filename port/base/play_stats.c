@@ -9,7 +9,9 @@
 #include "base.h"
 #include "console.h"
 #include "perf.h"
+#include "play_window.h"
 #include "play_stats.h"
+#include "play_hitch.h"
 #include "frame_diag.h"
 #include "session.h"
 #include "renderdoc_cap.h"
@@ -21,6 +23,8 @@ static struct {
     u32 hist[PS_BUCKETS];
     volatile u64 worst_us, samples;
 } g_s[SERIES];
+#define MIN_VERDICT_FRAMES 600u
+static u32 g_window_start;
 static volatile u64 g_freq, g_frames, g_first, g_last;
 static u64 g_wait_end, g_draw_start, g_draw_acc, g_xdraw_acc;
 static u64 g_idle, g_idle_start; /* clock ticks of sleep inside the current tick (play_stats_idle), and the one going on */
@@ -83,13 +87,17 @@ int play_stats_option(const char *arg, const char *value)
     return 2;
 }
 
+static void tick_gap(u64 ticks);
+#include "play_timing.h"
+
 /* A tick that took more than two vertical blanks: the game itself ran slow there, which in-between frames hide from the
  * shown rate (the counter shows the game's rate beside it, host_counter.cpp). One line a second at most; the ones in
  * between are counted into the next. */
 static void tick_gap(u64 ticks)
 {
-    u64 us = us_of(ticks), t = now();
-    if (us * (port_console.tick_hz ? port_console.tick_hz : 60u) <= 2000000u) return;
+    u64 us = us_of(ticks);
+    if (us * game_hz() <= 2000000u) return;
+    u64 t = now();
     if (g_gap_logged && t - g_gap_logged < g_freq) {
         g_gaps_more++;
         return;
@@ -136,10 +144,10 @@ void play_stats_wait_slow(int begin)
     g_game_tid = GetCurrentThreadId(); /* a draw on this thread outside the wait is the tick's own (its render) */
     if (begin) {
         /* the work since the last wait ended, its sleeps left out; the first has no start */
-        if (g_wait_end) tick_done(us_of(t - g_wait_end - (g_idle < t - g_wait_end ? g_idle : t - g_wait_end)));
+        if (g_wait_end && !play_stats_capturing()) tick_done(us_of(t - g_wait_end - (g_idle < t - g_wait_end ? g_idle : t - g_wait_end)));
         g_in_wait = 1;
     } else {
-        if (g_wait_end) tick_gap(t - g_wait_end); /* from the end of one wait to the end of the next: one tick */
+        finish_tick(g_wait_end ? t - g_wait_end : 0, t);
         g_wait_end = t;
         g_in_wait = 0;
     }
@@ -154,19 +162,19 @@ void play_stats_idle_slow(int begin)
 
 void play_stats_tick_slow(double ms)
 {
-    if (!g_play_stats && decide() < 0) return;
-    if (ms < 0.0) return;
+    if (ms < 0.0 || (!g_play_stats && decide() < 0)) return;
     g_perf_tick++;
     if (g_perf_on | g_perf_frames) perf_thread(PERF_GAME);
     if (perf_segment_due()) segment_start();
-    g_game_tid = GetCurrentThreadId();
+    g_game_tid = GetCurrentThreadId(), g_wait_end = 0; /* going back to the wait hooks starts them again there */
+    if (play_stats_capturing()) { finish_tick(0, 0); return; }
     if (g_span_tid && g_span_tid == GetCurrentThreadId()) {
         u64 us = (u64)(ms * 1000.0), open = us_of(now() - g_draw_start);
         tick_in_span(us, open < us ? open : us);
     } else {
         tick_done((u64)(ms * 1000.0));
     }
-    tick_gap((u64)(ms * 1000.0 * (double)g_freq / 1000000.0));
+    finish_tick((u64)(ms * (double)g_freq / 1000.0), now());
 }
 
 /* The draw behind a shown frame is the outermost span only: pvr_render runs inside an in-between frame's draw. A span
@@ -183,7 +191,8 @@ static void draw_span(int enter, int native)
     } else if (g_depth && --g_depth == 0) {
         u64 d = now() - g_draw_start;
         g_draw_acc += d;
-        if (!g_draw_in_tick) g_xdraw_acc += d;
+        if (!native && d > g_freq / 10u && GetCurrentThreadId() == g_game_tid) hitch_draw(d);
+        if (!g_draw_in_tick && (native || GetCurrentThreadId() == g_game_tid)) g_xdraw_acc += d;
         g_span_tid = 0;
     }
 }
@@ -229,6 +238,7 @@ void play_stats_shown_slow(void)
     int loading;
     if (!g_play_stats && decide() < 0) return;
     t = now();
+    if (skip_show(t)) return;
     tick = InterlockedExchange(&g_tick_pending, 0);
     loading = g_frames && (u64)InterlockedCompareExchange64(&g_loading_until, 0, 0) >= g_last;
     u32 base = (u32)(uintptr_t)GetModuleHandleW(NULL), by[2]; /* 0: not through gfx_show or gfx_present */
@@ -237,12 +247,15 @@ void play_stats_shown_slow(void)
     if (g_frames) {
         gap = us_of(t - g_last);
         add(FRAME, gap);
-        slots = (gap * PS_AIM_FPS + 500000u) / 1000000u; /* the 144 slots the gap spans, to the nearest: one is on time */
-        if (slots > 1u) *(loading ? &g_late_loading : &g_late) += slots - 1u;
-        u64 slots60 = (gap * PS_BAR_FPS + 500000u) / 1000000u; /* the bar's: slots of 60 */
-        if (slots60 > 1u && !loading) g_late60 += slots60 - 1u;
-        u64 cap = extra_fps() ? extra_fps() : 144u, at_cap = (gap * cap + 500000u) / 1000000u;
-        if (at_cap > 1u && !loading) g_repeat += at_cap - 1u;
+        u32 cap = extra_fps(), hz = game_hz();
+        if (cap && cap < hz) hz = cap;
+        slots = 1u + missed(gap, PS_AIM_FPS, hz);
+        if (loading) g_late_loading += slots - 1u;
+        else {
+            g_late += slots - 1u;
+            g_late60 += missed(gap, hz < PS_BAR_FPS ? hz : PS_BAR_FPS, hz);
+            g_repeat += missed(gap, cap ? cap : PS_AIM_FPS, hz);
+        }
         if (slots > 1u && !loading) { /* which gaps the late slots come from, and whether the tick's work took half of it */
             int k = slots == 2u ? 0 : slots == 3u ? 1 : slots <= 8u ? 2 : 3;
             g_by_gaps[k]++, g_by_late[k] += slots - 1u;
@@ -258,11 +271,12 @@ void play_stats_shown_slow(void)
         }
     } else {
         g_first = t;
+        g_window_start = port_vblank_count();
     }
     add(DRAW, us_of(g_draw_acc));
     make = us_of(g_xdraw_acc) + (tick > 0 ? (u64)tick - 1u : 0u);
     if (loading) g_shown_loading++;
-    else add(MAKE, make);
+    else if (tick > 0 || g_xdraw_acc) add(MAKE, make), play_window_add(make);
     if ((g_perf_on | g_perf_frames) && GetCurrentThreadId() != g_game_tid) perf_thread(PERF_SHOW);
     if (g_perf_frames) /* flags: 1 a loading screen's, 2 the first frame of its tick */
         perf_frame((u32)gap, (u32)make, tick > 0 ? (u32)tick - 1u : 0u, (u32)g_tick_id, (loading ? 1u : 0u) | (tick > 0 ? 2u : 0u),
@@ -289,6 +303,8 @@ void play_stats_restart(void)
 {
     if (g_play_stats <= 0) return;
     memset(g_s, 0, sizeof g_s);
+    hitch_reset();
+    g_window_start = 0;
     g_frames = g_first = g_last = g_wait_end = g_draw_acc = g_xdraw_acc = g_idle = g_idle_start = 0;
     g_draw_start = g_depth ? now() : 0; /* a draw open across the restart counts from here, not from 0 (a 3008 s "make") */
     g_late = g_late60 = g_late_loading = g_shown_loading = g_repeat = 0;
@@ -312,7 +328,7 @@ void play_stats_report(void)
     PortView view;
     char host[MAX_COMPUTERNAME_LENGTH + 1];
     DWORD hn = sizeof host;
-    u64 judged = g_frames - g_shown_loading;
+    u64 judged = g_s[MAKE].samples ? g_frames - g_shown_loading : 0;
     double make99, span = g_frames > 1 ? (double)(g_last - g_first) / (double)g_freq : 0.0;
     perf_report();
     if (g_play_stats <= 0 || g_frames < 2 || span <= 0.0) return;
@@ -333,12 +349,11 @@ void play_stats_report(void)
     int aim = judged && make99 <= PS_AIM_MAKE_MS + 1e-9 && g_late * 1000u <= judged;
     port_log("play verdict: %s at %u fps make_ms p99 %.2f (bar %.2f) late %llu of %llu shown (%.2f per 1000 of %u slots, bar 1); "
              "%u aim %s: make_ms p99 (aim %.2f) late %llu (%.2f per 1000 of %u slots, aim 1); loading %llu shown %llu late "
-             "machine %s\n", !judged ? "none" : bar ? "pass" : "fail", PS_BAR_FPS, make99, PS_MAKE_BAR_MS, g_late60, judged,
-             judged ? (double)g_late60 * 1000.0 / (double)judged : 0.0, PS_BAR_FPS, PS_AIM_FPS, aim ? "met" : "not met",
+             "machine %s\n", judged < MIN_VERDICT_FRAMES ? "none" : bar ? "pass" : "fail", PS_BAR_FPS, make99, PS_MAKE_BAR_MS, g_late60, judged,
+             judged ? (double)g_late60 * 1000.0 / (double)judged : 0.0, PS_BAR_FPS, PS_AIM_FPS, judged < MIN_VERDICT_FRAMES ? "none" : aim ? "met" : "not met",
              PS_AIM_MAKE_MS, g_late, judged ? (double)g_late * 1000.0 / (double)judged : 0.0, PS_AIM_FPS, g_shown_loading,
              g_late_loading, host);
-    /* at any cap, not only 144: a slot of the cap with no new frame is a repeated one (the user, 2026-11-09: "It should
-     * be compatible at any fps") */
+    /* Only slots beyond the expected cadence count as repeats. */
     port_log("play smoothness: cap %u, %llu repeated slot(s) in %llu shown (%.2f per 1000, bar 1)\n", extra_fps(), g_repeat,
              judged, judged ? (double)g_repeat * 1000.0 / (double)judged : 0.0);
     if (g_late) /* where the late slots come from: many short gaps (pacing) or a few long ones (a slow tick) */
@@ -377,6 +392,9 @@ void play_stats_snapshot(PlaySnapshot *p)
     if (frames > 1 && last > first) p->fps = (double)(frames-1) * (double)g_freq / (double)(last-first);
     p->tick = timing(TICK), p->draw = timing(DRAW), p->make = timing(MAKE);
     p->late60 = g_late60, p->late144 = g_late, p->repeat = g_repeat;
-    p->measured = g_s[MAKE].samples != 0;
-    p->pass = p->measured && p->make.p99 <= PS_MAKE_BAR_MS + 1e-9 && p->late60 * 1000 <= g_s[MAKE].samples;
+    p->samples = g_s[MAKE].samples;
+    p->window_start_vblank = g_window_start;
+    u64 judged = frames - g_shown_loading;
+    p->measured = judged >= MIN_VERDICT_FRAMES && p->samples != 0;
+    p->pass = p->measured && p->make.p99 <= PS_MAKE_BAR_MS + 1e-9 && p->late60 * 1000 <= judged;
 }

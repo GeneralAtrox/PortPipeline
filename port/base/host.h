@@ -12,11 +12,15 @@
 extern "C" {
 #endif
 
+/* A console's own shortcut key (host_menu_kbm.cpp): set by a kit option, NULL by default; returns 1 for a key it
+ * takes. A key the game's own keyboard layout binds stays the game's. */
+extern int (*host_console_key)(int scancode, int down);
+
 /* host_phangrade.cpp: Phangrade's game volume (PHANGRADE_SETTINGS), before the sound device opens */
 void host_phangrade_start(void);
 int host_headless(void); /* process-wide, including offscreen UI and scene dumps */
 int host_audio_silent(void); /* --headless or --no-window: a test, whose sound is made and measured but never heard (audio_out.c) */
-enum { AUDIO_MENU = 1, AUDIO_OVERLAY = 2, AUDIO_PAUSE = 4, AUDIO_GAME_MENU = 8 };
+enum { AUDIO_MENU = 1, AUDIO_OVERLAY = 2, AUDIO_PAUSE = 4, AUDIO_GAME_MENU = 8, AUDIO_CAPTURE = 16 };
 void audio_hold(int reason, int on); /* independent host mute reasons, ramped on the device thread */
 
 /* host_stopped.cpp: a console kit's port_exit (and a guest fault's handler) reports its end here, after its log lines and
@@ -33,6 +37,7 @@ void host_stopped(const char *why, int code, int kind);
  * (host_menu.cpp). gfx_pump (gfx.h) is there too. Options: --window full|fit|Nx|WxH, --fps-counter on|off,
  * --pause-unfocused on|off, --mute-unfocused on|off. */
 int host_window_option(const char *arg, const char *value); /* the arguments taken, or 0 */
+void input_devices_init(void); /* live window, after SDL video */
 int host_window_open(const char *title, unsigned *w, unsigned *h, int *fullscreen); /* pixels; 0 on failure */
 int gfx_window_pending(void); /* present_window_later.c: the device is made and its window is not open yet */
 void gfx_pump(void);                                         /* window events: closing, resizing, full screen, F9, pausing while unfocused */
@@ -43,6 +48,15 @@ void gfx_lock_on(void);
 void gfx_lock(void);
 void gfx_unlock(void);
 void gfx_lock_present_thread(void); /* called by that thread, once */
+/* present_defer.c (--present-defer): that thread's Present waits for the GPU holding no lock */
+int present_defer_option(const char *arg, const char *value);
+int present_defer_buffers(void);
+void present_defer_arm(void);    /* that thread, once */
+int present_defer(int on_present_thread); /* present.c, holding gfx_lock: 1 if this frame's Present is deferred */
+int present_defer_due(void);
+void present_defer_drop(void);
+void present_defer_finish(void); /* that thread, holding no lock */
+void present_defer_line(double secs);
 int gfx_on_present_thread(void);
 void gfx_lock_waits(unsigned *n, unsigned long long *us); /* the game's thread's waits for the lock so far, in us */
 int gfx_lock_wanted(void);          /* the game's thread is waiting for the lock: that thread lets it have it */

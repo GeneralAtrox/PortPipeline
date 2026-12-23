@@ -9,7 +9,8 @@ typedef struct Timing { double p50, p99, worst; } Timing;
 typedef struct PlaySnapshot {
     Timing make, tick, draw;
     double fps;
-    u64 late60, late144, repeat;
+    u64 late60, late144, repeat, samples;
+    u32 window_start_vblank;
     int measured, pass;
 } PlaySnapshot;
 typedef struct LockSnapshot {
@@ -44,6 +45,8 @@ void frame_diag_truncate(u32 vb);
 void frame_diag_json(struct Json *j, int age, const char *bmp);
 const FrameInfo *frame_history(int age, const u32 **rgba);
 const FrameInfo *frame_recent(const u32 **rgba); /* the newest completed thumbnail, every frame (live_agent_tap.c) */
+const FrameInfo *frame_diag_recent(int age, const u32 **rgba); /* the last 16 frames, every one; age 0 the newest */
+const FrameInfo *frame_diag_recent_at(u32 vb, int dir, const u32 **rgba); /* the one at vb; dir -1, 1: next to it */
 int frame_history_count(void);
 void frame_history_hold(int on); /* keep the selected F6 timeline stable during live play */
 size_t frame_history_bytes(void);

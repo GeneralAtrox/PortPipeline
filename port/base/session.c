@@ -26,6 +26,7 @@
 #include "session.h"
 #include "qa_trace.h"
 #include "netplay.h"
+#include "rewind_preview.h"
 #include "session_priv.h"
 #if __has_include("port_config.h")
 #include "port_config.h" /* game.json session_ahead */
@@ -35,7 +36,6 @@
 #endif
 
 #define MAX_BYTES (256u << 20) /* recording stops past this much (hours of play) */
-#define SAVE_NAME 32u
 typedef struct PadEntry {
     u32 read, vblank, buttons;
     u8 l, r;
@@ -138,6 +138,7 @@ void session_pad(HostPad *pad)
             memcpy(&pe, session_play[PAD].p + session_play[PAD].at, sizeof pe);
             if (pe.read > read) break;
             session_take(PAD, sizeof pe);
+            if (pe.vblank != vb && g_scrub_replaying) rewind_preview_fail("the replay fell out of step with the recorded input");
             if (pe.vblank != vb && !g_out_of_step++)
                 port_log("session: replay out of step at pad read %u: recorded at vertical blank %u, now %u\n", read,
                          pe.vblank, vb);
@@ -321,17 +322,6 @@ int session_note_replayed(const char *name, void *buf, u32 size)
     return 1;
 }
 
-int port_play_option(const char *name, int live)
-{
-    char note[SAVE_NAME] = "*option-";
-    s32 v = live;
-    strncat_s(note, sizeof note, name, _TRUNCATE);
-    if (session_note_replayed(note, &v, sizeof v) && v != live)
-        port_log("session: %s is %d in the recording (%d in this run): the recording's is used\n", name, (int)v, live);
-    session_save_read(note, &v, sizeof v, 1);
-    return v;
-}
-
 void session_save_read(const char *name, const void *buf, u32 size, int got)
 {
     u8 h[SAVE_NAME + 8u] = {0};
@@ -348,23 +338,31 @@ u32 session_reads(void) { return g_reads; }
 int session_replaying(void) { return g_session_replay; }
 
 /* Words a recording keeps at its header's end, for what a game's play had on that its old recordings did not. */
-#define MARKS 256u
 char session_marks[MARKS];
-char session_header[4096];
+char session_header[SESSION_HEADER];
 
 void session_mark(const char *word)
 {
     if (np_silent() && !session_inputs_deferred()) return;
-    strncat_s(session_marks, MARKS, " mark=", _TRUNCATE);
-    strncat_s(session_marks, MARKS, word, _TRUNCATE);
+    size_t used = strlen(session_marks);
+    if (strlen(word) + sizeof " mark=" > MARKS - used) {
+        port_log("session: no space for mark %s, recording incomplete\n", word);
+        g_full = 1;
+        return;
+    }
+    sprintf_s(session_marks + used, MARKS - used, " mark=%s", word);
 }
 
-int session_marked(const char *word)
+/* session_preview.c: a preview swaps the replay's whole state for its own, and back. */
+void session_play_swap(SessionPlayState *s)
 {
-    char want[64];
-    snprintf(want, sizeof want, " mark=%s", word);
-    return strstr(session_header, want) != NULL;
+    SessionPlayState was = {g_session_replay, g_ended, g_out_of_step, g_until, session_play_reads, g_play_timer, g_timer_live, g_play_pad};
+    g_session_replay = s->replay, g_ended = s->ended, g_out_of_step = s->out_of_step, g_until = s->until;
+    session_play_reads = s->reads, g_play_timer = s->timer, g_timer_live = s->timer_live, g_play_pad = s->pad;
+    *s = was;
 }
+
+void session_play_seek(const SessionCursor *c) { g_reads = c->reads, g_play_timer = c->timer, g_play_pad = c->last, g_out_of_step = 0; }
 
 void session_cursor(SessionCursor *c)
 {
@@ -373,10 +371,15 @@ void session_cursor(SessionCursor *c)
     c->marks = (u32)strlen(session_marks), c->timer = g_timer_last, c->last = g_last;
     session_other_cursor(c, NULL);
     session_events_cursor(c, NULL);
+    if (g_scrub_replaying) session_preview_cursor(c, g_play_timer, &g_play_pad);
 }
 
 void session_truncate(const SessionCursor *c)
 {
+    if (g_scrub_replaying) { /* the live recording is only read */
+        session_preview_from(c);
+        return;
+    }
     for (int i = 0; i < ALL; i++) session_rec[i].n = c->len[i];
     g_bytes = c->bytes, g_reads = c->reads, g_full = c->full;
     session_marks[c->marks] = 0, g_timer_last = c->timer, g_last = c->last;

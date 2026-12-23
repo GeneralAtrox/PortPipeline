@@ -239,12 +239,15 @@ static void nap_until(u64 due)
     while (now_us() < due) SwitchToThread(); /* not the tick: the thread that shows frames waits for its time */
 }
 
+static void cpu_shown(void) { g_ck_shown++; play_stats_shown(); }
 static DWORD WINAPI show_thread(void *arg)
 {
     u64 due = 0;
     u32 seen = 0;
     (void)arg;
     gfx_lock_present_thread();
+    present_defer_arm();
+    present_defer_cpu(cpu_shown);
     WaitForSingleObject(g_wake, INFINITE);
     for (;;) {
         if (gfx_present_pending()) { /* its Present would have waited for the display (base/present.c): again, no lock held between tries */
@@ -293,9 +296,9 @@ static DWORD WINAPI show_thread(void *arg)
         /* No swap chain offscreen. Model a driver stalling inside Present. */
         if (g_gfx.headless && gfx_present_stall_us()) pace_sleep_us(gfx_present_stall_us());
         play_stats_draw(0);
-        g_ck_shown += g_show != NULL;
-        play_stats_shown();
+        if (g_show && !present_defer_due()) cpu_shown();
         gfx_unlock();
+        present_defer_finish();
     }
 }
 

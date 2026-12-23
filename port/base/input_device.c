@@ -1,5 +1,5 @@
 /* The host's gamepads and joysticks for input.c (split from it at the 400-line cap, no change in behaviour): SDL's
- * gamepad side, the open devices (looked for about once a second, so one plugged in later is picked up; each opened
+ * gamepad side, the open devices (opened at window start and in a worker on hotplug; each opened
  * is logged, one that will not open is logged once), rumble, and which modern buttons a player's controllers have.
  * Which player a device is, and reading it, stay in input.c. */
 #include <stdio.h>
@@ -12,8 +12,6 @@
 #ifndef PORT_PADS
 #define PORT_PADS HOST_GAME_PADS
 #endif
-
-#define FIND_EVERY 60u /* reads between looks for newly connected devices */
 
 HostDevice g_dev[MAX_DEVICES];
 int g_dev_n;
@@ -28,22 +26,23 @@ int port_game_max_pads_default(void) { return PORT_PADS; }
 #endif
 static SDL_JoystickID g_failed[MAX_DEVICES]; /* devices that would not open, logged once */
 static int g_failed_n;
-static int g_sdl = -1; /* -1 not tried, 0 no host devices, 1 gamepads and keyboard */
-static u32 g_reads;
+static SDL_AtomicInt g_sdl, g_changed, g_scan; /* scan: 0 idle, 1 worker owns batch, 2 ready */
+static HostDevice g_batch[MAX_DEVICES];
+static SDL_JoystickID g_known[MAX_DEVICES];
+static int g_known_n, g_batch_n;
 static int g_rumble = 1; /* --rumble on|off, and the host's menu */
 
 void input_set_rumble(int on) { g_rumble = on; }
 
 int input_rumble(void) { return g_rumble; }
 
-int input_sdl_ready(void)
+int input_sdl_ready(void) { return SDL_GetAtomicInt(&g_sdl); }
+/* Watch the queue so a modal event loop cannot swallow a reconnect. */
+static bool SDLCALL hotplug(void *unused, SDL_Event *event)
 {
-    if (g_sdl < 0 && !SDL_WasInit(SDL_INIT_VIDEO) && gfx_window_pending()) return 0; /* the window (and SDL's video) opens later */
-    if (g_sdl < 0) {
-        g_sdl = SDL_WasInit(SDL_INIT_VIDEO) != 0 && SDL_InitSubSystem(SDL_INIT_GAMEPAD);
-        if (!g_sdl) port_log("input: no host devices (headless or no SDL gamepad support): scripted input only\n");
-    }
-    return g_sdl;
+    (void)unused;
+    if (event->type == SDL_EVENT_JOYSTICK_ADDED) SDL_SetAtomicInt(&g_changed, 1);
+    return true;
 }
 
 static int device_connected(const HostDevice *d)
@@ -51,13 +50,12 @@ static int device_connected(const HostDevice *d)
     return d->pad ? SDL_GamepadConnected(d->pad) : SDL_JoystickConnected(d->joy);
 }
 
-static void open_device(SDL_JoystickID id, int pads_max)
+static void open_device(SDL_JoystickID id)
 {
-    HostDevice *d = &g_dev[g_dev_n];
+    HostDevice *d = &g_batch[g_batch_n];
     const char *name = SDL_GetJoystickNameForID(id);
     d->id = id;
     d->joy = NULL;
-    d->player = pads_max == 1 ? 0 : NO_PLAYER;
     d->seen = d->live = 0;
     if ((d->pad = SDL_IsGamepad(id) ? SDL_OpenGamepad(id) : NULL) == NULL) d->joy = SDL_OpenJoystick(id);
     if (!d->pad && !d->joy) {
@@ -72,12 +70,51 @@ static void open_device(SDL_JoystickID id, int pads_max)
              SDL_GetJoystickVendorForID(id), SDL_GetJoystickProductForID(id),
              SDL_IsJoystickVirtual(id) ? ", virtual" : "");
     port_log("input: %s, device %u\n", d->desc, (unsigned)id);
-    g_dev_n++;
+    g_batch_n++;
 }
 
-/* Drops disconnected devices; every FIND_EVERY reads opens any gamepad or joystick not open yet. */
+/* Only the reader owns g_dev and player assignment. The worker sees a
+ * snapshot of IDs and publishes all handles together, including failures.
+ * Never wait for enumeration or open in host_pads_read. */
+static int SDLCALL discover(void *unused)
+{
+    int n = 0;
+    SDL_JoystickID *ids = SDL_GetJoysticks(&n);
+    (void)unused;
+    g_batch_n = 0;
+    for (int i = 0; ids && i < n && g_known_n + g_batch_n < MAX_DEVICES; i++) {
+        int known = 0;
+        for (int k = 0; k < g_known_n; k++) known |= g_known[k] == ids[i];
+        for (int k = 0; k < g_failed_n; k++) known |= g_failed[k] == ids[i];
+        if (!known) open_device(ids[i]);
+    }
+    SDL_free(ids);
+    SDL_SetAtomicInt(&g_scan, 2);
+    return 0;
+}
+
+void input_devices_init(void)
+{
+    if (input_sdl_ready()) return;
+    if (!SDL_InitSubSystem(SDL_INIT_GAMEPAD)) {
+        port_log("input: cannot start gamepads: %s\n", SDL_GetError());
+        return;
+    }
+    pad_virtual_init();
+    SDL_AddEventWatch(hotplug, NULL);
+    discover(NULL); /* initial devices ready for the first read, even with a delayed window */
+    SDL_SetAtomicInt(&g_sdl, 1);
+}
+
 void input_scan_devices(int pads_max)
 {
+    if (SDL_GetAtomicInt(&g_scan) == 2) {
+        for (int i = 0; i < g_batch_n; ++i) {
+            g_batch[i].player = pads_max == 1 ? 0 : NO_PLAYER;
+            g_dev[g_dev_n++] = g_batch[i];
+        }
+        SDL_SetAtomicInt(&g_scan, 0);
+    }
     for (int i = 0; i < g_dev_n;) {
         HostDevice *d = &g_dev[i];
         if (device_connected(d)) {
@@ -88,18 +125,18 @@ void input_scan_devices(int pads_max)
         if (d->pad) SDL_CloseGamepad(d->pad);
         else SDL_CloseJoystick(d->joy);
         *d = g_dev[--g_dev_n];
+        SDL_SetAtomicInt(&g_changed, 1);
     }
-    if (g_reads++ % FIND_EVERY) return;
-    int n = 0;
-    SDL_JoystickID *ids = SDL_GetJoysticks(&n);
-    if (g_reads == 1) port_log("input: %d gamepad or joystick device(s) connected\n", ids ? n : 0);
-    for (int i = 0; ids && i < n && g_dev_n < MAX_DEVICES; i++) {
-        int known = 0;
-        for (int k = 0; k < g_dev_n; k++) known |= g_dev[k].id == ids[i];
-        for (int k = 0; k < g_failed_n; k++) known |= g_failed[k] == ids[i];
-        if (!known) open_device(ids[i], pads_max);
+    if (SDL_GetAtomicInt(&g_scan) || !SDL_SetAtomicInt(&g_changed, 0)) return;
+    g_known_n = g_dev_n;
+    for (int i = 0; i < g_dev_n; ++i) g_known[i] = g_dev[i].id;
+    SDL_SetAtomicInt(&g_scan, 1);
+    SDL_Thread *worker = SDL_CreateThread(discover, "pad discovery", NULL);
+    if (worker) SDL_DetachThread(worker);
+    else {
+        SDL_SetAtomicInt(&g_scan, 0);
+        SDL_SetAtomicInt(&g_changed, 1);
     }
-    SDL_free(ids);
 }
 
 int input_device_count(void) { return g_dev_n; }

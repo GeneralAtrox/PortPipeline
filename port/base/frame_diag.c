@@ -8,6 +8,7 @@
 #include "session.h"
 #include "rewind.h"
 #include "rewind_limits.h"
+#include "rewind_preview.h"
 
 void (*console_telemetry)(ConsoleTelemetry *, Json *);
 typedef struct Meta {
@@ -50,11 +51,28 @@ const FrameInfo *frame_history(int age, const u32 **rgba)
     return s ? &s->meta.info : NULL;
 }
 
-const FrameInfo *frame_recent(const u32 **rgba)
+const FrameInfo *frame_recent(const u32 **rgba) { return frame_diag_recent(0, rgba); }
+
+/* The last RECENT frames are kept one by one, between the timeline's 10 Hz samples. */
+const FrameInfo *frame_diag_recent(int age, const u32 **rgba)
 {
-    Sample *s = recent && used ? &recent[(head + RECENT - 1) % RECENT] : NULL;
+    Sample *s = recent && age >= 0 && (unsigned)age < used ? &recent[(head + 2 * RECENT - 1 - (unsigned)age) % RECENT] : NULL;
     if (rgba) *rgba = s ? s->rgba : NULL;
     return s ? &s->meta.info : NULL;
+}
+
+/* The recent frame presented at vb, or with dir -1 or 1 the nearest one before or after it. */
+const FrameInfo *frame_diag_recent_at(u32 vb, int dir, const u32 **rgba)
+{
+    int found = -1;
+    for (int i = 0; i < (int)used; i++) {
+        u32 at_vb = frame_diag_recent(i, NULL)->vb;
+        if (dir ? dir < 0 ? at_vb < vb : at_vb > vb : at_vb == vb) {
+            found = i;
+            if (dir <= 0) break; /* newest first: the first one before vb is the nearest */
+        }
+    }
+    return frame_diag_recent(found, rgba);
 }
 
 void frame_history_fields(int age)
@@ -96,6 +114,7 @@ void frame_diag_shutdown(void)
 
 void frame_diag_truncate(u32 vb)
 {
+    if (g_scrub_replaying) return; /* a preview's restores leave the timeline alone */
     while (vused && (!vb || (!at(0)->meta.info.visual_only && at(0)->meta.info.vb > vb))) {
         vhead = (vhead + SCRUB_FRAMES - 1) % SCRUB_FRAMES;
         vused--;

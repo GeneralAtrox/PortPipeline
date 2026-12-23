@@ -13,6 +13,7 @@
 #include <SDL3/SDL.h>
 #include <windows.h>
 #include "base.h"
+#include "input_priv.h"
 #include "console.h"
 
 #define VPAD_MAGIC 0x44415056u /* "VPAD" */
@@ -80,12 +81,14 @@ static int ready(void)
     return g_joy != NULL;
 }
 
+void pad_virtual_init(void) { if (g_name[0]) (void)ready(); }
+
 /* From host_pads_read before the devices are scanned: the driver's buttons and sticks onto the SDL device, and the
  * vertical blank back to the driver. */
 void pad_virtual_tick(void)
 {
     u32 b;
-    if (!g_name[0] || !ready()) return;
+    if (!g_joy) return;
     b = g_shm->buttons;
     for (size_t i = 0; i < sizeof g_map / sizeof g_map[0]; i++)
         SDL_SetJoystickVirtualButton(g_joy, (int)g_map[i].button, (b & g_map[i].bit) != 0);

@@ -97,7 +97,7 @@ void frame_metrics(Json *j, const FrameInfo *f, u32 source, const u32 **pix)
         s->peak > 1 || s->clipped ? "AUDIO_CLIPPING" : NULL,
         s->gaps || f->kit.underruns ? "AUDIO_UNDERRUN" : NULL,
         l->pct > 10 ? "GFX_LOCK_CONTENTION" : NULL,
-        p->make.p99 > 16.67 + 1e-9 ? "FRAME_PACING_MISS" : NULL
+        p->measured && p->make.p99 > 16.67 + 1e-9 ? "FRAME_PACING_MISS" : NULL
     };
     json_put(j, ",\n  \"anomalies\":[");
     int comma = 0;
@@ -115,6 +115,7 @@ void frame_metrics(Json *j, const FrameInfo *f, u32 source, const u32 **pix)
         json_f(j, "%.3f", 100.0*flips/THUMB_PIXELS);
     } else json_put(j, "null");
     json_f(j, "},\n  \"telemetry\":{\"shown_fps\":%.2f,\"fixed_clock\":%s", p->fps, host_fixed_clock() ? "true" : "false");
+    json_f(j, ",\"make_samples\":%llu,\"window_start_vblank\":%u", p->samples, p->window_start_vblank);
     timing(j, "make", p->make);
     timing(j, "tick", p->tick);
     timing(j, "draw", p->draw);

@@ -93,6 +93,15 @@ typedef struct ConsoleRewindOps {
     void (*discard)(void); /* release a provider-owned ring on disable */
 } ConsoleRewindOps;
 extern const ConsoleRewindOps *console_rewind_ops;
+/* Optional: rebuilding any frame of the history for the Scrubber, without changing the history or the live game
+ * (rewind_preview.h has the sequence). Called while the game is parked at the console's safe place. */
+typedef struct ConsoleScrubOps {
+    int (*preview_begin)(void);               /* save the live machine; 0 if it cannot be */
+    int (*preview_seek)(u64 target_vblank);   /* restore a checkpoint at least REWIND_PREVIEW_LEAD blanks before it; 0: none */
+    void (*preview_end)(int commit);          /* restore the live machine; commit: a rewind to a checkpoint follows */
+    u64 (*preview_bounds)(u64 *oldest_vb, u64 *newest_vb); /* the usable checkpoints: how many, the first one's blank and the live one */
+} ConsoleScrubOps;
+extern const ConsoleScrubOps *console_scrub_ops; /* NULL: older frames keep their thumbnails */
 void console_scene_extra(struct Json *j);
 /* Arguments the replay command needs beyond the base's (the disc, --vmu, ...): each starts with a space; after is 0
  * before "--replay" and 1 after "--warp" (scene_carry copies this run's option). */
@@ -246,7 +255,7 @@ int console_install(const char *image, const char *work, const char *assets);
 /* install.c: work\installation.json {"version", "assets"} (assets relative to work), written last; 0, or 1 (logged). */
 int port_install_record(const char *work, const char *assets);
 int port_verify_assets(const char *assets);                  /* --verify-assets: check the image in assets */
-int port_find_image(const char *dir, char *out, size_t cap); /* the disc image in dir (or a folder below) */
+int port_find_image(const char *dir, char *out, size_t cap); /* the disc image (or setup's image.bin) in dir or a folder below */
 /* Is image this console's game? 0 yes; 4 missing or unreadable; 5 another game or region (say why with port_log; the
  * base has already checked that the image's listed track files exist). base/install.c does the rest of the contract. */
 int console_check_image(const char *image);

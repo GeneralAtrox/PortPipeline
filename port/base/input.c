@@ -27,7 +27,7 @@
  * The devices themselves (opening, dropping, rumble) are input_device.c.
  * Headless runs (no SDL video) read only the script. Every player and the right sticks are recorded and replayed
  * (session.c: player 1's pad, then session_pad_other for players 2..8 and the right sticks).
- * Everything runs on the game thread, which pumps the events. */
+ * Only discovery runs off the reader thread. */
 #include <stdlib.h>
 #include <string.h>
 #include <SDL3/SDL.h>
@@ -40,6 +40,7 @@
 #include "live_agent_ipc.h"
 #include "game_log.h"
 #include "input_priv.h"
+#include "play_hitch.h"
 
 #define DIRS (HOST_PAD_UP | HOST_PAD_DOWN | HOST_PAD_LEFT | HOST_PAD_RIGHT)
 #define STICK_DEAD 12  /* of 128: a worn host stick's centring noise (the Dreamcast pad reports raw values) */
@@ -283,6 +284,7 @@ static void events_read(void)
 
 u32 host_pads_read(HostPad pad[HOST_PADS])
 {
+    u64 started = hitch_begin();
     PadState s[HOST_PADS] = {0};
     const int cap = port_pads_max(); /* --pads, else the game's count (port_game_max_pads) */
     const u32 n = cap > HOST_GAME_PADS ? (u32)cap : (u32)HOST_GAME_PADS; /* players 1..4, or as many as the cap */
@@ -351,6 +353,7 @@ u32 host_pads_read(HostPad pad[HOST_PADS])
     game_log_pads(pad, connected);
     memcpy(g_pads, pad, sizeof g_pads);
     g_pads_on = connected;
+    hitch_end(HT_INPUT, started);
     return connected;
 }
 

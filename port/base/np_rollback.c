@@ -5,7 +5,7 @@
 #include "session_priv.h"
 
 static __declspec(thread) int silent;
-int np_silent(void) { return silent; }
+int np_silent(void) { return silent || g_scrub_replaying; } /* a Scrubber preview is a replay nobody hears or sees */
 
 static void *capture(void *ctx, uint32_t tick, size_t *bytes)
 {

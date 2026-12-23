@@ -6,6 +6,7 @@
 #include <stdlib.h>
 #include <string.h>
 #include "present.h"
+#include "wide_check.h"
 #include "console.h"
 #include "host.h"
 #include "show_count.h"
@@ -43,10 +44,12 @@ int gfx_present_nowait_wanted(void) { return !g_nowait_off; }
 int gfx_option(const char *arg, const char *value)
 {
     int n = console_present_option(arg, value);
+    if (!n) n = wide_check_option(arg, value);
     if (n) return n;
     if (!strcmp(arg, "--headless") || !strcmp(arg, "--no-window")) return g_gfx.headless = 1;
     if (!strcmp(arg, "--warp")) return g_gfx.warp = 1;
     if (!strcmp(arg, "--present-stall-us") && value) return g_stall_us = (unsigned)strtoul(value, NULL, 10), 2;
+    if (present_defer_option(arg, value)) return 2;
     if (!strcmp(arg, "--present-nowait") && value) return g_nowait_off = !strcmp(value, "off"), 2;
     if (!strcmp(arg, "--vsync") && value) {
         g_gfx.vsync = strcmp(value, "off") != 0;
@@ -150,7 +153,7 @@ int gfx_make_swap_chain(IDXGIFactory2 *factory)
     d.Format = DXGI_FORMAT_R8G8B8A8_UNORM;
     d.SampleDesc.Count = 1;
     d.BufferUsage = DXGI_USAGE_RENDER_TARGET_OUTPUT;
-    d.BufferCount = 2;
+    d.BufferCount = present_defer_buffers(); /* 3 with --present-defer on: a Present need not wait for the shown buffer */
     d.SwapEffect = DXGI_SWAP_EFFECT_FLIP_DISCARD;
     /* waitable: a present never has to block the game (gfx_show drops a frame instead) */
     d.Flags = (tearing ? DXGI_SWAP_CHAIN_FLAG_ALLOW_TEARING : 0u) | DXGI_SWAP_CHAIN_FLAG_FRAME_LATENCY_WAITABLE_OBJECT;

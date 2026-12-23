@@ -9,7 +9,7 @@ int session_write_prefix(const char *path, const char *header, const SessionCurs
 {
     FILE *f = NULL;
     u32 head = (u32)strlen(header), len = head + c->marks;
-    if (c->full || fopen_s(&f, path, "wb") || !f) return 0;
+    if (c->full || c->marks >= MARKS || len >= SESSION_HEADER || fopen_s(&f, path, "wb") || !f) return 0;
     int ok = fwrite("PORTREC1", 8, 1, f) == 1 && fwrite(&len, 4, 1, f) == 1 && fwrite(header, 1, head, f) == head &&
              fwrite(session_marks, 1, c->marks, f) == c->marks;
     for (int s = 0; s < SECTIONS && ok; s++)
@@ -35,6 +35,7 @@ int session_load(const char *path)
     ok = fread(magic, 8, 1, f) == 1 && !memcmp(magic, "PORTREC1", 8) && fread(&len, 4, 1, f) == 1;
     if (ok) {
         u32 keep = len < sizeof session_header - 1u ? len : (u32)sizeof session_header - 1u;
+        session_header[keep] = 0;
         ok = (!keep || fread(session_header, keep, 1, f) == 1) && fseek(f, (long)(len - keep), SEEK_CUR) == 0;
     }
     for (int s = 0; s < SECTIONS && ok; s++) {
@@ -58,4 +59,15 @@ int session_load(const char *path)
              session_play_reads, end_vblank, session_play[TIMER].n, session_play[RTC].n / (u32)sizeof(HostTime),
              session_play[OTHERS].n / (u32)sizeof(OtherEntry));
     return 1;
+}
+
+int session_marked(const char *word)
+{
+    size_t n = strlen(word);
+    const char *p = session_header;
+    while ((p = strstr(p, " mark=")) != NULL) {
+        p += sizeof " mark=" - 1u;
+        if (!strncmp(p, word, n) && (!p[n] || p[n] == ' ')) return 1;
+    }
+    return 0;
 }

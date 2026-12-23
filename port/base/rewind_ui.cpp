@@ -1,15 +1,18 @@
 // Like the level editor, owns the window and the immediate context only
 // while play is paused. The headless shot exercises the same ImGui button.
 #include <cstdio>
+#include <algorithm>
 #include <cstring>
 #include <SDL3/SDL.h>
 #include "third_party/imgui/imgui.h"
 #include "third_party/imgui/imgui_impl_dx11.h"
 #include "third_party/imgui/imgui_impl_sdl3.h"
 #include "rewind_view.hpp"
+#include "scrub_pick.h"
 #include "present.h"
 #include "frame_diag.h"
 #include "rewind.h"
+#include "rewind_preview.h"
 #include "netplay_ui.h"
 #include "settings_ui.hpp"
 #include "host_internal.hpp"
@@ -42,7 +45,10 @@ struct Scrub {
         if (FAILED(g_gfx.dev->CreateTexture2D(&d, nullptr, &dst))) return false;
         HRESULT hr = g_gfx.dev->CreateRenderTargetView(dst, nullptr, &offscreen);
         dst->Release();
-        view.index = 0;
+        view.index = 0; // the oldest frame, as the headless shot always showed
+        int age = scrub_pick_shot_age();
+        if (scrub_pick_headless_wanted() && age < 0) age = 0;
+        if (age >= 0) view.index = std::max(0, frame_history_count() - 1 - age);
         return SUCCEEDED(hr);
     }
 };
@@ -137,6 +143,12 @@ static void overlay(void *window, void (*event)(const void *), const char *shot,
         ImGui_ImplSDL3_Shutdown();
     }
     ImGui::DestroyContext();
+}
+
+// A preview asked for from Pause ran the game to a safe point first: it goes back to Pause.
+extern "C" void rewind_repause(void)
+{
+    if (!host_headless() && !host::manual_pause()) host::toggle_pause();
 }
 
 extern "C" void rewind_ui(void *window, void (*event)(const void *), const char *shot)

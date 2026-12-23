@@ -12,6 +12,8 @@
 #include "save_state.h"
 #include "game_log.h"
 
+extern "C" int (*host_console_key)(int scancode, int down) = nullptr; // host.h
+
 namespace controls {
 namespace {
 constexpr int altEnter = SDL_SCANCODE_COUNT;
@@ -123,6 +125,7 @@ bool event(const SDL_Event &e)
         int code = key_code(e);
         if (down && host_text_active() && code != altEnter && (code < SDL_SCANCODE_F1 || code > SDL_SCANCODE_F12)) return false;
         if (down && host::agent_hotkey(e.key.scancode, e.key.mod)) return true; // Ctrl+Shift+A / S: local agents
+        if (host_console_key && !input_kbm_get(source(code)) && host_console_key(code, down)) return true;
         if (!down && speedKey && (hot[Speed].key == e.key.scancode ||
             (hot[Speed].key == altEnter && (e.key.scancode == SDL_SCANCODE_RETURN || e.key.scancode == SDL_SCANCODE_KP_ENTER))))
             speedKey = false, speed_sync();

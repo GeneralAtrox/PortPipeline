@@ -1,6 +1,8 @@
 /* The port's log: every line goes to stdout and to port.log. Other processes may read port.log while the port
  * writes it (Phangrade sends new lines to co-op partners), so it is shared for reading and flushed each line. */
+#include <direct.h>
 #include <share.h>
+#include <stdio.h>
 #include <stdarg.h>
 #include <string.h>
 #include "base.h"
@@ -13,10 +15,27 @@ static size_t g_early_n;
 
 const char *port_log_path(void) { return g_path; }
 
+/* The log's folder, made if it is missing: a Start .bat that names logs\\play.log in a fresh folder lost a whole play
+ * session's log (MechAssault try build 3, 2026-12-21: the folder was never made, _fsopen failed and nothing said so). */
+static void make_folders(const char *path)
+{
+    char d[520];
+    strncpy_s(d, sizeof d, path, _TRUNCATE);
+    for (char *c = d + 1; *c; c++) {
+        if ((*c != '\\' && *c != '/') || c[-1] == ':') continue;
+        char k = *c;
+        *c = 0;
+        _mkdir(d); /* one that is there already fails harmlessly */
+        *c = k;
+    }
+}
+
 void port_log_open(const char *path)
 {
     strncpy_s(g_path, sizeof g_path, path, _TRUNCATE);
     g_port_log = _fsopen(path, "w", _SH_DENYWR); /* fopen_s would open it exclusively */
+    if (!g_port_log && path[0]) make_folders(path), g_port_log = _fsopen(path, "w", _SH_DENYWR);
+    if (!g_port_log && path[0]) fprintf(stderr, "port: cannot write the log %s: this run has no log\n", path);
     if (g_port_log && g_early_n) {
         fputs(g_early, g_port_log);
         fflush(g_port_log);

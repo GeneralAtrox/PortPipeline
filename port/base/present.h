@@ -32,7 +32,8 @@
 /* Draws are serialized by the immediate context. Keep counting when the
  * optional work report is off. Stand-alone renderer tools use this header too. */
 __declspec(selectany) volatile u64 g_present_draws = 0;
-#define WORK_D3D(id, n, call) ((void)((id) == WC_DRAWS && (++g_present_draws)), work_add((id), (n)), (call))
+__declspec(selectany) volatile u64 g_present_copies = 0;
+#define WORK_D3D(id, n, call) ((void)((id) == WC_DRAWS && (++g_present_draws)), (void)((id) == WC_GPU_COPIES && (++g_present_copies)), work_add((id), (n)), (call))
 #define ID3D11DeviceContext_Draw(c, n, s) WORK_D3D(WC_DRAWS, 1, (c)->lpVtbl->Draw(c, n, s))
 #define ID3D11DeviceContext_DrawIndexed(c, n, s, b) WORK_D3D(WC_DRAWS, 1, (c)->lpVtbl->DrawIndexed(c, n, s, b))
 #define ID3D11DeviceContext_DrawInstanced(c, n, i, s, si) WORK_D3D(WC_DRAWS, 1, (c)->lpVtbl->DrawInstanced(c, n, i, s, si))
@@ -111,6 +112,15 @@ void gfx_lock_on(void);
 void gfx_lock(void);
 void gfx_unlock(void);
 void gfx_lock_present_thread(void); /* called by that thread, once */
+/* present_defer.c (--present-defer): that thread's Present waits for the GPU holding no lock */
+void present_defer_arm(void);
+void present_defer_cpu(void (*shown)(void));
+void present_defer_sync(void); /* under gfx_lock, before taking over the swap chain */
+void present_defer_flip(void); /* under gfx_lock, may release it around a CPU flip */
+void present_cpu_line(double secs);
+int present_defer_due(void);
+void present_defer_finish(void);
+void present_defer_line(double secs);
 int gfx_on_present_thread(void);
 int gfx_lock_wanted(void);          /* the game's thread is waiting for the lock: that thread lets it have it */
 unsigned gfx_present_stall_us(void); /* --present-stall-us (present_device.c) */
@@ -128,6 +138,8 @@ f32 port_widescreen(void);            /* the frame's width and height over the s
 f32 port_tallscreen(void);
 int port_wide_cull_begin(u32 viewport, f32 saved[4]); /* game.json wide_cull: the viewport is the frame for one call */
 void port_wide_cull_end(u32 viewport, const f32 saved[4]);
+int port_wide_cull_fn_begin(u32 fn, u32 viewport, f32 saved[4]); /* the cull search's wrappers: fn's own switch */
+int port_wide_cull_only(const char *list); /* --wide-cull-only A,B,...: the search widens only these */
 int port_shape_chosen(void);          /* 0 only in a check at its original 4:3: a picture upgrade that also applies to a chosen 4:3 asks this */
 void gfx_set_border(u32 argb);        /* the colour around the picture (the console's border colour) */
 u32 gfx_border(void);                 /* that colour */
@@ -141,6 +153,7 @@ int gfx_capture_rgb(u8 *rgb, u32 w, u32 h); /* the frame sampled to w x h top-do
 void present_show(void);              /* the frame onto the window; a frame the display will not take is dropped */
 void gfx_present_nowait(int on);      /* --present-thread's thread is up: a Present that would wait is made again by it */
 int gfx_present_pending(void);        /* a frame whose Present would have waited is in the back buffer */
+int gfx_present_made(void); /* with exclusive swap-chain access, 1 if a frame was queued */
 int gfx_present_retry(void);          /* that thread, holding no lock: presents it if it can; 1 if it still waits */
 double gfx_presented_fps(void);       /* the last 5 s readout of frames presented a second */
 void gfx_shutdown(void);

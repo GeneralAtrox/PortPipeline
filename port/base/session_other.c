@@ -16,7 +16,7 @@ int session_pad_other(int player, HostPad *pad, s8 rs[2], int connected)
     u32 read = session_reads() ? session_reads() - 1u : 0u; /* session_pad has counted this read */
     if (player < 0 || player >= OTHERS_MAX) return connected;
     if (player == 0) connected = 1;
-    if (g_session_replay && session_play[OTHERS].n && read < session_play_reads) {
+    if (g_session_replay && (session_play[OTHERS].n || g_scrub_replaying) && read < session_play_reads) {
         OtherEntry e;
         while (session_play[OTHERS].at + sizeof e <= session_play[OTHERS].n) {
             memcpy(&e, session_play[OTHERS].p + session_play[OTHERS].at, sizeof e);
@@ -68,5 +68,19 @@ void session_other_cursor(SessionCursor *out, const SessionCursor *in)
         memcpy(g_other_last, in->other, sizeof g_other_last);
         memcpy(g_other_last_on, in->connected, sizeof g_other_last_on);
         memcpy(g_other_last_rs, in->sticks, sizeof g_other_last_rs);
+    }
+}
+
+/* As session_other_cursor, for what the replay last gave (session_preview.c). */
+void session_other_play(SessionCursor *out, const SessionCursor *in)
+{
+    if (out) {
+        memcpy(out->other, g_other_play, sizeof g_other_play);
+        memcpy(out->connected, g_other_play_on, sizeof g_other_play_on);
+        memcpy(out->sticks, g_other_play_rs, sizeof g_other_play_rs);
+    } else {
+        memcpy(g_other_play, in->other, sizeof g_other_play);
+        memcpy(g_other_play_on, in->connected, sizeof g_other_play_on);
+        memcpy(g_other_play_rs, in->sticks, sizeof g_other_play_rs);
     }
 }

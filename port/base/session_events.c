@@ -94,7 +94,7 @@ static void replay(u32 read)
 void session_events_read(SessionEvents *live)
 {
     u32 read = session_reads() ? session_reads() - 1u : 0u; /* session_pad has counted this read */
-    if (np_silent() || port_extra_drawing()) return;
+    if ((np_silent() && !g_scrub_replaying) || port_extra_drawing()) return;
     g_text_at = g_menu_at = 0;
     if (session_replaying()) {
         memset(&g_tick, 0, sizeof g_tick);
@@ -103,9 +103,10 @@ void session_events_read(SessionEvents *live)
     } else {
         g_tick = *live;
     }
-    record(read); /* a replay's recording keeps them too */
+    if (!g_scrub_replaying) record(read); /* a replay's recording keeps them too */
     for (int i = 0, k = 0, n = g_tick.menu_n; i < n; i++) { /* an AT_ONCE option's pick is applied here, not the game's */
-        if (port_options_pick(g_tick.menu[i][0], g_tick.menu[i][1])) {
+        int tag = g_tick.menu[i][0]; /* a preview drops an option's pick: the settings are the player's, as they are now */
+        if (g_scrub_replaying ? (u32)tag >> 24 == 0x7fu : port_options_pick(tag, g_tick.menu[i][1])) {
             g_tick.menu_n--;
             continue;
         }
@@ -179,7 +180,7 @@ u32 session_clock(int kind, u32 v, u32 nominal)
 {
     u32 d, z, n = 0;
     u8 b[5];
-    if ((np_silent() && !session_inputs_deferred()) || port_extra_drawing() || kind < 0 || kind >= SESSION_CLOCK_KINDS) return v;
+    if ((np_silent() && !session_inputs_deferred() && !g_scrub_replaying) || port_extra_drawing() || kind < 0 || kind >= SESSION_CLOCK_KINDS) return v;
     if (session_clock_replay(kind)) v = clock_next(&g_cplay[kind], &g_cplay[kind].at, nominal);
     d = v - nominal, z = (d << 1) ^ (0u - (d >> 31));
     do {
@@ -191,6 +192,37 @@ u32 session_clock(int kind, u32 v, u32 nominal)
     return v;
 }
 
+/* session_preview.c: the live events and clock streams as the replay's, from in to end, or where the replay stands */
+void session_events_play(SessionCursor *out, const SessionCursor *in, const SessionCursor *end)
+{
+    if (out) {
+        out->events = g_play.at, out->mouse = g_play_last;
+        for (int k = 0; k < SESSION_CLOCK_KINDS; k++) out->clock[k] = g_cplay[k].at;
+        return;
+    }
+    g_play = (Buf){.p = g_rec.p, .n = end->events, .at = in->events}, g_play_last = in->mouse;
+    for (int k = 0; k < SESSION_CLOCK_KINDS; k++) g_cplay[k] = (Buf){.p = g_crec[k].p, .n = end->clock[k], .at = in->clock[k]};
+}
+
+void session_events_preview(int on)
+{
+    static struct {
+        Buf play, cplay[SESSION_CLOCK_KINDS];
+        int has, chas, text_at, menu_at;
+        SessionEvents tick;
+        PgNativeMouse last;
+    } was;
+    if (on) {
+        was.play = g_play, was.has = g_has, was.chas = g_chas, was.last = g_play_last;
+        was.tick = g_tick, was.text_at = g_text_at, was.menu_at = g_menu_at;
+        memcpy(was.cplay, g_cplay, sizeof g_cplay);
+        g_has = g_chas = 1;
+    } else {
+        g_play = was.play, g_has = was.has, g_chas = was.chas, g_play_last = was.last;
+        g_tick = was.tick, g_text_at = was.text_at, g_menu_at = was.menu_at;
+        memcpy(g_cplay, was.cplay, sizeof g_cplay);
+    }
+}
 
 void session_events_cursor(SessionCursor *out, const SessionCursor *in)
 {

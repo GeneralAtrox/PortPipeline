@@ -12,6 +12,8 @@
 #include "session.h"
 #include "host.h"
 #include "frame_diag.h"
+#include "scrub_pick.h"
+#include "rewind_preview.h"
 
 const ConsoleRewindOps *console_rewind_ops;
 
@@ -98,7 +100,7 @@ int rewind_online(void) { return room_live || host_online_locked() != NULL; }
 
 int rewind_available(int gameplay)
 {
-    if (session_replaying()) return 0;
+    if (session_replaying() && !g_scrub_replaying) return 0;
     /* Live rollback rooms run the guest on a fixed clock too. */
     if (rewind_online()) return !gameplay;
     if (host_fixed_clock()) return 0;
@@ -120,43 +122,7 @@ static void evict(unsigned i)
     memmove(history + i, history + i + 1, sizeof history[0] * (count - i));
 }
 
-/* Keep the left edge when provider-owned blocks or a large save put the
- * history over budget. Preserve the newest existing point if capture can
- * still fail. For a completed save the incoming point replaces it. */
-static void make_room(u32 incoming)
-{
-    unsigned victim = 0;
-    u32 best = ~0u;
-    for (unsigned i = 1; i < count && (incoming || i + 1 < count); ++i) {
-        u32 span = (i + 1 == count ? incoming : history[i+1].vb) - history[i-1].vb;
-        if (span < best) best = span, victim = i;
-    }
-    evict(victim);
-}
-
-int rewind_evict_oldest(void)
-{
-    history_enter();
-    int found = count != 0;
-    if (found) make_room(0);
-    history_leave();
-    return found;
-}
-
-static void thin_history(u32 vb, u32 step)
-{
-    /* Keep the predecessor of the left edge until its successor reaches
-     * that edge. Otherwise every other second starts with a dead zone. */
-    u32 window = rewind_seconds() * step;
-    while (count > 1 && vb - history[1].vb >= window) evict(0);
-    /* Wait for the successor to reach 15 s so a fractional selection
-     * inside the recent tier always has a one-second predecessor. Never
-     * widen a gap caused by a missed or delayed save. */
-    for (unsigned i = 1; i + 1 < count && vb - history[i+1].vb >= REWIND_RECENT_SECONDS * step; ) {
-        if (history[i+1].vb - history[i-1].vb <= 2 * step) evict(i);
-        else ++i;
-    }
-}
+#include "rewind_history.h"
 
 static void clear_gameplay(const ConsoleRewindOps *next)
 {
@@ -210,17 +176,22 @@ static void show_history(const char *shot)
 {
     if (rewind_available(0)) rewind_modal(shot);
     else port_log("scrub: not available in a replay or a fixed-clock check\n");
+    if (rewind_preview_pending()) return; /* the Scrubber opens again on the rebuilt frame (rewind_preview.c) */
+    rewind_preview_select(-1, 0);
+    if (rewind_available(0) || !host_headless()) scrub_pick_close(); /* a headless immediate dump (--scene-dump-at) still reads it */
 }
 
 int rewind_scrub_paused(void)
 {
-    if (!InterlockedExchange(&scrub, 0)) return 0;
+    if (!scrub || scrub_pick_hold() || !InterlockedExchange(&scrub, 0)) return 0; /* the window waits (8 frames at most) for the frame drawn with draw ids */
     show_history(NULL);
-    return target != 0;
+    if (rewind_preview_pending()) rewind_preview_from_pause();
+    return target != 0 || rewind_preview_pending(); /* the game has to run to rebuild a frame */
 }
 
 void rewind_request(int visual)
 {
+    if (visual) g_scrub_arm_next = 1; /* the next frame is recorded with its draw ids (scrub_pick.h) */
     InterlockedExchange(visual ? &scrub : &requested, 1);
 }
 
@@ -240,6 +211,7 @@ void rewind_pads(const HostPad *pad, u32 n)
 
 int rewind_option(const char *arg, const char *value)
 {
+    if (scrub_pick_option(arg, value)) return 2;
     if (!strcmp(arg, "--rewind-seconds")) {
         char *end = NULL;
         unsigned long s = value ? strtoul(value, &end, 10) : 0;
@@ -375,6 +347,8 @@ void rewind_tick(u32 vb)
 void rewind_frame(void)
 {
     int test = shot_at && port_vblank_count() >= shot_at;
+    int hold = (test || (!window_scrub && scrub)) && scrub_pick_hold(); /* one more frame for the segmented one */
+    if (hold) test = 0;
     if (test) {
         shot_at = 0;
         history_enter();
@@ -384,7 +358,12 @@ void rewind_frame(void)
         port_log("scrub: ring=%zu bytes, base checkpoints=%u payload=%zu bytes, budget=%zu bytes\n",
                  frame_history_bytes(), points, bytes, rewind_window_budget(rewind_seconds()));
     }
-    if ((!window_scrub && InterlockedExchange(&scrub, 0)) || test) show_history(test ? shot_path : NULL);
+    if (!hold && ((!window_scrub && InterlockedExchange(&scrub, 0)) || test)) {
+        if (!test || !rewind_preview_shot(shot_path)) {
+            if (test) scrub_pick_headless_select();
+            show_history(test ? shot_path : NULL);
+        }
+    }
     if (console_rewind_ops) rewind_tick(port_vblank_count());
     else if (!rewind_available(1)) InterlockedExchange(&requested, 0);
 }

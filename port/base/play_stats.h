@@ -6,10 +6,10 @@
  * the wait for the blank left out, and so is a sleep the game's thread takes inside the tick while the game waits on a
  * clock (play_stats_idle: a clock nap, runtime/host.c port_clock_nap). draw: the renderer and in-between draws behind one shown frame. frame: the time from
  * one shown frame to the next. make: the time to make one shown frame until it is ready to show: its draws outside a
- * tick, plus the work of the tick it is the first to show (the tick's own render is in that work). The times are
+ * tick on the game thread, plus the tick it is first to show. Parallel draws stay in draw_ms. The times are
  * median / 99th percentile / worst, in milliseconds (the median and the percentile to 0.01 ms).
  * The verdict is the bar (60 fps since 2026-11-24, docs/RUNTIME_TARGET.md): make p99 at most 16.67 ms, and at most 1 in 1,000
- * shown frames late, where a gap between shown frames that spans n slots of 60 (to the nearest) is n - 1 late. The 144 fps
+ * shown frames late. The gap allowance follows the game's cadence and cap, including fractional repeats. The 144 fps
  * aim (the bar until 2026-11-24, "150 fps headroom": 6.67 ms, slots of 144) follows on the same line as met or not met,
  * information only; the loading screens' late count is in slots of 144. The line before 2026-11-24 had no "at 60 fps" and
  * one late count, of 144 slots (tools/scorecard_runtime.py VERDICT_OLD still reads it). Shown-frame
@@ -20,7 +20,7 @@
  * Always compiled and on in a real-time play run; off in a check run (--fixed-clock, --replay, --headless), where the
  * numbers would be the host's and the wall clock would only be cost; --play-summary on|off forces it. A hook is one
  * compare when off and two clock reads and a counter when on; nothing is allocated after start. The wait, tick and disc
- * hooks are the game's thread's; draw and shown may come from the thread of in-between frames, under gfx_lock.
+ * hooks run on the game thread. A separate presenter can report draws and flips.
  * Not the profiler (prof.c, --prof on: where the time goes by section, off by default): this says whether the target
  * was met and costs nothing worth measuring. */
 #ifndef PLAY_STATS_H
@@ -31,6 +31,10 @@
 
 extern int g_play_stats; /* 1 on, -1 off, 0 not decided yet (the first hook decides) */
 
+void play_stats_host_gap(void); /* report a long host wait before restarting, except during capture */
+void play_stats_cadence(u32 hz); /* actual game tick rate when it differs from the console blank rate */
+void play_stats_capture(int active); /* exclude the scene dump through its final readback */
+int play_stats_capturing(void); /* also true for the tick straddling capture */
 void play_stats_wait_slow(int begin);
 void play_stats_tick_slow(double ms);
 int play_stats_drawing(void);

@@ -21,6 +21,7 @@
 #include "host_place.h"
 #include "controls.hpp"
 #include "audio_stems.h"
+#include "play_hitch.h"
 namespace host { bool pause_locked(); }
 extern "C" void gfx_present_resume(void);
 namespace {
@@ -273,6 +274,7 @@ extern "C" int host_window_open(const char *title, unsigned *w, unsigned *h, int
         port_log("host: SDL_CreateWindow failed: %s\n", SDL_GetError());
         return 0;
     }
+    if (take_focus) input_devices_init();
     controls::prepare_layout();
     host::menu_attach(host_window_hwnd());
     host::menu_show(g_windowed);
@@ -300,9 +302,7 @@ static void frame_counter(void)
     if (now - g_count_start < 1000) return;
     double secs = static_cast<double>(now - g_count_start) / 1000.0;
     if (!g_paused) host::counter_show(g_prefs.fps_counter, g_frames / secs, (blanks - g_count_blanks) / secs, port_console.tick_hz);
-    g_frames = 0;
-    g_count_start = now;
-    g_count_blanks = blanks;
+    g_frames = 0, g_count_start = now, g_count_blanks = blanks;
 }
 extern "C" void host_window_frame(void) { ++g_frames; if (!gfx_on_present_thread()) frame_counter(); }
 extern "C" const char *host_window_state(void)
@@ -322,7 +322,6 @@ extern "C" void host_window_title_extra(const char *extra)
     LONG gen = InterlockedIncrement(&g_extra_gen);
     if (g_window && GetCurrentThreadId() == g_pump_thread && !g_paused) { g_extra_shown = gen; set_title(title_extra()); }
 }
-
 static void pump_events()
 {
     if (g_axis_hz) {
@@ -335,6 +334,7 @@ static void pump_events()
             if (!SDL_PushEvent(&axis)) break;
         }
     }
+    u64 started = hitch_begin();
     SDL_Event e;
     while (SDL_PollEvent(&e)) {
         if (g_axis_hz && e.type == SDL_EVENT_GAMEPAD_AXIS_MOTION && !e.gaxis.which && ++g_received % g_axis_hz == 0)
@@ -343,6 +343,7 @@ static void pump_events()
         host::bar_event(&e);
         handle(e);
     }
+    hitch_end(HT_INPUT, started);
     controls::tick();
     if (g_window && !np_ui_wanted()) host::bar_poll();
 }
@@ -355,6 +356,7 @@ static void run_modal(Overlay mode, const char *shot = nullptr)
     auto event = [](const void *ev) { handle(*static_cast<const SDL_Event *>(ev)); };
     if (audio_stem_preview() < 0) audio_hold(AUDIO_OVERLAY, 1);
     gfx_lock();
+    gfx_present_resume(); // retire a deferred flip or pending retry before the modal owns the back buffer
     controls::release();
     ++overlay_depth;
     if (mode == Overlay::Controls) host::controls_run(g_window, event);

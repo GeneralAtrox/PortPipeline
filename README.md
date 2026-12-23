@@ -1,5 +1,7 @@
 # PortPipeline
 
+> **Looking for matching decompilations?** See **[DecompPortPipeline](https://github.com/GeneralAtrox/DecompPortPipeline)** — workflow scripts for multi-version matching decompilations, with a profile per game.
+
 Turns a game's machine code into C that behaves exactly like the original, one function at a time, and builds that
 C into a native port.
 

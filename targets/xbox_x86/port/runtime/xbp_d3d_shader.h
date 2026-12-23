@@ -35,7 +35,11 @@ static const char XBP_DRAW_SHADER[] =
     "struct P { float4 p : SV_Position; float2 uv : TEXCOORD0; float4 texZ : TEXCOORD1;\n"
     "  float2 uv1 : TEXCOORD2; float2 uv2 : TEXCOORD3; float2 uv3 : TEXCOORD4; float fog : TEXCOORD5;\n"
     "  float4 texQ : TEXCOORD6; float pointSize : TEXCOORD7;\n"
-    "  float4 c : COLOR0; float4 spec : COLOR1; };\n"
+    "  float4 c : COLOR0; float4 spec : COLOR1;\n"
+    "#ifdef GV_DEBUG\n"
+    "  float rawFog : TEXCOORD8;\n"
+    "#endif\n"
+    "};\n"
     "[maxvertexcount(4)] void gs_points(point P pt[1], inout TriangleStream<P> strip) {\n"
     "  float size = clamp(pt[0].pointSize, points.x, points.y);\n"
     "  float2 delta = pt[0].p.w * size * blendAlpha.w / blendAlpha.yz;\n"
@@ -99,7 +103,11 @@ static const char XBP_DRAW_SHADER[] =
     "}\n"
 #endif
     "struct PSOut { float4 color : SV_Target0; float4 factor : SV_Target1; };\n"
+#ifdef XBP_DRAW_PICK /* the Scrubber's draw-id pass (xbp_d3d_pick.c): no colour output, the base's pick write after the alpha test */
+    "[earlydepthstencil] void ps_main(P i) {\n"
+#else
     "PSOut ps_main(P i) {\n"
+#endif
     "  float4 r = i.c, tmp = 0;\n"
     "  if (misc.x == 2) {\n"
     "    float4 q = float4(i.texQ.x == 0 ? 1 : i.texQ.x, i.texQ.y == 0 ? 1 : i.texQ.y,\n"
@@ -143,7 +151,9 @@ static const char XBP_DRAW_SHADER[] =
     "  uint f = misc.y; float a = r.a, ref = misc.z / 255.0;\n"
     "  bool ok_ = f == 0 ? false : f == 1 ? a < ref : f == 2 ? a == ref : f == 3 ? a <= ref : f == 4 ? a > ref :\n"
     "              f == 5 ? a != ref : f == 6 ? a >= ref : true;\n"
-#ifdef XBP_DRAW_CHANNEL
+#ifdef XBP_DRAW_PICK
+    "  if (!ok_) discard; scrub_pick_write(i.p, r.a);\n"
+#elif defined(XBP_DRAW_CHANNEL)
     "  if (!ok_) discard; PSOut o; o.color = channel(r, i); o.factor = blendAlpha.xxxx; return o;\n"
 #else
     "  if (!ok_) discard; PSOut o; o.color = r; o.factor = blendAlpha.xxxx; return o;\n"

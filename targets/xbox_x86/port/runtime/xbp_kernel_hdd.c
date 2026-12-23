@@ -8,6 +8,7 @@
 #include <windows.h>
 #include <string.h>
 #include "xbp.h"
+#include "xbp_late.h"
 #include "base.h"
 #include "host.h"
 #include "xbp_hook.h"
@@ -218,6 +219,7 @@ u32 xbp_hdd_rw(XbCpu *c, XbpObj *o, int write)
     /* During reconstruction observe the original result, including short
      * reads. Never rewrite the current profile or scratch cache. */
     u32 result = 0;
+    u64 xt = xl_io_begin();
     if (!xbp_state_loading) {
         if (write && !protect_write(o, f, li, len)) result = 0xC0000022u;
         else if (!SetFilePointerEx(f, li, NULL, FILE_BEGIN) ||
@@ -225,6 +227,7 @@ u32 xbp_hdd_rw(XbCpu *c, XbpObj *o, int write)
             result = status(GetLastError());
         if (!write && o->b && got < len && !result) memset(mem + got, 0, len - got), got = len;
     }
+    if (write) hitch_end(HT_FILE, xt); else xl_read(xt, result ? 0u : got);
     xbp_state_event(&result, sizeof result);
     if (result) return fail(iosb, result);
     xbp_state_event(&got, sizeof got);

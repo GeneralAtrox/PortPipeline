@@ -16,6 +16,10 @@
 
 void host_notice(const char *utf8);
 const char *host_online_locked(void);
+int xbp_rate_taped(void);
+int xbp_state_sums_put(SaveStateOut *out, const u8 *memory, size_t bytes);
+void xbp_state_sums_take(const SaveStateIn *in);
+void xbp_state_explain(const u8 *memory, size_t bytes, u32 target, int busy, char *why, size_t n);
 
 typedef struct {
     RwState state;
@@ -25,7 +29,7 @@ typedef struct {
 } Machine;
 typedef struct {
     u64 ms, system;
-    u32 frame, fixed, addons;
+    u32 frame, fixed, addons, rate;
     char memory[65], tape[65];
     u8 reserved[2];
 } Mark;
@@ -40,7 +44,7 @@ static u32 legacy_frames, loading_legacy;
 
 int xbp_legacy_video(void)
 {
-    return xbp_state_loading && xbp_frame_number() < loading_legacy;
+    return xbp_state_loading && !g_scrub_replaying && xbp_frame_number() < loading_legacy;
 }
 static u64 generation;
 static u32 width, height;
@@ -150,12 +154,12 @@ static int save(SaveStateOut *out)
     u32 n;
     const u8 *data = xbp_tape_data(&n);
     Mark m = {rw_clock_ms(), rw_clock_system(), xbp_frame_number(),
-              (u32)xbp_deterministic_clock, port_addons_active_mask()};
+              (u32)xbp_deterministic_clock, port_addons_active_mask(), (u32)xbp_rate_taped()};
     release(&quick);
     if (!data || !capture(&quick, RW_QUICK) || !xbp_sha256(quick.memory, BYTES, m.memory) ||
         !xbp_sha256(data, n, m.tape) || !save_state_block(out, "XB-MARK", 1, &m, sizeof m) ||
         !save_state_block(out, "XB-VIDEO", 1, &legacy_frames, sizeof legacy_frames) ||
-        !save_state_block(out, "XB-INPUT", 1, data, n)) {
+        !save_state_block(out, "XB-INPUT", 1, data, n) || !xbp_state_sums_put(out, quick.memory, BYTES)) {
         release(&quick);
         return 0;
     }
@@ -185,7 +189,7 @@ static int load(const SaveStateIn *in)
     }
     data = save_state_find(in, "XB-INPUT", 1, &n);
     if (!data || !m.frame || m.frame > n / 8 || m.frame != save_state_vblank(in) ||
-        m.fixed != (u32)xbp_deterministic_clock || m.addons != port_addons_active_mask() ||
+        m.fixed != (u32)xbp_deterministic_clock || m.addons != port_addons_active_mask() || m.rate != (u32)xbp_rate_taped() ||
         !xbp_sha256(data, n, hash) || memcmp(hash, m.tape, sizeof hash)) return 0;
     const u8 *live = xbp_tape_data(&length);
     proof("prior");
@@ -198,6 +202,7 @@ static int load(const SaveStateIn *in)
         proof("quick");
         return 1;
     }
+    xbp_state_sums_take(in);
     if (!xbp_tape_copy(data, n) || !capture(&rollback, RW_ROLLBACK)) {
         xbp_tape_end(0);
         return 0;
@@ -224,13 +229,15 @@ static void resolve_video(int undo)
 
 static void finish(void)
 {
-    char hash[65];
+    char hash[65], why[160], text[224];
     u8 *p = malloc(BYTES);
-    int ok = 0;
-    if (p && xbp_tape_done() == 1 && xbp_frame_number() == target.frame && !rw_hdd_busy()) {
+    int ok = 0, busy = rw_hdd_busy(), compared = 0;
+    if (p && xbp_tape_done() == 1 && xbp_frame_number() == target.frame && !busy) {
         copy_memory(p);
+        compared = 1;
         ok = xbp_sha256(p, BYTES, hash) && !memcmp(hash, target.memory, sizeof hash);
     }
+    if (!ok) xbp_state_explain(compared ? p : NULL, BYTES, target.frame, busy, why, sizeof why);
     free(p);
     xbp_state_loading = 0;
     resolve_video(!ok);
@@ -244,10 +251,11 @@ static void finish(void)
         port_log("xbox state: verified disk restore frame %u, memory %s\n", target.frame, hash);
         proof("disk");
     } else {
-        port_log("xbox state: replay mismatch at frame %u, rolling back\n", xbp_frame_number());
+        port_log("xbox state: replay mismatch at frame %u, rolling back: %s\n", xbp_frame_number(), why);
         if (!rw_hdd_undo(RW_ROLLBACK)) xbp_stop("state", "cannot undo cache writes", target.frame);
         restore(&rollback);
-        host_notice("Xbox state did not match. Resumed previous game.");
+        snprintf(text, sizeof text, "Xbox state did not match: %s. Resumed the game where it was.", why);
+        host_notice(text);
     }
     release(&rollback);
 }
@@ -288,6 +296,10 @@ void xbp_state_network(void)
 void xbp_relaunch(u32 page_slot)
 {
     if (!boot.memory || !xbp_ram(page_slot, 4)) return;
+    if (g_scrub_replaying) {
+        rewind_preview_fail("the replay restarted the title");
+        return;
+    }
     const void *page = xbp_ram(rd32(page_slot), sizeof launch_page);
     if (!page) return;
     memcpy(launch_page, page, sizeof launch_page);
@@ -336,7 +348,7 @@ void xbp_state_begin(void)
     operation = BEGIN;
     rw_park();
     if (xbp_state_active && !xbp_state_loading) {
-        sprintf_s(identity, sizeof identity, "Xbox-2-%.64s-%u", xbp_disc_digest, xbp_fn_count);
+        sprintf_s(identity, sizeof identity, "Xbox-3-%.64s-%u", xbp_disc_digest, xbp_fn_count);
         save_state_provider(&provider);
     }
 }
@@ -346,6 +358,10 @@ int xbp_state_tick(void)
     if (!xbp_state_active) return 0;
     u32 frame = xbp_frame_number(), marker = frame;
     xbp_state_event(&marker, sizeof marker);
+    if (g_scrub_replaying) { /* xbp_rewind_tick parks next, for the Scrubber */
+        if (marker != frame || xbp_tape_done() < 0) rewind_preview_fail("the replay fell out of step with the recording");
+        return 0;
+    }
     if (xbp_state_loading) {
         if (marker == frame && xbp_tape_done() >= 0 && frame < target.frame) return 1;
         operation = FINISH;

@@ -146,7 +146,7 @@ static void blit(ID3D11RenderTargetView *target, ID3D11ShaderResourceView *sourc
  * Draw only from xbp_local.overlay, under the existing graphics lock. */
 void xbp_local_sprite(void *view, void *blend, float x, float y, float w, float h)
 {
-    if (!s_copy_ps && !gfx_shaders(copy_shader, "xbp_copy", &s_copy_vs, &s_copy_ps)) return;
+    if (!s_copy_ps) return;
     u32 r[4];
     gfx_screen_rect(g_gfx.frame_w, g_gfx.frame_h, g_gfx.wide_k, g_gfx.tall_k, r);
     float sx = (float)r[2] / 640, sy = (float)r[3] / 480;
@@ -164,7 +164,7 @@ static int make_depth_sample(ID3D11Texture2D **sample, ID3D11ShaderResourceView 
     tex.Format = DXGI_FORMAT_R32_FLOAT;
     view.Format = DXGI_FORMAT_R24_UNORM_X8_TYPELESS;
     view.ViewDimension = D3D11_SRV_DIMENSION_TEXTURE2DMS;
-    if (!s_depth_ps && !gfx_shaders(depth_shader, "xbp_depth", &s_depth_vs, &s_depth_ps)) return 0;
+    if (!s_depth_ps) return 0;
     if (!s_ms_depth && FAILED(ID3D11Device_CreateShaderResourceView(g_gfx.dev, (ID3D11Resource *)s_ds, &view, &s_ms_depth))) return 0;
     if (!*sample && FAILED(ID3D11Device_CreateTexture2D(g_gfx.dev, &tex, NULL, sample))) return 0;
     if (!s_sample_rtv && FAILED(ID3D11Device_CreateRenderTargetView(g_gfx.dev, (ID3D11Resource *)*sample, NULL, &s_sample_rtv))) return 0;
@@ -184,7 +184,7 @@ static ID3D11Texture2D *native_color(ColorSurface *color)
     if (s_width == s_w && s_height == s_h) return color->resolved;
     ID3D11Texture2D_GetDesc(color->resolved, &tex);
     tex.Width = s_w, tex.Height = s_h;
-    if (!s_copy_ps && !gfx_shaders(copy_shader, "xbp_copy", &s_copy_vs, &s_copy_ps)) return NULL;
+    if (!s_copy_ps) return NULL;
     if (!color->native && FAILED(ID3D11Device_CreateTexture2D(g_gfx.dev, &tex, NULL, &color->native))) return NULL;
     if (!color->native_rtv && FAILED(ID3D11Device_CreateRenderTargetView(g_gfx.dev, (ID3D11Resource *)color->native, NULL, &color->native_rtv))) return NULL;
     if (!color->native_srv && FAILED(ID3D11Device_CreateShaderResourceView(g_gfx.dev, (ID3D11Resource *)color->native, NULL, &color->native_srv))) return NULL;

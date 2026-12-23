@@ -56,6 +56,10 @@ static int protect_write(XbpObj *o, HANDLE f, LARGE_INTEGER off, DWORD len)
     LARGE_INTEGER old;
     DWORD got;
     if (!rw_enabled) return 1;
+    if (g_scrub_replaying) { /* a preview never touches a file, and the recorded run did not write here */
+        rewind_preview_fail("the replay wrote to the hard disk");
+        return 0;
+    }
     ++rw_disk_generation;
     if (!scratch_file(f, o->name)) {
         writer[o->a] = 1;
@@ -112,6 +116,7 @@ static int drain(RwDisk *d, int undo)
     return 1;
 }
 
+int rw_hdd_quiet(unsigned slot) { return !disks[slot].writes; }
 int rw_hdd_undo(unsigned slot) { return drain(&disks[slot], 1); }
 
 void rw_hdd_drop(unsigned slot)
@@ -172,6 +177,6 @@ int rw_hdd_restore(unsigned slot)
                 if (!FindNextFileA(s_find[k], &fd)) return 0;
         }
     }
-    if (slot < RW_SLOTS) journal = d;
+    if (slot < RW_SLOTS && !g_scrub_replaying) journal = d;
     return 1;
 }

@@ -13,12 +13,14 @@
 #include "scene_json.h"
 #include "scene_dump.h"
 #include "present.h"
+#include "port_addon.h"
 #include "native_game.h"
 
 const PortConsole port_console = {"xbox", "Xbox", xbp_game_name, "xbox kit 0", 640u, 480u, 60u,
-                                  PORT_CONSOLE_FCAP | PORT_CONSOLE_SPEED | PORT_CONSOLE_STATE_REPLAY, 2u,
+                                  PORT_CONSOLE_FCAP | PORT_CONSOLE_SPEED | PORT_CONSOLE_STATE_REPLAY | PORT_CONSOLE_FPSCAP, 2u,
                                   "the kit has no fixed-clock replay yet"};
-const PortOptions port_console_options = {NULL, 0u};
+/* port_console_options: the generated tables.c defines it for a title with a tick_rate setting (xbp_rate.h); else the
+ * base's empty table stands in (game_options.c). */
 
 u32 port_vblank_count(void) { return xbp_frame_number(); }
 int port_extra_drawing(void) { return 0; }
@@ -132,8 +134,14 @@ int console_present_option(const char *arg, const char *value)
 }
 void console_present_over(void *back_buffer) { (void)back_buffer; }
 void console_present_release(void) {}
-int console_widens(void) { return 0; }
+/* A play run's frame follows the window (Fit) while Hor+ widescreen (xbp_display.c, on by default) is on: the scene
+ * widens and 4:3 UI stays centred. Checks stay 4:3 (present_aspect.c: headless or fixed clock); a chosen shape wins. */
+int console_widens(void) { return port_addon_enabled("xbox_widescreen"); }
 void extra_set_interp(int on) { (void)on; }
 int extra_interp(void) { return 0; }
-void extra_set_fps(unsigned fps) { (void)fps; }
-unsigned extra_fps(void) { return 0; }
+/* Display > Frame-rate cap: the base's presenter holds it (--fps, the launcher passes 144; none chosen: 144); 0 uncapped.
+ * A waiting Swap shows its picture again at this rate while F7 has the title on its original tick rate (xbp_rate_toggle.h). */
+void cpu_present_set_fps(unsigned fps);
+unsigned cpu_present_fps(void);
+void extra_set_fps(unsigned fps) { cpu_present_set_fps(fps); }
+unsigned extra_fps(void) { return cpu_present_fps(); }

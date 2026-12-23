@@ -19,7 +19,7 @@ typedef struct Visibility {
     u64 timestamp;
     double density;
     u32 pixels, report;
-    int issued;
+    int issued, fresh; /* fresh: ended, and the guest has not read it yet */
 } Visibility;
 
 typedef struct RawReport {
@@ -87,6 +87,7 @@ static void issue(Visibility *v)
     v->pixels = s_partial;
     s_partial = 0;
     v->issued = 1;
+    v->fresh = 1;
 }
 
 static int read_counter(Visibility *v, int wait)
@@ -144,6 +145,34 @@ void xbp_query_draw(double samples_per_pixel)
 
 static int available(Visibility *v) { return read_counter(v, 0); }
 
+#ifndef XBP_GPU_REPLAY
+#include "xbp_rewind_internal.h"
+/* Every attempt on a fresh result tapes readiness, then only a ready result tapes pixels.
+ * A pending FIFO head ends this flush even on a faster replay GPU. Only the guest API
+ * waits in live play. A failed read leaves the counter and fresh bit for the next attempt. */
+static int settle(Visibility *v, int wait)
+{
+    static int told;
+    if (!v->issued || !v->fresh) return v->issued;
+    /* A broken tape zeroes events. Let the guest reach the rollback tick instead of polling forever. */
+    u8 pending = !xbp_state_loading && !read_counter(v, wait);
+    xbp_state_event(&pending, sizeof pending);
+    if (pending) return 0;
+    u32 pixels = v->pixels;
+    xbp_state_event(&pixels, sizeof pixels);
+    /* Replay's host sample is diagnostic only. If it fails, the owner retains the
+     * counter until the report is retired or the API slot is reused. */
+    if (xbp_state_loading && read_counter(v, 1) && v->pixels != pixels && !told++)
+        port_log("xbox state: tick %u: visibility count %u recorded, %u from this run's GPU (replayed as recorded)\n",
+                 xbp_frame_number(), pixels, v->pixels);
+    v->pixels = pixels;
+    v->fresh = 0;
+    return 1;
+}
+#else
+static int settle(Visibility *v, int wait) { (void)wait; return available(v); }
+#endif
+
 static void write_report(const Visibility *v)
 {
     wr32(v->report, (u32)v->timestamp);
@@ -154,9 +183,10 @@ static void write_report(const Visibility *v)
 
 void xbp_query_poll(void)
 {
-    while (s_first && available(&s_first->result)) {
+    while (s_first && settle(&s_first->result, 0)) {
         RawReport *done = s_first;
         write_report(&done->result);
+        release(&done->result.counter);
         s_first = done->next;
         free(done);
     }
@@ -206,7 +236,7 @@ int xbp_query_call(const char *name, XbCpu *c, u32 *ret)
     } else if (!strcmp(name, "D3DDevice_GetVisibilityTestResult")) {
         index = D3A(0);
         if (index >= REPORT_SLOTS) return *ret = INVALID_CALL, 1;
-        if (!available(&s_api[index])) return *ret = QUERY_PENDING, 1;
+        if (!settle(&s_api[index], 1)) return *ret = QUERY_PENDING, 1;
         if (D3A(1)) wr32(D3A(1), s_api[index].pixels);
         if (D3A(2)) {
             wr32(D3A(2), (u32)s_api[index].timestamp);
@@ -218,7 +248,6 @@ int xbp_query_call(const char *name, XbCpu *c, u32 *ret)
 }
 
 #ifndef XBP_GPU_REPLAY
-#include "xbp_rewind_internal.h"
 typedef struct RwQueries {
     Visibility api[REPORT_SLOTS];
     RawReport *first;

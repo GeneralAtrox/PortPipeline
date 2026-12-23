@@ -8,8 +8,10 @@ objects (tools/xb_build.build_one), and run on the dev vectors, the hidden ones,
 counts when both references run it and agree, or by xbref alone where Ghidra is measured not to model the processor
 (AF, NaN payloads, denormals, conversions out of range, min/max, x87); those cases are counted in
 result["coverage"]["xbref_alone"]. Each set reports its counted vectors, how many the C fails and their ids.
-Never a PASS: a reference disagreement (a judge fault, run_error), a set with fewer valid vectors than
-"min_valid_vectors", a harness from other oracle code, a function the translator refused.
+Before the build, xb_lint (core/lint's rules, as on every other console: no globals, static locals or tables that
+could carry state from one vector to the next) refuses the C. Never a PASS: a lint error, a reference disagreement
+(a judge fault, run_error), a set with fewer valid vectors than "min_valid_vectors" (config.json's 16 per set, the
+other consoles' rule), a harness from other oracle code, a function the translator refused.
 """
 import collections
 import pathlib
@@ -37,8 +39,13 @@ def run_check(cfg, addr, work_file, sets=("dev", "hidden"), build_dir=None, harn
         raise RuntimeError(f"{addr}: the harness was made by other oracle code ({meta.get('xb_oracle')}, today "
                            f"{kit_harness.oracle_hash()}): prepare it again")
     summary = paths.read_json(harness / "oracle_summary.json") or {}
-    res = {"addr": addr, "sets": list(sets), "verdict": "FAIL", "stage": "build", "lint": [], "build": [],
+    res = {"addr": addr, "sets": list(sets), "verdict": "FAIL", "stage": "lint", "lint": [], "build": [],
            "vectors": {}, "first_diffs": [], "failing": 0, "total": 0}
+    import xb_lint
+    res["lint"] = xb_lint.lint(pathlib.Path(work_file).read_text(encoding="utf-8", errors="replace"), addr, meta)
+    if res["lint"]:
+        return core_check._finish(res, sets, summary)
+    res["stage"] = "build"
     job = (harness / "vectors.txt").read_text(encoding="ascii")
     n = int(summary["dev_count"])
     every = {int(ln.split()[1], 16) for ln in job.splitlines() if ln.startswith("V ")}
@@ -70,7 +77,7 @@ def run_check(cfg, addr, work_file, sets=("dev", "hidden"), build_dir=None, harn
         res["failing"] += len(fails)
         res["total"] += len(v["counted"])
         refdis += v["refdis"]
-        if len(v["counted"]) < int(cfg.get("min_valid_vectors") or 1):
+        if len(v["counted"]) < int(cfg["min_valid_vectors"]):
             short.append(f"{s} {len(v['counted'])} valid" + (f" ({v['bad'].most_common(1)[0][0]})" if v["bad"] else ""))
         if s == "dev":
             res["first_diffs"] = [{"vector": i, "inputs": "", "diffs": [v["fails"][i]]} for i in fails[:3]]

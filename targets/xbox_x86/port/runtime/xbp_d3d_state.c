@@ -281,6 +281,7 @@ static int h_render_target(XbCpu *c, u32 *r)
  * callback (D3DVBLANKDATA: VBlank, Swap, Flags); wait: block until the next one, as BlockUntilVerticalBlank does */
 static u64 s_vb_next;
 static u32 s_vblanks;
+u32 xbp_pace_div = 1u; /* xbp_rate.h: 2 while a 60 tick title runs at 120: blanks at 120 Hz */
 static void vblank_one(XbCpu *c)
 {
     u32 event = vblank_event();
@@ -298,7 +299,7 @@ static void vblank_one(XbCpu *c)
 
 static void vblanks(XbCpu *c, int wait, u64 deadline)
 {
-    u64 now = xbp_now_ms() * 3u, step = 50u; /* thirds of a millisecond: 60 Hz is 50 */
+    u64 now = xbp_now_ms() * 3u, step = 50u / xbp_pace_div; /* thirds of a millisecond: 60 Hz is 50 */
     if (host_fixed_clock() && !xbp_deterministic_clock) {
         if (wait) vblank_one(c);
         return;

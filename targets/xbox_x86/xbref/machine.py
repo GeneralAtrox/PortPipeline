@@ -315,6 +315,8 @@ class Machine:
                     raise Fault("step limit")
                 self.hit.add(pc)
                 self.ins = ins
+                if ins.mn not in OPS:  # an instruction xbref has no model of: the vector is invalid, said why (never a KeyError
+                    raise Fault("xbref has no model of %s" % ins.mn)  # that stops every function of the batch)
                 nxt = OPS[ins.mn](self, ins)
                 if guess:
                     if ins.mn == "push":

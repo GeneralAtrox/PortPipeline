@@ -296,6 +296,7 @@ void xbp_vsh_push_vertex(const XbpVsh *program, f32x v[16][4], const f32x *matri
 
 #include "xbp_d3d_vsh_trace.h"
 #include "xbp_d3d_vsh_batch.h"
+#include "xbp_d3d_vsh_gv.h"
 
 /* n vertices from `first` of the streams (or of `up`, stream 0's data, at up_stride), drawn as prim */
 void xbp_vsh_draw(u32 prim, u32 first, u32 n, const u8 *up, u32 up_stride, const u16 *idx, u32 count)
@@ -306,7 +307,7 @@ void xbp_vsh_draw(u32 prim, u32 first, u32 n, const u8 *up, u32 up_stride, const
     u32 vertices;
     int viewport;
     f32x v[16][4], out[13][4], wvp[16];
-    if (!s || !n || s->n > INSN_MAX) return;
+    if (!s || !n || s->n > INSN_MAX || gv_draw(s, prim, first, n, up, up_stride, idx, count)) return;
     vertices = idx ? remap_vertices(idx, count, n) : n;
     if (!vertices) return;
     if (vertices > s_out_cap) {
@@ -336,6 +337,7 @@ void xbp_vsh_draw(u32 prim, u32 first, u32 n, const u8 *up, u32 up_stride, const
     if (!s->n) xbp_d3d_wvp(wvp);
     int tracing = trace_enabled();
     u32 batch = s->n && vertices >= 4u && vp_batchable(s) ? vertices : 0;
+    vstat(s, !s->n ? 0u : batch ? 1u : 2u, vertices, count);
     if (batch) {
         XbpVshBatch job = {s, base, stride, idx ? s_input_vertex : NULL, viewport};
         if (!tracing && !g_fcap_on && !fcap_draw_sink && g_xbp_max_draw == ~0u && !xbp_display.horplus) {
@@ -363,7 +365,7 @@ void xbp_vsh_draw(u32 prim, u32 first, u32 n, const u8 *up, u32 up_stride, const
         }
         place(out, &s_out[i], s->n != 0, viewport);
     }
-    if (tracing) trace(s, prim, vertices, count);
+    if (tracing) trace(s, prim, vertices, count, idx ? s_input_vertex : NULL, base, stride);
     xbp_d3d_submit(prim, s_out, vertices, idx ? s_draw_indices : NULL, count, s->n && !viewport, NULL);
 }
 

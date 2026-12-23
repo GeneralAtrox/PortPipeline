@@ -15,6 +15,12 @@ GfxState g_gfx;
 u8 *xbp_mem, *xbp_vm, *xbp_mmio;
 int xbp_deterministic_clock, xbp_state_test, xbp_state_loading, xbp_state_active;
 int xbp_state_work(void) { return 0; }
+int g_scrub_replaying; /* no Scrubber preview here */
+const ConsoleScrubOps *console_scrub_ops;
+const ConsoleScrubOps xbp_scrub_ops = {0};
+int rewind_preview_pending(void) { return 0; }
+int rewind_preview_work(void) { return 0; }
+void rewind_preview_fail(const char *why) { (void)why; }
 static u32 frame;
 static int online, replay, fixed, enabled;
 int rewind_enabled(void) { return enabled; }

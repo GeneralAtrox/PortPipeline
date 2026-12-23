@@ -236,11 +236,35 @@ live under `OUT/x87` with fallbacks to the original guest semantics.
 An invariant RAM polling loop can advance to the next interrupt check without changing guest time
 or skipping the scheduler.
 
-Independent NV2A programs compile to cached component operations over tiles of up to 32 vertices.
+On the CPU path, independent NV2A programs compile to cached component operations over tiles of up to 32 vertices.
 The cache checks the instruction bytes on reuse, including after restore. Constants, stream
 declarations and inputs are live per draw. Ordinary draws write directly to the D3D11 vertex
 ring. Capture, tracing and widescreen projection keep the CPU copy. Tiny draws, programs
 that write constants and unsupported instructions use the scalar interpreter.
+
+The GPU vertex path sends eligible programs and fixed-function declarations to D3D11.
+`XBOX_GPU_VERTEX_DEFAULT` in `runtime/xbp_rate.h` is 1. Play runs start with Display > GPU vertex path
+and write watch on until the player chooses otherwise. Checks, scripted, headless and fixed-clock runs
+default to both off. Use `--xbox-gpu-vertex on|off` to override the path and `--xbox-write-watch on|off`
+to override write watch separately. Hor+ widens perspective draws on the GPU and keeps flat UI on the CPU.
+FVF draws with untransformed positions (DrawVertices, the indexed and UP forms, Begin/End) become a
+fixed-function declaration drawn by the same shader under xform's FVF rules (`runtime/xbp_d3d_draw_gv.h`,
+flag 512): lit only when D3DRS_LIGHTING is on, white without a diffuse colour, a missing specular is 0,
+and a stage's coordinate index past 3 gives (0, 0, 0, 1). Pretransformed (XYZRHW) FVF and push-buffer
+vertices, spot lights, point attenuation, unsupported programs, diagnostic captures, out-of-range
+uploads and unavailable shaders use the existing CPU transforms.
+The game log counts each route, including the number of frames using CPU vertices while a
+shader was pending. A live visibility query can include both routes. Fixed-clock runs return
+zero for visibility counts and cannot establish that live results repeat.
+
+Both paths share `gv_cache` under the data directory. Workers prepare the built-in shaders at
+startup. The first complex pixel draw waits if the pixel shader is still compiling. Generated
+vertex shaders load or compile on demand on a separate worker. `XBP_GV_CHECK=1` (`1@N`: from frame N) compares their
+outputs with CPU vertices through stream-out and uses separate cache keys. Known fault (2026-12-21): its
+debug compile of the fixed-function shader does not finish, so every later shader stays pending and nothing is compared. The store keeps
+at most 512 entries and 32 MiB, pruning oldest writes first. Source, entry point, shader model,
+diagnostic mode and compiler identity are in the key. Bump `SHADER_ABI` in `xbp_d3d_shader_cache.h`
+when changing the converter contract outside HLSL.
 
 Run `translate` and
 `port` once, then select passes for `build` and `run` with `--nativise inline_mem`, `--nativise direct_call`,
@@ -253,6 +277,9 @@ or `--nativise inline_mem,direct_call` (`all` and `on` are aliases for both). Pa
   The default build uses these bindings whenever the generated manifest is present.
   Call accounting, tracing, guest register saves and the guest return address still run. Computed targets, imports,
   HLE roles, refused functions and setjmp call sites use the original dispatch.
+
+`game.json` can list functions under `"native_math"` for the shared maths library to answer whole, such as
+D3DXMatrixMultiply. It is off unless a game lists them. See [the shared maths library](../../../docs/MATHS_LIBRARY.md).
 
 Use `--play-summary on --play-frames FILE` for headless frame telemetry. `make_ms` measures the host work
 from the previous frame's housekeeping to the current frame being ready for presentation, with scheduler sleeps
@@ -296,7 +323,16 @@ object names, C11 and `/W4 /WX`. Keep addresses, asset maps and feature policy t
 - `lib/xdk_functions.tsv` (`libmatch.py`);
 - `game.json` (`id`, `name`).
 
-For titles with a same-XBE Ghidra XDK signatures report, `port` and `bringup` accept `--xdk-signatures signatures.csv`.
+A game.json `"tick_rate"` doubles a title's tick rate (30 to 60, or 60 to 120) with one shared mechanism and the title's
+facts only (`tools/xbp_rate_cfg.py` has the schema: the title's own frame-lock bytes, the whole-ms carry, the words a
+weapon-style "elapsed > interval" test reads on the original rate's grid). It adds Game > Tick rate (saved, applied at
+the next pad read, recorded) and F7; a play run starts at its default, checks and scripted runs at the original rate.
+No setting: nothing runs. Display > GPU vertex path (C switches it live) and the readout (V, `--xbox-readout on`) are
+`runtime/xbp_readout.h`.
+
+For titles with a same-XBE Ghidra XDK signatures report, `port` and `bringup` accept `--xdk-signatures signatures.csv`. A game.json `"xdk_signatures"` path (relative to the game folder) is used when the flag is left out.
+`port` refuses a table with no Direct3D_CreateDevice or Swap/Present entry: an LTCG title built without its report leaves its
+D3D entries unnamed, the host answers them with 0 and the first resource release reads the null page (NHL Hitz, 2026-12-20).
 The kit checks the reported D3D function entries and stack cleanup and maps LTCG register arguments to the host D3D ABI.
 
 The workspace the translator reads is an overlay, `build/ws`, made by `xbp_overlay.py`. It is the image with one kind of

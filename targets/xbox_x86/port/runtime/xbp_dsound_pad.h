@@ -1,94 +1,107 @@
-/* Device-side underrun reserve. Only already mixed, audible PCM crosses
- * the stream lock. The SDL thread never touches guest RAM, voices, the
- * packet queue or the virtual clock. The reserve is not part of a save. */
-enum { HISTORY = OUT_RATE / 4, BLEND = OUT_RATE / 100 };
+/* Device-side underrun cover. Only the last audible sample crosses the
+ * stream lock. The SDL thread never touches guest RAM, voices, the packet
+ * queue or the virtual clock. None of this is part of a save. A stall
+ * fades that sample to silence. Played PCM is never repeated, since a
+ * short loop buzzes and a long one stutters. */
+enum { FADE = OUT_RATE / 60, BLEND = OUT_RATE / 100 };
 static struct {
-    s16 pcm[HISTORY][2];
-    u32 end, have, phase, late;
+    s16 last[2]; /* the last sample put, where a fade starts */
+    s16 from[2]; /* the fade under way: its first level */
+    u32 late;    /* frames into that fade, FADE: silent, 0: none */
+    u32 join;    /* frames left of the crossfade back to live sound */
+    int live;    /* sound is due. 0: an intentional rest */
     u64 padded;
     u32 requests, peak_queued;
 } reserve;
 
-static s32 history_at(u32 back, unsigned channel)
+/* A new stall, even one inside a crossfade, fades from what was heard. */
+static void begin_fade(void)
 {
-    return reserve.pcm[(reserve.end + HISTORY - back) % HISTORY][channel];
+    if (reserve.late && !reserve.join) return;
+    memcpy(reserve.from, reserve.last, sizeof reserve.from);
+    reserve.late = reserve.join = 0;
 }
 
-/* Reflect the last few samples at the first join, then overlap the
- * start and end of the history. Fade a prolonged stall rather than
- * holding a loud effect indefinitely. */
-static void extend_pcm(s16 *dst, u32 frames)
+/* The next frame of the fade: squared, so it meets silence with no corner. */
+static void fade_frame(s16 *dst)
 {
-    u32 blend = reserve.have / 3;
-    if (blend > BLEND) blend = BLEND;
-    for (u32 i = 0; i < frames; ++i) {
-        u32 phase = reserve.phase;
-        u32 weight = reserve.late < OUT_RATE * 3 ? OUT_RATE * 3 - reserve.late : 0;
-        for (unsigned c = 0; c < 2; ++c) {
-            s32 sample = history_at(reserve.have - phase, c);
-            if (phase < blend) {
-                u32 tail = reserve.late < blend ? phase + 1 : blend - phase;
-                sample = (sample * (s32)phase + history_at(tail, c) * (s32)(blend - phase)) / (s32)blend;
-            }
-            *dst++ = (s16)((s64)sample * weight / (OUT_RATE * 3));
-        }
-        if (++reserve.phase >= reserve.have - blend) reserve.phase = 0;
-        if (weight) ++reserve.late;
+    s64 left = (s64)(FADE - reserve.late);
+    for (unsigned c = 0; c < 2; ++c) dst[c] = (s16)(reserve.from[c] * left * left / ((s64)FADE * FADE));
+    if (reserve.late < FADE) ++reserve.late;
+}
+
+/* The fade, then silence. Called with the stream locked. */
+static void fade_pcm(AudioOut *out, u32 frames)
+{
+    begin_fade();
+    while (frames) {
+        s16 pad[BLEND * 2];
+        u32 n = frames < BLEND ? frames : BLEND;
+        for (u32 i = 0; i < n; ++i) fade_frame(pad + i * 2);
+        audio_out_put(out, pad, n * 4);
+        frames -= n;
     }
 }
 
 static void pad_pcm(AudioOut *out, u32 frames)
 {
     reserve.padded += frames;
-    while (frames) {
-        s16 pad[BLEND * 2];
-        u32 n = frames < BLEND ? frames : BLEND;
-        extend_pcm(pad, n);
-        audio_out_put(out, pad, n * 4);
-        frames -= n;
-    }
+    fade_pcm(out, frames);
 }
 
 static void need_pcm(void *user, AudioOut *out, u32 bytes)
 {
     (void)user;
-    if (!reserve.have) return; /* an intentional rest */
+    if (!reserve.live) return; /* an intentional rest */
     ++reserve.requests;
-    u32 frames = (bytes + 3) / 4 + BLEND;
-    pad_pcm(out, frames);
+    pad_pcm(out, (bytes + 3) / 4 + BLEND);
 }
 
-/* Called with the stream locked. Crossfade back into the next live block
- * without changing the captured PCM or advancing a guest voice twice. */
+/* Called with the stream locked and frames > 0. Crossfade from the fade (or
+ * its silence) into live sound, over as many blocks as that takes, without
+ * changing the captured PCM or advancing a guest voice twice. */
 static void put_pcm(u32 frames)
 {
-    if (reserve.late) {
-        s16 tail[BLEND * 2];
-        u32 n = frames < BLEND ? frames : BLEND;
-        extend_pcm(tail, n);
-        for (u32 i = 0; i < n * 2; ++i) {
-            s32 t = (s32)(i / 2 + 1);
-            s_pcm[i] = (s16)((tail[i] * ((s32)n - t) + s_pcm[i] * t) / (s32)n);
-        }
+    if (reserve.late && !reserve.join) reserve.join = BLEND;
+    for (u32 i = 0; i < frames && reserve.join; ++i) {
+        s16 tail[2];
+        s32 old = (s32)--reserve.join, now = (s32)BLEND - old;
+        fade_frame(tail);
+        for (unsigned c = 0; c < 2; ++c)
+            s_pcm[i * 2 + c] = (s16)((tail[c] * old + s_pcm[i * 2 + c] * now) / (s32)BLEND);
     }
-    reserve.phase = reserve.late = 0;
-    u32 first = HISTORY - reserve.end;
-    if (first > frames) first = frames;
-    memcpy(reserve.pcm[reserve.end], s_pcm, first * 4);
-    if (first < frames) memcpy(reserve.pcm, s_pcm + first * 2, (frames - first) * 4);
-    reserve.end = (reserve.end + frames) % HISTORY;
-    reserve.have += frames;
-    if (reserve.have > HISTORY) reserve.have = HISTORY;
+    if (!reserve.join) reserve.late = 0;
+    memcpy(reserve.last, s_pcm + (frames - 1) * 2, sizeof reserve.last);
+    reserve.live = 1;
     audio_out_put(s_out, s_pcm, frames * 4);
 }
 
-static void rest_pcm(int clear)
+/* The sound ended by itself: what comes next starts at its own level. */
+static void rest_pcm(void)
 {
     if (!s_out) return;
     audio_out_lock(s_out, 1);
-    reserve.have = reserve.phase = reserve.late = 0;
+    reserve.late = reserve.join = 0;
+    reserve.live = 0;
+    audio_out_rest(s_out);
+    audio_out_lock(s_out, 0);
+}
+
+/* The sound is cut mid-way on purpose (a save, a load, a host pause). End
+ * what is queued on a fade, or drop it, and let live sound fade back in. */
+static void cut_pcm(int clear)
+{
+    if (!s_out) return;
+    audio_out_lock(s_out, 1);
     if (clear) audio_out_clear(s_out);
-    else audio_out_rest(s_out);
+    else {
+        if (reserve.live) fade_pcm(s_out, FADE);
+        audio_out_rest(s_out);
+    }
+    memset(reserve.from, 0, sizeof reserve.from);
+    reserve.late = FADE;
+    reserve.join = 0;
+    reserve.live = 0;
     audio_out_lock(s_out, 0);
 }
 
@@ -110,7 +123,7 @@ static void report_pcm(void)
     u64 frames = reserve.padded;
     u32 requests = reserve.requests, peak = reserve.peak_queued;
     audio_out_lock(s_out, 0);
-    port_log("dsound pad: %u requests, %.1f ms supplied from mixed history, peak queue %.1f ms, trim %.4f%%\n",
+    port_log("dsound pad: %u requests, %.1f ms of fade and silence supplied, peak queue %.1f ms, trim %.4f%%\n",
              requests, (double)frames * 1000.0 / OUT_RATE, (double)peak * 1000.0 / OUT_RATE, 100.0 * audio_out_trim(s_out));
 }
 
@@ -131,13 +144,15 @@ static void queue_pcm(u32 n)
     u32 limit = target + (slow ? CHUNK : CHUNK / 2u);
     audio_out_lock(s_out, 1);
     u32 queued = audio_out_queued(s_out) / 4u;
-    u32 requests = reserve.late ? reserve.requests : 0;
-    /* Only start in silence. After an underrun continue the existing
-     * crossfade until the lead is restored, avoiding a second hard edge. */
-    if ((!s_live || reserve.late) && queued + n < target) {
+    /* A crossfade already under way is live sound: never pad inside it. */
+    int stalled = reserve.live && reserve.late && !reserve.join;
+    u32 requests = stalled ? reserve.requests : 0;
+    /* Restore the lead with silence. After an underrun that is the rest of
+     * its fade first, avoiding a second hard edge. */
+    if ((!s_live || stalled) && queued + n < target) {
         u32 lead = target - queued - n;
-        if (!reserve.have) audio_out_put(s_out, silence, lead * 4u);
-        else pad_pcm(s_out, lead);
+        if (stalled) pad_pcm(s_out, lead);
+        else audio_out_put(s_out, silence, lead * 4u);
         queued = target - n;
     }
     u32 room = queued < limit ? limit - queued : 0;
@@ -147,7 +162,7 @@ static void queue_pcm(u32 n)
     if (queued + take > reserve.peak_queued) reserve.peak_queued = queued + take;
     audio_out_lock(s_out, 0);
     if (requests && xbp_trace_files())
-        port_log("dsound: history fills %u at %u\n", requests, xbp_frame_number());
+        port_log("dsound: underrun fills %u at %u\n", requests, xbp_frame_number());
     s_heard += take;
     s_dropped += n - take;
 }

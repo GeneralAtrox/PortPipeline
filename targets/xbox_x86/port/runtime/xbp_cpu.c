@@ -10,6 +10,7 @@
 #include "base.h"
 
 static u64 s_tsc_last;
+u64 xbp_qpc_last; /* xbp_libc.c QueryPerformanceCounter; part of the machine, like the TSC */
 static u32 s_in, s_out;
 static u8 s_seen[0x10000];
 
@@ -31,7 +32,7 @@ void xb_trap(XbCpu *c, u32 addr, u32 kind)
 
 u64 xb_rdtsc(void)
 {
-    u64 t = xbp_now_ms() * 733333ull;
+    u64 t = xbp_rate_fine ? xbp_now_us() * 733333ull / 1000u : xbp_now_ms() * 733333ull;
     if (t <= s_tsc_last) t = s_tsc_last + 1u; /* never stands still: titles spin on it */
     return s_tsc_last = t;
 }
@@ -68,4 +69,5 @@ void xb_port_out(u32 port, u32 bits, u32 v)
 void rw_cpu(RwState *s)
 {
     RW(s_tsc_last);
+    RW(xbp_qpc_last);
 }

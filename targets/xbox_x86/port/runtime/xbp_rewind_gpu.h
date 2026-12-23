@@ -65,17 +65,37 @@ void rw_gpu_drop(unsigned slot)
     g->count = 0;
 }
 
+static void drop_target(unsigned i)
+{
+    ColorSurface *c = &s_targets[i].color;
+    if (c->native_rtv) ID3D11RenderTargetView_Release(c->native_rtv);
+    if (c->native_srv) ID3D11ShaderResourceView_Release(c->native_srv);
+    ID3D11RenderTargetView_Release(c->rtv);
+    ID3D11ShaderResourceView_Release(c->srv);
+    release_image(&c->native);
+    release_image(&c->ms);
+    release_image(&c->resolved);
+    memset(&s_targets[i], 0, sizeof s_targets[i]);
+}
+
 static void trim_targets(unsigned count)
 {
-    for (unsigned i = count; i < 32 && s_targets[i].surface; ++i) {
-        ColorSurface *c = &s_targets[i].color;
-        if (c->native_rtv) ID3D11RenderTargetView_Release(c->native_rtv);
-        if (c->native_srv) ID3D11ShaderResourceView_Release(c->native_srv);
-        ID3D11RenderTargetView_Release(c->rtv);
-        ID3D11ShaderResourceView_Release(c->srv);
-        release_image(&c->native);
-        release_image(&c->ms);
-        release_image(&c->resolved);
+    for (unsigned i = count; i < 32 && s_targets[i].surface; ++i) drop_target(i);
+}
+
+/* A Scrubber preview goes to and fro: targets made after the checkpoint are set aside, not released, so the live table
+ * is whole again before every load. What the replay made in their place goes. */
+static HostTarget aside[32];
+static void preview_targets(unsigned count)
+{
+    unsigned whole = s_gpu[RW_PREVIEW].count;
+    for (unsigned i = 0; i < 32; ++i) {
+        if ((aside[i].surface || i >= whole) && s_targets[i].surface) drop_target(i);
+        if (aside[i].surface) s_targets[i] = aside[i];
+    }
+    memset(aside, 0, sizeof aside);
+    for (unsigned i = count; i < whole; ++i) {
+        aside[i] = s_targets[i];
         memset(&s_targets[i], 0, sizeof s_targets[i]);
     }
 }
@@ -150,7 +170,8 @@ void rw_gpu(RwState *s)
             xbp_gpu_clear(0xF3u, 0xFF000000u, 1.0f, 0);
             return;
         }
-        trim_targets(g->count);
+        if (g_scrub_replaying) preview_targets(g->count);
+        else trim_targets(g->count);
     } else {
         while (g->count < 32 && s_targets[g->count].surface) ++g->count;
     }

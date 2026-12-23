@@ -7,6 +7,16 @@ import pathlib
 import re
 
 
+def boundary_complete(roles, signatures):
+    """Refuses a dispatch table without the device create or the present. Without them the game's D3D calls reach
+    unnamed `D3D8@` entries the host answers with 0, so an out-pointer stays 0 and the first resource release reads the
+    null page (NHL Hitz 2003, 2026-12-20: built without its signatures report, 0 frames)."""
+    missing = [r for r in ("d3d_create", "present") if r not in roles]
+    if missing:
+        hint = (f"the signatures report {signatures} did not supply them: check it is this XBE's" if signatures else
+                'no XDK signatures report was given: pass --xdk-signatures CSV or set "xdk_signatures" in game.json')
+        raise SystemExit(f"refused: the library boundary has no {' or '.join(missing)} entry; {hint}")
+
 def ltcg_roles(ws, purge, have):
     """Recover the vertex shader constructor, buffer lock, and array draw."""
     out, regs = {}, {}

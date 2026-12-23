@@ -8,19 +8,20 @@ static HostTarget s_targets[32];
 static ID3D11Texture2D *s_depth_sample;
 static ID3D11ShaderResourceView *s_depth_srv;
 
-static ID3D11ShaderResourceView *depth_srv(u32 res)
+static ID3D11ShaderResourceView *depth_srv(const XbpTexHead *tex)
 {
-    XbpTexInfo sample, depth;
-    if (!g_xd.zs || !xbp_tex_info(res, &sample) || sample.fmt != 0x2Eu ||
-        !xbp_tex_info(g_xd.zs, &depth) || sample.data != depth.data ||
-        sample.w != s_w || sample.h != s_h) return NULL;
+    const XbpTexInfo *sample = &tex->t;
+    XbpTexInfo depth;
+    if (!g_xd.zs || !tex->ok || sample->fmt != 0x2Eu ||
+        !xbp_tex_info(g_xd.zs, &depth) || sample->data != depth.data ||
+        sample->w != s_w || sample->h != s_h) return NULL;
     if (s_back.ms && !s_depth_srv) return make_depth_sample(&s_depth_sample, &s_depth_srv) ? s_depth_srv : NULL;
     if (!s_depth_srv) {
-        D3D11_TEXTURE2D_DESC tex;
+        D3D11_TEXTURE2D_DESC desc;
         D3D11_SHADER_RESOURCE_VIEW_DESC view = {0};
-        ID3D11Texture2D_GetDesc(s_ds, &tex);
-        tex.BindFlags = D3D11_BIND_SHADER_RESOURCE;
-        if (FAILED(ID3D11Device_CreateTexture2D(g_gfx.dev, &tex, NULL, &s_depth_sample))) return NULL;
+        ID3D11Texture2D_GetDesc(s_ds, &desc);
+        desc.BindFlags = D3D11_BIND_SHADER_RESOURCE;
+        if (FAILED(ID3D11Device_CreateTexture2D(g_gfx.dev, &desc, NULL, &s_depth_sample))) return NULL;
         view.Format = DXGI_FORMAT_R24_UNORM_X8_TYPELESS;
         view.ViewDimension = D3D11_SRV_DIMENSION_TEXTURE2D;
         view.Texture2D.MipLevels = 1;
@@ -80,16 +81,17 @@ static int full_size(u32 surface)
     return t && t->full;
 }
 
-static ID3D11ShaderResourceView *offscreen_srv(u32 tex, int *composite)
+static ID3D11ShaderResourceView *offscreen_srv(const XbpTexHead *tex, int *composite)
 {
-    XbpTexInfo sample;
-    if (!tex || !xbp_tex_info(tex, &sample)) return NULL;
+    const XbpTexInfo *sample = &tex->t;
+    if (!tex->ok) return NULL;
     for (u32 i = 0; i < 32u && s_targets[i].surface; ++i) {
         HostTarget *t = &s_targets[i];
         XbpTexInfo surface;
         if (t->surface == g_xd.rt) continue;
-        if (t->texture == tex || (sample.data && xbp_tex_info(t->surface, &surface) &&
-            sample.data == surface.data && sample.w == surface.w && sample.h == surface.h)) {
+        /* The surface's Data word rules out nearly every target: only a match is decoded. */
+        if (t->texture == tex->res || (sample->data && sample->data == (rd32(t->surface + 4u) & XBP_RAM_MASK) &&
+            xbp_tex_info(t->surface, &surface) && sample->w == surface.w && sample->h == surface.h)) {
             if (t->full) *composite = 1;
             if (t->color.ms && t->color.dirty) {
                 gfx_lock();
@@ -218,7 +220,7 @@ int xbp_gpu_copy_rects(u32 source, u32 rects, u32 count, u32 dest, u32 points)
     }
     int good = src && dst;
     if (good && full_size(dest) && enhanced_target()) {
-        if (!s_copy_ps && !gfx_shaders(copy_shader, "xbp_copy", &s_copy_vs, &s_copy_ps)) good = 0;
+        if (!s_copy_ps) good = 0;
         else {
             ColorSurface *color = target_color(dest, 0);
             blit(color->rtv, color->native_srv ? color->native_srv : color->srv, s_width, s_height, s_copy_vs, s_copy_ps);

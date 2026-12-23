@@ -3,6 +3,7 @@
 #include <windows.h>
 #include "xbp.h"
 #include "base.h"
+#include "xbp_late.h"
 
 static u32 s_reads;
 static u64 s_bytes;
@@ -32,7 +33,9 @@ static void read_disc(XbpObj *o, u32 iosb, u32 buf, u32 len, u32 off)
     u8 *dst = xbp_ram(buf, len);
     u32 got;
     if (!dst && len) xbp_stop("fault", "a file read into memory outside guest RAM", buf);
+    u64 xt = xl_io_begin();
     got = len ? xbp_disc_read(&e, off, dst, len) : 0;
+    xl_read(xt, got);
     if (xbp_trace_files()) port_log("file: read %u at %u of %u -> %u into %08x\n", len, off, e.size, got, buf);
     o->c = off + got;
     s_reads++, s_bytes += got;

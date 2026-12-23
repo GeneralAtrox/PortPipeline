@@ -7,32 +7,17 @@ import csv
 import pathlib
 import re
 
-from xbp_bound_ltcg import ltcg_roles, misnamed_thunks, ram_only_helper, sdk_leaf, xinput_close  # noqa: F401
+from xbp_libc_ops import HOST_ALWAYS, LAUNCH, SETJMP, libc_ops, plain  # noqa: F401
+from xbp_bound_ltcg import boundary_complete, ltcg_roles, misnamed_thunks, ram_only_helper, sdk_leaf, xinput_close  # noqa: F401
 
 ROLE_IDS = {"d3d": 1, "d3d_create": 2, "present": 3, "dsound": 4, "dsound_create": 5, "xin_init": 6, "xin_devices": 7,
             "xin_changes": 8, "xin_open": 9, "xin_state": 10, "xin_other": 11, "refused": 12, "kernel_jmp": 13, "libc": 14,
             "xin_caps": 15}
-# XBP_LIBC_* in runtime/xbp.h: C runtime and XAPI leaf functions the host answers when the translator refuses them
-LIBC = {"memmove": 1, "memcpy": 1, "strcpy": 2, "strstr": 3, "_alldiv": 4, "_allrem": 5, "_aulldiv": 6, "_aullrem": 7,
-        "_aulldvrm": 8, "_aullshr": 9, "_allshr": 10, "QueryPerformanceCounter": 11, "OutputDebugStringA": 12,
-        "_output": 13, "_woutput": 14, "_setjmp3": 15, "_setjmp": 15, "setjmp": 15, "longjmp": 16, "lstrcpynA": 17}
-SETJMP, LONGJMP, LSTRCPYNA = 15, 16, 17  # longjmp is always the host's (runtime/xbp_sj.c); a setjmp call site is translated to return twice
 XINPUT = {"XInitDevices": "xin_init", "XGetDevices": "xin_devices", "XGetDeviceChanges": "xin_changes",
           "XInputOpen": "xin_open", "XInputGetState": "xin_state", "XInputClose": "xin_other",
           "XInputSetState": "xin_other", "XInputGetCapabilities": "xin_caps", "XInputPoll": "xin_other"}
 
 D3D_HELPERS = {"D3D_MakeRequestedSpace", "CDevice_KickOff", "D3D_DestroyResource"}
-
-
-def plain(name):
-    """_D3DDevice_Swap@4 -> D3DDevice_Swap; ?Init@CDevice@D3D@@QAE... -> D3D::CDevice::Init"""
-    m = re.fullmatch(r"[_@]?([A-Za-z0-9_]+?)(?:@\d+)?", name)
-    if m:
-        return m.group(1)
-    m = re.match(r"\?([A-Za-z0-9_]+)@([A-Za-z0-9_@]+?)@@", name)
-    if m:
-        return "::".join(reversed(m.group(2).split("@"))) + "::" + m.group(1)
-    return name
 
 
 def classify(name, lib):
@@ -363,21 +348,6 @@ def kernel_stubs(ws):
             slot = int.from_bytes(ws.buf[o + 2:o + 6], "little")
             if ws.is_kernel_slot(slot):
                 out[a] = ws.kernel_ordinal(slot) & 0x7FFFFFFF
-    return out
-
-
-def libc_ops(tsv):
-    """{addr: (XBP_LIBC_* op, plain name)} for libmatch's C runtime and XAPI names in LIBC (a `a|b` name counts when both mean one op)."""
-    out, tsv = {}, pathlib.Path(tsv)
-    if not tsv.exists():
-        return out
-    for line in tsv.read_text(encoding="utf-8").splitlines()[1:]:
-        f = line.split("\t")
-        if len(f) < 6 or f[2].split(":")[0].upper() not in ("LIBCMT", "XAPILIB"):  # ambiguous counts when every name is one op
-            continue
-        ops = {LIBC.get(plain(n)) for n in f[1].split("|")}
-        if len(ops) == 1 and None not in ops:
-            out[int(f[0], 16)] = (ops.pop(), plain(f[1].split('|')[0]))
     return out
 
 

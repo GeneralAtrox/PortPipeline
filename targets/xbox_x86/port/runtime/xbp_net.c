@@ -11,6 +11,7 @@
 #include "xbp_local.h"
 #include "xbp_display.h"
 #include "xbp_rewind_internal.h"
+#include "xbp_d3d_written.h"
 #include "netplay_ui.h"
 #include "host.h"
 #include "present.h"
@@ -124,8 +125,12 @@ static int memory_digest(u8 out[32])
         u32 n = i == 2 ? RW_MMIO_SIZE : XBP_RAM_SIZE;
         ULONG granularity = 0;
         ULONG_PTR count = n / 4096;
-        int full = GetWriteWatch(WRITE_WATCH_FLAG_RESET, base[i], n, pages, &count, &granularity) ||
-                   granularity != 4096 || !seeded;
+        static u32 ww_since[3];
+        size_t listed = count;
+        int shared = xbp_ww_since(base[i], n, &ww_since[i], pages, &listed), full;
+        if (shared >= 0) full = shared || !seeded, count = listed;
+        else full = GetWriteWatch(WRITE_WATCH_FLAG_RESET, base[i], n, pages, &count, &granularity) ||
+                    granularity != 4096 || !seeded;
         memset(changed, full, sizeof changed);
         if (!full) for (ULONG_PTR j = 0; j < count; ++j)
             changed[((u8 *)pages[j] - base[i]) / BLOCK] = 1;

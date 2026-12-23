@@ -166,12 +166,6 @@ static int room(u32 nv, u32 ni)
     return 1;
 }
 
-void xbp_d3d_wvp(f32x *o)
-{
-    f32x vp[16];
-    mat_mul(g_xd.xf[6], g_xd.xf[0], vp), mat_mul(vp, g_xd.xf[1], o);
-}
-
 /* hv[0..nv) made by a vertex program; idx: count u16 indices into them, or NULL for them in order; pre: the program
  * wrote screen positions (no viewport step), which take the whole back buffer, not the D3D viewport again */
 void xbp_d3d_submit(u32 prim, const XbpHv *hv, u32 nv, const u16 *idx, u32 count, int pre, const XbpVshBatch *job)
@@ -202,13 +196,15 @@ static int can_draw(void)
     return xbp_gpu_ready();
 }
 
+#include "xbp_d3d_draw_gv.h"
+
 /* n vertices at src (stride from the layout), drawn as prim; idx: u16 indices into them (ni of them), or NULL */
 static void draw(u32 prim, const u8 *src, u32 nsrc, const Layout *l, const u16 *idx, u32 count)
 {
     f32x wvp[16];
     u32 lo = 0, hi = nsrc, ni;
     int topo;
-    if (!src || !count || !room(nsrc ? nsrc : count, count * 3u + 6u)) return;
+    if (!src || !count || draw_gv(prim, src, nsrc, l, idx, count) || !room(nsrc ? nsrc : count, count * 3u + 6u)) return;
     if (idx) {
         lo = 0xFFFFu, hi = 0;
         for (u32 i = 0; i < count; i++) lo = idx[i] < lo ? idx[i] : lo, hi = idx[i] > hi ? idx[i] : hi;
@@ -218,6 +214,7 @@ static void draw(u32 prim, const u8 *src, u32 nsrc, const Layout *l, const u16 *
     if (!l->rhw) xbp_d3d_wvp(wvp);
     xbp_fixed_prepare();
     for (u32 i = lo; i < hi; i++) xform(l, src + (size_t)i * l->stride, wvp, &s_hv[i - lo]);
+    if (!l->rhw) xbp_pace_fvf(src + (size_t)lo * l->stride, l->stride, s_hv, hi - lo);
     ni = build(prim, count, s_order, &topo);
     if (idx)
         for (u32 k = 0; k < ni; k++) s_order[k] = idx[s_order[k]] - lo;

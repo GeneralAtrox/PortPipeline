@@ -8,7 +8,7 @@
 #include "rewind_limits.h"
 /* Keep a predecessor at 61 s when the 60 s link has been thinned. */
 #define RW_SLOTS (REWIND_SLOTS + 1u)
-enum { RW_BOOT = RW_SLOTS, RW_QUICK, RW_ROLLBACK, RW_TOTAL };
+enum { RW_BOOT = RW_SLOTS, RW_QUICK, RW_ROLLBACK, RW_PREVIEW, RW_TOTAL };
 #if defined(_M_X64) && !defined(__SANITIZE_ADDRESS__) && !defined(XBP_GPU_REPLAY)
 #define RW_FIBERS 1
 #endif
@@ -58,6 +58,15 @@ int rw_hdd_busy(void);
 int rw_hdd_capture(unsigned slot);
 int rw_hdd_undo(unsigned slot);
 int rw_hdd_restore(unsigned slot);
+int rw_hdd_quiet(unsigned slot); /* no scratch write since that checkpoint and before the next */
+/* xbp_rewind_walk.h, for xbp_rewind_preview.c: guest memory as one image, and the history read without changing it */
+void rw_image_copy(u8 *image);
+void rw_image_load(const u8 *image);
+u32 rw_preview_points(u32 *oldest);
+RwState *rw_preview_point(u32 before);
+void xbp_tape_preview_end(void);
+extern int g_scrub_replaying; /* base/rewind_preview.h: these two */
+void rewind_preview_fail(const char *why);
 extern int rw_enabled;
 extern int xbp_relaunching;
 void rw_barrier(void);
@@ -90,4 +99,5 @@ int rw_shot(u32 frame, const char *label, char *digest);
 u64 rw_pcm_frames(void);
 extern u8 *xbp_vm, *xbp_mmio;
 #define RW_MMIO_SIZE 0x02000000u
+#define RW_IMAGE_BYTES (2u * XBP_RAM_SIZE + RW_MMIO_SIZE)
 #endif

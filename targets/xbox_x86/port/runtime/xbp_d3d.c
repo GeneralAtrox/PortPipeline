@@ -382,6 +382,7 @@ void xbp_d3d_report(void)
     port_log("d3d: %u frames, %u draws, %u clears; not drawn: %u under a vertex shader program, %u to another target, "
              "%u in a texture format not decoded; %u functions not modelled\n", g_xd.frames, g_xd.draws, g_xd.clears,
              g_xd.skipped_vs, g_xd.skipped_rt, g_xd.skipped_fmt, s_unknown_first);
+    xbp_gv_report();
     xbp_overlay_report();
     xbp_push_report();
 }

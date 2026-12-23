@@ -10,8 +10,11 @@
 #include "present.h"
 #include "session.h"
 #include "rewind.h"
+#include "rewind_preview.h"
+#include "xbp_d3d_written.h"
 
 const char *host_online_locked(void);
+extern const ConsoleScrubOps xbp_scrub_ops; /* xbp_rewind_preview.c */
 #define PAGE_BYTES 4096u
 #define PAGES ((2u * XBP_RAM_SIZE + RW_MMIO_SIZE) / PAGE_BYTES)
 
@@ -32,6 +35,7 @@ typedef struct Checkpoint {
 static Checkpoint ring[RW_SLOTS];
 static Page *latest[PAGES], *pool;
 static void *addresses[PAGES];
+static u32 ww_since[3]; /* --xbox-write-watch on: the shared generation each region was last harvested at */
 static u8 *region[3];
 static const unsigned sizes[] = {XBP_RAM_SIZE, XBP_RAM_SIZE, RW_MMIO_SIZE};
 static unsigned first, used, pooled, pages;
@@ -72,6 +76,7 @@ static void drop(unsigned slot)
 void rw_barrier(void)
 {
     if (!rw_enabled) return;
+    if (g_scrub_replaying) { rewind_preview_fail("the replay left the recorded run"); return; }
     InterlockedExchange(&available, 0);
     InterlockedExchange(&request, 0);
     while (used) drop((first + --used) % RW_SLOTS);
@@ -124,6 +129,7 @@ static int init_tracking(void)
     region[2] = xbp_mmio;
     phase = 0;
     rw_enabled = 1;
+    console_scrub_ops = &xbp_scrub_ops;
     return 1;
 #endif
 }
@@ -225,8 +231,12 @@ static int harvest(Checkpoint *c, int undo, unsigned *dirty)
     for (unsigned b = 0; b < 3; ++b) {
         ULONG granularity = 0;
         ULONG_PTR count = sizes[b] / PAGE_BYTES;
-        if (GetWriteWatch(WRITE_WATCH_FLAG_RESET, region[b], sizes[b], addresses, &count, &granularity) ||
-            granularity != PAGE_BYTES) return 0;
+        size_t listed = count;
+        int shared = xbp_ww_since(region[b], sizes[b], &ww_since[b], addresses, &listed);
+        if (shared > 0) return 0;
+        if (!shared) count = listed;
+        else if (GetWriteWatch(WRITE_WATCH_FLAG_RESET, region[b], sizes[b], addresses, &count, &granularity) ||
+                 granularity != PAGE_BYTES) return 0;
         *dirty += (unsigned)count;
         if (full_baseline) count = sizes[b] / PAGE_BYTES;
         for (unsigned i = 0; i < count; ++i) {
@@ -314,7 +324,8 @@ static void restore(unsigned seconds)
     if (!rw_hdd_undo(target->state.slot) || !rw_transfer(&target->state, 1) || !rw_hdd_restore(target->state.slot))
         xbp_stop("rewind", "could not restore checkpoint", target->frame);
     for (unsigned b = 0; b < 3; ++b)
-        if (ResetWriteWatch(region[b], sizes[b])) xbp_stop("rewind", "write watch reset failed", b);
+        if (xbp_ww_since(region[b], sizes[b], &ww_since[b], NULL, NULL) < 0 && ResetWriteWatch(region[b], sizes[b]))
+            xbp_stop("rewind", "write watch reset failed", b);
     next_ms = target->ms + 1000;
     port_log("rewind: restored %u -> %u, %u intervals left\n", from, target->frame, used - 1);
     publish();
@@ -363,10 +374,12 @@ static int capture(void)
     return 1;
 }
 
+#include "xbp_rewind_walk.h"
 #include "xbp_rewind_proof.h"
 
 void xbp_rewind_tick(void)
 {
+    if (rw_enabled && (g_scrub_replaying || rewind_preview_pending())) { rw_park(); return; }
     if (!rw_enabled || (test_start && xbp_frame_number() < test_start)) return;
     if (!recording()) {
         if (used || pages || request) clear_history();

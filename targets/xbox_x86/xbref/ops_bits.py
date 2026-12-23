@@ -1,4 +1,4 @@
-"""xbref: bit scans and tests, double shifts, rotates through carry, cmpxchg and xadd, xlatb, loop, enter, pushfd,
+"""xbref: bit scans and tests, double shifts, rotates through carry, cmpxchg and xadd, bswap, xlatb, loop, enter, pushfd,
 popfd and salc. Written from the Intel reference, one step at a time where the lifter's C works in one expression
 (rcl, rcr), so the two can disagree."""
 from .machine import AF, CF, M32, OF, PF, SF, STATUS, ZF, op
@@ -118,6 +118,12 @@ def _xadd(m, ins):
 @op("xlatb")
 def _xlatb(m, ins):
     m.put(("r", 0, 8), m.load((m.r[3] + (m.r[0] & 0xFF)) & M32, 1))
+
+
+@op("bswap")
+def _bswap(m, ins):  # the 32-bit form (0F C8+r); the flags are unchanged
+    d = ins.ops[0]
+    m.put(d, int.from_bytes(m.get(d).to_bytes(4, "little"), "big"))
 
 
 @op("loop", "loope", "loopne")

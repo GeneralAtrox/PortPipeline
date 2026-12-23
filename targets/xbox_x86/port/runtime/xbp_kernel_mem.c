@@ -8,6 +8,7 @@
 #include <string.h>
 #include "xbp.h"
 #include "base.h"
+#include "xbp_late.h"
 
 #define PAGES (XBP_RAM_SIZE >> 12)
 #define NONE 0xFFFFFFFFu
@@ -95,7 +96,7 @@ u32 xbp_alloc_stack(u32 size)
 
 #include "xbp_vm.h"
 
-static u32 k_nt_alloc(XbCpu *c)
+static u32 nt_alloc(XbCpu *c)
 {
     u32 pb = KARG(0), ps = KARG(2), type = KARG(3), base = rd32(pb), size = rd32(ps), p, n;
     if (!base && (type & 0x3000u) == 0x2000u) return vm_reserve(pb, ps, size, (type & 0x100000u) != 0);
@@ -118,6 +119,14 @@ static u32 k_nt_alloc(XbCpu *c)
     s_kind[p >> 12] = KM_VIRTUAL;
     wr32(pb, p), wr32(ps, (size + 0xFFFu) & ~0xFFFu);
     return 0;
+}
+
+static u32 k_nt_alloc(XbCpu *c)
+{
+    u64 xt = xl_begin();
+    u32 r = nt_alloc(c);
+    xl_end(XL_ALLOC, xt);
+    return r;
 }
 
 static u32 k_nt_free(XbCpu *c)

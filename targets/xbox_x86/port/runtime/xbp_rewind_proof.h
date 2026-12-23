@@ -25,7 +25,7 @@ static void proof(const char *label, char reference[65], int compare)
 
 void rw_scheduler(void)
 {
-    if (xbp_state_work()) return;
+    if (xbp_state_work() || rewind_preview_work()) return;
     static char before[65], origin[65];
     unsigned seconds = (unsigned)InterlockedExchange(&request, 0);
     if (seconds && seconds <= used && ring[(first + used - seconds) % RW_SLOTS].state.data) {

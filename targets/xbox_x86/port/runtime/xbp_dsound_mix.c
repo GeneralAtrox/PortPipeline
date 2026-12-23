@@ -3,7 +3,7 @@
  * bytes a channel), mono or stereo, at its own rate or SetFrequency's - are resampled to 48 kHz stereo, scaled by
  * SetVolume and summed into the base's sound output (audio_out.h). The play cursor is where the voice is, so a title
  * that waits on it (a movie's clock, a streaming loop refilling behind it) sees the console's pace. A voice not
- * looping stops at its end and goes back to the start; a looping one goes round its loop region. The device history
+ * looping stops at its end and goes back to the start; a looping one goes round its loop region. A fade to silence
  * covers wall-clock stalls. Never race through guest voices to play that time a second time.
  * Windowless runs open no device unless explicitly testing SDL's dummy driver.
  *
@@ -17,6 +17,7 @@
 #include "audio_stems.h"
 #include "present.h"
 #include "qa_export.h"
+#include "xbp_late.h"
 #define OUT_RATE 48000u
 #define CHUNK 2400u                    /* frames mixed at a time: 50 ms */
 #define QUEUE_TARGET (OUT_RATE / 20u)
@@ -293,7 +294,7 @@ static void mix(u32 n)
             memset(s_pcm, 0, sizeof(s16) * 2u * n);
             capture_pcm(n);
         }
-        if (s_live) rest_pcm(0);
+        if (s_live) rest_pcm();
         s_level = 1.0f;
         s_live = 0;
         return;
@@ -330,15 +331,17 @@ void xds_pump(void)
     if (elapsed < s_done + OUT_RATE / 200u) return; /* 5 ms at least */
     due = elapsed - s_done;
     s_done = elapsed;
-    /* Only one queue's worth can have drained before history took over.
+    /* Only one queue's worth can have drained before the fade took over.
      * Base this on guest time so save-state reconstruction advances the
      * same cursors regardless of SDL callback timing or device presence. */
     if (!xbp_deterministic_clock && due > QUEUE_TARGET) due = QUEUE_TARGET;
+    u64 xt = xl_io_begin();
     while (due) {
         u32 n = due > CHUNK ? CHUNK : (u32)due;
         mix(n);
         due -= n;
     }
+    xl_end(XL_AUDIO, xt);
 }
 
 void xds_mix_report(void)
@@ -358,7 +361,7 @@ void xds_mix_report(void)
  * deliberate pause, then prime from the next mix instead of draining dry. */
 void xbp_audio_pause(void)
 {
-    rest_pcm(0);
+    cut_pcm(0);
     s_live = 0;
 }
 
@@ -367,7 +370,7 @@ void rw_audio(RwState *s)
     rw_listener(s);
     RW(s_v); rw_streams(s); RW(s_t0); RW(s_done); RW(s_level);
     if (s->load) {
-        rest_pcm(1);
+        cut_pcm(1);
         s_live = 0; /* prime the device from the restored cursors */
     }
 }

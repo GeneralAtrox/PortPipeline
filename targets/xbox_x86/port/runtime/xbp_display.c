@@ -114,15 +114,21 @@ invalid:
 }
 
 #ifndef XBP_GPU_REPLAY
+#include "xbp_wide_cull.h"
 static int start_render(void) { return xbp_display.render = 1; }
 static int start_wide(void)
 {
     if (xbp_display.native_wide && !g_gfx.aspect_set) gfx_set_aspect("16:9");
     if (g_gfx.wide_k < 4.0f / 3.0f - 0.0001f) xbp_display.native_wide = 0;
+    wide_cull_start();
     return xbp_display.horplus = 1;
 }
 static void stop_render(void) { xbp_display.render = 0; }
-static void stop_wide(void) { xbp_display.horplus = 0; }
+static void stop_wide(void)
+{
+    wide_cull_stop();
+    xbp_display.horplus = 0;
+}
 static int get_native(void) { return native_index; }
 static void set_native(int n) { native_index = n; }
 static int get_res(void) { return res_index; }

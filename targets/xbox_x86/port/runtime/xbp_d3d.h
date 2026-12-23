@@ -2,9 +2,7 @@
  * their XDK names. Resources are the title's own structs in guest memory (D3DResource: Common, Data, Lock; a pixel
  * container adds Format and Size; a surface adds Parent), read where they are used, because titles build vertex
  * buffers and textures themselves (XGSetTextureHeader, D3DResource_Register) as often as through D3D. State is kept
- * here; a draw turns the title's vertices into one host vertex form and draws them with one shader that does the
- * fixed-function work of stage 0 (xbp_d3d_gpu.c). Programmable vertex shaders and render-to-texture are not drawn yet
- * and are counted. */
+ * here. Both vertex paths feed the same host rasterizer, pixel shaders and render targets (xbp_d3d_gpu.c). */
 #ifndef XBP_D3D_H
 #define XBP_D3D_H
 #include "xbp.h"
@@ -26,6 +24,11 @@ enum { XR_VB = 0, XR_IB = 1, XR_PUSH = 2, XR_PAL = 3, XR_TEX = 4, XR_SURF = 5 };
 typedef struct XbpTexInfo { /* a pixel container's shape, from its Format and Size words */
     u32 data, fmt, w, h, pitch, levels, swizzled, cube, bpp, dxt; /* data: physical; bpp in bits; dxt: 0, 1, 3 or 5 */
 } XbpTexInfo;
+typedef struct XbpTexHead { /* one bind's reading of a header: its Format and Size words and what they decode to */
+    u32 res, format, size;
+    int ok; /* xbp_tex_info's answer */
+    XbpTexInfo t;
+} XbpTexHead;
 
 /* D3DMATERIAL8 and D3DLIGHT8, in SDK field order. */
 typedef struct XbpMaterial {
@@ -98,6 +101,13 @@ u32 xbp_ps_composite_stage(u32 handle);
 /* xbp_d3d.c */
 int xbp_d3d_role(const XbpFn *f, XbCpu *c, u32 *ret);
 void xbp_d3d_report(void);
+typedef enum XbpVertexPath {
+    VP_PROGRAM, VP_FIXED, VP_FVF, VP_PUSH, VP_UNAVAILABLE, VP_DIAGNOSTICS,
+    VP_UNSUPPORTED, VP_POINT_SCALE, VP_SPOT, VP_INDICES, VP_DECL_LIMIT, VP_FAILED,
+    VP_PENDING, VP_UI, VP_SPAN, VP_UPLOAD, VP_FVF_GPU, VP_FVF_RHW, VP_COUNT
+} XbpVertexPath;
+extern XbpVertexPath g_xbp_vertex_path;
+void xbp_gv_report(void);
 u32 xbp_d3d_object(u32 size);
 /* xbp_d3d_res.c */
 int xbp_d3d_res_call(const char *name, XbCpu *c, u32 *ret);
@@ -105,6 +115,7 @@ u32 xbp_cube_stride(const XbpTexInfo *t);
 u32 xbp_level_offset(const XbpTexInfo *t, u32 level);
 u32 xbp_res_type(u32 res);
 int xbp_tex_info(u32 res, XbpTexInfo *t);
+int xbp_tex_head(u32 res, XbpTexHead *h); /* read afresh from guest memory at every call: h lives for one draw only */
 static inline void xbp_target_size(u32 *w, u32 *h)
 {
     XbpTexInfo info;
@@ -141,6 +152,9 @@ int xbp_push_call(const char *name, XbCpu *c, u32 *ret);
 void xbp_push_report(void);
 int xbp_push_vertex_method(u32 method, u32 value);
 /* xbp_d3d_draw.c: the draw calls, vertices turned into host vertices (clip space, texture 0, colour) */
+struct XbpHv;
+extern int g_wide_check; /* base/wide_check.c: --wide-check */
+void xbp_wide_check(const struct XbpHv *v, u32 n, float edge); /* xbp_wide_check.c: the cull data's boxes */
 typedef struct XbpHv {
     f32x p[4], uv[2];
     u32 c; /* D3DCOLOR, ARGB */
@@ -148,6 +162,11 @@ typedef struct XbpHv {
     u32 specular; /* D3DCOLOR, ARGB */
     f32x tex_z[4], tex_q[4], point_size;
 } XbpHv;
+#ifdef XBP_GPU_REPLAY
+#define xbp_pace_fvf(src, stride, hv, n) ((void)0)
+#else /* xbp_pace_kit.h: a fixed-function draw's positions (three floats first) for the pace check's camera fit */
+void xbp_pace_fvf(const u8 *src, u32 stride, const XbpHv *hv, u32 n);
+#endif
 enum { XG_POINTS, XG_LINES, XG_TRIS };
 /* Optional synchronous vertex producer. Stream pointers live until submit
  * returns. Capture, tracing and projection adjustment use materialized data. */
@@ -197,6 +216,25 @@ int xbp_chan_option(const char *arg, const char *value);
 void xbp_chan_draw(int program, u32 indices, u32 first, float sx, float sy);
 void xbp_chan_flush(void);
 #endif
+/* xbp_d3d_pick.c: the Scrubber's draw-id pass (base scrub_pick.h). One draw, its state bound:
+ * on_full: into a full-size, single-sampled target; back: that is the back buffer. composite: it samples a full-size
+ * target. scene, fitted, wide: how the wide view treats it. heads[i], srv[i] (srv[4 + i] for a cube map): stage i's
+ * texture, set only where the textures bit i (4 + i) is. sx, sy: host target pixels per guest pixel. */
+typedef struct XbpPickArgs {
+    int on_full, back, composite, scene, fitted, wide, gpu, program, topo;
+    u32 nv, ni, first, textures;
+    float sx, sy;
+    const XbpTexHead *heads;
+    void *const *srv;
+} XbpPickArgs;
+const char *xbp_pick_source(int program);         /* xbp_d3d_pipeline.h: the PICK build of a draw shader */
+#ifdef XBP_GPU_REPLAY
+static inline void xbp_pick_draw(const XbpPickArgs *a) { (void)a; }
+static inline void xbp_pick_present(const u32 r[4]) { (void)r; }
+#else
+void xbp_pick_draw(const XbpPickArgs *a);
+void xbp_pick_present(const u32 r[4]);
+#endif
 int xbp_gpu_copy_rects(u32 source, u32 rects, u32 count, u32 dest, u32 points);
 /* xbp_d3d_overlay.c */
 int xbp_overlay_call(const char *name, XbCpu *c, u32 *ret);
@@ -206,6 +244,8 @@ void xbp_overlay_report(void);
 int xbp_gpu_ready(void);
 /* xbp_d3d_tex.c */
 void *xbp_tex_srv(u32 res, u32 stage); /* ID3D11ShaderResourceView* of a texture, made or found; NULL if not drawable */
+void *xbp_tex_view(const XbpTexHead *h, u32 stage); /* the same for a header the caller has just read */
+u64 xbp_tex_key(const XbpTexHead *h, u32 stage, const void *srv, int *replaced); /* the hash xbp_tex_hook is given; 0: no bytes */
 void xbp_tex_new_frame(void);
 /* xbp_d3d_shot.c */
 int xbp_shot_option(const char *list);
@@ -225,6 +265,10 @@ typedef struct XbpVsh {
 } XbpVsh;
 u32 xbp_vsh_type_bytes(u32 type);
 void xbp_vsh_fetch(u32 type, const u8 *data, f32x *result);
+/* --xbox-gpu-vertex: an FVF draw as the fixed-function declaration d (xbp_d3d_draw_gv.h); ref: the CPU path's vertex,
+ * for the XBP_GV_CHECK measurement. 1 when the GPU drew it; 0: the CPU path, g_xbp_vertex_path says why */
+int xbp_gv_fvf(const XbpVsh *d, u32 prim, const u8 *src, u32 n, u32 stride, const u16 *idx, u32 count,
+               void (*ref)(const u8 *v, XbpHv *o));
 void xbp_vsh_push_vertex(const XbpVsh *program, f32x v[16][4], const f32x *matrix, int composite, XbpHv *out);
 extern XbpVsh *g_xbp_vsh[VSH_MAX];
 extern u32 g_xbp_nvsh;

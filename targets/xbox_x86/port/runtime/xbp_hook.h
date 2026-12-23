@@ -33,6 +33,8 @@ extern XbpAimFn xbp_aim_hook;
 /* Opt in at startup. Hand a same-image XLaunch page to the new guest. */
 int xbp_relaunch_enable(void);
 void xbp_relaunch(u32 page_slot);
+/* Boot: hook the methods game.json "hidden_menu_items" names (xbp_menu_hide.c); nothing without the key. */
+void xbp_menu_hide_start(void);
 /* One title callback after the registry resolves all choices, before the
  * first disk access and before capturing the rewind boot image. */
 extern void (*xbp_addons_ready)(void);

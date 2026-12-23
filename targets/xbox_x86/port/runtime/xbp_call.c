@@ -62,6 +62,19 @@ static int kernel_target(XbCpu *c, u32 t)
     return 1;
 }
 
+/* An unnamed D3D or DSOUND function that is only `jmp [slot]` into the kernel thunk table is an import stub the
+ * section scan cut by address (this title's 00218d30 is D3D_FreeContiguousMemory, a jump to MmFreeContiguousMemory).
+ * The kernel export takes the caller's arguments and pops them itself. Answering it as an unmodelled D3D entry
+ * returned 0 and popped none, which left the stack a word short at every call. */
+static int import_stub(XbCpu *c, const XbpFn *f)
+{
+    if (!f->name || (strncmp(f->name, "D3D8@", 5u) && strncmp(f->name, "DSOUND@", 7u))) return 0;
+    const u8 *code = xbp_ram(f->addr, 6u);
+    if (!code || code[0] != 0xFFu || code[1] != 0x25u) return 0;
+    u32 slot = rd32(f->addr + 2u);
+    return xbp_ram(slot, 4u) && kernel_target(c, rd32(slot));
+}
+
 /* XBP_TRACE_CALLS=lo-hi (hex) logs each call into [lo, hi): depth, its first three stack arguments, eax on return */
 static __forceinline int traced(u32 t)
 {
@@ -108,7 +121,9 @@ static void run(XbCpu *c, const XbpFn *f, u32 t)
         if (!kernel_target(c, XBP_KSEG | f->purge)) xbp_stop("kernel", f->name, f->purge);
     } else if (f->role == XBP_ROLE_LIBC) {
         xbp_libc(f, c);
-    } else if (f->role && f->role != XBP_ROLE_REFUSED && xbp_role_cut(f->role)) xbp_role(f, c);
+    } else if (f->role && f->role != XBP_ROLE_REFUSED && xbp_role_cut(f->role)) {
+        if (!import_stub(c, f)) xbp_role(f, c);
+    }
     else if (f->fn) f->fn(c);
     else xbp_stop("untranslated", f->name ? f->name : "the translator refused this function", t);
     call_leave(c, t, tr);
@@ -140,6 +155,12 @@ void xb_calli(XbCpu *c, u32 target, u32 site)
  * (xbp_thread_preempt). Every 262144th the running thread's time slice ends
  * (xbp_thread_slice): a thread that spins on a flag another thread sets lets that thread run, as the console's
  * preemptive scheduler would. Counted in backward jumps, so a run repeats exactly. */
+/* xbp_nx.c: how many backward jumps a native library answer may count before xb_tick's next slow step. */
+u32 xbp_ticks_room(void) { return 0x4000u - (u32)(s_ticks & 0x3fffu); }
+void xbp_ticks_add(u32 n) { s_ticks += n; }
+u64 xbp_ticks_get(void) { return s_ticks; }
+void xbp_ticks_set(u64 v) { s_ticks = v; }
+
 void xb_tick(XbCpu *c, u32 esp)
 {
     if ((++s_ticks & 0x3FFFu) == 0) {
@@ -188,6 +209,14 @@ u32 xbp_guest_call(XbCpu *c, u32 fn, u32 n, const u32 *args)
 }
 
 void xbp_call_bind(u32 *stack, u32 depth) { s_stack = stack, s_depth = depth; }
+
+/* The guest call stack for the Scrubber's draw record: up to n function addresses, innermost first. */
+u32 xbp_call_stack(u32 *out, u32 n)
+{
+    u32 d = s_depth < STACK_N ? s_depth : STACK_N, k = 0;
+    while (k < n && k < d) out[k] = s_stack[d - 1u - k], k++;
+    return k;
+}
 u32 xbp_call_depth_get(void) { return s_depth; }
 void xbp_call_depth_set(u32 depth) { s_depth = depth; }
 

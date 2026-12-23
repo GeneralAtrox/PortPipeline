@@ -13,7 +13,6 @@
   "harness_reuse": false,
   "fsca_table": false,
   "exit_state": true,
-  "min_valid_vectors": 1,
   "memory": {"ram": ["0x00010000", "0x04000000"], "stack": ["0x02f00000", "0x02f04000"], "scratch": ["0x02000000", "0x02010000"]},
   "translator": {
     "name": "xbx86",

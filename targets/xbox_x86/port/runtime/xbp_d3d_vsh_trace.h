@@ -1,16 +1,30 @@
-/* Vertex shader diagnostics, private to xbp_d3d_vsh.c. */
+/* Vertex shader diagnostics, private to xbp_d3d_vsh.c: XBP_TRACE_DRAWS=n logs the first n draws, and --pace-record
+ * hands every draw's vertices to the pace check (xbp_pace.h); both take the CPU path's materialised vertices. */
+#ifndef XBP_GPU_REPLAY
+#include "xbp_pace.h"
+#else
+#define pace_rec_on 0
+#endif
+static int s_trace_log;
 static int trace_enabled(void)
 {
     static int left = -1;
     char v[16] = {0};
     if (left < 0) left = GetEnvironmentVariableA("XBP_TRACE_DRAWS", v, sizeof v) ? atoi(v) : 0;
-    if (left <= 0) return 0;
+    s_trace_log = left > 0;
+    if (left <= 0) return pace_rec_on;
     left--;
     return 1;
 }
 
-static void trace(const XbpVsh *s, u32 prim, u32 n, u32 count)
+static void trace(const XbpVsh *s, u32 prim, u32 n, u32 count, const u16 *vertex, const u8 *const *base, const u32 *stride)
 {
+#ifndef XBP_GPU_REPLAY
+    if (pace_rec_on) xbp_pace_vsh(s, base, stride, vertex, s_out, n);
+#else
+    (void)vertex, (void)base, (void)stride;
+#endif
+    if (!s_trace_log) return;
     port_log("vsh draw: shader %08x (%u insns, %s), prim %u, %u vertices, %u drawn, tex0 %08x (fmt %08x)\n", g_xd.vshader, s->n,
              s->std ? "viewport step" : "screen space", prim, n, count, g_xd.tex[0], g_xd.tex[0] ? xbp_texture_format(g_xd.tex[0]) : 0);
     for (u32 i = 0; i < n && i < 4u; i++)

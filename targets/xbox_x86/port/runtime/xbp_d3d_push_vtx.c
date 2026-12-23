@@ -5,6 +5,9 @@
 #include <string.h>
 #include "xbp_d3d.h"
 #include "frame_capture.h"
+#ifndef XBP_GPU_REPLAY
+#include "pace_rec.h"
+#endif
 
 enum {
     SET_COMPOSITE_MATRIX = 0x0680, SET_TRANSFORM_PROGRAM = 0x0B00, SET_TRANSFORM_CONSTANT = 0x0B80,
@@ -93,6 +96,20 @@ static void draw_batch(void)
         xbp_vsh_push_vertex(program ? &shader : NULL, inputs, s_composite_set ? s_composite : matrix,
                             s_composite_set, &s_vertices[k]);
     }
+#ifndef XBP_GPU_REPLAY
+    if (pace_rec_on && s_count >= 5u) { /* the pace check's camera fit: push-buffer draws too */
+        float pos[PACE_SAMPLES][3], clip[PACE_SAMPLES][4];
+        u32 n = s_count < PACE_SAMPLES ? s_count : PACE_SAMPLES;
+        for (u32 j = 0; j < n; j++) {
+            f32x inputs[16][4];
+            u32 i = (u32)((u64)j * s_count / n);
+            fetch_vertex(s_indices[i], inputs);
+            memcpy(pos[j], inputs[0], sizeof pos[j]), memcpy(clip[j], s_vertices[i].p, sizeof clip[j]);
+        }
+        pace_rec_draw((const float(*)[3])pos, (const float(*)[4])clip, n);
+    }
+#endif
+    g_xbp_vertex_path = VP_PUSH;
     xbp_d3d_submit(s_primitive, s_vertices, s_count, NULL, s_count, program || s_composite_set, NULL);
 }
 

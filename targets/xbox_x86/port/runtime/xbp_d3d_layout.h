@@ -33,18 +33,38 @@ static u32 log2u(u32 v)
     return n;
 }
 
-int xbp_tex_info(u32 res, XbpTexInfo *t)
+/* The five words of a pixel container (Common, Data, Lock, Format, Size) through one address check; 0 when res is not
+ * one. A header without one contiguous host view is read word by word, with the scalar accessor's faults. */
+static int head_words(u32 res, u32 w[5])
 {
-    u32 fmt, size;
-    FmtInfo fi;
-    memset(t, 0, sizeof *t);
-    if (xbp_switched(res)) t->data = g_xd.switched[res - XBP_SWITCH_BASE].data;
-    else {
-        if (!res || (xbp_res_type(res) != XR_TEX && xbp_res_type(res) != XR_SURF)) return 0;
-        t->data = rd32(res + 4u) & XBP_RAM_MASK;
+    const u8 *p;
+    u32 type;
+    if (!res) return 0;
+    if (xbp_switched(res)) {
+        w[1] = g_xd.switched[res - XBP_SWITCH_BASE].data;
+        w[3] = xbp_texture_format(res), w[4] = xbp_texture_size(res);
+        return 1;
     }
-    fmt = xbp_texture_format(res);
-    size = xbp_texture_size(res);
+    p = xbp_low_ram(res, 20u) ? xbp_mem + res : xbp_ram(res, 20u);
+    if (p) memcpy(w, p, 20u);
+    else w[0] = rd32(res);
+    type = (w[0] >> 16) & 7u;
+    if (type != XR_TEX && type != XR_SURF) return 0;
+    if (!p) w[1] = rd32(res + 4u), w[3] = rd32(res + 12u), w[4] = rd32(res + 16u);
+    w[1] &= XBP_RAM_MASK;
+    return 1;
+}
+
+int xbp_tex_head(u32 res, XbpTexHead *h)
+{
+    XbpTexInfo *t = &h->t;
+    u32 w[5] = {0}, fmt, size;
+    FmtInfo fi;
+    memset(h, 0, sizeof *h);
+    h->res = res;
+    if (!head_words(res, w)) return 0;
+    h->format = fmt = w[3], h->size = size = w[4];
+    t->data = w[1];
     t->fmt = (fmt >> 8) & 0xFFu, t->levels = (fmt >> 16) & 0xFu, t->cube = (fmt >> 2) & 1u;
     fi = fmt_info(t->fmt);
     t->bpp = fi.bpp, t->swizzled = fi.swz, t->dxt = fi.dxt;
@@ -55,7 +75,15 @@ int xbp_tex_info(u32 res, XbpTexInfo *t)
         t->pitch = t->dxt ? ((t->w + 3u) / 4u) * (t->dxt == 1 ? 8u : 16u) : t->w * t->bpp / 8u;
     }
     if (!t->levels) t->levels = 1;
-    return t->bpp != 0;
+    return h->ok = t->bpp != 0;
+}
+
+int xbp_tex_info(u32 res, XbpTexInfo *t)
+{
+    XbpTexHead h;
+    int ok = xbp_tex_head(res, &h);
+    *t = h.t;
+    return ok;
 }
 
 /* Bytes of level L and the offset of level L from level 0, for a swizzled or block texture */

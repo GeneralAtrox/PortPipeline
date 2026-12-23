@@ -5,21 +5,29 @@
  *
  * Nearest existing: targets/gamecube_ppc/port/runtime/gc_gx_texcache.c (the GameCube's texture cache, its formats). */
 #include <windows.h>
+#include <emmintrin.h>
 #include <stdlib.h>
 #include <string.h>
 #include "xbp_d3d.h"
 #include "present.h"
 #include "xbp_hook.h"
+#define XBP_WRITTEN_STATE
+#include "xbp_d3d_written.h"
+#include "xbp_late.h"
 
 #define TEX_CACHE 2048u
+/* --xbox-write-watch on: below this size a byte compare with the snapshot is cheaper than asking the watch per bind. */
+#define WW_MIN_BYTES 16384u
 
 typedef struct TexEnt {
-    u32 data, fmt, size, pal, frame;
+    u32 data, fmt, size, pal, frame, bytes; /* bytes: xbp_tex_bytes, which the first three fix */
     u64 hash;
     ID3D11Texture2D *tex;
     ID3D11ShaderResourceView *srv;
     u8 *snapshot;
-    u32 snapshot_bytes;
+    u32 snapshot_bytes, seen; /* seen: xbp_written_gen() when hash last matched the bytes */
+    const u8 *src, *pal_src;  /* the host pages `seen` speaks for: a guest remap moves them */
+    u32 false_dirty;          /* generations in which the watch said written and the bytes were the same */
 } TexEnt;
 
 static TexEnt s_cache[TEX_CACHE];
@@ -28,19 +36,42 @@ static u32 s_sx[4096], s_sy[4096], s_decoded;
 static u8 *s_rgba;
 static size_t s_rgba_cap;
 
-void xbp_tex_new_frame(void) {}
+void xbp_tex_new_frame(void) { xbp_written_frame(); }
+
+/* Every byte equal: four compares to a branch. */
+static int same_bytes(const u8 *a, const u8 *b, size_t n)
+{
+    for (; n >= 64u; a += 64, b += 64, n -= 64u) {
+        const __m128i *x = (const __m128i *)a, *y = (const __m128i *)b;
+        __m128i p = _mm_cmpeq_epi8(_mm_loadu_si128(x), _mm_loadu_si128(y));
+        __m128i q = _mm_cmpeq_epi8(_mm_loadu_si128(x + 1), _mm_loadu_si128(y + 1));
+        __m128i r = _mm_cmpeq_epi8(_mm_loadu_si128(x + 2), _mm_loadu_si128(y + 2));
+        __m128i s = _mm_cmpeq_epi8(_mm_loadu_si128(x + 3), _mm_loadu_si128(y + 3));
+        if (_mm_movemask_epi8(_mm_and_si128(_mm_and_si128(p, q), _mm_and_si128(r, s))) != 0xFFFF) return 0;
+    }
+    return !memcmp(a, b, n);
+}
 
 /* Reuse the original texture hash only after byte equality. This avoids the
  * serial multiply chain on static textures while keeping the add-on hash
- * contract. Paletted textures and allocation failures use the full hash. */
-static void texture_snapshot(TexEnt *e, const u8 *src, u32 bytes)
+ * contract. The palette's 1024 bytes follow the texels, as in the hash.
+ * Tiny textures and allocation failures use the full hash. */
+static void texture_snapshot(TexEnt *e, const u8 *src, u32 bytes, const u8 *pal)
 {
-    if (bytes < 256u || bytes > XBP_RAM_SIZE - s_snapshot_bytes) return;
-    e->snapshot = (u8 *)malloc(bytes);
+    u32 all = bytes + (pal ? 1024u : 0);
+    if (all < 256u || all > XBP_RAM_SIZE - s_snapshot_bytes) return;
+    e->snapshot = (u8 *)malloc(all);
     if (!e->snapshot) return;
     memcpy(e->snapshot, src, bytes);
-    e->snapshot_bytes = bytes;
-    s_snapshot_bytes += bytes;
+    if (pal) memcpy(e->snapshot + bytes, pal, 1024u);
+    e->snapshot_bytes = all;
+    s_snapshot_bytes += all;
+}
+
+static int snapshot_same(const TexEnt *e, const u8 *src, u32 bytes, const u8 *pal)
+{
+    return e->snapshot && e->snapshot_bytes == bytes + (pal ? 1024u : 0) && same_bytes(e->snapshot, src, bytes) &&
+           (!pal || same_bytes(e->snapshot + bytes, pal, 1024u));
 }
 
 static void texture_release(TexEnt *e)
@@ -244,25 +275,28 @@ static ID3D11ShaderResourceView *upload(TexEnt *e, const XbpTexInfo *t, const u8
 
 void *xbp_tex_srv(u32 res, u32 stage)
 {
-    XbpTexInfo t;
+    XbpTexHead h;
+    xbp_tex_head(res, &h);
+    return xbp_tex_view(&h, stage);
+}
+
+void *xbp_tex_view(const XbpTexHead *head, u32 stage)
+{
+    const XbpTexInfo t = head->t;
+    const u32 res = head->res, fmtw = head->format, sizew = head->size;
     TexEnt *e = NULL, *victim = NULL, replacement;
-    const u8 *src;
-    const u32 *pal = NULL;
-    u32 fmtw, sizew, pal_data = 0, bytes, k;
+    const u8 *src, *pal = NULL;
+    u32 pal_data = 0, bytes, k;
     u64 h;
-    if (!res || !xbp_tex_info(res, &t) || (t.cube && (t.w != t.h || (!t.swizzled && !t.dxt))) || t.w > 4096u || t.h > 4096u ||
+    if (!head->ok || (t.cube && (t.w != t.h || (!t.swizzled && !t.dxt))) || t.w > 4096u || t.h > 4096u ||
         (!t.swizzled && !t.dxt && t.pitch < t.w * (t.bpp / 8u))) {
         if (res) g_xd.skipped_fmt++;
         return NULL;
     }
     if (!t.data && (res == g_xd.backbuffer || res == g_xd.depth)) return NULL;
-    fmtw = xbp_texture_format(res), sizew = xbp_texture_size(res);
-    bytes = xbp_tex_bytes(&t);
-    if (!bytes || bytes > XBP_RAM_SIZE - t.data) return NULL;
-    if (!(src = xbp_ram(XBP_KSEG | t.data, bytes))) return NULL;
     if (t.fmt == 0x0B && g_xd.pal[stage & 3u]) {
         pal_data = rd32(g_xd.pal[stage & 3u] + 4u) & XBP_RAM_MASK;
-        pal = (const u32 *)xbp_ram(XBP_KSEG | pal_data, 1024u);
+        pal = xbp_ram(XBP_KSEG | pal_data, 1024u);
     }
     k = cache_index(t.data, fmtw, sizew, pal_data);
     for (u32 i = 0; i < 16u; i++, k = (k + 1u) % TEX_CACHE) {
@@ -271,12 +305,21 @@ void *xbp_tex_srv(u32 res, u32 stage)
         if (!c->srv) { victim = c; break; }
         if (!victim || (g_xd.frames - c->frame) > (g_xd.frames - victim->frame)) victim = c;
     }
+    bytes = e ? e->bytes : xbp_tex_bytes(&t);
+    if (!bytes || bytes > XBP_RAM_SIZE - t.data) return NULL;
+    if (!(src = xbp_ram(XBP_KSEG | t.data, bytes))) return NULL;
     /* A title can stream successive pictures into a single allocation
-     * between draws. A frame number is only an eviction hint. */
-    if (e && e->snapshot_bytes == bytes && !pal && !memcmp(e->snapshot, src, bytes)) h = e->hash;
+     * between draws. A frame number is only an eviction hint. So every
+     * bind proves its bytes: unwritten since they last matched, or equal
+     * to the snapshot, or hashed again. */
+    u32 now = xbp_written_gen();
+    int watched = bytes >= WW_MIN_BYTES && xbp_watch_on();
+    int clean = e && watched && e->src == src && e->pal_src == pal &&
+                !xbp_written(src, bytes, e->seen) && (!pal || !xbp_written(pal, 1024u, e->seen));
+    if (clean || (e && snapshot_same(e, src, bytes, pal))) h = e->hash;
     else {
         h = hash_bytes(src, bytes, 0xCBF29CE484222325ull);
-        if (pal) h = hash_bytes((const u8 *)pal, 1024u, h);
+        if (pal) h = hash_bytes(pal, 1024u, h);
     }
 #ifndef XBP_GPU_REPLAY
     /* Keep overrides out of the retail cache so changes of style and removal
@@ -287,12 +330,18 @@ void *xbp_tex_srv(u32 res, u32 stage)
     }
 #endif
     if (e && e->hash == h) {
-        if (!pal && !e->snapshot) texture_snapshot(e, src, bytes);
-        e->frame = g_xd.frames;
+        /* A watched texture gets one only when frame after frame its pages are written and it is not (it shares one
+         * with live data); a load dirties it once and a streamed picture is replaced first. */
+        if (!clean && !e->snapshot && (!watched || (e->seen < now && ++e->false_dirty > 2u))) texture_snapshot(e, src, bytes, pal);
+        e->frame = g_xd.frames, e->seen = now, e->src = src, e->pal_src = pal;
         return e->srv;
     }
-    replacement = (TexEnt){t.data, fmtw, sizew, pal_data, g_xd.frames, h, NULL, NULL, NULL, 0};
-    if (!upload(&replacement, &t, src, pal)) {
+    replacement = (TexEnt){.data = t.data, .fmt = fmtw, .size = sizew, .pal = pal_data, .frame = g_xd.frames, .bytes = bytes,
+                           .hash = h, .seen = now, .src = src, .pal_src = pal};
+    u64 xt = xl_begin();
+    int uploaded = upload(&replacement, &t, src, (const u32 *)pal) != NULL;
+    xl_end(e ? XL_TEX_UPDATE : XL_TEX_CREATE, xt);
+    if (!uploaded) {
         g_xd.skipped_fmt++;
         return NULL;
     }
@@ -302,8 +351,29 @@ void *xbp_tex_srv(u32 res, u32 stage)
     return e->srv;
 }
 
+/* The Scrubber's: the content hash of the texture behind a bound view, as xbp_tex_hook is given it. replaced: the view is
+ * not this cache's own, so a hook answered for it, and the hash is made again from the bytes. */
+u64 xbp_tex_key(const XbpTexHead *head, u32 stage, const void *srv, int *replaced)
+{
+    const XbpTexInfo *t = &head->t;
+    const u8 *src, *pal = NULL;
+    u32 bytes;
+    u64 h;
+    *replaced = 0;
+    for (u32 i = 0; i < TEX_CACHE; i++)
+        if (s_cache[i].srv && s_cache[i].srv == srv) return s_cache[i].hash;
+    *replaced = 1;
+    bytes = head->ok ? xbp_tex_bytes(t) : 0;
+    if (!bytes || bytes > XBP_RAM_SIZE - t->data || !(src = xbp_ram(XBP_KSEG | t->data, bytes))) return 0;
+    if (t->fmt == 0x0B && g_xd.pal[stage & 3u]) pal = xbp_ram(XBP_KSEG | (rd32(g_xd.pal[stage & 3u] + 4u) & XBP_RAM_MASK), 1024u);
+    h = hash_bytes(src, bytes, 0xCBF29CE484222325ull);
+    return pal ? hash_bytes(pal, 1024u, h) : h;
+}
+
+/* Every restore of guest memory (rewind, saved state, online repair) comes here: nothing uploaded before it stays. */
 void rw_texture_clear(void)
 {
+    xbp_gv_forget();
     for (u32 i = 0; i < TEX_CACHE; ++i) texture_release(&s_cache[i]);
     memset(s_cache, 0, sizeof s_cache);
 }

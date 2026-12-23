@@ -2,7 +2,7 @@
  * field holds the operation). libmatch names them in every title (LIBCMT and XAPILIB are linked by all), so this is
  * console-wide: memmove's jump tables, the 64-bit divide helpers' rcr and shrd, rdtsc. Each answer matches the
  * library's contract (registers out, the bytes it pops) and its translated body takes over when the translator learns
- * the instruction (only refused bodies get the role).
+ * the instruction, except for the operations listed in HOST_ALWAYS (xbp_libc_ops.py).
  *
  * Nearest existing: runtime/xbp_hle.c (the hardware libraries' cut, answered as a device) - these are plain code with a
  * fixed result, so they keep their own switch and stay out of XBP_RUN's families. */
@@ -10,6 +10,7 @@
 #include <string.h>
 #include "xbp.h"
 #include "base.h"
+extern u64 xbp_qpc_last; /* xbp_cpu.c: part of the machine, rewound with the TSC */
 
 #define A(i) rd32(c->esp + 4u + 4u * (i))
 
@@ -102,13 +103,32 @@ void xbp_libc(const XbpFn *f, XbCpu *c)
     case XBP_LIBC_AULLSHR: out64(c, shift(c, 0)); break;
     case XBP_LIBC_ALLSHR: out64(c, shift(c, 1)); break;
     case XBP_LIBC_QPC: {                                      /* QueryPerformanceCounter(LARGE_INTEGER *): rdtsc, 733 MHz */
-        u64 t = xbp_now_ms() * 733333ull;
+        u64 t = xbp_rate_fine ? xbp_now_us() * 733333ull / 1000u : xbp_now_ms() * 733333ull;
+        if (xbp_rate_fine) xbp_qpc_last = t; /* a flip back from microseconds never steps it back (under 1 ms) */
+        else if (xbp_qpc_last && t < xbp_qpc_last && xbp_qpc_last - t < 733333u) t = xbp_qpc_last;
         wr32(A(0), (u32)t), wr32(A(0) + 4u, (u32)(t >> 32)), c->eax = 1u, pop = 4u;
         break;
     }
     case XBP_LIBC_OUTPUT: c->eax = (u32)xbp_libc_output(c, A(0), A(1), A(2), 0); break;
     case XBP_LIBC_WOUTPUT: c->eax = (u32)xbp_libc_output(c, A(0), A(1), A(2), 1); break;
     case XBP_LIBC_LONGJMP: xbp_longjmp(c);
+    case XBP_LIBC_LAUNCH: {
+        /* XLaunchNewImage[A](path, data). An external XBE has no translated
+         * code here, even if the file exists on disc. Return before XAPI
+         * prepares a launch page and calls the non-returning firmware API. */
+        u32 path = A(0);
+        int len = xbp_gstr(path, s, sizeof s);
+        /* A null path requests the dashboard. Keep the original same-image
+         * route too: an add-on may handle its launch page before reboot. */
+        if (f->fn && (!path || (!_stricmp(s, "D:\\default.xbe") && xbp_ram(path, (u32)len + 1u)))) {
+            f->fn(c);
+            return; /* guest ret 8 already consumed the return address and arguments */
+        }
+        c->eax = !_strnicmp(s, "D:\\", 3) ? ERROR_FILE_NOT_FOUND : ERROR_INVALID_PARAMETER;
+        port_log("xbox: XLaunchNewImage(%s) refused, error %u\n", s, c->eax);
+        pop = 8u;
+        break;
+    }
     case XBP_LIBC_DEBUGSTR: xbp_gstr(A(0), s, sizeof s), port_log("debug: %s", s), pop = 4u; break;
     default: xbp_stop("libc", "a C runtime role the kit has no answer for", f->addr);
     }

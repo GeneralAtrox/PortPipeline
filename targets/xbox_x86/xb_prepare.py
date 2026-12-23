@@ -4,7 +4,8 @@ packets/ADDR and harness/ADDR made from the translator's walk and our own refere
 Per function: the translator walks it (xbx86/func.translate). A walk that refuses is the kit's refusal: meta.json
 only, "unsupported" = the translator's first blocker, "notranslate": true (tools/translate_backlog.py reports it
 NOTRANSLATE with that reason), no vectors. Otherwise xbref chooses the vectors by running the original (xbref/vectors:
-seeded starts, pointer repair, edge vectors): the development set from the kit's seed (core/ghidra.vector_seed) and
+seeded starts, config.json's vectors_dev of them per set (48, as on the other consoles; 12 before 2026-12-20, too
+few for the 16-valid rule), pointer repair, edge vectors): the development set from the kit's seed (core/ghidra.vector_seed) and
 the hidden set from another seed, the same choice on an independent draw, so overfitting the visible set fails as on
 the other targets. A function whose dev count is raised (state/vectors.json: wave_game's one wider re-prepare) keeps
 both sets of the first draw (the seed without DP_SEED_OFFSET) and adds to each the wide draw's (vectors.generate pool,
@@ -12,6 +13,9 @@ on the offset seed) up to the raised count: a superset, so a vector valid before
 vector the first draw alone makes valid is valid in the wide job too (oracle_summary.json "first_draw"). Both sets go
 into one job block, dev first: oracle_summary.json "dev_count" says where the hidden set starts. xbref runs every vector (slice_ref) and writes expected.txt; a vector counts as valid by
 slice_compare's rules. A function with no valid vector in a set is the kit's "could not produce" (never a PASS).
+The generator draws more starts until vectors_dev are valid per set (xbref/vectors.draw_more, capped); oracle_summary.json
+"generator" "starts" says how many it drew and "dropped" why the rest were dropped ({reason: count}). A workspace
+without its image files (image.bin, image.json, catalog_inputs.json) is refused with that said (need_image).
 
 The Ghidra answer key is an optional second reference: with config "xb_ghidra_key" "auto" (target.json) and a machine
 whose config has "ghidra_home", prepare_batch runs tools/answer_key.py once over the batch's non-x87 functions
@@ -70,8 +74,10 @@ def asm_text(res):
     return "\n".join(out) + "\n"
 
 
-def _generate(fn, seed, res):
-    return __import__("xbref.vectors").vectors.generate(_P["gen"], fn, seed, pool=False, xmm=res.uses_xmm, fp=res.uses_x87)
+def _generate(fn, seed, res, n):
+    """The first draw of one set: n starting vectors (config.json's vectors_dev, 48), the edge search after them."""
+    return __import__("xbref.vectors").vectors.generate(_P["gen"], fn, seed, pool=False, xmm=res.uses_xmm, fp=res.uses_x87,
+                                                         n=n)
 
 
 def widen(res, fn, a, sets, wseed, count, stats):
@@ -89,7 +95,7 @@ def widen(res, fn, a, sets, wseed, count, stats):
 def make_one(job):
     """One function in this process: {addr, name, asm, why} for a refusal, else also job and ref texts, the dev count,
     x87 and the generator's statistics; a widened one also "narrow": (dev, hidden, ref) of its first draw alone."""
-    addr, seed, wseed, count, wide = job
+    addr, seed, wseed, count, wide, nbase = job
     import collections
     from xbref import machine
     from xbx86 import func
@@ -101,8 +107,8 @@ def make_one(job):
     if res.c is None:
         return dict(rec, why=res.why)
     fn = machine.Fn(a, res.walk.insns, res.purges, res.sites, res.fdeltas)
-    dev, st = _generate(fn, seed, res)
-    hid, st2 = _generate(fn, seed ^ HIDDEN_SALT, res)
+    dev, st = _generate(fn, seed, res, nbase)
+    hid, st2 = _generate(fn, seed ^ HIDDEN_SALT, res, nbase)
     gen = collections.Counter({k: v for k, v in st.items() if isinstance(v, int)})
     gen.update({k: v for k, v in st2.items() if isinstance(v, int)})
     narrow = None
@@ -117,9 +123,9 @@ def make_one(job):
 
 
 def _work(job):
-    if _P.get("root") != job[5]:
-        _init(job[5])
-    return make_one(job[:5])
+    if _P.get("root") != job[6]:
+        _init(job[6])
+    return make_one(job[:6])
 
 
 def _make_all(cfg, addrs, procs=None):
@@ -132,7 +138,7 @@ def _make_all(cfg, addrs, procs=None):
         wide = count > int(cfg["vectors_dev"])
         seed = ghidra.vector_seed(a, {}) if wide else ghidra.vector_seed(a)
         wseed = ghidra.vector_seed(a) if ghidra.vector_seed(a) != seed else seed ^ WIDE_SALT
-        jobs.append((a, seed, wseed, count, wide, root))
+        jobs.append((a, seed, wseed, count, wide, int(cfg["vectors_dev"]), root))
     procs = procs or max(1, min(int(cfg.get("xb_prepare_procs") or 10), (os.cpu_count() or 2) - 2, len(jobs)))
     if procs <= 1:
         with _LOCK:
@@ -190,6 +196,7 @@ def summarise(r, gtext):
                 refdis=len(v["refdis"]), refdis_first=v["refdis"][0] if v["refdis"] else None,
                 invalid=dict(v["bad"].most_common()), insns_hit_all=cov[0], insns_total=cov[1], x87=r["x87"],
                 xbref_alone=dict(notes), generator={k: c for k, c in r["gen"].items() if not k.startswith("why: ")},
+                dropped=dict(collections.Counter({k[5:]: c for k, c in r["gen"].items() if k.startswith("why: ")}).most_common()),
                 first_draw=first_draw(r, R, n))
 
 
@@ -240,10 +247,20 @@ def _stamper(cfg):
         return _P["stamper"]
 
 
+def need_image():
+    """Built-in check: the workspace holds the image files the translator and xbref read, else a refusal naming them."""
+    from core import paths
+    gone = [f for f in ("image.bin", "image.json", "catalog_inputs.json") if not (paths.ROOT / f).is_file()]
+    if gone:
+        raise SystemExit(f"xb_prepare: {paths.ROOT} has no {', '.join(gone)}: copy them from the game's port\\recomp\\ws "
+                         "(tools/catalog_inputs.py writes them); nothing was prepared")
+
+
 def prepare_batch(cfg, addrs):
     """The work of every function of addrs, staged (core/target_hooks prepare_batch: tools/prepare_list.py's list)."""
     if not addrs:
         return
+    need_image()
     mem_file()
     made = _make_all(cfg, addrs)
     stage(cfg, made, ghidra_key(cfg, made), _stamper(cfg))
@@ -256,6 +273,7 @@ def prepare(cfg, addr, on_line=None):
     d = paths.STATE / STAGED / addr
     meta = paths.read_json(d / "meta.json")
     if not meta or meta.get("oracle_stamp") != stamper.today(addr):
+        need_image()
         mem_file()
         made = _make_all(cfg, [addr], procs=1)
         stage(cfg, made, ghidra_key(cfg, made), stamper)

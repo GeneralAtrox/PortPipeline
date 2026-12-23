@@ -1,0 +1,2443 @@
+{
+ "bodies": {
+  "02180466cd505a5e631e0e4a4765b5c18ab1b76c95e5b8158bdb53a7bd15c02a": {
+   "length": 49,
+   "library": "D3DX8",
+   "name": "?inflate_set_dictionary@D3DX@@YAXPAUinflate_blocks_state@1@PBEI@Z",
+   "object": "infblock.obj",
+   "seen_in": [
+    "NHL Hitz 2003"
+   ]
+  },
+  "021bd158847d3700fed275ab641b85cd82f84739fb261699a2d496c67a3b6f11": {
+   "length": 60,
+   "library": "XGRAPHC",
+   "name": "?RecordOutputMask@DeadCodeStripper@XGRAPHICS@@QAEJABU_D3DVsInstruction@@ABURegMask@12@@Z",
+   "object": "api.obj",
+   "seen_in": [
+    "NHL Hitz 2003"
+   ]
+  },
+  "0394c4f3c9061c57666ac063979fafa20086f6288fc8ef68530599fc699700be": {
+   "length": 1149,
+   "library": "D3DX8",
+   "name": "?pidct8x8llm@D3DX@@YAXPAF00PAPAEIPAE@Z",
+   "object": "piint.obj",
+   "seen_in": [
+    "NHL Hitz 2003"
+   ]
+  },
+  "055c5c3f3720cff24d44a0bd7ab41f42689d7d25b857c5d38790d785029b022b": {
+   "length": 46,
+   "library": "LIBCMT",
+   "name": "___shl_12",
+   "object": "mantold.obj",
+   "seen_in": [
+    "NHL Hitz 2003"
+   ]
+  },
+  "05bd003f5096e5fc2c804d80d295e4f12248213d290aa32097e20cd613b0d537": {
+   "length": 22,
+   "library": "D3DX8",
+   "name": "_png_get_rowbytes",
+   "object": "pngget.obj",
+   "seen_in": [
+    "NHL Hitz 2003"
+   ]
+  },
+  "065215f1058866aff2c26f7ab5be8fb9c14c885dbac5c595f6d7385741afaa73": {
+   "length": 51,
+   "library": "D3DX8",
+   "name": "_png_get_PLTE",
+   "object": "pngget.obj",
+   "seen_in": [
+    "NHL Hitz 2003"
+   ]
+  },
+  "0656604059b22c2f10173081ef80f7543b0c86acd36c231b7a7effc78640ca85": {
+   "length": 282,
+   "library": "D3DX8",
+   "name": "?find_best_colors@D3DX@@YAXPAUjpeg_decompress_struct@1@HHHHQAE1@Z",
+   "object": "jquant2.obj",
+   "seen_in": [
+    "NHL Hitz 2003"
+   ]
+  },
+  "06592c55057b9b04c3032154e18ca3da7a3329d752f2b5842f09bc7c0bc6c96d": {
+   "length": 152,
+   "library": "XGRAPHC",
+   "name": "?MuxReadDirty@RegSet@Reorderer@XGRAPHICS@@AAE_NPBU_D3DVsInstruction@@KKKKKKKE@Z",
+   "object": "api.obj",
+   "seen_in": [
+    "NHL Hitz 2003"
+   ]
+  },
+  "0a340bb0a744e45e8b14aad43ffc74e97b0cac360b702fb44665e33064971924": {
+   "length": 68,
+   "library": "XGRAPHC",
+   "name": "_XGIsSwizzledFormat@4",
+   "object": "swizzler.obj",
+   "seen_in": [
+    "NHL Hitz 2003"
+   ]
+  },
+  "0a4a5149bdb45280781bca82f969d11b733ff2dd7ebffa245f824bc0036b4a8b": {
+   "length": 42,
+   "library": "LIBCMT",
+   "name": "__set_exp",
+   "object": "util.obj",
+   "seen_in": [
+    "NHL Hitz 2003"
+   ]
+  },
+  "0b599ea33c0e50b515a59dc8e4f453f040752c0a3af01afa77f3695f7753ba12": {
+   "length": 45,
+   "library": "LIBCMT",
+   "name": "_strrchr",
+   "object": "strrchr.obj",
+   "seen_in": [
+    "NHL Hitz 2003"
+   ]
+  },
+  "0cd7ec7e194fee8e7d4e1712cfe9e6a3c4d5cb1fcf2a5d5485065a9730d8ece7": {
+   "length": 63,
+   "library": "XGRAPHC",
+   "name": "?NullSwizzle@XGRAPHICS@@YG_NKKKKKK@Z",
+   "object": "api.obj",
+   "seen_in": [
+    "NHL Hitz 2003"
+   ]
+  },
+  "0f9a2fb2d6675b67d1090884c3f85b9b6e087ba9e382100795369425550b5833": {
+   "length": 98,
+   "library": "XGRAPHC",
+   "name": "?RecordInputMask@DeadCodeStripper@XGRAPHICS@@QAEJABU_D3DVsInstruction@@ABURegMask@12@PBD@Z",
+   "object": "api.obj",
+   "seen_in": [
+    "NHL Hitz 2003"
+   ]
+  },
+  "1080059b520b60de4776f500c28a906f0fad76f3a2bc7464cd4f004bf3600ec6": {
+   "length": 24,
+   "library": "XGRAPHC",
+   "name": "?AlphaSwizzleToChannel@XGRAPHICS@@YGKK@Z",
+   "object": "pixelshader.obj",
+   "seen_in": [
+    "NHL Hitz 2003"
+   ]
+  },
+  "10cd6715ed1ce4dc0cca140789c3816173d90e84a116722861df3c6b058aabc2": {
+   "length": 108,
+   "library": "D3DX8",
+   "name": "?prescan_quantize@D3DX@@YAXPAUjpeg_decompress_struct@1@PAPAE1H@Z",
+   "object": "jquant2.obj",
+   "seen_in": [
+    "NHL Hitz 2003"
+   ]
+  },
+  "12da7ebac04312538bd85c5c2e12a1839edba85248ead172fea5b74cb81537af": {
+   "length": 17,
+   "library": "D3DX8",
+   "name": "?D3DXSetDXT3DXT5@@YGXH@Z",
+   "object": "d3dx8tex.obj",
+   "seen_in": [
+    "NHL Hitz 2003"
+   ]
+  },
+  "14bd0c424fc78f9bbdaa5245e0f15de9b3d19014c33697242dd0d5d580a61da0": {
+   "length": 123,
+   "library": "LIBCMT",
+   "name": "__setjmp3",
+   "object": "setjmp3.obj",
+   "seen_in": [
+    "NHL Hitz 2003"
+   ]
+  },
+  "1514cb5a9e2f0d545e28c19caa20a817b8fdbeae7af1439584cc4863343ef4bb": {
+   "length": 304,
+   "library": "XGRAPHC",
+   "name": "?UpdateCode@DeadCodeStripper@XGRAPHICS@@SGJAAU_D3DVsInstruction@@ABUOutRegMaskSet@12@@Z",
+   "object": "api.obj",
+   "seen_in": [
+    "NHL Hitz 2003"
+   ]
+  },
+  "15b1e6d13785d38a1f4b58b311d9f32dc65ba04ec1926099c9294cc8cf9aedee": {
+   "length": 150,
+   "library": "D3DX8",
+   "name": "?Decode@CD3DXCodec_L6V5U5@@UAEXIIPAUD3DXCOLOR@@@Z",
+   "object": "cd3dxcodec.obj",
+   "seen_in": [
+    "NHL Hitz 2003"
+   ]
+  },
+  "16d3acd7ca9408680df745dc585eec2e7bf25b197cc1c0bde3f669aa7861d5a2": {
+   "length": 136,
+   "library": "D3DX8",
+   "name": "?color_quantize@D3DX@@YAXPAUjpeg_decompress_struct@1@PAPAE1H@Z",
+   "object": "jquant1.obj",
+   "seen_in": [
+    "NHL Hitz 2003"
+   ]
+  },
+  "1731a59070d748dfd993ea9455999463b6dde1947331b6f3e7cad7b297a2e4e7": {
+   "length": 44,
+   "library": "XGRAPHC",
+   "name": "?DirtyConflictTest@RegSet@Reorderer@XGRAPHICS@@QBE_NPBE0K@Z",
+   "object": "api.obj",
+   "seen_in": [
+    "NHL Hitz 2003"
+   ]
+  },
+  "18f0f2e5ad75bf35348e0235c337ca791576ee445469b30f19e98355159488aa": {
+   "length": 36,
+   "library": "D3DX8",
+   "name": "?GetDesc@CD3DXRenderToSurface@@UAGJPAU_D3DXRTS_DESC@@@Z",
+   "object": "cd3dxrendertosurface.obj",
+   "seen_in": [
+    "NHL Hitz 2003"
+   ]
+  },
+  "193aa0ce951cb192efe77c29752b586da5e2d44302e92ffad7f8d0e572dfbda8": {
+   "length": 681,
+   "library": "XGRAPHC",
+   "name": "?UpdateInput@Renamer@XGRAPHICS@@AAEXEEEEEEEPAGPBGG@Z",
+   "object": "api.obj",
+   "seen_in": [
+    "NHL Hitz 2003"
+   ]
+  },
+  "1b30025a040ebaab028cd2558a2e94e792f27333c9274e7a4a287b45c157e1e0": {
+   "length": 144,
+   "library": "XGRAPHC",
+   "name": "?RegisterWriteMask@InstructionDisassembler@XGRAPHICS@@CGPBDK@Z",
+   "object": "api.obj",
+   "seen_in": [
+    "NHL Hitz 2003"
+   ]
+  },
+  "1bb6e19541316f9dbda3bd12d78aec4e4d01fede8f94a576e0e00050abede78f": {
+   "length": 31,
+   "library": "XGRAPHC",
+   "name": "??0Swizzler@@QAE@XZ",
+   "object": "swizzler.obj",
+   "seen_in": [
+    "NHL Hitz 2003"
+   ]
+  },
+  "1c8a5cf554b9a8a8a241b81bc67f1fde59da9d3554c1d5d9789448bc9c45b4ac": {
+   "length": 61,
+   "library": "XGRAPHC",
+   "name": "?CanUseXYZW@XGRAPHICS@@YG_NPBD@Z",
+   "object": "api.obj",
+   "seen_in": [
+    "NHL Hitz 2003"
+   ]
+  },
+  "1cf9d35921f7ac49d294150e16155747b5bf82dc48950659f2fbb95b620a9db1": {
+   "length": 41,
+   "library": "XGRAPHC",
+   "name": "?SwizzleW@Swizzler@@QAEKK@Z",
+   "object": "swizzler.obj",
+   "seen_in": [
+    "NHL Hitz 2003"
+   ]
+  },
+  "208e4207945f3a9fa6ac2bfd71c3470d36c0da7bcd14290f11bb4bf7d1e998d3": {
+   "length": 25,
+   "library": "D3DX8",
+   "name": "_png_set_interlace_handling",
+   "object": "pngtrans.obj",
+   "seen_in": [
+    "NHL Hitz 2003"
+   ]
+  },
+  "21b890d79a10d8b4e115758a26cb9fd899d2c8e0d437b1892303f0e94ffd79dd": {
+   "length": 42,
+   "library": "LIBCMT",
+   "name": "__isatty",
+   "object": "isatty.obj",
+   "seen_in": [
+    "NHL Hitz 2003"
+   ]
+  },
+  "22c9d8aba580f73bc684c97cebbe54f7823d8f88f5f9303e1800bff421deec2d": {
+   "length": 125,
+   "library": "XGRAPHC",
+   "name": "?RemapVRegs2End@Renamer@XGRAPHICS@@AAEJPAG0G@Z",
+   "object": "api.obj",
+   "seen_in": [
+    "NHL Hitz 2003"
+   ]
+  },
+  "230bae7ca09372e84a62ab90b416cd854986130265083ff86697739555b9c022": {
+   "length": 226,
+   "library": "XGRAPHC",
+   "name": "_XGMatrixRotationQuaternion@8",
+   "object": "xgmath.obj",
+   "seen_in": [
+    "NHL Hitz 2003"
+   ]
+  },
+  "238cca811ef2bee7d899928a3ca3fdaf2e96de6d9bb3ee7884304697f1034f21": {
+   "length": 80,
+   "library": "XGRAPHC",
+   "name": "?ComputeEffectiveSwizzle@XGRAPHICS@@YGXEEEEEPAD@Z",
+   "object": "api.obj",
+   "seen_in": [
+    "NHL Hitz 2003"
+   ]
+  },
+  "23e7820e409b7ca9a117ddda14e12ac1562d840f15abd89cc7407d59f3610eaa": {
+   "length": 39,
+   "library": "D3DX8",
+   "name": "??0CD3DXRenderToSurface@@QAE@XZ",
+   "object": "cd3dxrendertosurface.obj",
+   "seen_in": [
+    "NHL Hitz 2003"
+   ]
+  },
+  "24050ca0e1fd9dc932f379f47122da66d4fce3e04514387aa03a099e7c49b9de": {
+   "length": 272,
+   "library": "D3DX8",
+   "name": "_png_do_unpack",
+   "object": "pngrtran.obj",
+   "seen_in": [
+    "NHL Hitz 2003"
+   ]
+  },
+  "241add7db7be5faedceadb2b73f5bea8cc072a1cb36f674ec379ab40bb286454": {
+   "length": 27,
+   "library": "XGRAPHC",
+   "name": "?IsConstantReg@XGRAPHICS@@YG_NW4Register_Enum@@@Z",
+   "object": "api.obj",
+   "seen_in": [
+    "NHL Hitz 2003"
+   ]
+  },
+  "263a891d5e8ab6d7ed404b1620fe9bfef971bb87ad58e6103456292a9fd3772a": {
+   "length": 31,
+   "library": "XGRAPHC",
+   "name": "_XGSetFixupHeader@12",
+   "object": "header.obj",
+   "seen_in": [
+    "NHL Hitz 2003"
+   ]
+  },
+  "2753c9f04fa15c19d56d8de7e4f398538046b7b31a01210af4e1586dc7ba6945": {
+   "length": 34,
+   "library": "LIBCMT",
+   "name": "__unwind_handler",
+   "object": "exsup.obj",
+   "seen_in": [
+    "NHL Hitz 2003"
+   ]
+  },
+  "27b69ac2a74e5cc8348050bc9bc35a46505b9497f71d03833f886ded75409c29": {
+   "length": 50,
+   "library": "LIBCMT",
+   "name": "_wcscmp",
+   "object": "wcscmp.obj",
+   "seen_in": [
+    "NHL Hitz 2003"
+   ]
+  },
+  "284242cdb297fc030b7a22f33938b5a5dd27136ae2eb1a722f45ce0813e58b58": {
+   "length": 92,
+   "library": "XGRAPHC",
+   "name": "?UnswizzleMask@DeadCodeStripper@XGRAPHICS@@SGJAAEEGGGG@Z",
+   "object": "api.obj",
+   "seen_in": [
+    "NHL Hitz 2003"
+   ]
+  },
+  "29436a1c188f66927560c736aae56bb3f2df71339aa81db622503fc41ec3dc7a": {
+   "length": 159,
+   "library": "D3DX8",
+   "name": "?Decode@CD3DXCodec_W11V11U10@@UAEXIIPAUD3DXCOLOR@@@Z",
+   "object": "cd3dxcodec.obj",
+   "seen_in": [
+    "NHL Hitz 2003"
+   ]
+  },
+  "29ab93b1506772542e74fbde3250b5f56ee35ab0997f3645fbd170b488a40bed": {
+   "length": 60,
+   "library": "XGRAPHC",
+   "name": "?ShiftAndBiasToMap@XGRAPHICS@@YGKKK@Z",
+   "object": "pixelshader.obj",
+   "seen_in": [
+    "NHL Hitz 2003"
+   ]
+  },
+  "2c38a59ec88ea6f1a5254637cecfb938594a0dd570c15bd012bdfcb580befdb7": {
+   "length": 40,
+   "library": "XGRAPHC",
+   "name": "??KXGVECTOR3@@QBE?AU0@M@Z",
+   "object": "xgmath.obj",
+   "seen_in": [
+    "NHL Hitz 2003"
+   ]
+  },
+  "2f9171b7b1d9e5165853139ea221604d2368d4b68e27c7dde52da6db45d84117": {
+   "length": 486,
+   "library": "D3DX8",
+   "name": "?h2v2_merged_upsample@D3DX@@YAXPAUjpeg_decompress_struct@1@PAPAPAEIPAPAE@Z",
+   "object": "jdmerge.obj",
+   "seen_in": [
+    "NHL Hitz 2003"
+   ]
+  },
+  "2fccc874618d0f646888715ea45c316a7e8837692a1f44af683dd0e6dc6d553e": {
+   "length": 143,
+   "library": "XGRAPHC",
+   "name": "?EligableInstructions@Renamer@XGRAPHICS@@AAEJPBU_D3DVertexShaderProgram@@PA_N@Z",
+   "object": "api.obj",
+   "seen_in": [
+    "NHL Hitz 2003"
+   ]
+  },
+  "31b49790e437b1dea5f1293c6177bbb144cd99bae0d18ce79bb1df074bb4a036": {
+   "length": 43,
+   "library": "D3DX8",
+   "name": "_png_get_sRGB",
+   "object": "pngget.obj",
+   "seen_in": [
+    "NHL Hitz 2003"
+   ]
+  },
+  "33227f4359910ea65e9a8785449bed97246dbc7d936f07e7fc281ff970c690fb": {
+   "length": 45,
+   "library": "LIBCMT",
+   "name": "___shr_12",
+   "object": "mantold.obj",
+   "seen_in": [
+    "NHL Hitz 2003"
+   ]
+  },
+  "333f801445fa3afae9d98372802172f3bfba931531cbd13c3187ee25437255a0": {
+   "length": 263,
+   "library": "D3DX8",
+   "name": "?h2v2_fancy_upsample@D3DX@@YAXPAUjpeg_decompress_struct@1@PAUjpeg_component_info@1@PAPAEPAPAPAE@Z",
+   "object": "jdsample.obj",
+   "seen_in": [
+    "NHL Hitz 2003"
+   ]
+  },
+  "339f4dab234be2c20769e18bfcf63c411920661cbc4702dd3496f2dd3eeea9ac": {
+   "length": 47,
+   "library": "XGRAPHC",
+   "name": "_XGSetPushBufferHeader@16",
+   "object": "header.obj",
+   "seen_in": [
+    "NHL Hitz 2003"
+   ]
+  },
+  "33d35c28606e9dfd8ec5eb4882a59217dbf8de1da3f43f953d4c8fcadbb9ddc5": {
+   "length": 350,
+   "library": "D3DX8",
+   "name": "?BltBox2D_A8R8G8B8@CD3DXBlt@@IAEJXZ",
+   "object": "cd3dxblt.obj",
+   "seen_in": [
+    "NHL Hitz 2003"
+   ]
+  },
+  "33f8ac3b6486f5b2785c2eda382bbda2b5bd632ef424ee929fb4e54188cebd5c": {
+   "length": 901,
+   "library": "D3DX8",
+   "name": "?huft_build@D3DX@@YAHPAIIIPBI1PAPAUinflate_huft_s@1@0PAU21@00@Z",
+   "object": "inftrees.obj",
+   "seen_in": [
+    "NHL Hitz 2003"
+   ]
+  },
+  "35235fb5a6f350890633579106299eb2564e42c7f667b4a02839fbba3e31cb39": {
+   "length": 61,
+   "library": "LIBCMT",
+   "name": "_wcsncpy",
+   "object": "wcsncpy.obj",
+   "seen_in": [
+    "NHL Hitz 2003"
+   ]
+  },
+  "35da371b0da23145736eaace467cc567c4887afd4deb754bfce1177c9cfa97a0": {
+   "length": 21,
+   "library": "LIBCMT",
+   "name": "__get_exp",
+   "object": "util.obj",
+   "seen_in": [
+    "NHL Hitz 2003"
+   ]
+  },
+  "3a462ee84fd55b90fffe5e887238923feac6e60c7c98de3c39ecd9111c232599": {
+   "length": 29,
+   "library": "XGRAPHC",
+   "name": "?IsEqual@Token@PreProcessor@XGRAPHICS@@QAE_ND@Z",
+   "object": "preprocessor.obj",
+   "seen_in": [
+    "NHL Hitz 2003"
+   ]
+  },
+  "3b607bcfc1d85033d21849b37d5da3eeb798300c2a66214df06e45d7f6091391": {
+   "length": 236,
+   "library": "XGRAPHC",
+   "name": "?CalcOutputMasks@DeadCodeStripper@XGRAPHICS@@SGJABU_D3DVsInstruction@@AAUOutRegMaskSet@12@@Z",
+   "object": "api.obj",
+   "seen_in": [
+    "NHL Hitz 2003"
+   ]
+  },
+  "3d239ca547ae08608683fd9dbe76dca6bafa7a0c3bb686f61dbb4538fdbd9b06": {
+   "length": 25,
+   "library": "D3DX8",
+   "name": "_png_set_shift",
+   "object": "pngtrans.obj",
+   "seen_in": [
+    "NHL Hitz 2003"
+   ]
+  },
+  "3eca9ca55c1b648814ce14d93b4931840a16cdd1316a1fd103c6837900516e60": {
+   "length": 44,
+   "library": "LIBCMT",
+   "name": "_xcptlookup",
+   "object": "winxfltr.obj",
+   "seen_in": [
+    "NHL Hitz 2003"
+   ]
+  },
+  "3efc2842d46e48475d4280909e7cbfa3834df73b5a5fbbcddbd7d3515cd5fcf2": {
+   "length": 157,
+   "library": "XGRAPHC",
+   "name": "?ComputePostSwizzleUseMasks@XGRAPHICS@@YGXPBU_D3DVsInstruction@@PAE@Z",
+   "object": "api.obj",
+   "seen_in": [
+    "NHL Hitz 2003"
+   ]
+  },
+  "400344dea9c2f17d367bb487e75495fffd970dcaa7975ca8d615cb510105d0ce": {
+   "length": 28,
+   "library": "LIBCMT",
+   "name": "_wcscpy",
+   "object": "wcscat.obj",
+   "seen_in": [
+    "NHL Hitz 2003"
+   ]
+  },
+  "40761d7f46db4f982e3e1cdd4999c62ad47dc3cf4c690333d4dd8a4026d07683": {
+   "length": 869,
+   "library": "D3DX8",
+   "name": "?pidct8x8aan@D3DX@@YAXPAF00PAPAEIPAE@Z",
+   "object": "pifst.obj",
+   "seen_in": [
+    "NHL Hitz 2003"
+   ]
+  },
+  "41ff6e64d140ee673916c6dbec77962f1f424184faeda61c12cbba8f9cd81592": {
+   "length": 83,
+   "library": "XGRAPHC",
+   "name": "?FindInnermostItem@PreProcessor@XGRAPHICS@@AAEJAAVToken@12@AAPBD@Z",
+   "object": "preprocessor.obj",
+   "seen_in": [
+    "NHL Hitz 2003"
+   ]
+  },
+  "42193aee8624bd514c4c8aaba7b77de36d0fbbb18c260de2cf90cc7cdebdae9f": {
+   "length": 38,
+   "library": "LIBCMT",
+   "name": "__chgsign",
+   "object": "ieeemisc.obj",
+   "seen_in": [
+    "NHL Hitz 2003"
+   ]
+  },
+  "429efe2cf7f9babd240d31f438e1b9a9e9672d0fc9ea45984e490b23662d056e": {
+   "length": 95,
+   "library": "XGRAPHC",
+   "name": "?MacUsesMX@XGRAPHICS@@YG_NPBU_D3DVsInstruction@@K@Z",
+   "object": "api.obj",
+   "seen_in": [
+    "NHL Hitz 2003"
+   ]
+  },
+  "42b487a40efeec8ac0bbc02636b1ca752d478751973897ce7eac961cb3ec1f2e": {
+   "length": 29,
+   "library": "XGRAPHC",
+   "name": "?Ready@STRegScoreboard@TLEngineSim@XGRAPHICS@@QAE_NEHH@Z",
+   "object": "api.obj",
+   "seen_in": [
+    "NHL Hitz 2003"
+   ]
+  },
+  "4439474ca9804466a78bf6c84ef4ed11de2caec07c4a1889047542eeb1d6f830": {
+   "length": 186,
+   "library": "LIBCMT",
+   "name": "___dtold",
+   "object": "cfout.obj",
+   "seen_in": [
+    "NHL Hitz 2003"
+   ]
+  },
+  "44cdf85db0a6a800ea8a0c7630f6254503e5d74c5f351b2b719bd3a8deec909e": {
+   "length": 124,
+   "library": "XGRAPHC",
+   "name": "?StartNewInstruction@RegScoreboard@TLEngineSim@XGRAPHICS@@QAEXXZ",
+   "object": "api.obj",
+   "seen_in": [
+    "NHL Hitz 2003"
+   ]
+  },
+  "451a133d80cd6785cce3840e6c0407c2d8b7480c399d8c1d99c15b1d759ddef8": {
+   "length": 41,
+   "library": "XGRAPHC",
+   "name": "?SkipWS@PreProcessor@XGRAPHICS@@CGJAAPBD@Z",
+   "object": "preprocessor.obj",
+   "seen_in": [
+    "NHL Hitz 2003"
+   ]
+  },
+  "457f1cdb4422b2a6958f880da1031596eca69d0a824b93a7b0d328697d70edf7": {
+   "length": 76,
+   "library": "D3DX8",
+   "name": "_jpeg_std_error",
+   "object": "jerror.obj",
+   "seen_in": [
+    "NHL Hitz 2003"
+   ]
+  },
+  "466e8e9169502e5ce383127f4a964f35c80a82496351d51bfc47f97f5fff2377": {
+   "length": 44,
+   "library": "XGRAPHC",
+   "name": "?Hash@Map@PreProcessor@XGRAPHICS@@AAEKPBDK@Z",
+   "object": "preprocessor.obj",
+   "seen_in": [
+    "NHL Hitz 2003"
+   ]
+  },
+  "48561ab079ea32ae660d036452d2885e31a63eab10b27f738521695e4bb2d497": {
+   "length": 19,
+   "library": "LIBCMT",
+   "name": "__initptd",
+   "object": "tidtable.obj",
+   "seen_in": [
+    "NHL Hitz 2003"
+   ]
+  },
+  "4a72be86ba096c0299ba926dc5471c5eb9d41ef28f4db48d233d4a2f0c92c4ff": {
+   "length": 47,
+   "library": "XGRAPHC",
+   "name": "?Clear@RegSet@Reorderer@XGRAPHICS@@QAEXXZ",
+   "object": "api.obj",
+   "seen_in": [
+    "NHL Hitz 2003"
+   ]
+  },
+  "4f43fbc6dfcb87c6185e437d6bfa2ebbbe01b4f245ccd23e177bfcf836957682": {
+   "length": 17,
+   "library": "LIBCMT",
+   "name": "__SEH_epilog",
+   "object": "sehprolg.obj",
+   "seen_in": [
+    "NHL Hitz 2003"
+   ]
+  },
+  "5062c635a28c9a5e445d1c935ba4f0c81691352372943c9ea92faee08b86eaf1": {
+   "length": 156,
+   "library": "XGRAPHC",
+   "name": "?IsMacMovConstNOP@DeadCodeStripper@XGRAPHICS@@SG_NABU_D3DVsInstruction@@@Z",
+   "object": "api.obj",
+   "seen_in": [
+    "NHL Hitz 2003"
+   ]
+  },
+  "507672ce4be86ebcc29e3c0943e3c8c0df4e3913f99d3ea4b361e9b6d9b25024": {
+   "length": 77,
+   "library": "D3DX8",
+   "name": "?RGBToColor@@YAXPAGPAUS3TC_COLOR@@@Z",
+   "object": "s3tc.obj",
+   "seen_in": [
+    "NHL Hitz 2003"
+   ]
+  },
+  "51d8c61427bfc91a0a823d05906ff6d5fea0c0e3a8587115cffe6e6a42f67ffa": {
+   "length": 45,
+   "library": "XGRAPHC",
+   "name": "??KXGVECTOR4@@QBE?AU0@M@Z",
+   "object": "xgmath.obj",
+   "seen_in": [
+    "NHL Hitz 2003"
+   ]
+  },
+  "5333b186c02836974c6f792303aeb2c00d856316b93ccbbe65f51def6ae661b4": {
+   "length": 117,
+   "library": "LIBCMT",
+   "name": "__ftol2",
+   "object": "ftol2.obj",
+   "seen_in": [
+    "NHL Hitz 2003"
+   ]
+  },
+  "5396b3478e3b058964c48ba359c3e22f05092b0e1ff96dfb39e4ea68abebbebb": {
+   "length": 17,
+   "library": "D3DX8",
+   "name": "?reset_error_mgr@D3DX@@YAXPAUjpeg_common_struct@1@@Z",
+   "object": "jerror.obj",
+   "seen_in": [
+    "NHL Hitz 2003"
+   ]
+  },
+  "53deffac172557f540d2be3cd087db32ec750bca7ce87635ee95b98f8a952587": {
+   "length": 30,
+   "library": "XGRAPHC",
+   "name": "?IsTempReg@XGRAPHICS@@YG_NW4Register_Enum@@@Z",
+   "object": "api.obj",
+   "seen_in": [
+    "NHL Hitz 2003"
+   ]
+  },
+  "55068c486d6ec0151d246aec48cc2a2c17742ae4ea016f808021fbd2427b2f7e": {
+   "length": 713,
+   "library": "D3DX8",
+   "name": "_png_do_read_interlace",
+   "object": "pngrutil.obj",
+   "seen_in": [
+    "NHL Hitz 2003"
+   ]
+  },
+  "55d32fc8d277535589853aa0f3efc38586f81ba53f47996854e15c2f0ec26f81": {
+   "length": 128,
+   "library": "XGRAPHC",
+   "name": "?IsMacMovRegNOP@DeadCodeStripper@XGRAPHICS@@SG_NABU_D3DVsInstruction@@@Z",
+   "object": "api.obj",
+   "seen_in": [
+    "NHL Hitz 2003"
+   ]
+  },
+  "57b8f932d08f8914937b270f13acbb9e0c238e16b51e671147d73055c5304bad": {
+   "length": 24,
+   "library": "XGRAPHC",
+   "name": "_XGSetVertexBufferHeader@24",
+   "object": "header.obj",
+   "seen_in": [
+    "NHL Hitz 2003"
+   ]
+  },
+  "57c11645f3bd609ac3169d0cede1d061c29e1f38585647518476b02cbf2828ee": {
+   "length": 130,
+   "library": "XGRAPHC",
+   "name": "?ConvertPackedDWordsToUCode@XGRAPHICS@@YGXPBKPAU_D3DVsInstruction@@@Z",
+   "object": "api.obj",
+   "seen_in": [
+    "NHL Hitz 2003"
+   ]
+  },
+  "5857e8e94a80ba878d3374a8efc86c3a6d3dd761c578aad1bb1c0671d8860cf1": {
+   "length": 46,
+   "library": "LIBCMT",
+   "name": "_siglookup",
+   "object": "winsig.obj",
+   "seen_in": [
+    "NHL Hitz 2003"
+   ]
+  },
+  "585eb39d0eb0963eb6c38bed4169fd672f7a11cb3c682b0f69e817c5bda8416b": {
+   "length": 16,
+   "library": "XGRAPHC",
+   "name": "??0XAsmCD3DXDwStack@XGRAPHICS@@QAE@XZ",
+   "object": "cd3dxstack.obj",
+   "seen_in": [
+    "NHL Hitz 2003"
+   ]
+  },
+  "587d2da92442b9c7565f56dfff7420a80b091a8492892ceee2b69ddafc8a6a1b": {
+   "length": 789,
+   "library": "D3DX8",
+   "name": "?jpeg_idct_4x4@D3DX@@YAXPAUjpeg_decompress_struct@1@PAUjpeg_component_info@1@PAFPAPAEI@Z",
+   "object": "jidctred.obj",
+   "seen_in": [
+    "NHL Hitz 2003"
+   ]
+  },
+  "58ac7a6435e42593e26cb8e5dd57763e6860e34eb12a333ee5b73de8bec99cd7": {
+   "length": 110,
+   "library": "XGRAPHC",
+   "name": "?ReadsFromConst@XGRAPHICS@@YG_NPBU_D3DVsInstruction@@@Z",
+   "object": "api.obj",
+   "seen_in": [
+    "NHL Hitz 2003"
+   ]
+  },
+  "591725832adb8343cdb0b00cb336d17f54bf82c34875ede3bece382072dd0644": {
+   "length": 57,
+   "library": "LIBCMT",
+   "name": "_strncmp",
+   "object": "strncmp.obj",
+   "seen_in": [
+    "NHL Hitz 2003"
+   ]
+  },
+  "5976941388a1aa32ebf7bf99c5b403429c9f6e5ed885d90a34032b5b084ed82e": {
+   "length": 20,
+   "library": "XGRAPHC",
+   "name": "?ILUOpType@TLEngineSim@XGRAPHICS@@QAE?AW4OpType@12@PBU_D3DVsInstruction@@@Z",
+   "object": "api.obj",
+   "seen_in": [
+    "NHL Hitz 2003"
+   ]
+  },
+  "59cc57c3e601e0fd82e033ea36f8e1968ecca410021e488d1307990b0a7a0ee7": {
+   "length": 135,
+   "library": "D3DX8",
+   "name": "?png_format_buffer@D3DX@@YAXPAUpng_struct_def@1@PADPBD@Z",
+   "object": "pngerror.obj",
+   "seen_in": [
+    "NHL Hitz 2003"
+   ]
+  },
+  "59cf3ced292f29c3b5304c279ea31e518cfb389eb7894f4acda74d2b62f09f59": {
+   "length": 25,
+   "library": "LIBCMT",
+   "name": "__IsZeroMan",
+   "object": "intrncvt.obj",
+   "seen_in": [
+    "NHL Hitz 2003"
+   ]
+  },
+  "59f7c383c1f8b82a2926c62345ce941477f357407087bc47fafa076c3108a8c8": {
+   "length": 292,
+   "library": "LIBCMT",
+   "name": "_strncpy",
+   "object": "strncpy.obj",
+   "seen_in": [
+    "NHL Hitz 2003"
+   ]
+  },
+  "5a3cceda48ac52e24559ce9023b52c7eaef7317066c84c5162fd510261d4b37a": {
+   "length": 97,
+   "library": "LIBCMT",
+   "name": "___ascii_strnicmp",
+   "object": "_strnicm.obj",
+   "seen_in": [
+    "NHL Hitz 2003"
+   ]
+  },
+  "5a528c5cd9161a40ee3adcf2610d926c9c800753337218f0661092d1d2929180": {
+   "length": 27,
+   "library": "LIBCMT",
+   "name": "__CopyMan",
+   "object": "intrncvt.obj",
+   "seen_in": [
+    "NHL Hitz 2003"
+   ]
+  },
+  "5b3a056e07c6d22476c8bc50c0cb2331b38bddade695721ab5ba9aa5951de43e": {
+   "length": 58,
+   "library": "XGRAPHC",
+   "name": "?Ready@RegScoreboard@TLEngineSim@XGRAPHICS@@QAEMEH_NAAW4StallType@3@@Z",
+   "object": "api.obj",
+   "seen_in": [
+    "NHL Hitz 2003"
+   ]
+  },
+  "5baf595b74a269dbd51dd5f11b501d766d32d13ae62dbd3cca9ad88b6f67624c": {
+   "length": 57,
+   "library": "LIBCMT",
+   "name": "__abstract_sw",
+   "object": "ieee87.obj",
+   "seen_in": [
+    "NHL Hitz 2003"
+   ]
+  },
+  "5dad7450c57f2fe17e37c340ee530d89d4c39a5b32fb2c793ff6316739038b66": {
+   "length": 73,
+   "library": "XGRAPHC",
+   "name": "?PairInstructions@Reorderer@XGRAPHICS@@AAEJHHPBU_D3DVsInstruction@@@Z",
+   "object": "api.obj",
+   "seen_in": [
+    "NHL Hitz 2003"
+   ]
+  },
+  "5e1a858952a011dc3a57e90cb90e0c9955a4aae264b4d788d5829198e9fd2f12": {
+   "length": 106,
+   "library": "D3DX8",
+   "name": "?Decode@CD3DXCodec_V16U16@@UAEXIIPAUD3DXCOLOR@@@Z",
+   "object": "cd3dxcodec.obj",
+   "seen_in": [
+    "NHL Hitz 2003"
+   ]
+  },
+  "5f92c10bbbca746a1f5f48a4b3f04511782a052e5743ccd3dee7c58b6f319b8b": {
+   "length": 34,
+   "library": "XGRAPHC",
+   "name": "?IluUsesMX@XGRAPHICS@@YG_NPBU_D3DVsInstruction@@K@Z",
+   "object": "api.obj",
+   "seen_in": [
+    "NHL Hitz 2003"
+   ]
+  },
+  "5fd1a43007ccc1a399dc64ff5cf9a5df34853465038caed030be20cac2abab74": {
+   "length": 97,
+   "library": "XGRAPHC",
+   "name": "?Init@Swizzler@@QAEXKKK@Z",
+   "object": "swizzler.obj",
+   "seen_in": [
+    "NHL Hitz 2003"
+   ]
+  },
+  "5fe9ca9c6309e7b5f4257879273977335ca3befeada7e132beb5fae3366518fe": {
+   "length": 19,
+   "library": "XGRAPHC",
+   "name": "?CombinedWriteMask@OutRegMaskSet@DeadCodeStripper@XGRAPHICS@@QBEEXZ",
+   "object": "api.obj",
+   "seen_in": [
+    "NHL Hitz 2003"
+   ]
+  },
+  "60d6902c3c3143b90f756836e7bd0af530128f321ef8757b31413d433477c8c8": {
+   "length": 150,
+   "library": "D3DX8",
+   "name": "_D3DXGetFVFVertexSize@4",
+   "object": "d3dx8core.obj",
+   "seen_in": [
+    "NHL Hitz 2003"
+   ]
+  },
+  "61e0b79ddfe8976b881353b7c17f759f2bee832654ab1ff15c77c8b6e0a4c3dd": {
+   "length": 16,
+   "library": "D3DX8",
+   "name": "?GetTop@CD3DXMatrixStack@@UAGPAUD3DXMATRIX@@XZ",
+   "object": "cstack.obj",
+   "seen_in": [
+    "NHL Hitz 2003"
+   ]
+  },
+  "628e454afb290ce4dbcc5a371ca6d161a5c302d07af816ed197a28c36cac119b": {
+   "length": 113,
+   "library": "D3DX8",
+   "name": "?use_merged_upsample@D3DX@@YAEPAUjpeg_decompress_struct@1@@Z",
+   "object": "jdmaster.obj",
+   "seen_in": [
+    "NHL Hitz 2003"
+   ]
+  },
+  "62a7373a51e1d0feaa5e09244dc2639d3762c1d1f5785a0a220e08fc4e6e67bd": {
+   "length": 35,
+   "library": "LIBCMT",
+   "name": "__abnormal_termination",
+   "object": "exsup.obj",
+   "seen_in": [
+    "NHL Hitz 2003"
+   ]
+  },
+  "6308fbd5b73197010774fff90008f5ba507fc3f5e21cf55c99033c33526454bd": {
+   "length": 19,
+   "library": "D3DX8",
+   "name": "_png_permit_empty_plte",
+   "object": "pngset.obj",
+   "seen_in": [
+    "NHL Hitz 2003"
+   ]
+  },
+  "63b487c39050e148cf7a007db2b5a9bc609f284dcaf78c4aa1ff2125f81e2203": {
+   "length": 42,
+   "library": "LIBCMT",
+   "name": "_wcscat",
+   "object": "wcscat.obj",
+   "seen_in": [
+    "NHL Hitz 2003"
+   ]
+  },
+  "63b886b55da9be707ad49bb38d07ac98522292c07246d8d446b82f2069314dee": {
+   "length": 33,
+   "library": "LIBCMT",
+   "name": "__isctype",
+   "object": "isctype.obj",
+   "seen_in": [
+    "NHL Hitz 2003"
+   ]
+  },
+  "6522223a0ad71d9fbba073ca4d5f16ba07ab30f0384f09a2fc1d3e421d88b0b1": {
+   "length": 48,
+   "library": "D3DX8",
+   "name": "?ColorToRGB@@YAXPAUS3TC_COLOR@@PAG@Z",
+   "object": "s3tc.obj",
+   "seen_in": [
+    "NHL Hitz 2003"
+   ]
+  },
+  "65f0a3b9979957baa137069734aa86af28b78f2a87f0146c5abb12c736335923": {
+   "length": 62,
+   "library": "XGRAPHC",
+   "name": "?Start@STRegScoreboard@TLEngineSim@XGRAPHICS@@QAEXW4OpType@23@EEH@Z",
+   "object": "api.obj",
+   "seen_in": [
+    "NHL Hitz 2003"
+   ]
+  },
+  "669e4b047dca89dced5d6511aaa7791acab3d24ae7eef166dd1943bc755208fa": {
+   "length": 492,
+   "library": "D3DX8",
+   "name": "?Commit@CD3DXCodecYUV@@QAEJXZ",
+   "object": "cd3dxcodec.obj",
+   "seen_in": [
+    "NHL Hitz 2003"
+   ]
+  },
+  "684da1124c0e256a3d362d325f1d34c7347a3b23c1bfbc8974271bde0a0c5661": {
+   "length": 19,
+   "library": "D3DX8",
+   "name": "_png_get_uint_16",
+   "object": "pngrutil.obj",
+   "seen_in": [
+    "NHL Hitz 2003"
+   ]
+  },
+  "687c21ad7d4e348a704a9cfa84e6167d06719023484c8bba864b62a1351054f6": {
+   "length": 92,
+   "library": "D3DX8",
+   "name": "_D3DXMatrixTranslation@16",
+   "object": "d3dxmath.obj",
+   "seen_in": [
+    "NHL Hitz 2003"
+   ]
+  },
+  "69932504cbf9515834bd2b9f327c27d712611f858a2669d6e34bb43e2e78ac01": {
+   "length": 52,
+   "library": "LIBCMT",
+   "name": "__allmul",
+   "object": "llmul.obj",
+   "seen_in": [
+    "NHL Hitz 2003"
+   ]
+  },
+  "6b1ba44cc5f813eb470f730f6d0146ce578133441b6fa47a379395ba20f77d74": {
+   "length": 47,
+   "library": "D3DX8",
+   "name": "?inflate_trees_fixed@D3DX@@YAHPAI0PAPAUinflate_huft_s@1@1PAUz_stream_s@1@@Z",
+   "object": "inftrees.obj",
+   "seen_in": [
+    "NHL Hitz 2003"
+   ]
+  },
+  "6d9120d6105dab7267d03fe87ac15e793986743cf49478ac786bea80e3a8b977": {
+   "length": 17,
+   "library": "D3DX8",
+   "name": "_zError",
+   "object": "zutil.obj",
+   "seen_in": [
+    "NHL Hitz 2003"
+   ]
+  },
+  "6eb9e12a37febadfee16648ffcd4f651526d420a21598d5181b7fed7c20c0096": {
+   "length": 693,
+   "library": "D3DX8",
+   "name": "?inflate_fast@D3DX@@YAHIIPAUinflate_huft_s@1@0PAUinflate_blocks_state@1@PAUz_stream_s@1@@Z",
+   "object": "inffast.obj",
+   "seen_in": [
+    "NHL Hitz 2003"
+   ]
+  },
+  "6f40dee5e194c297b0eb7ec2650089dff60815e88b359bf2283891e06d8e964d": {
+   "length": 41,
+   "library": "XGRAPHC",
+   "name": "?SwizzleU@Swizzler@@QAEKK@Z",
+   "object": "swizzler.obj",
+   "seen_in": [
+    "NHL Hitz 2003"
+   ]
+  },
+  "7124e5b57561afa42855a773a155e7425e8beb6538813953ffb4ee9a5795cb96": {
+   "length": 534,
+   "library": "D3DX8",
+   "name": "_png_combine_row",
+   "object": "pngrutil.obj",
+   "seen_in": [
+    "NHL Hitz 2003"
+   ]
+  },
+  "721ab5fb2f8426fb87f7e1444322f99e7ceda8c3d0dc641e616183d16d78194f": {
+   "length": 26,
+   "library": "XGRAPHC",
+   "name": "?ChooseBestSwizzle@XGRAPHICS@@YGKDDD@Z",
+   "object": "api.obj",
+   "seen_in": [
+    "NHL Hitz 2003"
+   ]
+  },
+  "752bc1dd1ee604e2d33d1c968bba403ade4e1e64c61c2110902a9611ead6604c": {
+   "length": 86,
+   "library": "XGRAPHC",
+   "name": "?XGMatrixIdentity@@YGPAUXGMATRIX@@PAU1@@Z",
+   "object": "xgmath.obj",
+   "seen_in": [
+    "NHL Hitz 2003"
+   ]
+  },
+  "76381213b377f3cb19be0155b5f7d0df24ca8fe233b31438c6846409da1aa591": {
+   "length": 72,
+   "library": "D3DX8",
+   "name": "_png_sig_cmp",
+   "object": "png.obj",
+   "seen_in": [
+    "NHL Hitz 2003"
+   ]
+  },
+  "76998ea867d0da1a0700189317ef3ca4319c960c134f2231bba8f4baeae32a4d": {
+   "length": 284,
+   "library": "D3DX8",
+   "name": "?BltBox2D_X8R8G8B8@CD3DXBlt@@IAEJXZ",
+   "object": "cd3dxblt.obj",
+   "seen_in": [
+    "NHL Hitz 2003"
+   ]
+  },
+  "76b750a786168f936c7598d1d97f2a045e340fd258243a749112ee88176edfe5": {
+   "length": 520,
+   "library": "D3DX8",
+   "name": "_png_do_expand_palette",
+   "object": "pngrtran.obj",
+   "seen_in": [
+    "NHL Hitz 2003"
+   ]
+  },
+  "7703629114f613dce15fe7536a3fc924d457c92543c96217c635fd02fdb0b951": {
+   "length": 132,
+   "library": "XGRAPHC",
+   "name": "?BASE_REG@XGRAPHICS@@YGKK@Z",
+   "object": "api.obj",
+   "seen_in": [
+    "NHL Hitz 2003"
+   ]
+  },
+  "7766eb79439eccd5e1e01b6b190bf0b0a0ac113f5bd116d6be3dae5307eecd77": {
+   "length": 27,
+   "library": "D3DX8",
+   "name": "?jzero_far@D3DX@@YAXPAXI@Z",
+   "object": "jutils.obj",
+   "seen_in": [
+    "NHL Hitz 2003"
+   ]
+  },
+  "782e5ad6902924294515dbc5f96dd9f67805df0d6761d02a43ae227dd5b7f0f5": {
+   "length": 90,
+   "library": "XGRAPHC",
+   "name": "?StripMacInstruction@XGRAPHICS@@YGXPAU_D3DVsInstruction@@@Z",
+   "object": "api.obj",
+   "seen_in": [
+    "NHL Hitz 2003"
+   ]
+  },
+  "7843cba1772f337b713098e1f93826a09fb2f8363a3548d994751ac30284d328": {
+   "length": 31,
+   "library": "D3DX8",
+   "name": "?LoadMatrix@CD3DXMatrixStack@@UAGJPBUD3DXMATRIX@@@Z",
+   "object": "cstack.obj",
+   "seen_in": [
+    "NHL Hitz 2003"
+   ]
+  },
+  "79fb443a27c4d705a718a228ce3e6675b3eee05b66b8702c8f9ef97f80692434": {
+   "length": 336,
+   "library": "D3DX8",
+   "name": "?BltBox2D_R5G6B5@CD3DXBlt@@IAEJXZ",
+   "object": "cd3dxblt.obj",
+   "seen_in": [
+    "NHL Hitz 2003"
+   ]
+  },
+  "7c1a7b0f12105cf7c1597d9509710285c60ab2275efc19eb54bb67e84b35e7a8": {
+   "length": 94,
+   "library": "XGRAPHC",
+   "name": "?UpdateComponentUse@Renamer@XGRAPHICS@@AAEXGGE_N@Z",
+   "object": "api.obj",
+   "seen_in": [
+    "NHL Hitz 2003"
+   ]
+  },
+  "7c9cefcdbb7cbcc3ba9acca88732e4376f713860e4bf4dde7ad8c8697c5a2120": {
+   "length": 33,
+   "library": "XGRAPHC",
+   "name": "_XGSetPaletteHeader@12",
+   "object": "header.obj",
+   "seen_in": [
+    "NHL Hitz 2003"
+   ]
+  },
+  "7e57c500574e0c8f06bc47da6f54e668c579db4e01e63024a09eaaf2ddd952b4": {
+   "length": 32,
+   "library": "XGRAPHC",
+   "name": "?MapDX8ToUcode@XGRAPHICS@@YGHK@Z",
+   "object": "api.obj",
+   "seen_in": [
+    "NHL Hitz 2003"
+   ]
+  },
+  "7fef27b2ca38e3ebf30ddc3afa02a35bca88a2b60ba781af731d3267ec8c9184": {
+   "length": 255,
+   "library": "D3DX8",
+   "name": "?quantize3_ord_dither@D3DX@@YAXPAUjpeg_decompress_struct@1@PAPAE1H@Z",
+   "object": "jquant1.obj",
+   "seen_in": [
+    "NHL Hitz 2003"
+   ]
+  },
+  "8069ea54da4a7d0953d234c06fe78ba7fce1fbc8aa3b4e3d4c6ffb98ac3fe2ce": {
+   "length": 191,
+   "library": "D3DX8",
+   "name": "_png_do_bgr",
+   "object": "pngtrans.obj",
+   "seen_in": [
+    "NHL Hitz 2003"
+   ]
+  },
+  "80867607e0a38639152e7ae9018059bdb37e22c19f388edb75cde6022e8f4ace": {
+   "length": 21,
+   "library": "D3DX8",
+   "name": "?start_pass_merged_upsample@D3DX@@YAXPAUjpeg_decompress_struct@1@@Z",
+   "object": "jdmerge.obj",
+   "seen_in": [
+    "NHL Hitz 2003"
+   ]
+  },
+  "808f4a77d0dd615a862f0d8f03f4587f2a8bcf5ae13163288e3b52b1b0786e14": {
+   "length": 29,
+   "library": "LIBCMT",
+   "name": "?AdjustPointer@@YAPAXPAXABUPMD@@@Z",
+   "object": "frame.obj",
+   "seen_in": [
+    "NHL Hitz 2003"
+   ]
+  },
+  "81cd9b119bbda873e7ca02c5cad792d494d448d8afc30c728dcb469abcc884d8": {
+   "length": 117,
+   "library": "XGRAPHC",
+   "name": "?MoveInstruction@Reorderer@XGRAPHICS@@AAEJHH@Z",
+   "object": "api.obj",
+   "seen_in": [
+    "NHL Hitz 2003"
+   ]
+  },
+  "822e67a6b2e03bda59116b5284d6a7a5daf93ed103ec80406593ddbc1d11151c": {
+   "length": 276,
+   "library": "XGRAPHC",
+   "name": "?SwapAC@XGRAPHICS@@YG_NPAU_D3DVsInstruction@@PBU2@@Z",
+   "object": "api.obj",
+   "seen_in": [
+    "NHL Hitz 2003"
+   ]
+  },
+  "845eb577ef63a14f7c8134ecc0de34aa72cdf836993785ae4573bb24fd616c9c": {
+   "length": 114,
+   "library": "LIBCMT",
+   "name": "?TypeMatch@@YAHPBU_s_HandlerType@@PBU_s_CatchableType@@PBU_s_ThrowInfo@@@Z",
+   "object": "frame.obj",
+   "seen_in": [
+    "NHL Hitz 2003"
+   ]
+  },
+  "848cca652053e260db76ee1ed1bbb737e92b52ad4dc04108c67d5e8b1aee44b1": {
+   "length": 342,
+   "library": "XGRAPHC",
+   "name": "?ConvertToImv@XGRAPHICS@@YG_NPAU_D3DVsInstruction@@PBU2@@Z",
+   "object": "api.obj",
+   "seen_in": [
+    "NHL Hitz 2003"
+   ]
+  },
+  "8501707400bc168411b2aacc6c4f14116b57fb5eb2c3289141874ebd66342763": {
+   "length": 19,
+   "library": "LIBCMT",
+   "name": "__chvalidator",
+   "object": "isctype.obj",
+   "seen_in": [
+    "NHL Hitz 2003"
+   ]
+  },
+  "851401344bb53175540d0d97280bf193dc8cf2cadfcb2c0164f0e49120a3ac07": {
+   "length": 265,
+   "library": "D3DX8",
+   "name": "_crc32",
+   "object": "crc32.obj",
+   "seen_in": [
+    "NHL Hitz 2003"
+   ]
+  },
+  "85c95f23d74c9fdcc30ae1258eed1bf03d4ae891e99f3493f70e9e2b82c4dbaf": {
+   "length": 61,
+   "library": "D3DX8",
+   "name": "?IsUvl@@YAHW4_D3DFORMAT@@@Z",
+   "object": "d3dx8tex.obj",
+   "seen_in": [
+    "NHL Hitz 2003"
+   ]
+  },
+  "8628c75c585bc13ee02e088de1165a002e874fdc7139bd22691e67e4955433ec": {
+   "length": 850,
+   "library": "D3DX8",
+   "name": "_png_do_expand",
+   "object": "pngrtran.obj",
+   "seen_in": [
+    "NHL Hitz 2003"
+   ]
+  },
+  "8632dc0b5124c117c1be67652d5ac27033c0033900dd5464f6992bfd7f374504": {
+   "length": 47,
+   "library": "LIBCMT",
+   "name": "_CPtoLCID",
+   "object": "mbctype.obj",
+   "seen_in": [
+    "NHL Hitz 2003"
+   ]
+  },
+  "86419dfd4e09ddd6e3d0717ec3b16f319dfcdff0bf0912f6b215f20d943a92a3": {
+   "length": 80,
+   "library": "XGRAPHC",
+   "name": "?OutputsConflict_MAC_ILU@XGRAPHICS@@YG_NPBU_D3DVsInstruction@@0@Z",
+   "object": "api.obj",
+   "seen_in": [
+    "NHL Hitz 2003"
+   ]
+  },
+  "87a67556d970ad49e985175fac96fd5c588eddd3a5f5607d7666ff08c6e3eb57": {
+   "length": 59,
+   "library": "LIBCMT",
+   "name": "__SEH_prolog",
+   "object": "sehprolg.obj",
+   "seen_in": [
+    "NHL Hitz 2003"
+   ]
+  },
+  "87daf1c462f9bc31b1d8e6812dc6c01db02013da59d9333f26f06c0f1249bc04": {
+   "length": 46,
+   "library": "LIBCMT",
+   "name": "___CxxDetectRethrow",
+   "object": "frame.obj",
+   "seen_in": [
+    "NHL Hitz 2003"
+   ]
+  },
+  "88371d36a553a674e652e9e2c80c066faa92a4365a9bbf7faefb5a5ddfda19f0": {
+   "length": 27,
+   "library": "D3DX8",
+   "name": "??0CD3DXMatrixStack@@QAE@XZ",
+   "object": "cstack.obj",
+   "seen_in": [
+    "NHL Hitz 2003"
+   ]
+  },
+  "884610eccf407224448b70eef3d1c3816b61d6391293bff3f5963d6cd8392bbb": {
+   "length": 121,
+   "library": "XGRAPHC",
+   "name": "?IsRegFree@Renamer@XGRAPHICS@@AAE_NPBGEG@Z",
+   "object": "api.obj",
+   "seen_in": [
+    "NHL Hitz 2003"
+   ]
+  },
+  "8b374b38ad6bf0930d261be5ab70b750ece8d16ba5ebefcb7db024b4b416e97e": {
+   "length": 75,
+   "library": "LIBCMT",
+   "name": "__cropzeros",
+   "object": "cvt.obj",
+   "seen_in": [
+    "NHL Hitz 2003"
+   ]
+  },
+  "8d050e79cca13aa7d5faddb829e5e6221291eb82609eea1586f364fee6dd5ec5": {
+   "length": 24,
+   "library": "XGRAPHC",
+   "name": "?IsOutputReg@XGRAPHICS@@YG_NW4Register_Enum@@@Z",
+   "object": "api.obj",
+   "seen_in": [
+    "NHL Hitz 2003"
+   ]
+  },
+  "8dfb57c07d7978543d32f314fbec91f7cfeb4ab9ef12fa376ae7875a7af0f359": {
+   "length": 227,
+   "library": "D3DX8",
+   "name": "_D3DXMatrixMultiply@12",
+   "object": "d3dxmath.obj",
+   "seen_in": [
+    "NHL Hitz 2003"
+   ]
+  },
+  "8e11812abbdffd5efa9b11347c32841abad1bc84bf48550177a0a31efbf0436d": {
+   "length": 42,
+   "library": "LIBCMT",
+   "name": "__GET_RTERRMSG",
+   "object": "crt0msg.obj",
+   "seen_in": [
+    "NHL Hitz 2003"
+   ]
+  },
+  "909b1a39b7337f2fa8d8626167f578bf92643cf163ee37f401893b5b813db166": {
+   "length": 31,
+   "library": "LIBCMT",
+   "name": "__aullshr",
+   "object": "ullshr.obj",
+   "seen_in": [
+    "NHL Hitz 2003"
+   ]
+  },
+  "9208efe7b20ebf707490aa3334dabf576a42bfabcb93356dfd2505c20dd6d658": {
+   "length": 78,
+   "library": "LIBCMT",
+   "name": "___ascii_stricmp",
+   "object": "_stricmp.obj",
+   "seen_in": [
+    "NHL Hitz 2003"
+   ]
+  },
+  "9289c2dacb7200fa10bb36310de50003f310e1090a20b8af92bcc74d1dac5007": {
+   "length": 335,
+   "library": "D3DX8",
+   "name": "?BltBox2D_A1R5G5B5@CD3DXBlt@@IAEJXZ",
+   "object": "cd3dxblt.obj",
+   "seen_in": [
+    "NHL Hitz 2003"
+   ]
+  },
+  "92fff477931f5c9f904373af7adb627ca260b3fbf41ea78431d952b34ef4106d": {
+   "length": 332,
+   "library": "D3DX8",
+   "name": "?BltBox2D_A8L8@CD3DXBlt@@IAEJXZ",
+   "object": "cd3dxblt.obj",
+   "seen_in": [
+    "NHL Hitz 2003"
+   ]
+  },
+  "964bdfb0764a0e8453792794753921ba21e2693c8e9a9d05db0ab370b3355a3c": {
+   "length": 74,
+   "library": "XGRAPHC",
+   "name": "?FormatAsStringConstant@PreProcessor@XGRAPHICS@@AAEXPADKPBD@Z",
+   "object": "preprocessor.obj",
+   "seen_in": [
+    "NHL Hitz 2003"
+   ]
+  },
+  "965d32d3cbde6516ab753187a07bb29f26e7e248ecc7701facbf2325c2f993fe": {
+   "length": 18,
+   "library": "XGRAPHC",
+   "name": "?IluWriteMask@OutRegMaskSet@DeadCodeStripper@XGRAPHICS@@QBEEXZ",
+   "object": "api.obj",
+   "seen_in": [
+    "NHL Hitz 2003"
+   ]
+  },
+  "9abcf4c8d080852cf118d335eab2aa9f217cbc5c154d651293334568e3a2224a": {
+   "length": 30,
+   "library": "D3DX8",
+   "name": "??0CD3DXSprite@@QAE@XZ",
+   "object": "cd3dxsprite.obj",
+   "seen_in": [
+    "NHL Hitz 2003"
+   ]
+  },
+  "9ad9cc8df8ebf35ebbe943dd8b812d655be7135aaacd923b81222838fc1c2ee2": {
+   "length": 33,
+   "library": "LIBCMT",
+   "name": "___addl",
+   "object": "mantold.obj",
+   "seen_in": [
+    "NHL Hitz 2003"
+   ]
+  },
+  "9add724ed7f5f9721025cf171315be5021f305b27ef39fa3bba3d763cfc8bc47": {
+   "length": 21,
+   "library": "LIBCMT",
+   "name": "__finite",
+   "object": "ieeemisc.obj",
+   "seen_in": [
+    "NHL Hitz 2003"
+   ]
+  },
+  "9be1ab1f697d42f3bfeb482941e8ac2e96720aa9d406470d997db41e31adcc2e": {
+   "length": 34,
+   "library": "D3DX8",
+   "name": "?jcopy_block_row@D3DX@@YAXPAY0EA@F0I@Z",
+   "object": "jutils.obj",
+   "seen_in": [
+    "NHL Hitz 2003"
+   ]
+  },
+  "9c469bd59652a2e7e08be5944d57bb4b2f5d0d6ad1a71854b26fe4ae2ca21305": {
+   "length": 22,
+   "library": "D3DX8",
+   "name": "_png_get_channels",
+   "object": "pngget.obj",
+   "seen_in": [
+    "NHL Hitz 2003"
+   ]
+  },
+  "9d8ecef8e2200882631a855a4fae52592f41d495e44926e72842067f124b5e0e": {
+   "length": 71,
+   "library": "D3DX8",
+   "name": "_png_set_tRNS",
+   "object": "pngset.obj",
+   "seen_in": [
+    "NHL Hitz 2003"
+   ]
+  },
+  "9dde246f8d03e7d236533f3de7282be67297455f7f03769416837a74fe766ba1": {
+   "length": 292,
+   "library": "D3DX8",
+   "name": "?BltBox2D_X1R5G5B5@CD3DXBlt@@IAEJXZ",
+   "object": "cd3dxblt.obj",
+   "seen_in": [
+    "NHL Hitz 2003"
+   ]
+  },
+  "9de1dc940ea6ac89dd98b7f0564445ef019cea93e27d37455f3175f281058bf3": {
+   "length": 20,
+   "library": "XGRAPHC",
+   "name": "?RGBSwizzleToChannel@XGRAPHICS@@YGKK@Z",
+   "object": "pixelshader.obj",
+   "seen_in": [
+    "NHL Hitz 2003"
+   ]
+  },
+  "9e57359ebeb1925afdfdc014ff370beed7fd23347e74814fee78c78909a960e7": {
+   "length": 103,
+   "library": "D3DX8",
+   "name": "_png_get_tRNS",
+   "object": "pngget.obj",
+   "seen_in": [
+    "NHL Hitz 2003"
+   ]
+  },
+  "9efe9ff80b163e2a8553b3730de404005cf4ac8f9b844a246fb1e214361e6f78": {
+   "length": 26,
+   "library": "D3DX8",
+   "name": "_png_get_valid",
+   "object": "pngget.obj",
+   "seen_in": [
+    "NHL Hitz 2003"
+   ]
+  },
+  "9fce3f859ab048214251acc53290f8b49ce3ffcea4547c7c2d840b71a336209d": {
+   "length": 182,
+   "library": "XGRAPHC",
+   "name": "?AssignReg@Renamer@XGRAPHICS@@AAEJPAGEG@Z",
+   "object": "api.obj",
+   "seen_in": [
+    "NHL Hitz 2003"
+   ]
+  },
+  "a1c6901a587ffc8daed9dcb0c1da71625c79ef2f112870f442dddc62704768b3": {
+   "length": 72,
+   "library": "XGRAPHC",
+   "name": "?ComputeEffectiveReadMask@XGRAPHICS@@YGEEEEE@Z",
+   "object": "api.obj",
+   "seen_in": [
+    "NHL Hitz 2003"
+   ]
+  },
+  "a241f9013153ed6a49b4727c89b0e2619d1c7c9bc531a00c61675c70044b96f5": {
+   "length": 42,
+   "library": "D3DX8",
+   "name": "?reset_marker_reader@D3DX@@YAXPAUjpeg_decompress_struct@1@@Z",
+   "object": "jdmarker.obj",
+   "seen_in": [
+    "NHL Hitz 2003"
+   ]
+  },
+  "a5481f6d9bd7b892c55560f1f141051346e150a2a8b50e4f13e1cb4a866a4796": {
+   "length": 107,
+   "library": "D3DX8",
+   "name": "?null_convert@D3DX@@YAXPAUjpeg_decompress_struct@1@PAPAPAEIPAPAEH@Z",
+   "object": "jdcolor.obj",
+   "seen_in": [
+    "NHL Hitz 2003"
+   ]
+  },
+  "a5fa7fb0ee37211afbd8fd5749d1f5ff8dbc9c0e2ec63327f445f8ae517b644d": {
+   "length": 31,
+   "library": "XGRAPHC",
+   "name": "?ComputeActive@InputBuffer@PreProcessor@XGRAPHICS@@QAEXXZ",
+   "object": "preprocessor.obj",
+   "seen_in": [
+    "NHL Hitz 2003"
+   ]
+  },
+  "a6392ea1929732e13f37490f35cd63b66d8f27fd631c4c9626646b224a6eb1f0": {
+   "length": 155,
+   "library": "XGRAPHC",
+   "name": "?IsIluMovConstNOP@DeadCodeStripper@XGRAPHICS@@SG_NABU_D3DVsInstruction@@@Z",
+   "object": "api.obj",
+   "seen_in": [
+    "NHL Hitz 2003"
+   ]
+  },
+  "a657d68e50cb1ffb8c460d5e11e9e5eb9ab14ce9b28447b31d7755f89c4851ba": {
+   "length": 24,
+   "library": "LIBCMT",
+   "name": "__NLG_Notify",
+   "object": "exsup.obj",
+   "seen_in": [
+    "NHL Hitz 2003"
+   ]
+  },
+  "a6abe0062bcabd87b4d813ec736a83befe3ab832be06612b93c242425e0f3fd2": {
+   "length": 37,
+   "library": "D3DX8",
+   "name": "?D3DXVec3Subtract@@YAPAUD3DXVECTOR3@@PAU1@PBU1@1@Z",
+   "object": "d3dxmath.obj",
+   "seen_in": [
+    "NHL Hitz 2003"
+   ]
+  },
+  "a6d455d11949fdaa732abaa2231e012efa36ed2ab0786e92e3db7a6983658ddb": {
+   "length": 68,
+   "library": "D3DX8",
+   "name": "_png_do_chop",
+   "object": "pngrtran.obj",
+   "seen_in": [
+    "NHL Hitz 2003"
+   ]
+  },
+  "a6f9aa261d70f869fce47569bdb325e1ac02cf8e3234f05538eca28fcd2ea603": {
+   "length": 25,
+   "library": "LIBCMT",
+   "name": "__convertTOStoQNaN",
+   "object": "common.obj",
+   "seen_in": [
+    "NHL Hitz 2003"
+   ]
+  },
+  "a7b604d6e41029b7061d9213a0237ef19740c907354330ec65eee8093839e6cc": {
+   "length": 155,
+   "library": "D3DX8",
+   "name": "?BltBox2D_A8@CD3DXBlt@@IAEJXZ",
+   "object": "cd3dxblt.obj",
+   "seen_in": [
+    "NHL Hitz 2003"
+   ]
+  },
+  "a99f720c8dc55ed0edf4b75d289ae3622c369881e60cf9b88bd0e7bcdfaaa539": {
+   "length": 41,
+   "library": "XGRAPHC",
+   "name": "?SwizzleV@Swizzler@@QAEKK@Z",
+   "object": "swizzler.obj",
+   "seen_in": [
+    "NHL Hitz 2003"
+   ]
+  },
+  "ab13abe4bf7721eb9fac886c89f7dfd2bcc8d3dabd2b65686a38f66d56e40ad4": {
+   "length": 93,
+   "library": "XGRAPHC",
+   "name": "?NarrowOutputMask@DeadCodeStripper@XGRAPHICS@@QAEJABU_D3DVsInstruction@@AAURegMask@12@@Z",
+   "object": "api.obj",
+   "seen_in": [
+    "NHL Hitz 2003"
+   ]
+  },
+  "ab4bab194aae7751eae686a11b9b3777dd65c29138d9a7d064cc8a88cb137299": {
+   "length": 22,
+   "library": "LIBCMT",
+   "name": "_wcslen",
+   "object": "wcslen.obj",
+   "seen_in": [
+    "NHL Hitz 2003"
+   ]
+  },
+  "ac9a0864517a4b0f51dda29cfac9a14bd312a6d63ba27f91a0374deba6c5986d": {
+   "length": 120,
+   "library": "D3DX8",
+   "name": "?Decode@CD3DXCodec_X8L8V8U8@@UAEXIIPAUD3DXCOLOR@@@Z",
+   "object": "cd3dxcodec.obj",
+   "seen_in": [
+    "NHL Hitz 2003"
+   ]
+  },
+  "aca717246577fffd49ddcf3cb912ed98f61932f654b08410d11524f1a6bdabb7": {
+   "length": 24,
+   "library": "XGRAPHC",
+   "name": "_XGSetIndexBufferHeader@24",
+   "object": "header.obj",
+   "seen_in": [
+    "NHL Hitz 2003"
+   ]
+  },
+  "ae0caee1f6ab43eccc35fe4bc18c6ce084622931ce5049cef75b826a0652f630": {
+   "length": 91,
+   "library": "LIBCMT",
+   "name": "__sptype",
+   "object": "util.obj",
+   "seen_in": [
+    "NHL Hitz 2003"
+   ]
+  },
+  "ae2156452f88cb22cf993d107b852801b88e71fedadb1cd707646675f767b125": {
+   "length": 226,
+   "library": "XGRAPHC",
+   "name": "?DirtyOut@RegSet@Reorderer@XGRAPHICS@@QAEJPAU_D3DVsInstruction@@@Z",
+   "object": "api.obj",
+   "seen_in": [
+    "NHL Hitz 2003"
+   ]
+  },
+  "aefe62e3696f8063620b219cbe6d912d603443e1df1f26183a1c30327b473635": {
+   "length": 32,
+   "library": "XGRAPHC",
+   "name": "?UnGetC@InputBuffer@PreProcessor@XGRAPHICS@@QAEXH@Z",
+   "object": "preprocessor.obj",
+   "seen_in": [
+    "NHL Hitz 2003"
+   ]
+  },
+  "af0cc8e4b6ff96e782c27ffbe5dec108d4a7f91463edade8c106060308ca4f95": {
+   "length": 165,
+   "library": "XGRAPHC",
+   "name": "?IsIluMovRegNOP@DeadCodeStripper@XGRAPHICS@@SG_NABU_D3DVsInstruction@@@Z",
+   "object": "api.obj",
+   "seen_in": [
+    "NHL Hitz 2003"
+   ]
+  },
+  "b01e40c9e23dfa5d07809895084fa1c756721ad96f3c0f866f4af6f024598c63": {
+   "length": 142,
+   "library": "LIBCMT",
+   "name": "__hw_cw",
+   "object": "ieee87.obj",
+   "seen_in": [
+    "NHL Hitz 2003"
+   ]
+  },
+  "b04f3e7cd2a8907b65e9f1241d3bd23d42cfe90d4481236b99f1b05e4c752cbf": {
+   "length": 164,
+   "library": "D3DX8",
+   "name": "?h2v1_fancy_upsample@D3DX@@YAXPAUjpeg_decompress_struct@1@PAUjpeg_component_info@1@PAPAEPAPAPAE@Z",
+   "object": "jdsample.obj",
+   "seen_in": [
+    "NHL Hitz 2003"
+   ]
+  },
+  "b2becd8434d1578d12aafb85663f74846f67db7322b2a4315a50843d2291fa5e": {
+   "length": 41,
+   "library": "D3DX8",
+   "name": "_png_get_gAMA",
+   "object": "pngget.obj",
+   "seen_in": [
+    "NHL Hitz 2003"
+   ]
+  },
+  "b3d21e67fb03a0e2da590eab913908d4ef8bd93d4c7f4f78e56032493503bf01": {
+   "length": 96,
+   "library": "D3DX8",
+   "name": "_png_build_grayscale_palette",
+   "object": "pngrtran.obj",
+   "seen_in": [
+    "NHL Hitz 2003"
+   ]
+  },
+  "b3da348685c388264f898eaaba8db7961260710930d4e3bb8209f59f9ccccade": {
+   "length": 22,
+   "library": "D3DX8",
+   "name": "_png_get_signature",
+   "object": "pngget.obj",
+   "seen_in": [
+    "NHL Hitz 2003"
+   ]
+  },
+  "b53af7fdceecf8f31af73342d84db16a2cb3a54d651cabe825122be9e85a0d15": {
+   "length": 35,
+   "library": "D3DX8",
+   "name": "?find_biggest_volume@D3DX@@YAPAUbox@1@PAU21@H@Z",
+   "object": "jquant2.obj",
+   "seen_in": [
+    "NHL Hitz 2003"
+   ]
+  },
+  "b643a8f2334ab5463d9b359c576a0d97fc2fce9ca329aeb65e612ded45591ed8": {
+   "length": 105,
+   "library": "D3DX8",
+   "name": "?Decode@CD3DXCodec_V8U8@@UAEXIIPAUD3DXCOLOR@@@Z",
+   "object": "cd3dxcodec.obj",
+   "seen_in": [
+    "NHL Hitz 2003"
+   ]
+  },
+  "b73d403a15cb63d1643de04b6f7f855ac992f27a48a108c6790d0ab20bc63bf1": {
+   "length": 21,
+   "library": "D3DX8",
+   "name": "?d3dx_jpeg_fill_input_buffer@@YAEPAUjpeg_decompress_struct@D3DX@@@Z",
+   "object": "cd3dximage.obj",
+   "seen_in": [
+    "NHL Hitz 2003"
+   ]
+  },
+  "b8654a64369cfb75c15260ca75de1560eec1e9dcf553839e6d646d022dd875ab": {
+   "length": 824,
+   "library": "D3DX8",
+   "name": "?update_box@D3DX@@YAXPAUjpeg_decompress_struct@1@PAUbox@1@@Z",
+   "object": "jquant2.obj",
+   "seen_in": [
+    "NHL Hitz 2003"
+   ]
+  },
+  "b8db4b25652aab4ec8122b544c08b3571ab6cb6816520bca47a555c39fd9ff6d": {
+   "length": 55,
+   "library": "LIBCMT",
+   "name": "_mbtowc",
+   "object": "mbtowc.obj",
+   "seen_in": [
+    "NHL Hitz 2003"
+   ]
+  },
+  "ba6e48678a256eb475354e24a55a8082ee8223ef7ff751de74932f6b93008551": {
+   "length": 568,
+   "library": "D3DX8",
+   "name": "_png_do_read_filler",
+   "object": "pngrtran.obj",
+   "seen_in": [
+    "NHL Hitz 2003"
+   ]
+  },
+  "bb22c08fe5539c9aa7aa44d937801bd63f86d158c5698953d434188760ed5569": {
+   "length": 146,
+   "library": "LIBCMT",
+   "name": "__abstract_cw",
+   "object": "ieee87.obj",
+   "seen_in": [
+    "NHL Hitz 2003"
+   ]
+  },
+  "bbaf99db1b9b91e7e23e919f29f57baebcbd7fc683fb9316f78854a6076a853b": {
+   "length": 94,
+   "library": "XGRAPHC",
+   "name": "?CalcInputReg@DeadCodeStripper@XGRAPHICS@@SGJEAAUInRegMaskSet@12@AAEABU_D3DVsInstruction@@GG@Z",
+   "object": "api.obj",
+   "seen_in": [
+    "NHL Hitz 2003"
+   ]
+  },
+  "bcd73af7a815ba609981adacd7ed08245d14fe0e8fe0b638a9865114d7bd09dd": {
+   "length": 17,
+   "library": "D3DX8",
+   "name": "?finish_input_pass@D3DX@@YAXPAUjpeg_decompress_struct@1@@Z",
+   "object": "jdinput.obj",
+   "seen_in": [
+    "NHL Hitz 2003"
+   ]
+  },
+  "bcfb3f6d6afdaf054d191b66c15fe929346cbc7fd9bc10a5dcad2b3818d702b6": {
+   "length": 35,
+   "library": "D3DX8",
+   "name": "_png_get_uint_32",
+   "object": "pngrutil.obj",
+   "seen_in": [
+    "NHL Hitz 2003"
+   ]
+  },
+  "be3da7f6b7f8e8a1f70ba34f0ec0ecac87828745fa0a6da99a24667422bd8939": {
+   "length": 126,
+   "library": "XGRAPHC",
+   "name": "?ExpandRegisterOutputMasks@XGRAPHICS@@YGXPAUOutPair@1@PBU_D3DVsInstruction@@@Z",
+   "object": "api.obj",
+   "seen_in": [
+    "NHL Hitz 2003"
+   ]
+  },
+  "c15ec874af83b4d26e55069fd9278fe6d2e98abeaffefcbbd71dcc48cc40c197": {
+   "length": 71,
+   "library": "D3DX8",
+   "name": "?jcopy_sample_rows@D3DX@@YAXPAPAEH0HHI@Z",
+   "object": "jutils.obj",
+   "seen_in": [
+    "NHL Hitz 2003"
+   ]
+  },
+  "c27d0f7a122a17c1c938c41eb8836e4ada7726f9a785c6f5a4aa97df8680f763": {
+   "length": 235,
+   "library": "D3DX8",
+   "name": "_png_read_transform_info",
+   "object": "pngrtran.obj",
+   "seen_in": [
+    "NHL Hitz 2003"
+   ]
+  },
+  "c3f4c8bdb1d08fc8b24f65b1fe8101ec14eefbdc92c3ad338d0b2f7b04bf7dfe": {
+   "length": 33,
+   "library": "LIBCMT",
+   "name": "__copysign",
+   "object": "ieeemisc.obj",
+   "seen_in": [
+    "NHL Hitz 2003"
+   ]
+  },
+  "c4125b9cd8d5918cee0941dacd35292b343c16435e75c46e9a6f7b28d7abcb9a": {
+   "length": 846,
+   "library": "D3DX8",
+   "name": "_png_do_gamma",
+   "object": "pngrtran.obj",
+   "seen_in": [
+    "NHL Hitz 2003"
+   ]
+  },
+  "c4bff28a70406b5b90e7780dd78384959f83fb3d7eb66ef559423b0d5cbcefe4": {
+   "length": 37,
+   "library": "LIBCMT",
+   "name": "__set_bexp",
+   "object": "util.obj",
+   "seen_in": [
+    "NHL Hitz 2003"
+   ]
+  },
+  "c4c3978982d725409aa9fb06f643d9b9ef08a1aa706b752da62236feba0e032a": {
+   "length": 141,
+   "library": "D3DX8",
+   "name": "?color_quantize3@D3DX@@YAXPAUjpeg_decompress_struct@1@PAPAE1H@Z",
+   "object": "jquant1.obj",
+   "seen_in": [
+    "NHL Hitz 2003"
+   ]
+  },
+  "c556964203d187086239854abfb32507e0f1302161a94b6b1f794b615843f4ca": {
+   "length": 52,
+   "library": "XGRAPHC",
+   "name": "?Pop@XAsmCD3DXDwStack@XGRAPHICS@@QAEJPAK@Z",
+   "object": "cd3dxstack.obj",
+   "seen_in": [
+    "NHL Hitz 2003"
+   ]
+  },
+  "c596e2de58f27691ce9426818190450556538bebcbed3a5f860299abfd16f5fe": {
+   "length": 18,
+   "library": "XGRAPHC",
+   "name": "?MacWriteMask@OutRegMaskSet@DeadCodeStripper@XGRAPHICS@@QBEEXZ",
+   "object": "api.obj",
+   "seen_in": [
+    "NHL Hitz 2003"
+   ]
+  },
+  "c5f3e25f7108d12bccea41dd611ed05256c2f11bd1071bc8a3c23f431cffb737": {
+   "length": 23,
+   "library": "XGRAPHC",
+   "name": "?IsScalarIluInstruction@XGRAPHICS@@YG_NH@Z",
+   "object": "api.obj",
+   "seen_in": [
+    "NHL Hitz 2003"
+   ]
+  },
+  "c72331894a9db71cec1dc0596fa8b28fe6e939b5203486f4a9eb07345a219b7e": {
+   "length": 342,
+   "library": "D3DX8",
+   "name": "?h2v1_merged_upsample@D3DX@@YAXPAUjpeg_decompress_struct@1@PAPAPAEIPAPAE@Z",
+   "object": "jdmerge.obj",
+   "seen_in": [
+    "NHL Hitz 2003"
+   ]
+  },
+  "c80bb2d8a2301c44905498a08ab3755ee2b49f516fe46a52952127532668743b": {
+   "length": 98,
+   "library": "XGRAPHC",
+   "name": "?SourcesEqual@XGRAPHICS@@YG_NKKKPBU_D3DVsInstruction@@KKK0@Z",
+   "object": "api.obj",
+   "seen_in": [
+    "NHL Hitz 2003"
+   ]
+  },
+  "c83e068c76821cedee0e2d6cedd0515ba4d32474a79ebf5f071ee0e5b440c44d": {
+   "length": 123,
+   "library": "XGRAPHC",
+   "name": "?Clear@RegScoreboard@TLEngineSim@XGRAPHICS@@QAEXH@Z",
+   "object": "api.obj",
+   "seen_in": [
+    "NHL Hitz 2003"
+   ]
+  },
+  "c8b6adff144ed9d682fd1590c912071eb96535adfeb637924540f7ccd4c71f57": {
+   "length": 32,
+   "library": "LIBCMT",
+   "name": "__get_fname",
+   "object": "fpexcept.obj",
+   "seen_in": [
+    "NHL Hitz 2003"
+   ]
+  },
+  "ca455e2aa27f96dc86dbc1aebcbde0f81e8ba5f893863749ee5f28c3a3f36f57": {
+   "length": 38,
+   "library": "LIBCMT",
+   "name": "?ExFilterRethrow@@YAHPAU_EXCEPTION_POINTERS@@@Z",
+   "object": "frame.obj",
+   "seen_in": [
+    "NHL Hitz 2003"
+   ]
+  },
+  "cc853406d135d3aa9bcf905171ce29a26ca312bab0fcfa4b79f6d239b5aacc0c": {
+   "length": 22,
+   "library": "LIBCMT",
+   "name": "__checkTOS_withFB",
+   "object": "common.obj",
+   "seen_in": [
+    "NHL Hitz 2003"
+   ]
+  },
+  "ceb720aeabdfb07c751a19fb0174daf50b294bc1501093ec01aed759412d59c8": {
+   "length": 306,
+   "library": "D3DX8",
+   "name": "?ycck_cmyk_convert@D3DX@@YAXPAUjpeg_decompress_struct@1@PAPAPAEIPAPAEH@Z",
+   "object": "jdcolor.obj",
+   "seen_in": [
+    "NHL Hitz 2003"
+   ]
+  },
+  "cfb9cb0ad48c83e6dfdde3527b8ca0b001e9fc7d5170492a1bb2947850e2ed5d": {
+   "length": 19,
+   "library": "XGRAPHC",
+   "name": "?IsInputReg@XGRAPHICS@@YG_NW4Register_Enum@@@Z",
+   "object": "api.obj",
+   "seen_in": [
+    "NHL Hitz 2003"
+   ]
+  },
+  "d17f40096c848d813d2fd23a19163455dfb50ca7524324d82c465258a3a887a6": {
+   "length": 26,
+   "library": "D3DX8",
+   "name": "_png_set_error_fn",
+   "object": "pngerror.obj",
+   "seen_in": [
+    "NHL Hitz 2003"
+   ]
+  },
+  "d2373b0fdcfadd6c1e4d021fdb348bcaad1707abc47b0a6615b9fa59dc750ca3": {
+   "length": 45,
+   "library": "LIBCMT",
+   "name": "__errcode",
+   "object": "fpexcept.obj",
+   "seen_in": [
+    "NHL Hitz 2003"
+   ]
+  },
+  "d23742b0235a949a5932820ed5bd0e1ef549171ab50535d360bfc82301f634fe": {
+   "length": 31,
+   "library": "XGRAPHC",
+   "name": "??_0XGVECTOR3@@QAEAAU0@M@Z",
+   "object": "xgmath.obj",
+   "seen_in": [
+    "NHL Hitz 2003"
+   ]
+  },
+  "d26a59d68805f804ff8b49acde8f74e88ae1382c6d0fce9380c3e210c2aedf09": {
+   "length": 53,
+   "library": "D3DX8",
+   "name": "_D3DXVec2TransformNormal@12",
+   "object": "d3dxmath.obj",
+   "seen_in": [
+    "NHL Hitz 2003"
+   ]
+  },
+  "d3b7dcfb446aa4243e38a52098cba480bb86ff37790c4f57e7a6ae41086f1550": {
+   "length": 49,
+   "library": "D3DX8",
+   "name": "_png_memset_check",
+   "object": "pngmem.obj",
+   "seen_in": [
+    "NHL Hitz 2003"
+   ]
+  },
+  "d5d5b9e39bba2d3c3773e498054c49b458066fd0d2a94782f63ab449a18f96b9": {
+   "length": 63,
+   "library": "D3DX8",
+   "name": "?start_iMCU_row@D3DX@@YAXPAUjpeg_decompress_struct@1@@Z",
+   "object": "jdcoefct.obj",
+   "seen_in": [
+    "NHL Hitz 2003"
+   ]
+  },
+  "d60e1cc3f6648fee8d5655a7b8606b83677ad750a3a9a9c5a6d7a74c4ce3dc0c": {
+   "length": 111,
+   "library": "XGRAPHC",
+   "name": "?SetRegisterOutputMasks@XGRAPHICS@@YG_NPAU_D3DVsInstruction@@PBUOutPair@1@@Z",
+   "object": "api.obj",
+   "seen_in": [
+    "NHL Hitz 2003"
+   ]
+  },
+  "d6224ec39e02e26bb37ad915e20ede490042572316b7b46f0d07c30bb208ca27": {
+   "length": 22,
+   "library": "XGRAPHC",
+   "name": "?UsesA@XGRAPHICS@@YG_NPBU_D3DVsInstruction@@@Z",
+   "object": "api.obj",
+   "seen_in": [
+    "NHL Hitz 2003"
+   ]
+  },
+  "d73690fa50f4bce60ffe48d98435f7a775c56045a4c973576c3982bc8e0a08ee": {
+   "length": 35,
+   "library": "D3DX8",
+   "name": "?GetDesc@CD3DXRenderToEnvMap@@UAGJPAU_D3DXRTE_DESC@@@Z",
+   "object": "cd3dxrendertoenvmap.obj",
+   "seen_in": [
+    "NHL Hitz 2003"
+   ]
+  },
+  "d82a87de97c57c6cc89a58ddc5399a5af474ec886fa9c2973a38427c59fc6532": {
+   "length": 66,
+   "library": "XGRAPHC",
+   "name": "?InitRegisters@DeadCodeStripper@XGRAPHICS@@QAEJK@Z",
+   "object": "api.obj",
+   "seen_in": [
+    "NHL Hitz 2003"
+   ]
+  },
+  "d83c7f369b22d27c285f0d581342301fe4084dbfc0f6f5412fee385f5b90003a": {
+   "length": 94,
+   "library": "LIBCMT",
+   "name": "_wcsstr",
+   "object": "wcsstr.obj",
+   "seen_in": [
+    "NHL Hitz 2003"
+   ]
+  },
+  "dc3d95564261f403bdaf3f92327647183155adc55c7fb09e114d92b57e69e3a6": {
+   "length": 20,
+   "library": "D3DX8",
+   "name": "?Pop@CD3DXMatrixStack@@UAGJXZ",
+   "object": "cstack.obj",
+   "seen_in": [
+    "NHL Hitz 2003"
+   ]
+  },
+  "ddb1e62f8d6e3032cfa9ab09ea2c688dcff642ab3f9c1dbf812bc11c55ab6257": {
+   "length": 109,
+   "library": "D3DX8",
+   "name": "_D3DXMatrixTranspose@8",
+   "object": "d3dxmath.obj",
+   "seen_in": [
+    "NHL Hitz 2003"
+   ]
+  },
+  "ddf1133575413714394354560acd8c8eb82964991b0e2476173667f802bec52f": {
+   "length": 126,
+   "library": "D3DX8",
+   "name": "?Decode@CD3DXCodec_Q8W8V8U8@@UAEXIIPAUD3DXCOLOR@@@Z",
+   "object": "cd3dxcodec.obj",
+   "seen_in": [
+    "NHL Hitz 2003"
+   ]
+  },
+  "de6e87387c71e2643a7c1f1ff07907d601de4337a42d789ec32036b2f3e8d245": {
+   "length": 41,
+   "library": "D3DX8",
+   "name": "?find_biggest_color_pop@D3DX@@YAPAUbox@1@PAU21@H@Z",
+   "object": "jquant2.obj",
+   "seen_in": [
+    "NHL Hitz 2003"
+   ]
+  },
+  "df21874f0f408933a0cba488a6e4aae9559cf2fc14c906045b56cf80f525a972": {
+   "length": 61,
+   "library": "D3DX8",
+   "name": "?jpeg_idct_1x1@D3DX@@YAXPAUjpeg_decompress_struct@1@PAUjpeg_component_info@1@PAFPAPAEI@Z",
+   "object": "jidctred.obj",
+   "seen_in": [
+    "NHL Hitz 2003"
+   ]
+  },
+  "dfe031037dd86bba7d2b95891460d97b721e62971f384eca4a5db4207548e759": {
+   "length": 39,
+   "library": "XGRAPHC",
+   "name": "??_0XGQUATERNION@@QAEAAU0@M@Z",
+   "object": "xgmath.obj",
+   "seen_in": [
+    "NHL Hitz 2003"
+   ]
+  },
+  "e2ec68209e1b8491f78d15d89fbdfb1d885f7c7971ccc2fdcfc2d6f7b63726e5": {
+   "length": 26,
+   "library": "D3DX8",
+   "name": "??0CD3DXImage@@QAE@XZ",
+   "object": "cd3dximage.obj",
+   "seen_in": [
+    "NHL Hitz 2003"
+   ]
+  },
+  "e3fed6466fbfa50cb533bd8dbedf1aac4c31b828188cc5a7e142dc0904661899": {
+   "length": 17,
+   "library": "D3DX8",
+   "name": "?d3dx_jpeg_skip_input_data@@YAXPAUjpeg_decompress_struct@D3DX@@J@Z",
+   "object": "cd3dximage.obj",
+   "seen_in": [
+    "NHL Hitz 2003"
+   ]
+  },
+  "e55ffbcdaa36d47a52d91e1b1db2dea84e30cb5acfc5c4d19ec6fdb663e59389": {
+   "length": 95,
+   "library": "D3DX8",
+   "name": "_D3DXVec3TransformNormal@12",
+   "object": "d3dxmath.obj",
+   "seen_in": [
+    "NHL Hitz 2003"
+   ]
+  },
+  "e67408a71d41ef479f5b71d763ab60537c0f5bb370e7d574522b0083cc746c13": {
+   "length": 55,
+   "library": "XGRAPHC",
+   "name": "_XGSUCode_GetVertexShaderType@4",
+   "object": "api.obj",
+   "seen_in": [
+    "NHL Hitz 2003"
+   ]
+  },
+  "e694dca5653890c488ffe3e087610fa345118a4c65a0905260c4867d44d48c9c": {
+   "length": 36,
+   "library": "D3DX8",
+   "name": "_png_set_PLTE",
+   "object": "pngset.obj",
+   "seen_in": [
+    "NHL Hitz 2003"
+   ]
+  },
+  "eac2100bc4551952429b1398884fe133427b28884200ac1b356c7a368cd89cbd": {
+   "length": 56,
+   "library": "XGRAPHC",
+   "name": "?CalcSwizzledWriteMask@Renamer@XGRAPHICS@@AAEEEPBUVRegInfo@12@@Z",
+   "object": "api.obj",
+   "seen_in": [
+    "NHL Hitz 2003"
+   ]
+  },
+  "ec2f6e672254f629d2fdd464e78bb2938ad693e209614fe48b6fad03717da1c1": {
+   "length": 339,
+   "library": "D3DX8",
+   "name": "?BltBox2D_A4R4G4B4@CD3DXBlt@@IAEJXZ",
+   "object": "cd3dxblt.obj",
+   "seen_in": [
+    "NHL Hitz 2003"
+   ]
+  },
+  "ec56d068d1e19f710ef5052e745a07f02b5f1823a338ee59f4aac62a679b2fc6": {
+   "length": 48,
+   "library": "LIBCMT",
+   "name": "_iswctype",
+   "object": "iswctype.obj",
+   "seen_in": [
+    "NHL Hitz 2003"
+   ]
+  },
+  "ed128d59e8fd12e931fabc5219b8e518d3775d19eb142783f4d1b5a6d6e73fd8": {
+   "length": 446,
+   "library": "D3DX8",
+   "name": "?jpeg_idct_2x2@D3DX@@YAXPAUjpeg_decompress_struct@1@PAUjpeg_component_info@1@PAFPAPAEI@Z",
+   "object": "jidctred.obj",
+   "seen_in": [
+    "NHL Hitz 2003"
+   ]
+  },
+  "ed79bbf5c310714cb212c64435ad9270b668f6fa63d4b65121a4824699a4c00b": {
+   "length": 46,
+   "library": "LIBCMT",
+   "name": "__isnan",
+   "object": "ieeemisc.obj",
+   "seen_in": [
+    "NHL Hitz 2003"
+   ]
+  },
+  "ef360f0ec606535e9e6eec5587686eeddbe0ad58c7a0b09c057d31bf66bc9e8b": {
+   "length": 66,
+   "library": "D3DX8",
+   "name": "??0CD3DXRenderToEnvMap@@QAE@XZ",
+   "object": "cd3dxrendertoenvmap.obj",
+   "seen_in": [
+    "NHL Hitz 2003"
+   ]
+  },
+  "f028a2bb21a2463601e9046f5105991b09f90af85bae56b363c014dafc609ea6": {
+   "length": 33,
+   "library": "LIBCMT",
+   "name": "__allshr",
+   "object": "llshr.obj",
+   "seen_in": [
+    "NHL Hitz 2003"
+   ]
+  },
+  "f09972a7ea708781ea66921bb1a2f3b1916a05760f99bbc4a46b0f0cfb1e935d": {
+   "length": 37,
+   "library": "XGRAPHC",
+   "name": "?Clear@STRegScoreboard@TLEngineSim@XGRAPHICS@@QAEXXZ",
+   "object": "api.obj",
+   "seen_in": [
+    "NHL Hitz 2003"
+   ]
+  },
+  "f215bc40e57e1c57adc43fe6901883c2b8605b22e530a53a7c1817f6298b7502": {
+   "length": 270,
+   "library": "D3DX8",
+   "name": "_png_do_dither",
+   "object": "pngrtran.obj",
+   "seen_in": [
+    "NHL Hitz 2003"
+   ]
+  },
+  "f2db4affc87813b20c99462029fdc140395ae1c5264097c76e57b8e70d4fc899": {
+   "length": 26,
+   "library": "D3DX8",
+   "name": "?start_pass_upsample@D3DX@@YAXPAUjpeg_decompress_struct@1@@Z",
+   "object": "jdsample.obj",
+   "seen_in": [
+    "NHL Hitz 2003"
+   ]
+  },
+  "f33832691058029666303d277740c4857ba3185aa78e48c520713c8da9b06652": {
+   "length": 28,
+   "library": "XGRAPHC",
+   "name": "?IsCompressedD3DFORMAT@XGRAPHICS@@YG_NK@Z",
+   "object": "header.obj",
+   "seen_in": [
+    "NHL Hitz 2003"
+   ]
+  },
+  "f3605deba9115bc26cc7baa9687344f8615cd68460f3221f97d96db3ddef93ff": {
+   "length": 92,
+   "library": "D3DX8",
+   "name": "_D3DXMatrixScaling@16",
+   "object": "d3dxmath.obj",
+   "seen_in": [
+    "NHL Hitz 2003"
+   ]
+  },
+  "f604fb9e0f1503614d07f85b4bb4d024691a56aa55e73dba8050d5415c55609c": {
+   "length": 23,
+   "library": "XGRAPHC",
+   "name": "??0InputBuffer@PreProcessor@XGRAPHICS@@QAE@XZ",
+   "object": "preprocessor.obj",
+   "seen_in": [
+    "NHL Hitz 2003"
+   ]
+  },
+  "f65dff73fa9095c3ba50441081b56dde889fe97c9437c91f9df44a8b597f15a1": {
+   "length": 367,
+   "library": "D3DX8",
+   "name": "?BltSame_DXTn@CD3DXBlt@@IAEJXZ",
+   "object": "cd3dxblt.obj",
+   "seen_in": [
+    "NHL Hitz 2003"
+   ]
+  },
+  "f6681e37d407381afe92098fd0a2b77047b0161954b8d4c6cf55271eaa1c29c8": {
+   "length": 338,
+   "library": "XGRAPHC",
+   "name": "?FindNumber@PreProcessor@XGRAPHICS@@AAEJAAVToken@12@00AAPBD@Z",
+   "object": "preprocessor.obj",
+   "seen_in": [
+    "NHL Hitz 2003"
+   ]
+  },
+  "f6e59f79ff3c8a32f39efb494d61db3c597abc2ee2fd70a0ea826f4a3e78ee40": {
+   "length": 27,
+   "library": "D3DX8",
+   "name": "_png_set_gAMA",
+   "object": "pngset.obj",
+   "seen_in": [
+    "NHL Hitz 2003"
+   ]
+  },
+  "f771ddc801623ef6976a78d53e6bc63a3a32bf38331e9b2b1a4a631608f49e8f": {
+   "length": 50,
+   "library": "D3DX8",
+   "name": "?ColorToFcolor@@YAXPAUS3TC_COLOR@@PAUFCOLOR@@@Z",
+   "object": "s3tc.obj",
+   "seen_in": [
+    "NHL Hitz 2003"
+   ]
+  },
+  "f8bb4ea77ed79d22db4124dac3778240c278feed97a076fe00ccb7c33a249e09": {
+   "length": 35,
+   "library": "D3DX8",
+   "name": "_png_memcpy_check",
+   "object": "pngmem.obj",
+   "seen_in": [
+    "NHL Hitz 2003"
+   ]
+  },
+  "f8d20a6586f1c38ef721918d57a502f01fee18321100f144fb370bb58c2788ae": {
+   "length": 34,
+   "library": "XGRAPHC",
+   "name": "?MacOpType@TLEngineSim@XGRAPHICS@@QAE?AW4OpType@12@PBU_D3DVsInstruction@@@Z",
+   "object": "api.obj",
+   "seen_in": [
+    "NHL Hitz 2003"
+   ]
+  },
+  "faa35301c2fafabd71604d427470849ad376689c6d6f37c25f57ee9cc559c867": {
+   "length": 43,
+   "library": "LIBCMT",
+   "name": "_setSBCS",
+   "object": "mbctype.obj",
+   "seen_in": [
+    "NHL Hitz 2003"
+   ]
+  },
+  "fb09246dc7889d81760a6c37fc217f46e1f03b385f0ab6844f1d351371654899": {
+   "length": 87,
+   "library": "D3DX8",
+   "name": "?h2v1_upsample@D3DX@@YAXPAUjpeg_decompress_struct@1@PAUjpeg_component_info@1@PAPAEPAPAPAE@Z",
+   "object": "jdsample.obj",
+   "seen_in": [
+    "NHL Hitz 2003"
+   ]
+  },
+  "fb2dccae52b6584b5dde0e877166a64305a88928acb3cc7d0df5aaed0e1f9fe1": {
+   "length": 16,
+   "library": "D3DX8",
+   "name": "?PwGetNeighbors@?$CMeshStatus@I$0A@$0?0@@QAEPAII@Z",
+   "object": "createmesh.obj",
+   "seen_in": [
+    "NHL Hitz 2003"
+   ]
+  },
+  "fbf694c3baa83a0a1019d880e266adc779c803d741d28b6395bc92b7efefa45b": {
+   "length": 384,
+   "library": "D3DX8",
+   "name": "?find_nearby_colors@D3DX@@YAHPAUjpeg_decompress_struct@1@HHHQAE@Z",
+   "object": "jquant2.obj",
+   "seen_in": [
+    "NHL Hitz 2003"
+   ]
+  },
+  "fcf548846763c7cfe88d05485e94e6f781f5240eba928f542cb4e0f4b148bda5": {
+   "length": 25,
+   "library": "D3DX8",
+   "name": "_png_set_packing",
+   "object": "pngtrans.obj",
+   "seen_in": [
+    "NHL Hitz 2003"
+   ]
+  },
+  "fdbe36fa2dc00af33c78ab473741a9b3fb0373e7583a16506205f9c73076b641": {
+   "length": 41,
+   "library": "XGRAPHC",
+   "name": "?UsesC@XGRAPHICS@@YG_NPBU_D3DVsInstruction@@@Z",
+   "object": "api.obj",
+   "seen_in": [
+    "NHL Hitz 2003"
+   ]
+  },
+  "fe90cddc6afd0a5a7d8041785f0f9fc4e1712f7dc2c931e2bfe012d48762b004": {
+   "length": 65,
+   "library": "LIBCMT",
+   "name": "__chkstk",
+   "object": "chkstk.obj",
+   "seen_in": [
+    "NHL Hitz 2003"
+   ]
+  },
+  "feaf74c1914435e40021e68222410cc88b37efe343a83d1919821effe14a60ab": {
+   "length": 27,
+   "library": "D3DX8",
+   "name": "_png_set_sRGB",
+   "object": "pngset.obj",
+   "seen_in": [
+    "NHL Hitz 2003"
+   ]
+  },
+  "ff9a0c40468452822703c427016d2b309e670dbb95dd57ff8a30eabca469022b": {
+   "length": 77,
+   "library": "D3DX8",
+   "name": "_png_set_filler",
+   "object": "pngtrans.obj",
+   "seen_in": [
+    "NHL Hitz 2003"
+   ]
+  }
+ }
+}

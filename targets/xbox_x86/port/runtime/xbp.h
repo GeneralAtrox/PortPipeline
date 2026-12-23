@@ -44,7 +44,7 @@ enum { XBP_ROLE_NONE, XBP_ROLE_D3D, XBP_ROLE_D3D_CREATE, XBP_ROLE_PRESENT, XBP_R
 enum { XBP_LIBC_NONE, XBP_LIBC_MEMMOVE, XBP_LIBC_STRCPY, XBP_LIBC_STRSTR, XBP_LIBC_ALLDIV, XBP_LIBC_ALLREM,
        XBP_LIBC_AULLDIV, XBP_LIBC_AULLREM, XBP_LIBC_AULLDVRM, XBP_LIBC_AULLSHR, XBP_LIBC_ALLSHR, XBP_LIBC_QPC,
        XBP_LIBC_DEBUGSTR, XBP_LIBC_OUTPUT, XBP_LIBC_WOUTPUT, XBP_LIBC_SETJMP, XBP_LIBC_LONGJMP, XBP_LIBC_LSTRCPYNA,
-       XBP_LIBC_COUNT }; /* XBP_ROLE_LIBC's operation, in its purge field */
+       XBP_LIBC_LAUNCH, XBP_LIBC_COUNT }; /* XBP_ROLE_LIBC's operation, in its purge field */
 
 /* gen/tables.c (gen_xbox_x86.py) */
 extern const XbpFn xbp_fn_table[];
@@ -75,6 +75,8 @@ void xbp_thread_slice(void); /* xbp_thread.c: the running thread's time slice en
 void xbp_thread_preempt(void); /* a higher priority thread that became ready runs now */
 XbCpu *xbp_cur_cpu(void);
 u64 xbp_now_ms(void);
+u64 xbp_now_us(void); /* xbp_rate_toggle.h: microseconds, for the guest's counters while doubled (xbp_rate_fine) */
+extern int xbp_rate_fine;
 extern int xbp_deterministic_clock;
 u64 xbp_system_time(void); /* 100 ns units since 1601 */
 void xbp_threads_run(u32 entry); /* the boot thread at entry, then every thread until all end */
@@ -186,6 +188,7 @@ extern const u32 xbp_dsound_stream_vt[]; /* a DirectSound stream's (offset, vtab
 int xbp_dsound_role(const XbpFn *f, XbCpu *c, u32 *ret);
 void xbp_dsound_report(void);
 int xbp_event_signal(u32 handle); /* xbp_kernel_sync.c: NtSetEvent from the host */
+void xbp_late_tick(void); /* xbp_late.c: one row of the per-tick trace's parts, with --play-frames */
 void xbp_apc_io(XbCpu *c, u32 iosb); /* xbp_kernel_apc.c: a finished NtReadFile/NtWriteFile queues its APC */
 int xbp_apc_deliver(XbCpu *c);       /* the running thread's APCs run (an alertable wait); 1 if any did */
 void xbp_apc_register(void);

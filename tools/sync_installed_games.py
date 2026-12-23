@@ -288,7 +288,11 @@ def xbox360(key, out):
             text = text.replace(str(shared.parent / folder) + "\\", str(ROOT / folder) + "\\")
         return text.splitlines()
 
-    options = {b: options_for(src / (b+".rsp")) for b in batches}
+    options = {b: options_for(src / (b+".rsp")) + [f"/I{out}"] for b in batches}
+    sys.path.insert(0, str(ROOT / "targets/xbox360_ppc/tools"))
+    import xex   # setup's retail key (x360_setup.c) beside the objects: build output, never committed
+    if not xex.write_key_header(out / "xb_retail_key.h"):
+        raise ValueError("No Xbox 360 retail key (config.local.json xex_retail_key): the build's setup could not read a disc")
     known = {Path(x) for opts in options.values() for x in opts if x.endswith((".c", ".cpp"))}
     for batch, opts in options.items():
         if batch == "O1":

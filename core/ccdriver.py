@@ -12,7 +12,9 @@ functions at build under clang that pass under MSVC, same run); -Wno-unused-but-
 register locals set and never read, ctr, r0, r4, r5, failed 2 of 300 Too Human functions at build under clang that pass under MSVC,
 MAGNUS 2026-12-04); -Wno-tautological-bitwise-compare (MSVC has none: an SH-4 `and #3,r0; cmp/eq #7,r0` is false in the game itself, and the
 translator keeps the game's own compare with its load, `(rd32(r4) & 0x03u) == 0x7u`; Hydro Thunder 8c01c614 failed at build under clang
-only, Linux 2026-12-06). Verdicts from
+only, Linux 2026-12-06); -Wno-tautological-overlap-compare and -Wno-tautological-compare (MSVC has neither: the Xbox 360
+translator keeps the game's own dead tests, Soulcalibur IV 8219f758's `r4 < 0 && r4 >= 16` and Renegade Ops 8272dd68's `cmpw r3,r3`,
+which failed at build under clang only, Linux 2026-12-08). Verdicts from
 the two are kept apart: the clang identity goes into the judge stamp (verdict_memo.stamp_now), so a memo never mixes them.
 
 DP_JUDGE_CC=clang (or msvc) picks the driver whatever the system: clang on Windows builds against the Visual Studio environment (its
@@ -92,7 +94,8 @@ class Clang:
     name, obj, listing = "clang", ".o", "work.s"
     FLAGS = ("-O1", "-fno-strict-aliasing", "-ffp-contract=off", "-frounding-math", "-ffp-exception-behavior=strict", "-Wall",
              "-Wextra", "-Werror", "-Wno-self-assign", "-Wno-logical-op-parentheses",
-             "-Wno-unused-function", "-Wno-unused-but-set-variable", "-Wno-tautological-bitwise-compare") + (("--target=x86_64-pc-windows-msvc",) if os.name == "nt" else ())  # Windows: vcvars64's x64 libraries
+             "-Wno-unused-function", "-Wno-unused-but-set-variable", "-Wno-tautological-bitwise-compare",
+             "-Wno-tautological-overlap-compare", "-Wno-tautological-compare") + (("--target=x86_64-pc-windows-msvc",) if os.name == "nt" else ())  # Windows: vcvars64's x64 libraries
     OPT = {"/O1": "-O1", "/O2": "-O2", "/Ox": "-O3", "/Od": "-O0"}  # the nativiser's MSVC levels (dp_judge.py --cl-opt)
     _IDS = {}
 

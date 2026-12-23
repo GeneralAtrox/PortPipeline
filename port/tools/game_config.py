@@ -24,7 +24,7 @@ SDK_DIR = KIT / "sdk"
 ADDR = re.compile(r"[0-9a-f]{8}")
 NAME = re.compile(r"[A-Za-z_]\w*")
 REQUIRED = ("name", "decomp", "entry", "image_base")
-KNOWN = set(GAME_KEYS) | {"regions"}
+KNOWN = set(GAME_KEYS) | {"regions", "region_siblings"}
 CONTRACT_DOC = KIT / "CONTRACT.md"  # its "Contract version: X.Y.Z" line is the kit's version, the only copy
 _warned_no_contract = []
 
@@ -167,12 +167,14 @@ def load(game_dir):
     # gen_port wraps each so a full-screen viewport is the frame's rectangle for the call (port_wide_cull_begin)
     wide_cull = raw.get("wide_cull")
     if wide_cull is not None:
-        if (not isinstance(wide_cull, dict) or set(wide_cull) != {"viewport", "functions"}
+        if (not isinstance(wide_cull, dict) or not {"viewport", "functions"} <= set(wide_cull) <= {"viewport",
+                                                                                         "functions", "search"}
                 or not isinstance(wide_cull["functions"], list) or not wide_cull["functions"]):
             raise ConfigError('game.json wide_cull: {"viewport": the guest address of its four floats W, H, X, Y, '
                               '"functions": [the guest addresses of the functions that cull against them]}')
         wide_cull = {"viewport": _addr(wide_cull["viewport"], "wide_cull.viewport"),
-                     "functions": sorted({_addr(a, "wide_cull.functions") for a in wide_cull["functions"]})}
+                     "functions": sorted({_addr(a, "wide_cull.functions") for a in wide_cull["functions"]}),
+                     "search": bool(wide_cull.get("search"))}  # wide_cull_search.py's build: each one switchable
         both = sorted(set(wide_cull["functions"]) & (set(wrap) | set(hardware)))
         if both:
             raise ConfigError(f"game.json wide_cull: {', '.join(both)} also in wrap or hardware")
@@ -326,6 +328,8 @@ def port_config_h(cfg, own_crt=(), bu_image=False, guest_init=(), gdfs_server=No
             lines.append("#define PORT_AICA_ARM_FAST 1")
     lines.append(f"#define PORT_EXTRA_RAM {int(bool(cfg.get('extra_ram')))} /* 1: a second 16 MB at 0x88000000 (game.json extra_ram) */")
     lines.append(f"#define PORT_EXTRA_RAM_GAME {int(bool(cfg.get('move_tables')))} /* 1: game.json move_tables put the game's own data there */")
+    import gen_port_names  # noqa: E402  (powerstone2_addons.h calls Fighters8_SetOriginal and ExtraFighters_LoadData only for a game whose sources define them)
+    lines.append(f"#define PORT_PS2_FIGHTER_DATA {int({'Fighters8_SetOriginal', 'ExtraFighters_LoadData'} <= gen_port_names.defined_names(cfg['sources']))} /* 1: the game's own sources (game.json sources) define both */")
     if cfg.get("kamui1", {}).get("list_word"):  # sdk/kamui1_scene.c: where the game reads Kamui 1's list table word
         lines.append(f"#define PORT_KAMUI1_LIST_WORD 0x{cfg['kamui1']['list_word']}u")
     if cfg.get("kamui1", {}).get("direct_list"):  # sdk/kamui1_scene.c: the direct list's own room (the game's vertex buffer is not it)

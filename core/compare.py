@@ -135,6 +135,7 @@ def parse_results(path):
         elif k == "CALL":
             call = [int(x, 16) for x in t[1:CALL_FIELDS + 1]]
             cur["calls"].append(call + [0] * (CALL_FIELDS - len(call)))  # older or narrower records: zero-padded
+            cur.setdefault("call_width", []).append(len(call))  # what it carries: compare_vector skips the padding
         elif k == "CA":  # the call before is through a function pointer: the argument registers the original set
             cur.setdefault("call_args", {})[len(cur["calls"]) - 1] = t[1:]  # since its entry or last call (TcTrack)
         elif k == "FN":  # the memory words a float store left a NaN in (TcTrack): the only NaN-tolerant words
@@ -473,6 +474,7 @@ def compare_vector(meta, image, vec, exp, act, frame_lo=FRAME_LO, strict=None, r
             diffs.append(f"call #{k + 1}: expected target 0x{ec[k][0]:08x}, got 0x{ac[k][0]:08x}")
             break
         regs = callee_drift.call_regs(callee_regs, ec[k][0], exp.get("call_args", {}).get(k, []), REG_INDEX, caller=meta.get("addr"))  # unlisted
+        regs = [r for r in regs if REG_INDEX[r] < (exp.get("call_width") or [CALL_FIELDS] * (k + 1))[k]]  # no padding
         if meta.get("fpu_state"):
             regs = regs + [r for r in FPU_REGS if r not in regs]
         for reg in regs:

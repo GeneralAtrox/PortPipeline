@@ -50,6 +50,14 @@ endif()
 file(GLOB PORT_GENERATED CONFIGURE_DEPENDS "${PORT_GEN}/stubs_*.c" "${PORT_GEN}/dispatch_*.c"
      "${PORT_GEN}/scene_map.c" "${PORT_GEN}/fsca_table.c" "${PORT_GEN}/port_media.c")
 file(GLOB PORT_RUNTIME CONFIGURE_DEPENDS runtime/*.c runtime/gfx/*.c pvr/*.c)
+# The TA also serves guests that drive the registers without a native SDK.
+if(NOT "${PORT_SDK_SOURCES}" MATCHES "(^|/)kamui_ta[.]c(;|$)")
+  list(APPEND PORT_RUNTIME sdk/kamui_ta.c)
+endif()
+# A native kamui1/kamui2 draws: the shared TA then starts only when kamui_hw.c registers a handler, never by itself.
+if("${PORT_SDK_SOURCES}" MATCHES "(^|/)kamui[12]_[a-z]+[.]c(;|$)")
+  set_property(SOURCE sdk/kamui_ta.c APPEND PROPERTY COMPILE_DEFINITIONS PORT_NATIVE_KAMUI=1)
+endif()
 # runtime/maple_bus.c keeps its memory cards in sdk/vmu_flash.c's layout: built in once, whether or not game.json "sdk" lists it
 if(NOT "${PORT_SDK_SOURCES}" MATCHES "vmu_flash\.c")
   list(APPEND PORT_RUNTIME sdk/vmu_flash.c)
@@ -221,7 +229,7 @@ endif()
 find_program(PORT_FXC fxc REQUIRED)
 set(PORT_SHADERS "${CMAKE_CURRENT_BINARY_DIR}/shaders")
 set(PORT_SHADER_HEADERS "${PORT_SHADERS}/pvr_vs.h" "${PORT_SHADERS}/pvr_blend_vs.h" "${PORT_SHADERS}/pvr_ps.h" "${PORT_SHADERS}/pvr_gather.h"
-    "${PORT_SHADERS}/pvr_full.h" "${PORT_SHADERS}/pvr_resolve.h" "${PORT_SHADERS}/pvr_shadow.h"
+    "${PORT_SHADERS}/pvr_full.h" "${PORT_SHADERS}/pvr_resolve.h" "${PORT_SHADERS}/pvr_shadow.h" "${PORT_SHADERS}/pvr_receiver.h"
     "${PORT_SHADERS}/pvr_tvolume.h" "${PORT_SHADERS}/pvr_tmerge.h" "${PORT_SHADERS}/gfx_movie_ps.h"
     "${PORT_SHADERS}/gfx_movie_rgba_ps.h" "${PORT_SHADERS}/gfx_movie_yuv_ps.h")
 add_custom_command(OUTPUT ${PORT_SHADER_HEADERS}
@@ -233,6 +241,8 @@ add_custom_command(OUTPUT ${PORT_SHADER_HEADERS}
   COMMAND ${PORT_FXC} /nologo /O3 /WX /T ps_5_0 /E ps_main /Vn g_pvr_ps /Fh "${PORT_SHADERS}/pvr_ps.h"
           "${CMAKE_CURRENT_SOURCE_DIR}/pvr/pvr.hlsl"
   COMMAND ${PORT_FXC} /nologo /O3 /WX /T ps_5_0 /E ps_shadow /Vn g_pvr_shadow /Fh "${PORT_SHADERS}/pvr_shadow.h"
+          "${CMAKE_CURRENT_SOURCE_DIR}/pvr/pvr.hlsl"
+  COMMAND ${PORT_FXC} /nologo /O3 /WX /T ps_5_0 /E ps_receiver /Vn g_pvr_receiver /Fh "${PORT_SHADERS}/pvr_receiver.h"
           "${CMAKE_CURRENT_SOURCE_DIR}/pvr/pvr.hlsl"
   COMMAND ${PORT_FXC} /nologo /O3 /WX /T ps_5_0 /E ps_gather /Vn g_pvr_gather /Fh "${PORT_SHADERS}/pvr_gather.h"
           "${CMAKE_CURRENT_SOURCE_DIR}/pvr/pvr_oit.hlsl"

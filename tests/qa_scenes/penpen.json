@@ -1,0 +1,15 @@
+{
+  "game": "penpen",
+  "title": "Pen Pen TriIcelon",
+  "console": "dreamcast",
+  "scenes": [
+    {
+      "id": "arena",
+      "frame": 6000,
+      "fast": false,
+      "world": true,
+      "input": "START@350+10,START@550+10,START@750+10,START@950+10,START@1150+10,A@1300+10,START@1420+10,A@1540+10,A@1660+10,A@1780+10,A@1900+10,A@2020+10,A@2140+10,A@2260+10,A@2380+10,A@2500+10,A@2620+10,A@2740+10,A@2860+10,UP@2470+1340,A@3000+480",
+      "vblank": 6750
+    }
+  ]
+}

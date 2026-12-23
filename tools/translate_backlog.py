@@ -5,7 +5,7 @@ whose oracle made too few valid vectors is reported NOVECTORS untried (a worker 
 row says whether its harness is current (core/oracle_fresh.scan) or what a prepare now would change.
 
 usage: python tools/bounded.py 3600 python tools/translate_backlog.py --project WS [--only a,b | @FILE | --follow FILE]
-           [--jobs N] [--procs P] [--record | --keep DIR] [--json OUT] [--rows TSV] [--history TSV]
+           [--jobs N] [--procs P] [--record [--rejudge] | --keep DIR] [--json OUT] [--rows TSV] [--history TSV]
        python tools/translate_backlog.py --project WS --merge-from JSON
   --follow  the functions come from FILE as lines are appended to it, until a line END: each is judged as it comes
             (once per run; one with no harness/ADDR/meta.json is skipped), its harness checked when its judge starts,
@@ -20,19 +20,17 @@ usage: python tools/bounded.py 3600 python tools/translate_backlog.py --project 
             earlier attempts kept); a FAIL is kept in the row's "translated_fail" (core/translate_stage), so the
             job does not translate and judge the same C again on the same inputs. Refused while the project's
             server answers (the server owns the ledger): run it on a private copy, or with the server stopped.
+  --rejudge  with --record: a translated match that no longer passes leaves matched (tools/rejudge_matched). A NOVECTORS row
+            of xbox_x86 says how many starting vectors were drawn and how many the generator dropped, per function and per run
   --json    one row per function: verdict, translate_s, judge_s, the first differences or why there was no C, and the
             ledger's agent figures for it before this run (attempts, tokens, cost, agent seconds), for comparison.
   --rows    appends one short line per function to TSV as soon as it is judged (a run killed part way keeps them): addr, verdict, stage, harness, why (the translator's reason,
-            or the FAIL's summary and first lint, build, run or diff line, at most 300 characters): what
-            tools/AutoOnboard/onboard_gaps.py groups, kept when the --json rows are not
-  --history  appends one line for the run to TSV (when, record or judge, workspace, judged, pass, fail, seconds): a
-            game's .work/onboard/translate_history.tsv (tools/AutoOnboard/onboard_gaps.append_history)
+            or the FAIL's summary and first lint, build, run or diff line, at most 300 characters): onboard_gaps groups them
+  --history  appends one line for the run to TSV (when, record or judge, workspace, judged, pass, fail, seconds): onboard_gaps.append_history
   config "ledger_save_s" (default 5; 0: every pass, as before 2026-11-29): with --record the ledger is written at most every that many seconds,
             at the run's end and on an error or interrupt; a hard kill loses the last rows' ledger entries (judged again)
-  Every run also merges its verdicts into state/translator_verdicts.json (the dashboard's view of translator-only
-  progress, for a workspace judged without --record).
-  --merge-from  judges nothing: merges the rows of another run's --json (a side workspace of the same game, judged on
-            another machine) into WS's state/translator_verdicts.json, as that run merged them into its own
+  Every run also merges its verdicts into state/translator_verdicts.json (the dashboard's view of progress).
+  --merge-from  judges nothing: merges another run's --json rows (a side workspace judged elsewhere) into WS's verdicts file
 """
 import argparse
 import concurrent.futures as cf
@@ -147,6 +145,7 @@ def main():
     ap.add_argument("--follow", default="")
     ap.add_argument("--jobs", type=int, default=0)
     ap.add_argument("--record", action="store_true")
+    ap.add_argument("--rejudge", action="store_true")
     ap.add_argument("--keep", default="")
     ap.add_argument("--json", default="")
     ap.add_argument("--rows", default="")
@@ -208,6 +207,7 @@ def listed(a, paths):
 
 
 def report(a, paths, filelock, check, job, oracle_fresh, translate_stage):
+    import rows_check
     from core import build_prune
     cfg = paths.config()
     st, why = translate_stage.settings(cfg)
@@ -230,7 +230,10 @@ def report(a, paths, filelock, check, job, oracle_fresh, translate_stage):
         if meta.get("notranslate"):  # the target's prepare is its translator's walk, which refused it: no C, no vectors
             return dict(addr=addr, **before[addr], harness=harness, verdict="NOTRANSLATE", why=meta.get("unsupported"))
         if summary.get("dev_valid", 0) < mv or summary.get("hidden_valid", 0) < mv:  # job.investigate skips it
-            return dict(addr=addr, **before[addr], harness=harness, verdict="NOVECTORS", why=novectors_why(summary, mv))
+            gen = summary.get("generator")  # xbox_x86: starts drawn (its "starts" since draw-until-valid, 2 x vectors_dev before)
+            drawn = (gen.get("starts") or 2 * int(cfg["vectors_dev"])) if gen is not None else None
+            return dict(addr=addr, **before[addr], harness=harness, verdict="NOVECTORS", why=novectors_why(summary, mv, drawn),
+                        drawn=drawn, valid=summary.get("dev_valid", 0) + summary.get("hidden_valid", 0))
         probe = Probe(o)  # the attempt writes its row here; only --record's PASS reaches the ledger
         try:
             att = translate_stage.attempt(probe, w, addr, job.judge)
@@ -279,9 +282,11 @@ def report(a, paths, filelock, check, job, oracle_fresh, translate_stage):
             arrive(addr)
         with __import__("core.admit").admit.job_gate(cfg):  # memory admits each job as it starts (core/admit): the pool is the most
             r = one(addr)
+        if a.rejudge and a.record:  # tools/rejudge_matched: the ledger says what the judge says today
+            r["recorded"] = __import__("rejudge_matched").apply(o, job, r, before[addr], stale, mv) or r.get("recorded")
         if a.rows:  # a --child's file is its own: tools/judge_split.py forwards it to the parent's
             with sink:
-                short_rows(pathlib.Path(a.rows), [r])
+                rows_check.short_rows(pathlib.Path(a.rows), [r])
         return r
 
     t0 = time.monotonic()
@@ -312,6 +317,10 @@ def summarise(a, paths, translate_stage, st, rows, total, addrs, how):
     c = Counter(r["verdict"] for r in rows)
     print(f"{paths.ROOT.name}: {len(rows)} functions with a harness, {dict(c)} in {total} s "
           f"({st[0]} {translate_stage.revision(st[2])}, {how})")
+    few = [r for r in rows if r["verdict"] == "NOVECTORS" and r.get("drawn")]  # the generator's silent drop, said per run
+    if few:
+        print(f"  too few cases: {len(few)} function(s): drew {sum(r['drawn'] for r in few)} starting vectors, "
+              f"{sum(r['valid'] for r in few)} valid; the generator's repair dropped the rest")
     import rows_check
     rows_check.verify(a, paths, rows)  # every judged function has a whole --rows line (and a recorded one its ledger entry)
     for r in rows:
@@ -357,29 +366,16 @@ def follow(path, paths):
         time.sleep(FOLLOW_POLL_S)
 
 
-def novectors_why(summary, mv):
+def novectors_why(summary, mv, drawn=None):
     """The NOVECTORS reason: the valid counts and the oracle's commonest reason a vector was invalid. tools/wave_game.py
     acts on it (one wider re-prepare, then NEEDS_INPUTS); nothing here asks anyone to."""
     inv = sorted((summary.get("invalid") or {}).items(), key=lambda kv: -kv[1])
     return (f"{summary.get('dev_valid', 0)}/{summary.get('dev_tried', '?')} dev and {summary.get('hidden_valid', 0)}/"
             f"{summary.get('hidden_tried', '?')} hidden vectors valid (need {mv} per set)"
-            + (f"; invalid: {inv[0][0]} (x{inv[0][1]})" if inv else "") + ": no attempt")
-
-
-def row_line(r):
-    """A function's --rows line, without its newline."""
-    why = r.get("why") or "; ".join(str(x) for x in [r.get("summary"), *(r.get("lint") or [])[:1],
-                                                    *(r.get("build") or [])[:1], r.get("run_error"),
-                                                    *(r.get("diff") or [])[:1]] if x)
-    return "\t".join([r["addr"], r["verdict"], str(r.get("stage") or ""), r["harness"],
-                      " ".join(str(why).split())[:300]])
-
-
-def short_rows(path, rows):
-    """--rows: one tab-separated line per function, appended (a later line for the same function is the newer)."""
-    with open(path, "a", encoding="utf-8", newline="\n") as f:
-        for r in rows:
-            f.write(row_line(r) + "\n")
+            + (f"; invalid: {inv[0][0]} (x{inv[0][1]})" if inv else "")
+            + (f"; drew {drawn} starting vectors in all, {drawn - (summary['generator'].get('base') or 0)} of them "
+               "dropped by the generator's repair" if drawn else "")
+            + ("; commonest drop: %s (x%d)" % next(iter(summary["dropped"].items())) if summary.get("dropped") else "") + ": no attempt")
 
 
 def keep_verdicts(paths, translator, rows):

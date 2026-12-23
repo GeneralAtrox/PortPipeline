@@ -107,7 +107,8 @@ gm_routes.GAME = game_of
 gm_routes.GAMES = lambda: world()["games"]
 gm_hostjobs.register(gm_routes)  # the Machines page's Add a machine, Check and Set it up
 gm_spot.register(gm_routes)  # the AWS take-back watcher: its tick on the Machines page and the notes (gm_spot.py)
-__import__("gm_cloudcost").register(gm_routes)  # a rented server's Start / Stop, its cost and its queue of games (gm_cloud.py, gm_srvqueue.py)
+__import__("gm_cloudcost").register(gm_routes)
+__import__("gm_perftest").register(gm_routes)  # the Performance page (gm_perftest.py)  # a rented server's Start / Stop, its cost and its queue of games (gm_cloud.py, gm_srvqueue.py)
 
 
 def agent_task(qid):

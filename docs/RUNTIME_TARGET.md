@@ -284,11 +284,89 @@ Update a row in the change that alters it. "Not measured" stays until someone me
 | Dreamcast AICA registers reached from translated C: guarded storage at physical 0x00700000 (P2, P1) whose reads and writes go to the ARM7 model (`aica_arm.c`), the game's own driver started on the reset's release, and translator C's repeated sound-RAM reads letting the driver run | `runtime/aica_trap.c`, `runtime/tx/tx_spin.c` (`port_tx_sound_poll`) | One exception and one single step per register access (not measured; the library touches the registers at start-up and per command), one out-of-line call per 32-bit sound-RAM read once the ARM runs, plus the ARM7 interpreter's own cost (row above) | Bring-up only, added 2026-12-06 (card dc-boot5). Dynamite Cop's libsnd 0.77 (NAOMI library, AM R&D) writes the chip inline, so there is no accessor to replace as Power Stone 2 replaces its SndDrv_Write32/Read32; the games that boot never reach it. To be replaced by naming that library and kit modules at its API (then the driver itself, as the ARM7 row) |
 | GameCube hardware | No port kit yet | None | Design to the budget from the start |
 | Xbox 360 hardware | `targets/xbox360_ppc/port/` (being built) | None | No model allowed, see "New console kits start with no hardware model" |
+| Xbox 360 check clock and frame capture | `targets/xbox360_ppc/port/runtime/xb_check_clock.h`, `xb_gpu_readback.h` | No extra hardware model in play | Experimental. `XB_CHECK_CLOCK=1` with `--no-window --fixed-clock 1` uses the base virtual clock for system time, timer events, finite waits and the audio and display callbacks. `XB_FRAME_HASH=1` records SHA-256 of each presented RGBA8 frame with opaque alpha in headless runs. Use `XB_WAV` for the unscaled stereo samples. Host thread order changes both outputs unless `XB_SERIAL=1` is also set (`xb_serial.h`): then every thread that runs guest code takes turns in creation order, a turn every 4093 guest calls (a prime, so a short poll loop's hand-over point moves through it), at a block or at a taken device-context lock, time jumps to the soonest deadline when all are blocked, and check-run random bytes come from a fixed seed. Use `--warp` too: the hardware GPU gave two versions of a few Too Human pictures with identical game state. A game spin loop with no call inside (Viva Pinata 821b3828) needs the check build: the play build's objects, with each generated file that calls `tc_lwarx` or `tc_ldarx` compiled again without the precompiled header and with `/FIxb_check_resv.h` in place of `/FItc_rt.h`, linked into a separate executable. There 256 reservation loads of one word reading one value with no guest call between pass the turn on. `tc_rt.h`, the generated code and every play object are unchanged. Proven on Too Human and Viva Pinata (2,200 frames, two pairs each, 0 differing pictures, image state or PCM). |
 | Xbox 360 Xenos colour rules from COGBox (MIT, with Xenia BSD-3 parts): resolve exponent bias, 7e3 encode, decode and range clamp, 16-bit fixed point decode, a render target's own exponent bias | `targets/xbox360_ppc/port/runtime/xb_xenos_colour.h` on kit branch `x360-th` (Too Human bring-up) | None: one clamp in the scaled resolve's pixel shader, and one multiply per pixel in every converted pixel shader (a factor of exactly 1 when off) | The 7e3 clamp is a bring-up and answer-key layer, off by default behind `XB_COGBOX_7E3=1` (the scaled resolve clamps its source to what a console 7e3 target holds before the exponent bias) The render target's own exponent bias (the pixel shader's colour times 2^RB_COLOR_INFO's exponent bias, read from the surface header's +0x1c) is the console's rule and on by default since 2026-12-10, when Full Auto's in-race shadow map (a +5 target resolved with -5) needed it; `XB_COGBOX_RT_BIAS=0` turns it off. Added 2026-11-07. Not in any play path: Too Human has no launcher entry or live line past the opening yet. To be replaced by native drawing that keeps the game's colours in its own terms |
 
 Not emulation, but on the same bill: ports are 32-bit, and the kit compiles at the judge's `/O1`
 (`port/CMakeLists.txt`). The kit's own C now builds at `/O2` (`PORT_KIT_O2`, on). The game's C at `/O2` (game.json `game_o2`, `PORT_GAME_O2`, `build.py --game-o2`) is
 identical on the Toy Commander replay (24 frames, audio) and ~10% faster; it is off until the other games' replays are proven. On Power Stone 2 it is identical and about 2% faster, so not worth turning on there.
+
+## Xbox 360: where a Too Human frame goes (2026-12-20)
+
+Measured with `XB_WAIT_TRACE=<file>` (`xb_timeline.h`: every guest wait with its start, end, the thread that set its object and when,
+each set, and the swap; read by `.work/x360-frame/tl*.py`), real clock, no window, 2560x1600, machine at 2-5% load. The game is not
+waiting on Windows: signal-to-wake latency is 5-10 microseconds (p99 under 0.1 ms) and no game thread woke on an efficiency core. The
+main thread runs a game tick every vertical blank (about 7 ms, mostly on its four job workers) and hands a frame to the render thread
+only when the frame before has completed; the render thread starts it at the next blank. Render work from that start to the swap is
+11.7 ms (p50 11.6), the main thread's tick after the start 7.3 ms, so the completion misses the next submission every time and every
+frame takes two blanks (33.4 ms, 0 of 600 frames within 17.5 ms). The game is built for a render thread quicker than its tick.
+
+60 fps needs the render thread's start-to-swap time below the main tick's, with margin. `XB_CALL_TABLE=1` and `XB_DRAW_REUSE=1`
+(from `x360-speed`, on by default since 2026-12-22, exact: Too Human and Viva Pinata serial check runs, 2,200 frames, 0 differing pictures, state or
+PCM) cut render to 9.8 ms but the faster dispatch also cuts the tick to 5.8 ms: the gap stays about 4 ms and the frame time is unchanged
+(33.42 against 33.49 ms over 1,600 frames each). What is left on the render thread with both on, sampled ms a frame: vertex conversion
+`xb_vconv_run` 1.9 (+ `xb_vconv_unique` 0.25), write-watch probes `xb_mem_write_gen` 1.2 (in the kernel), `data_hash` 1.1, heap
+`free`/`malloc` 0.7 (in the kernel), `cb_entry` 0.6, translated game code 1.0, call dispatch 0.4. Removing the hashing and probe cost and
+most of the conversion is the size of cut needed; no single one is enough.
+
+Render-thread cuts (2026-12-20, branch `x360-render`, each on by default since 2026-12-22 and exact; on top of `XB_CALL_TABLE=1 XB_DRAW_REUSE=1`):
+`XB_WW_PROTECT=1` (`runtime/xb_mem_protect.h`) answers write-watch questions without a kernel call for ranges whose pages stayed unwritten: they are made
+read-only and a write by any user-mode thread faults once, gets a new write generation and goes ahead; the kit's kernel-mode writers into guest memory
+(NtReadFile in `xb_file.c`, `xb_content.c`, the socket receives) call `xb_mem_host_write` around themselves, and an overlapped receive turns the switch off
+for the run. Kernel calls fell from about 5,000 to about 320 a frame. `XB_HASH_WIDE=1` keeps the kept hashes in 65,536 slots a thread instead of 4,096
+(`runtime/xb_d3d_hash.h`): 4,600 ranges a frame had pushed 5.6 MB of unwritten texture bytes out to be hashed again; rehashed bytes fell from 12.9 to about 1
+MB a frame. `XB_VC_RECYCLE=1` gives up unused vertex-cache entries every frame and lets the exact-size pool hold blocks to 8 MB, so the 17 MB of skinned rows
+converted each frame stop going through malloc and free in the kernel. `XB_WW_HOT=1` hashes ranges rewritten at every ask without asking and does not keep
+those hashes. Proof: serial check runs, base against each switch alone and all four: Too Human 2,200 frames 0 pictures, 0 of 2,199 states, 0 of 427 audio
+blocks differ, PCM same; Viva Pinata 0 states, 0 audio blocks, PCM same, and frame 176 (175 with `XB_HASH_WIDE`) differs as it does between two runs of the
+unchanged base build (host GPU). Play builds with all four on, to frame 1,100: `XB_VTX_CHECK` 96.9 GB (Too Human) and 76.5 GB (Viva Pinata) of rows against a
+fresh conversion, `XB_HASH_KEPT_CHECK` 6.3 and 2.8 million kept answers against a fresh hash, `XB_IDX_KEPT_CHECK`: 0 differ. Real clock, this laptop, 5-15%
+load, interleaved pairs: Too Human render start to swap p50 9.6 -> 7.85 ms, main tick p50 5.9, mean frame 33.38 -> 32.96, p99 52.0 -> 47.9, 0.1% -> 2.0%
+within 16.67 ms: still two blanks a frame, about 2 ms short. Viva Pinata mean 15.43 -> 14.35, p99 18.9 -> 18.1, 89.4% -> 92.2% within 16.67. What is left on
+Too Human's render thread (sampled, all on): `xb_vconv_run` 1.3-1.8 ms (the skinned meshes' bone-palette inputs, converted again every frame), `cb_entry`
+0.55, write watch 0.5 (kernel), call dispatch 0.4, `xb_host_object`/`draw_bind` 0.45 (kernel, host buffer creation). Next: the palette inputs fetched by the
+host vertex shader from a small uploaded buffer instead of converted on the CPU (the original Xbox kit's `--xbox-gpu-vertex` pattern, CPU path kept as the
+check), then host buffers kept across frames for converted draws.
+
+Skinned meshes on the host GPU (2026-12-20, branch `x360-gpuvtx`, `XB_GPU_PAL=1`, on by default since 2026-12-22; `runtime/xb_d3d_gpal.h`, `xb_gpu_pal.h`).
+Of the conversion still made each frame, nearly all is the skinned meshes' bone-palette inputs: about 60 draws a frame whose key changes only
+because the palette moved. Their other inputs, and the palette row each vertex reads, depend only on S (the key without the palette's bytes,
+`xb_d3d_vkeep.h`). So per S the CPU converts the draw once, in full, and keeps on the host GPU those rows and, for every row and palette input, the
+palette row it reads (`vc_indexed`'s index, or the input's absent row). Each later draw decodes only the palette elements the draw reaches, with
+`xb_vconv_run`'s own decoders (a few kilobytes), and one compute shader copies 32-bit words into a vertex ring the draw reads: no float operation, so
+the vertex buffer holds what the CPU path would have uploaded, byte for byte. Fallback per draw to the CPU path (counted by reason with
+`XB_VTX_STATS=1`): quad lists, fans, rect lists, strips with cuts, memory export, the frame capture, `XB_DRAW_AB`, fewer than 128 entries (the
+projection tests that read rows look only at 3 to 112), an index read from another palette input or past the committed reach. The shader is
+compiled before play. `XB_GPU_PAL_CHECK=1` reads every block back and hands it to `XB_VTX_CHECK` as the draw's rows.
+Proof: play build with all six switches, to frame 1,100, Too Human 44,400 draws made on the GPU (178 blocks, 27.9 MB kept), 3,493 on the CPU
+(draw shape), `XB_VTX_CHECK` 98.7 GB compared, GPU blocks included, 0 bytes differ. Serial check runs, 2,200 frames: Too Human none against
+`XB_GPU_PAL` and all six against all six with it, 0 pictures, 0 of 2,199 states, 0 of 427 audio blocks differ, PCM same. Viva Pinata reads no
+indexed fetch (0 draws), so the switch never engages: all six against all six with it 0 differ; alone it differed in one picture at frame 176
+once, and a second run with it matched the base there (the known host-GPU variation). Timing, this laptop, quiet-gated interleaved pairs
+(load 11-23%), all six on, off -> on: Too Human render start to swap p50 8.8 -> 4.5 ms, `xb_vconv_run` 1.3-1.8 -> 0.04 ms, mean frame 33.15 ->
+29.72, p99 48.0 -> 47.7, 0.9% -> 20.0% within 16.67 ms (21-29% in later pairs); no new first-use stutter (worst frames in the first 600 after load
+48-51 ms either way). Still mostly two blanks a frame: the render thread starts with the main tick at the blank and the game hands over the
+next frame only if the swap comes before that tick ends; the swap now lands within about 0.1-1 ms of it, either side. Viva Pinata unchanged
+(15.83 / 16.04 mean, 70% within). Tried and dropped: shared-lock lookups in `xb_host_object` (no gain measured). Left on the render thread
+(sampled, all on with `XB_GPU_PAL`): draw submission and driver 2.5 ms, `cb_entry` 0.6, `tc_call_inner` 0.4, write watch 0.5 (kernel),
+`xb_host_object` 0.33 (kernel).
+
+What decides the hand-over, and one more render-thread cut (2026-12-20, branch `x360-submit`). The swap marks `XB_WAIT_TRACE` now writes (8 the game's Swap
+reaches the kit, 9/10 around the host present, 4 the swap, 7 the kit's tick end; read by `.work/x360-submit/tl_swap.py`) show the rule is the game's own: a
+frame goes to the render thread at the next blank when the kit's Swap has returned before the main thread's tick ends (its wait on the vblank). That predicts
+2,501 of 2,579 frames. The kit releases the render thread 7 microseconds after the main thread sets its event, the host present takes 3 microseconds with no
+window, and `xb_tick_end` takes 0.11-0.19 ms inside Swap. Nothing in the scheduling can be moved earlier without changing what the game sees, so only
+render-thread time counts; with all seven switches the miss is p50 0.2-0.35 ms and half the frames miss by under 1 ms. The driver itself is small: of about
+5.9 ms busy a blank, 1.0 ms is outside the exe (write watch 0.4, `xb_host_object` 0.26, the D3D11 runtime and driver under `draw_bind` 0.13); state binds,
+constant uploads and redundant sets are already filtered (`XB_SET_FILTER`, `XB_CB_RING`, `XB_CONST_FAST`, all on by default). `XB_HOST_OBJ_TLS=1`
+(`runtime/xb_alloc.h`, on by default since 2026-12-22) answers a host-object lookup this thread has made before from 256 slots of its own, with no lock: the
+table never removes an object, so a key and size keep theirs for the run. The render thread had waited on that lock behind the workers' critical sections; its
+share went from 0.24 ms a blank to none. `XB_HOST_OBJ_TLS_CHECK=1` takes the table's answer as well and stops if they differ (a play run to frame 1,100:
+none). Proof, serial check runs, 2,200 frames: Too Human and Viva Pinata, off vs the switch, all seven vs all seven with it, off vs all eight: 0 pictures, 0
+of 2,199 states, 0 audio blocks differ, PCM same (Viva Pinata's frames 174-177 matched in all five runs, including off against off). Prefetching the next
+recorded command-buffer call in `cb_entry` (its own time is a cache miss on each 432-byte call, recorded on a worker's core) showed no clear gain and was
+dropped. Next, ranked: write watch for pages written every few frames (0.4 ms, half of it waiting on the collect lock), `tc_call_inner` 0.4, `cb_entry` 0.55,
+`xb_tick_end` inside Swap 0.14.
 
 ## Work counters
 

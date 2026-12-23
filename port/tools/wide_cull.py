@@ -28,6 +28,7 @@ def c_text(readable, wide_cull, protos, wrapper_proto):
         call = f"{name}({', '.join(n for _, n in params)});"
         void = ret.strip() == "void"
         text += [wrapper_proto(protos[x], name, wraps[x])[:-1], "{", "    f32 wide_saved[4];",
+                 f"    int wide = port_wide_cull_fn_begin(0x{x}u, {vp}, wide_saved);" if wide_cull.get("search") else
                  f"    int wide = port_wide_cull_begin({vp}, wide_saved);",
                  f"    {call}" if void else f"    {ret} wide_result = {call}",
                  "    if (wide) {", f"        port_wide_cull_end({vp}, wide_saved);", "    }"]

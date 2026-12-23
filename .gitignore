@@ -8,6 +8,8 @@ tests/.work/
 tests/ghidra_work/
 # this machine's paths (batch 26): merged over config.json / tests/patterns.json
 config.local.json
+# the Xbox 360 retail key a port build writes for its setup step (targets/xbox360_ppc/tools/xex.py write_key_header)
+xb_retail_key.h
 machines.local.json
 tests/patterns.local.json
 

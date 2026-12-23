@@ -4,7 +4,7 @@
 
 function route() {
   const h = decodeURIComponent(location.hash.replace(/^#\/?/, "")).split("/");
-  S.view = ["home", "cons", "con", "game", "queue", "wiz", "tr", "mach", "store", "tools", "miss", "bw1"].includes(h[0]) ? h[0] : "home";
+  S.view = ["home", "cons", "con", "game", "queue", "wiz", "tr", "mach", "store", "tools", "miss", "bw1", "perf"].includes(h[0]) ? h[0] : "home";
   S.id = h[1] || ""; S.sel = 0; S.follow = true; if (typeof S.auto === "object") { S.auto = {}; S.autoAll = null; }
   if (typeof loadPage === "function") loadPage();
 }
@@ -15,11 +15,11 @@ function draw() {
   const btn = ([k, t]) => `<button class="${v === k || (k === "home" && (v === "game" || v === "wiz" || v === "tr")) || (k === "cons" && v === "con") ? "on" : ""}"${at("nav", {v: k})}>${t}</button>`;
   const adv = [["cons", "Consoles"], ["mach", "Machines"], ["store", "Storage"], ["tools", "Tools"], ["miss", "Missing automation"], ["bw1", "Black & White 1"]];
   let saved = false; try { saved = localStorage.getItem("gmAdv") === "1"; } catch (e) { /* no storage: starts closed */ }
-  $("nav").innerHTML = btn(["home", "Overview"]) + (nq || v === "queue" ? btn(["queue", "Fix queue: " + nq + " open"]) : "")
+  $("nav").innerHTML = btn(["home", "Overview"]) + btn(["perf", "Performance"]) + (nq || v === "queue" ? btn(["queue", "Fix queue: " + nq + " open"]) : "")
     + `<details id="adv"${saved || adv.some(a => a[0] === v) ? " open" : ""}><summary id="advsum">Advanced</summary>${adv.map(btn).join("")}</details>`;
   $("side").innerHTML = `${S.world.games.length} games in ${S.world.consoles.length} consoles<br>Fix queue: ${nq} open`;
   const keep = document.activeElement && document.activeElement.id === "qf";
-  const html = (S.world.settings ? `<div class="card"><b>${esc(S.world.settings)}</b></div>` : "") + {home, cons: consolesPage, con: consolePage, game: gamePage, queue: queuePage, wiz: wizPage, tr: trPage, mach: machinesPage, store: storagePage, tools: toolsPage, miss: missingPage, bw1: bw1Page}[v]()
+  const html = (S.world.settings ? `<div class="card"><b>${esc(S.world.settings)}</b></div>` : "") + {home, cons: consolesPage, con: consolePage, game: gamePage, queue: queuePage, wiz: wizPage, tr: trPage, mach: machinesPage, store: storagePage, tools: toolsPage, miss: missingPage, bw1: bw1Page, perf: perfPage}[v]()
     + (S.toast ? `<div class="toast${S.toastErr ? " err" : ""}">${esc(S.toast)}</div>` : "");
   const mainEl = $("main");
   const act = document.activeElement;

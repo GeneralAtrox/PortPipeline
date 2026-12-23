@@ -349,7 +349,8 @@ def write(ws, console, out, name=None):
 class Gaps:
     """The gaps stage's adapter (onboard_stages: a Built adapter for any console; the kit part says what it knows)."""
     kind = "built"
-    tools = ("tools/AutoOnboard/onboard_gaps.py", "tools/wave_game.py", "core/audit.py", "port/tools/kit_features.py", "tools/repair_pack.py")
+    tools = ("tools/AutoOnboard/onboard_gaps.py", "tools/wave_game.py", "core/audit.py", "port/tools/kit_features.py", "tools/repair_pack.py",
+             "tools/AutoOnboard/onboard_cull.py")
 
     def calls(self, ctx): return ["tools/AutoOnboard/onboard_gaps.write(WS, console, .work/onboard/GAPS.md)", "tools/repair_pack.build_safe(project)"]
 
@@ -357,6 +358,10 @@ class Gaps:
         import onboard_stages as S
         out = ctx.project / S.STATE_DIR / "GAPS.md"
         num = __import__("onboard_dc_bootsplit").settled_write(__import__("onboard_dc_multi").gaps_write, S.ws_of(ctx), ctx.console, out, ctx.name)
+        cull, cn = __import__("onboard_cull").section(ctx.project)  # the widescreen cull check's line (port/tools/cull_check.py)
+        with open(out, "a", encoding="utf-8", newline="\n") as fh:
+            fh.write("\n" + "\n".join(cull) + "\n")
+        num.update(cn)
         num["repair pack"] = "partial pass: not made" if num.get("partial") else __import__("repair_pack").build_safe(ctx.project)  # tools/repair_pack.py
         return {"numbers": num, "paths": {"gaps": str(out)},
                 "message": (f"PARTIAL ({num['partial']}): " if num.get("partial") else "")

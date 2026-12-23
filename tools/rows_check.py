@@ -1,4 +1,5 @@
-"""rows_check.py: the translate rows file (--rows TSV) is appended to whole, and checked at a run's end.
+"""rows_check.py: the translate rows file (--rows TSV) is appended to whole, and checked at a run's end; row_line and
+short_rows (translate_backlog's --rows lines) are written here.
 
 Several processes append to one rows file (translate_backlog's judge processes through their parent, tools/wave_game.py's
 NEEDS_INPUTS lines, tools/tx_aside.py's STUCK lines, a second translate_backlog run). On Windows an append is a seek to the
@@ -49,3 +50,19 @@ def verify(a, paths, rows):
         sys.exit(f"translate_backlog: ROWS FILE WRONG {a.rows}: {len(rows)} functions judged, {len(got)} whole lines written; "
                  f"{len(miss)} missing {miss[:20]}; {len(bad)} damaged lines {bad[:3]}; {len(lost)} recorded but not in "
                  f"the ledger {lost[:20]}")
+
+
+def row_line(r):
+    """A function's --rows line, without its newline."""
+    why = r.get("why") or "; ".join(str(x) for x in [r.get("summary"), *(r.get("lint") or [])[:1],
+                                                    *(r.get("build") or [])[:1], r.get("run_error"),
+                                                    *(r.get("diff") or [])[:1]] if x)
+    return "\t".join([r["addr"], r["verdict"], str(r.get("stage") or ""), r["harness"],
+                      " ".join(str(why).split())[:300]])
+
+
+def short_rows(path, rows):
+    """--rows: one tab-separated line per function, appended (a later line for the same function is the newer)."""
+    with open(path, "a", encoding="utf-8", newline="\n") as f:
+        for r in rows:
+            f.write(row_line(r) + "\n")

@@ -70,6 +70,16 @@ def command(cmd):
     return " ".join(f'"{a}"' if ";" in a else subprocess.list2cmdline([a]) for a in cmd)
 
 
+def with_tools(args):
+    """args with TOOLS_SCRIPTS added to -scriptPath when a -postScript is one of its scripts (core/catalog_fixups puts
+    TcEntryClear before the census) and the path lacks it; else args."""
+    names = {args[k + 1] for k, a in enumerate(args[:-1]) if a == "-postScript"}
+    if "-scriptPath" not in args or not any((TOOLS_SCRIPTS / n).is_file() for n in names):
+        return args
+    i = args.index("-scriptPath") + 1
+    return args if str(TOOLS_SCRIPTS) in str(args[i]).split(";") else [*args[:i], f"{args[i]};{TOOLS_SCRIPTS}", *args[i + 1:]]
+
+
 def with_decode(args):
     """args plus the decode check (module doc) when DECODE_OUT is set; else args."""
     out = os.environ.get(DECODE_OUT)

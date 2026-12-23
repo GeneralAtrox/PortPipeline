@@ -6,7 +6,7 @@ can skip a run whose inputs are all unchanged.
 runs gen_port.py in this process with every file it opened or tested, every folder it listed, every environment variable
 it read before setting it, every git command it ran (game_config.commit: the version in port_entry.c) and every module it
 imported recorded, then writes OUT/gen_inputs.json (OUT: its --out) with each file's size and modified time, each folder's
-names, each variable's value and each command's output, plus the arguments. A run that starts any other program, or fails,
+names, each variable's value and each command's output, plus the arguments and the build date. A run that starts any other program, or fails,
 leaves no stamp. build.py --gen-stamp skips gen_port.py when unchanged() holds; every 20th skip, every --run and every run
 with DP_GEN_STAMP_CHECK=1 runs it anyway and confirm() stops the build if it wrote any file (the stamp is then deleted).
 
@@ -25,6 +25,7 @@ import runpy
 import stat
 import subprocess
 import sys
+import time
 
 from sha_stat import DirStat
 
@@ -38,6 +39,11 @@ CACHES = ("meta_cache.json",)  # gen_gate.MetaCache: rows of the meta.json files
 # missed on every boot that judged first. It counts by its name and size. DP_STAMP_CONTENT_NAMED=0: by time too, as before.
 CONTENT_NAMED = re.compile(r"[\\/]state[\\/]fsca[\\/][0-9a-f]{16}\.bin$")
 
+
+
+def build_date():
+    """The date game_config.port_version writes into port_entry.c: a stamp from another day does not hold."""
+    return time.strftime("%Y-%m-%d")
 
 
 def engine(cfg, cli_tx=None):
@@ -184,7 +190,7 @@ class Recorder:
             setattr(obj, name, old)
         self.saved = []
 
-    def write(self, out, args):
+    def write(self, out, args, date):
         for m in list(sys.modules.values()):
             f = getattr(m, "__file__", None)
             if isinstance(f, str):
@@ -193,7 +199,7 @@ class Recorder:
             print(f"gen_inputs: no stamp: gen_port.py started {self.other[0]}", file=sys.stderr)
             return
         own = {os.path.abspath(out / n) for n in OWN}
-        data = {"version": 1, "args": args, "cwd": os.getcwd(), "python": sys.version, "env": self.env, "git": self.git,
+        data = {"version": 1, "args": args, "date": date, "cwd": os.getcwd(), "python": sys.version, "env": self.env, "git": self.git,
                 "dirs": {d: listing(d) for d in sorted(self.dirs)},
                 "files": {p: state(p) for p in sorted(self.paths - own)}}
         tmp = out / (STAMP + ".tmp")
@@ -210,6 +216,8 @@ def unchanged(out, args):
         return False, "no stamp"
     if [data.get("args"), data.get("cwd"), data.get("python")] != [args, os.getcwd(), sys.version]:
         return False, "arguments, folder or Python changed"
+    if data.get("date") != build_date():
+        return False, "build date changed"
     for k, v in data["env"].items():
         if os.environ.get(k) != v:
             return False, f"environment {k}"
@@ -371,6 +379,7 @@ def main(argv):
     args = argv[2:]
     out = pathlib.Path(args[args.index("--out") + 1])
     (out / STAMP).unlink(missing_ok=True)  # a run that fails leaves none
+    date = build_date()  # before the run: one that crosses midnight is made again by the next build
     rec = Recorder()
     rec.install()
     sys.argv = [str(GEN)] + args
@@ -378,7 +387,7 @@ def main(argv):
         runpy.run_path(str(GEN), run_name="__main__")
     finally:
         rec.restore()
-    rec.write(out, args)
+    rec.write(out, args, date)
 
 
 if __name__ == "__main__":

@@ -249,3 +249,44 @@ so the outermost functions' inclusive time is a floor.
 
 It replaces `runtime/prof_sample.c` (`--prof-sample`, `--prof-samples` still work and now write the new file) and the
 per-game timing drivers in the games' `.work` folders.
+
+## Performance tests: the tracker (one level, a history across builds)
+
+A test loads one level headlessly, plays a set route, logs the results and ranks the five costliest functions. The Game Monitor's **Performance** page (top of the menu)
+and agents run the same command:
+
+```
+py -3.12 port/tools/perf_test.py run --game GAME_DIR --test TEST [--exe EXE] [--runs 3] [--history off] [--json OUT.json]
+py -3.12 port/tools/perf_test.py list --game GAME_DIR
+py -3.12 port/tools/perf_test.py history --game GAME_DIR --test TEST
+```
+
+- **A test** is `GAME_DIR/perf/tests/TEST.json`, kept with the game: `console` (a key of `CONSOLES` in
+  `perf_test_fn.py`: how the build is started), `exe`, `disc`, `input` (the base's `--input` route, in the build's own
+  vertical blanks), optional `pokes` (a `--qa-ram` file beside it, to reach a level without a save), `stop_at`,
+  `measure_from` (the tick gameplay starts), `size` (2560x1600), `switches`, `bar_ms` (16.67), optional `check_log`
+  (a log pattern and count that proves the route reached its level; a run that misses it is not valid). MechAssault has
+  `mission1` and `mission19` (the stress level); nothing else in the kit names a game.
+- **A run**: waits for a quiet machine (whole-machine load under 15 % with no sustained pegged cores, no other test
+  holding the lock `.work/perf-tracker.lock` in the kit's main checkout, no active `jobreg.py` job, no port build it did
+  not start), re-checking before every run and printing `waiting for a quiet machine: <what is busy>`; it never ends
+  anything it did not start. On the machine named by `DP_MAIN_LAPTOP` it runs only from the Game Monitor UI (`--from-ui`) or with
+  `MAIN_LAPTOP_OK=final-timing`. Then three headless real-clock runs at above-normal priority, each bounded and ended by
+  its own PID tree (aborting early if a foreign game or sustained > 15 % non-self CPU load appears); then one run with
+  the sampler (250 us) for the function ranking. The kit's own save data and temp files are deleted after each run; the
+  frame rows stay in the run folder (`.work/perf-tests/`).
+- **Numbers**, over the gameplay window only (ticks from `measure_from`, loading frames left out): typical (p50) and p99
+  make time, frames over the bar and per 1,000, the worst frame with its tick and the kit part (`frames.csv.ticks.csv`)
+  that took most of it. Medians of the valid runs, with the spread (max minus min). A run is not valid when other
+  programs took over 15 % of all processors while it ran, a port build it did not start appeared, or the route check
+  failed; the result is not valid unless at least half the runs are.
+- **Functions**: top 5 game and top 5 kit functions by own time in ms per tick, with their inclusive time (host callers
+  and the guest call stack), from the build's `.map` (`perf_map.Map`). Each gets a kind and a usual remedy by a
+  **sorting rule** on its name (call dispatch, texture compares/write watch, draw/vertex, x87 maths, sound, memory) and
+  the game's native-maths list; it is labelled a sorting rule, not a diagnosis. The page's "Copy work order" gives an
+  agent the row, the result and the before/after command.
+- **Files**: `GAME_DIR/perf/results/<time>-<test>.json` (every press) and one line per valid result in
+  `GAME_DIR/perf/history.jsonl`, tagged with the kit commit (the build's `build_stamp.json`, else its README's `Kit` line),
+  the exe's hash, the settings, the machine and the date. Both stay in the game folder (private, ignored by its allow-list).
+  Format and exit codes: `.work/perf-tracker/INTERFACE.md`.
+- Off the target laptop the numbers compare builds; only the target laptop's count against the bar.

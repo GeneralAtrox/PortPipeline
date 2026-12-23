@@ -27,13 +27,26 @@ from tools import qa_baselines, qa_gates, qa_report
 from tools.sync_installed_games import LIB, GAMES
 
 
+def scene_path(p):
+    """A path a QA scene gives (disc, saves): absolute as is; a relative one ("../../../../Integrations/...") is found
+    from the kit folder upward, so the scene works from any start folder and from any worktree of the kit."""
+    p = Path(p)
+    if p.is_absolute():
+        return p
+    rest = Path(*[part for part in p.parts if part != ".."]) if p.parts else p
+    for up in (ROOT, *ROOT.parents):
+        if (up / rest).exists():
+            return (up / rest).resolve()
+    return (ROOT / p).resolve()
+
+
 def resolve(game):
     slug = game["game"]
     entry = LIB.get(game.get("catalogue", slug), {})
     if game["console"] == "n64" and "folder" in game:
         root = GAMES / game["folder"]
         entry = dict(exe=root/"n64_run.exe", source=root/"cart.z64")
-    paths = {key: Path(game.get(key, entry.get(key, ROOT/".work"/slug/key))).resolve()
+    paths = {key: scene_path(game[key]) if key in game else Path(entry.get(key, ROOT/".work"/slug/key)).resolve()
              for key in ("exe", "source")}
     if "image" in entry:
         paths["image"] = entry["root"] / entry["image"]
@@ -197,7 +210,7 @@ class Runner:
         if perturb:
             env["DP_BOUNDARY_PERTURB"] = "clock"
         if "seed_saves" in self.scene and not opts.get("save_dir"):  # a writable copy per run
-            shutil.copytree(ROOT/self.scene["seed_saves"], folder/"saves")
+            shutil.copytree(scene_path(self.scene["seed_saves"]), folder/"saves")
             opts["save_dir"] = folder/"saves"
         if "game_dir" in self.paths:
             env.update(XB_GAME_DIR=str(self.paths["game_dir"]), XB_SAVE_DIR=str(folder/"saves"))

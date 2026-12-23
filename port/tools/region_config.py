@@ -5,6 +5,8 @@ accepts. A row is chosen only after the boot bytes have been checked, by its boo
 IP.BIN product number (so two regions with a byte-identical boot file, Hydro Thunder's Europe and USA, still get their
 own console settings). These are variants of one translation, so no row can override its entry point or load address.
 A disc no row accepts is refused with exit code 5, and the message names every row's label and product.
+Optional region_siblings names the discs the package's other builds take (a build per region, package_release.py --variant), so
+a refusal names every supported disc of the game, not only this build's.
 
 region is the launcher's word (PAL, NTSC-U, NTSC-J) and product the disc header's code; package_release.py --variant
 copies the first row's into variants.json (Phangrade docs/port-contract.md "Region builds in one package").
@@ -56,17 +58,27 @@ def parse(raw, number, error):
         seen.add((h, product))
         rows.append(dict(label=label.strip(), boot_sha256=h, product=product, region=region,
                          console=settings(row.get("console", console))))
+    siblings = raw.get("region_siblings", [])
+    if not isinstance(siblings, list) or (siblings and not rows) or not all(
+            isinstance(s, str) and s.strip() and s.isprintable() and '"' not in s for s in siblings):
+        raise error("game.json region_siblings: printable names (no quotes) of the discs other builds of the package take, with regions")
     if rows:
         if hashes and set(hashes) != {r["boot_sha256"] for r in rows}:
             raise error("game.json regions and boot_sha256 must identify the same boot files")
         hashes = [r["boot_sha256"] for r in rows]
         console = console or rows[0]["console"]
-    return dict(console=console, boot_sha256=hashes, regions=rows)
+    return dict(console=console, boot_sha256=hashes, regions=rows, siblings=[s.strip() for s in siblings])
 
 
 def shown(row):
     """A row as a refusal names it: the label, then the product when the label doesn't already hold it."""
     return row["label"] + (f" {row['product']}" if row["product"] and row["product"] not in row["label"] else "")
+
+
+def sibling_note(cfg):
+    """The refusal's tail naming discs that only another build of the same package takes (game.json region_siblings)."""
+    sibs = cfg.get("siblings") or []
+    return f"; this package's other builds take {', '.join(sibs)}" if sibs else ""
 
 
 def header(cfg, quote):
@@ -78,7 +90,7 @@ def header(cfg, quote):
         table = ["{" + ", ".join(str(row["console"][k]) for k in FIELDS) + "}" for row in rows]
         lines += ["#define PORT_REGION_TABLE {" + ", ".join(table) + "}",
                   "#define PORT_REGION_NAMES {" + ", ".join(quote(r["label"]) for r in rows) + "}",
-                  "#define PORT_REGION_LABELS " + quote(", ".join(shown(r) for r in rows))]
+                  "#define PORT_REGION_LABELS " + quote(", ".join(shown(r) for r in rows) + sibling_note(cfg))]
         if any(r["product"] for r in rows):
             lines.append("#define PORT_REGION_PRODUCTS {" + ", ".join(quote(r["product"]) for r in rows) + "}")
     return lines

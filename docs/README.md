@@ -35,7 +35,8 @@ in the game's workspace.
 
 Measure a fixed route with the [performance toolkit](PERF_TOOLKIT.md). Use the
 [optimisation playbook](OPTIMISATION_PLAYBOOK.md) to assess the result and the
-[nativiser guide](NATIVISER.md) to judge and admit a generated replacement.
+[nativiser guide](NATIVISER.md) to judge and admit a generated replacement. The
+[shared maths library](MATHS_LIBRARY.md) answers standard matrix routines on every console.
 
 ## Console Playbooks
 

@@ -8,7 +8,12 @@
 // Nearest existing: TcEntryCheck.java - read-only by design (its verdicts only); TcOverride.java - an oracle-folder
 // script, so changing it would move every Dreamcast and Saturn harness stamp.
 //
-// Script args: 0 input file, one hex address per line. Prints one line per address it changed.
+// Every census run (core/catalog_fixups) runs it first on state/catalog_overrides.txt, so a fresh setup (a new Ghidra
+// project, whose analysis types the same pool words again) never fails at TcOverride: PenPen 8c18ec40, under an
+// undefined4 after the undefined8 pool word at 8c18ec38, stopped the census in round 1 on a fresh setup (2026-12-19).
+//
+// Script args: 0 input file, one hex address per line, or catalog_overrides.txt's "KIND ADDR" lines (only "entry"
+// lines are read). Prints one line per address it changed.
 //@category PortPipeline
 import ghidra.app.script.GhidraScript;
 import ghidra.program.model.address.Address;
@@ -24,6 +29,9 @@ public class TcEntryClear extends GhidraScript {
         for (String line : Files.readAllLines(Paths.get(getScriptArgs()[0]))) {
             String s = line.trim();
             if (s.isEmpty() || s.startsWith("#")) continue;
+            String[] p = s.split("\\s+");
+            if (p.length == 2 && !p[0].equals("entry") || p.length > 2) continue;
+            s = p[p.length - 1];
             Address x = toAddr(Long.parseLong(s, 16));
             if (listing.getInstructionAt(x) != null) continue;
             Data d = listing.getDataContaining(x);

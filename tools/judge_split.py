@@ -49,7 +49,7 @@ def run(a, tb, paths, translate_stage, addrs):
     feeds = [tmp / f"follow_{i}.txt" for i in range(n)]
     child_rows = [tmp / f"rows_{i}.tsv" for i in range(n)]
     base = [sys.executable, str(tb.TOOL / "tools" / "translate_backlog.py"), "--project", a.project, "--child",
-            "--procs", "1"] + (["--record"] if a.record else []) + (["--keep", a.keep] if a.keep else [])
+            "--procs", "1"] + (["--record"] if a.record else []) + (["--rejudge"] if getattr(a, "rejudge", False) else []) + (["--keep", a.keep] if a.keep else [])
 
     def pump(p):  # the children's output is only log text: their rows travel in files (forward)
         for line in p.stdout:

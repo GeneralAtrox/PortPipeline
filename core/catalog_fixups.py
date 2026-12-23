@@ -65,13 +65,16 @@ def _fixups(cfg):
              *([("report", st / "branch_sleds.tsv", "TcSled.java", [str(st / "branch_sleds.tsv"), str(over)])] if entries else []),
              ("report", st / "pr_continuations.tsv", "TcCont.java", [str(st / "pr_continuations.tsv"), games])]
     check = ["-postScript", "TcBodyCheck.java", str(st / BODY_CHECK)] if entries else []
+    # an "entry" override under undefined data (a pool word's type) is cleared and disassembled first, or TcOverride
+    # cannot make it a function and the census stops (TcEntryClear, from tools/ghidra_tools: no oracle stamp moves)
+    clear = ["-postScript", "TcEntryClear.java", str(over)] if rules.get("entry") else []
     (st / SETTLED).unlink(missing_ok=True)  # never an earlier run's verdict
     if not cfg.get("catalog_settle"):
-        return [x for _, _, script, args in chain for x in ("-postScript", script, *args)] + check
+        return clear + [x for _, _, script, args in chain for x in ("-postScript", script, *args)] + check
     listed = st / "census_fixups.txt"
     listed.write_text("".join("\t".join([kind, str(out), script, *args]) + "\n" for kind, out, script, args in chain),
                       encoding="utf-8", newline="\n")
-    return ["-postScript", "TcCensus.java", str(listed), str(st / SETTLED), str(ROUNDS)] + check
+    return clear + ["-postScript", "TcCensus.java", str(listed), str(st / SETTLED), str(ROUNDS)] + check
 
 
 def in_runs(state):

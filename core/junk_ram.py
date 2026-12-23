@@ -164,7 +164,7 @@ def xemu_cmd(cl, bdir, exe, drv=None):
     xdir = paths.TARGET / "xemu"
     srcs = [*(str(paths.RUNTIME / s) for s in RUNTIME_SRCS), *(str(xdir / s) for s in XEMU_SRCS)]
     if drv is not None and drv.name != "msvc":
-        return [cl, *drv.FLAGS, f"-I{paths.RUNTIME}", f"-I{xdir}", "-o", str(exe), *srcs, "-lm"]
+        return [cl, *drv.FLAGS, f"-I{paths.RUNTIME}", f"-I{xdir}", "-o", str(exe), *srcs, *drv.LIBM]
     return [cl, *XEMU_FLAGS, f"/I{paths.RUNTIME}", f"/I{xdir}", f"/Fo{bdir}\\", f"/Fe{exe}", *srcs]
 
 

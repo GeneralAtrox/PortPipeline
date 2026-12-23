@@ -1,4 +1,4 @@
-"""Runs tools/AutoOnboard/autoonboard.py's build-box stages on laptop2 or MAGNUS in one ssh call: one script over stdin, a check that
+"""Runs tools/AutoOnboard/autoonboard.py's build-box stages on a build machine in one ssh call: one script over stdin, a check that
 no -benchmark process runs there and 4 GB are free, `autoonboard.py --here` in the remote project (its heavy steps under the remote
 tools/jobreg.py and tools/bounded.py), one bounded wait, and one line back: the remote verdict files (the log's last lines only).
 

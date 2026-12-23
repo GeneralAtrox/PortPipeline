@@ -144,18 +144,27 @@ def captured(out):
     return {k: v for k, v in env.items() if kept(k)}
 
 
+def own_temp(env):
+    """The cached environment holds the TEMP and TMP of the run that made it; cl writes its response files there, and once
+    that folder is gone (a renamed or cleaned work folder) every link fails with D8018 'cannot create linker response
+    file'. This run's own TEMP and TMP instead."""
+    env = {k: v for k, v in env.items() if k.upper() not in ("TEMP", "TMP")}
+    env.update({k: os.environ[k] for k in ("TEMP", "TMP") if os.environ.get(k)})
+    return env
+
+
 def msvc_env(cfg):
     vcvars = toolcfg.need(cfg, "vcvars").replace("/", "\\")
     env = env_cache(paths.MSVC_ENV)
     if toolcfg.cache_current(paths.MSVC_ENV, env, vcvars, cfg):
-        return env
+        return own_temp(env)
     rc, out, reason = paths.run_bounded(toolcfg.vcvars_command(vcvars, cfg), 180)
     if reason:
         raise RuntimeError(f"could not load the Visual Studio environment (vcvars64.bat): {reason}")
     env = toolcfg.loaded(rc, captured(out), vcvars, cfg)  # its exit code and the pin decide, not how it looks
     paths.write_json(paths.MSVC_ENV, env)
     toolcfg.write_key(paths.MSVC_ENV, env, vcvars, cfg)
-    return env
+    return own_temp(env)
 
 
 RUNTIME_SRCS = ("runner.c", "tc_rt.c", "tc_fpu.c", "tc_p4.c")

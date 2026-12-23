@@ -5,6 +5,8 @@
  *   REPLAY   the session recording from boot to the state's vertical blank (session_write: a .ptrec file whole)
  *   CHECK    that vertical blank and hashes of what pins the machine there: main RAM and the extra RAM (1 MB pages), the
  *            SH-4 registers and rand's state, the AICA's registers and sound RAM, and the video RAM (1 MB pages)
+ *   COUNTS   the moved tables' entry counts (g_move_count), compared the same way; only a build with the extra RAM writes
+ *            it, and a state without it (made before it existed) loads as it always did, that comparison left out
  * A save is made at the start of a vertical blank (dc_state_vblank, called by runtime/host.c's wait as the blank is
  * counted), before anything that blank reads, so the recording so far ends exactly there. It is refused, and the log
  * says why, when the run keeps no recording (--record off) or it was cut short (past its size limit).
@@ -32,6 +34,7 @@
 #include "port_dispatch.h"
 #include "save_state.h"
 #include "dc_rewind.h"
+#include "rewind_preview.h"
 #include "session.h"
 #include "game_log.h"
 #include "host.h"
@@ -54,6 +57,8 @@ static int g_at_point;                 /* a save is only made at dc_state_vblank
 static int g_resume;                   /* --state-resume 1: the files a play run's load wrote */
 static int g_ignored;                  /* --replay / --replay-until / --fast-until dropped beside a load */
 static Check g_check;
+static u32 g_counts[32]; /* COUNTS of the state being loaded */
+static int g_counts_due;
 static int g_check_due;
 static LARGE_INTEGER g_t0;
 static char g_save_dir_was[MAX_PATH];
@@ -126,6 +131,9 @@ u64 dc_net_hash(void)
 {
     Check now;
     check_make(&now, port_vblank_count());
+#if PORT_EXTRA_RAM
+    now.h[P_SH4] ^= hash64(g_move_count, sizeof g_move_count);
+#endif
     return hash64(&now, sizeof now);
 }
 
@@ -149,6 +157,13 @@ static void check_compare(void)
                     n += k[i].count > 1 ? snprintf(text + n, sizeof text - (size_t)n, "%s%s %d", n ? "; " : "", k[i].name, p)
                                         : snprintf(text + n, sizeof text - (size_t)n, "%s%s", n ? "; " : "", k[i].name);
             }
+#if PORT_EXTRA_RAM
+    if (g_counts_due && memcmp(g_counts, g_move_count, sizeof g_counts)) {
+        differ++;
+        if (n >= 0 && n < (int)sizeof text - 80)
+            n += snprintf(text + n, sizeof text - (size_t)n, "%smoved table counts", n ? "; " : "");
+    }
+#endif
     double s = (double)(t1.QuadPart - g_t0.QuadPart) / (double)fq.QuadPart;
     if (!differ) {
         port_log("state: check at vertical blank %u: the machine is the state's (%d hashes: RAM, SH-4, AICA, video RAM); "
@@ -183,23 +198,31 @@ static int dc_save(SaveStateOut *o)
     if (!rec) return 0;
     check_make(&c, vb);
     ok = save_state_block(o, "REPLAY", 1, rec, n) && save_state_block(o, "CHECK", 1, &c, sizeof c);
+#if PORT_EXTRA_RAM
+    ok = ok && save_state_block(o, "COUNTS", 1, g_move_count, sizeof g_move_count);
+#endif
     if (ok && g_slot < SAVE_STATE_SLOTS) dc_rewind_save(g_slot, hash64(&c, sizeof c) ^ hash64(rec, n));
     free(rec);
     return ok;
 }
 
-/* The state's REPLAY and CHECK as <data>\states\resume.ptrec and resume.check: 1 written, 0 not a whole state, -1 not written */
+/* The state's REPLAY as <data>\states\resume.ptrec, its CHECK then COUNTS (if any) as resume.check: 1 written, 0 not a
+ * whole state, -1 not written */
 static int resume_files(const SaveStateIn *in)
 {
     char rec[MAX_PATH], chk[MAX_PATH];
-    u32 rn = 0, cn = 0;
+    u32 rn = 0, cn = 0, mn = 0;
     const u8 *r = save_state_find(in, "REPLAY", 1, &rn), *c = save_state_find(in, "CHECK", 1, &cn);
+    const u8 *m = save_state_find(in, "COUNTS", 1, &mn);
+    u8 out[sizeof(Check) + sizeof g_counts];
     Check k;
     if (!r || rn < 24u || memcmp(r, "PORTREC1", 8) || !c || cn != sizeof k) return 0;
     memcpy(&k, c, sizeof k);
     if (k.parts != NPARTS || !k.vblank) return 0;
     states_path(rec, sizeof rec, "resume.ptrec"), states_path(chk, sizeof chk, "resume.check");
-    return write_file(rec, r, rn) && write_file(chk, c, cn) ? 1 : -1;
+    memcpy(out, c, cn);
+    if (m && mn == sizeof g_counts) memcpy(out + cn, m, mn), cn += mn;
+    return write_file(rec, r, rn) && write_file(chk, out, cn) ? 1 : -1;
 }
 
 static void clear_folder(const char *dir)
@@ -223,12 +246,14 @@ static void resume_start(void)
     u8 *c;
     states_path(rec, sizeof rec, "resume.ptrec"), states_path(chk, sizeof chk, "resume.check");
     c = read_file(chk, &n);
-    if (!c || n != sizeof g_check) {
+    if (!c || (n != sizeof g_check && n != sizeof g_check + sizeof g_counts)) {
         free(c);
         port_log("state: %s cannot be read: no state is loaded\n", chk);
         return;
     }
     memcpy(&g_check, c, sizeof g_check);
+    g_counts_due = n > sizeof g_check;
+    if (g_counts_due) memcpy(g_counts, c + sizeof g_check, sizeof g_counts);
     free(c);
     session_option("--replay", rec);
     if (!session_replaying()) {
@@ -343,7 +368,7 @@ void dc_state_vblank(u32 vblank)
         if (g_saves_moved) host_set_save_dir(g_save_dir_was), g_saves_moved = 0;
         check_compare();
     }
-    save_state_tick(vblank);
+    if (!g_scrub_replaying) save_state_tick(vblank);
     dc_rewind_boundary();
 }
 

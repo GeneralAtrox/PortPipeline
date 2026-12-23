@@ -24,7 +24,7 @@ static u8 *g_code; /* 1 bit per guest byte that belongs to an instruction */
 static u8 g_page[NPAGES];
 static int g_armed;
 static HANDLE g_sec;
-int tcrt_sq_window;
+int tcrt_sq_window, tcrt_ce_window;
 
 #define SQ_BASE 0xe0000000u
 #define SQ_VIEWS 4u

@@ -73,6 +73,7 @@ int tcrt_done(void); /* the runner's exit code at the end of the run (tc_reset.h
 void tcrt_set_fpscr(u32 fpscr);          /* FPSCR at entry (vectors.txt line P): its RM sets MXCSR.RC at reset */
 void tcrt_poke(u32 addr, const u8 *data, u32 len);
 void tcrt_set_xf(const u32 bits[16]);
+void tcrt_set_fargs(const f32 v[8]);    /* fr4..fr11 at entry (vectors.txt line F; also the thunk's float args) */
 void tcrt_set_fh(const u32 bits[4]);     /* fr12..fr15 at entry (vectors.txt line H) */
 void tcrt_report_fh(FILE *out);          /* fr12..fr15 at exit (line FH): only for vectors with an H line */
 void tcrt_set_gs(const u32 bits[7]);     /* r8..r14 at entry (line G) */

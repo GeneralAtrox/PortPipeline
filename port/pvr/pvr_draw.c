@@ -6,6 +6,7 @@
  *
  * One vertex buffer and one per-batch state buffer are uploaded per scene; each batch is one draw with its
  * texture, sampler, blend, depth state and scissor. */
+#include "wide_check.h"
 #include <string.h>
 #include "pvr_pipeline.h"
 #include "pvr_fcap.h"
@@ -15,6 +16,7 @@
 #include "prof.h"
 #include "play_stats.h"
 #include "qa_step.h"
+#include "scrub_pick.h"
 #include <d3d11_1.h> /* ClearView, for a clear within the global clip */
 
 #define DEPTH_NEVER 0u
@@ -35,7 +37,7 @@ static void clear_background(const f32 bg[4])
     D3D11_RECT r;
     u32 x0 = g_pvr_drawn->clip[0], y0 = g_pvr_drawn->clip[1], x1 = g_pvr_drawn->clip[2] + 1u, y1 = g_pvr_drawn->clip[3] + 1u;
     int full = x0 == 0u && x1 >= 640u, fully = y0 == 0u && y1 >= 480u;
-    int framed = g_pvr_framed = full && fully && !g_sc->beyond && g_sc->nvtx && (port_widescreen() > 1.0f || port_tallscreen() > 1.0f);
+    int framed = g_pvr_framed = full && fully && tb_framed(g_sc);
     if ((full && fully && !framed) ||
         FAILED(ID3D11DeviceContext_QueryInterface(g_gfx.ctx, &IID_ID3D11DeviceContext1, (void **)&c1))) {
         ID3D11DeviceContext_ClearRenderTargetView(g_gfx.ctx, g_gfx.draw_rtv, bg);
@@ -112,6 +114,8 @@ static void draw_list(u32 pass, u32 list, int autosort)
         perf_timer_end(PVR_T_STATES, t);
         if (g_pvr_fcap_scene && !pvr_capture_draw(s, b, g_pvr_batch_srvs[i] != NULL, autosort)) continue;
         if (scene_radar_active) radar_batch(s, b);
+        if (g_wide_check) pvr_wide_check(s, b, i);
+        if (g_scrub_pick_active) pvr_scrub_draw(b, list, autosort); /* the Scrubber's draw-id pass (pvr_scrub.c) */
         t = perf_timer_begin();
         ID3D11DeviceContext_Draw(g_gfx.ctx, b->count, b->first);
         if (fcap_draw_sink && !g_pvr_fcap_scene) pvr_capture_draw(s, b, g_pvr_batch_srvs[i] != NULL, autosort);
@@ -263,7 +267,7 @@ static int render(const PvrPass *passes, u32 count, const PvrLateUpload *uploads
     if (pvr_snapshot_render) pvr_snapshot_render(passes, count);
     /* --headless-skip-draw: a blank nobody will look at keeps the slot's bookkeeping and draws nothing. A render over
      * late uploads is drawn: the next one may keep its picture (keep_scanout). */
-    if (qa_step_skip_draw() && !fcap_list_sink && !n && !g_pvr_capture_request && !g_pvr_pack_pending && !gfx_capture_asked()) {
+    if ((qa_step_skip_draw() || rewind_preview_skip_draw()) && !fcap_list_sink && !n && !g_pvr_capture_request && !g_pvr_pack_pending && !gfx_capture_asked()) {
         pvr_slot_begin(), pvr_take_keep();
         g_scanout = 0, g_last_frame = NULL;
         return 1;
@@ -309,6 +313,7 @@ static int render(const PvrPass *passes, u32 count, const PvrLateUpload *uploads
         return 0;
     }
     prof_gpu_begin();
+    pvr_scrub_begin();
     if (!g_failed && !draw_scene(passes, 0)) {
         port_log("pvr: the Direct3D pipeline could not be set up; frames stay the background colour\n");
         g_failed = 1;
@@ -322,6 +327,7 @@ static int render(const PvrPass *passes, u32 count, const PvrLateUpload *uploads
         g_pvr_fcap_scene = 0;
     }
     pvr_keep_frame(), pvr_frame_bars();
+    pvr_scrub_end();
     prof_gpu_end();
     prof_end(pt);
     play_stats_draw(0);

@@ -129,6 +129,10 @@ int rom_read(struct _EXCEPTION_POINTERS *ep);
 void guest_vram_init(void);
 int guest_vram_fault(struct _EXCEPTION_POINTERS *ep);
 void guest_vram_report(void);
+/* guest_guard.c: 2 MB of zeros below the extra RAM; a store there is dropped, or ends the run in a trap build (0) */
+void guest_guard_init(void);
+int guest_guard_fault(struct _EXCEPTION_POINTERS *ep);
+void guest_guard_report(void);
 void maple_bus_vblank(void); /* maple_bus.c: the Maple bus's DMA at register level (bring-up) */
 void maple_bus_report(void);
 

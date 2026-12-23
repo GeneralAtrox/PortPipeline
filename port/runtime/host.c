@@ -9,6 +9,7 @@
 #include "bios_dc.h"
 #include "gfx/gfx.h"
 #include "session.h"
+#include "rewind_preview.h"
 #include "lockstep.h"
 #include "prof.h"
 #include "play_stats.h"
@@ -58,6 +59,7 @@ static void wait_vblank(int extra)
 {
     u64 pt;
     extra |= port_extra_pending(); /* a frame held at a flip: its in-between frames are drawn in this wait */
+    if (g_scrub_replaying) extra = 0; /* a preview's replay: nothing is shown, and nothing waits */
     if (extra && port_extra_thread_go()) extra = 0; /* or by their own thread, from now on (--present-thread) */
     if (!dc_net_silent()) gfx_pump();
     play_stats_wait(1);
@@ -65,7 +67,7 @@ static void wait_vblank(int extra)
     if (host_fixed_clock()) {
         if (extra) port_extra_idle(0);
         host_virt_to_tick();
-    } else {
+    } else if (!g_scrub_replaying) {
         port_speed();
         pace_next_tick(PORT_VBLANK_HZ, extra ? port_extra_idle : NULL);
     }

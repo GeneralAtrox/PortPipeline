@@ -26,7 +26,7 @@ enum { STAG, STAR, LEN, DIR, TSEL, EN, ST, SUSP };
 static const u32 k_mask[] = {0x1fffffe0u, 0x1fffffe0u, 0x81ffffe0u, 1u, 7u, 1u, 1u, 1u};
 static const u32 k_views[] = {0xa05f0000u, 0x805f0000u, 0x005f0000u};
 #include "dc_rewind_region.h"
-static u32 g_views;
+static u32 g_views, g_ta_pending, g_acked; /* g_acked: SB_ISTNRM bits the running handler cleared */
 static int g_irq_active, g_in_irq, g_sdk_vblank;
 static volatile u32 g_done;
 #pragma data_seg()
@@ -37,33 +37,68 @@ static __declspec(thread) int t_write;
 /* The native Kamui bridge already delivers the blank when it owns the handler. */
 void holly_sdk_vblank(int active) { g_sdk_vblank = active; }
 
+void kamui_ta_vblank(void);
+static void guard_interrupts(void);
+
+/* Deliver each source at its highest enabled level. The guest acknowledges
+ * the supplied bits in SB_ISTNRM. Other dispatchers keep their own sources. */
+static void dispatch_normal(volatile u32 *r, u32 *bits)
+{
+    u32 sr = sh4_stc_sr(), imask = (sr >> 4) & 15u;
+    if (sr & 0x10000000u) return; /* SR.BL */
+    for (u32 level = 6u; *bits && level > imask && level >= 2u; level -= 2u) {
+        u32 ready = *bits & r[REG(SB_IML2NRM + (level - 2u) * 8u)];
+        u32 event = 0x3e0u - level * 0x20u;
+        /* Some dispatchers service only the first set bit before returning.
+         * A list end and DMA end from the same transfer must both reach them. */
+        while ((ready &= *bits) != 0u) {
+            u32 bit = ready & (~ready + 1u);
+            ready &= ~bit;
+            *bits &= ~bit;
+            u32 pending = r[REG(SB_ISTNRM)];
+            r[REG(SB_ISTNRM)] = bit;
+            g_acked = 0;
+            g_in_irq = 1;
+            port_sh4_irq_event(event, 0x200u + (event - 0x200u) / 8u);
+            g_in_irq = 0;
+            r[REG(SB_ISTNRM)] = ((pending & ~g_acked) | r[REG(SB_ISTNRM)]) & ~bit; /* a cleared bit stays clear */
+        }
+    }
+}
+
+/* A DMA or render can finish inside the scanline handler or with interrupts masked. */
+void holly_ta_raise(u32 bits)
+{
+    if (bits && !g_irq_active) {
+        /* Before the first device starts, plain storage still contains the
+         * driver's write-one-to-clear acknowledgements, not pending errors. */
+        volatile u32 *r = guest_hw_regs();
+        r[REG(SB_ISTERR)] = 0;
+        r[REG(SB_ISTNRM)] = 0;
+        guard_interrupts();
+    }
+    g_ta_pending |= bits;
+    if (!g_in_irq && !g_sdk_vblank && g_ta_pending) dispatch_normal(guest_hw_regs(), &g_ta_pending);
+}
+
 void holly_vblank_irq(void)
 {
     volatile u32 *r = guest_hw_regs();
     if (!r || g_sdk_vblank || g_in_irq) return;
-    u32 sr = sh4_stc_sr(), imask = (sr >> 4) & 15u;
-    if (sr & 0x10000000u) return; /* SR.BL */
-    /* A translated Kamui dispatcher reads SB_ISTNRM to reach Shinobi's scanline chains.
-     * Deliver the two edges separately so each handler can acknowledge its own source. */
+    kamui_ta_vblank();
+    holly_ta_raise(0);
+    /* Deliver the two scanline edges separately so each handler can acknowledge its own source. */
     for (u32 bit = SCANINT1; bit <= SCANINT2; bit <<= 1u) {
-        for (u32 level = 6u; level > imask && level >= 2u; level -= 2u) {
-            u32 delta = (level - 2u) * 8u;
-            if (!(r[REG(SB_IML2NRM + delta)] & bit)) continue;
-            u32 event = 0x3e0u - level * 0x20u;
-            u32 pending = r[REG(SB_ISTNRM)];
-            r[REG(SB_ISTNRM)] = bit;
-            g_in_irq = 1;
-            port_sh4_irq_event(event, 0x200u + (event - 0x200u) / 8u);
-            g_in_irq = 0;
-            r[REG(SB_ISTNRM)] = (pending | r[REG(SB_ISTNRM)]) & ~bit;
-            break;
-        }
+        u32 edge = bit;
+        dispatch_normal(r, &edge);
+        holly_ta_raise(0);
     }
 }
 
 void holly_g2_irq(void)
 {
     if (!g_irq_active || g_in_irq) return;
+    holly_ta_raise(0);
     volatile u32 *r = guest_hw_regs();
     u32 normal = r[REG(SB_ISTNRM)] & DMA_IRQS, error = r[REG(SB_ISTERR)] & DMA_ERRORS;
     if (!(normal | error)) return;
@@ -124,13 +159,16 @@ static void guard(u32 addr)
     VirtualProtect((void *)(uintptr_t)(addr & ~PAGE_MASK), 1, PAGE_READWRITE | PAGE_GUARD, &old);
 }
 
+static void guard_interrupts(void)
+{
+    g_irq_active = 1;
+    for (u32 i = 0; i < sizeof k_views / sizeof k_views[0]; i++)
+        if (g_views & (1u << i)) guard(k_views[i] + IRQ_PAGE);
+}
+
 static void start(volatile u32 *r, volatile u32 *ch, u32 channel)
 {
-    if (!g_irq_active) {
-        g_irq_active = 1;
-        for (u32 i = 0; i < sizeof k_views / sizeof k_views[0]; i++)
-            if (g_views & (1u << i)) guard(k_views[i] + IRQ_PAGE);
-    }
+    if (!g_irq_active) guard_interrupts();
     u32 tag = ch[STAG], star = ch[STAR], len = ch[LEN] & 0x01ffffe0u;
     int copied = copy_dma(star, tag, len, ch[DIR]);
     ch[ST] = 0;
@@ -167,7 +205,9 @@ int holly_g2_guarded(u32 addr)
 static void written(volatile u32 *r, u32 off, u32 old)
 {
     if (off == SB_ISTNRM || off == SB_ISTERR) {
-        r[REG(off)] = old & ~r[REG(off)]; /* write one to clear */
+        u32 clear = r[REG(off)];
+        if (off == SB_ISTNRM) g_ta_pending &= ~clear, g_acked |= clear;
+        r[REG(off)] = old & ~clear; /* write one to clear */
     } else if (off - SB_G2_DMA < DMA_CHANNELS * DMA_STRIDE) {
         u32 channel = (off - SB_G2_DMA) / DMA_STRIDE;
         u32 reg = ((off - SB_G2_DMA) % DMA_STRIDE) / 4u;

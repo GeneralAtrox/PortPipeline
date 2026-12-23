@@ -331,6 +331,7 @@ void rd_sh4_reset(void)
 }
 
 void tcrt_set_xf(const u32 bits[16]) { memcpy(g_xf, bits, sizeof g_xf); }
+void tcrt_set_fargs(const f32 v[8]) { for (int i = 0; i < 8; i++) g_fr[4 + i] = f2u(v[i]); } /* line F, as runner.c */
 
 void tcrt_set_fh(const u32 bits[4]) { memcpy(g_fr + 12, bits, 4 * sizeof(u32)); }
 

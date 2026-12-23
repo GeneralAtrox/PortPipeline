@@ -11,4 +11,9 @@ extern ID3D11ShaderResourceView **g_pvr_batch_srvs;
 int pvr_upload_scene(PvrScene *s, int reuse, ID3D11ShaderResourceView **kept, f32 *scale);
 void pvr_bind_pipeline(int gpu_blend);
 
+/* pvr_scrub.c: the Scrubber's draw-id recording (scrub_pick.h) */
+void pvr_scrub_begin(void), pvr_scrub_end(void);
+int rewind_preview_skip_draw(void); /* base/rewind_preview.h: this replayed render is before the wanted frame */
+void pvr_scrub_draw(const PvrBatch *b, u32 list, int autosort);
+
 #endif

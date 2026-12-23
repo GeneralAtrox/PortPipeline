@@ -1,51 +1,24 @@
-/* Platform layer: the PowerVR's Tile Accelerator input, list ends and render start as Kamui 1.03's translated hardware
- * code drives them (kamui_hw.c's companion: a Kamui the kit's kamui1_* / kamui2_* modules are not set up for). Bring-up
- * only: emulated hardware, listed in docs/RUNTIME_TARGET.md's emulated-layers table.
- *
- * What Kamui does: it writes each scene's parameters into RAM buffers and hands them to the TA by channel 2 DMA
- * (kmiDMAtoTARequest: DMAC SAR2, SB_C2DSTAT 0x10000000, SB_C2DLEN, then SB_C2DST = 1), queueing the next transfer until
- * its interrupt handler sees "channel 2 DMA end"; the handler counts the TA's "end of list" interrupts, and once every
- * list it opened has ended, the vertical blank after starts the render (STARTRENDER), whose "render end" interrupt ends
- * the scene; the scene's render call waits in a loop on that. TA_LIST_INIT opens the next scene.
- *
- * Here: the register block is plain storage (guest_mem.c), so nothing happens at a write. The writes are looked at
- * after the fact, at points where the console would take an interrupt: before each guest call translator C makes
- * (tx_rt.c port_hook_call at address 0: the transfer's own function has returned by then, as Kamui masks interrupts
- * inside it), at each kit vertical blank, and in kmiReadRegister. Then:
- *   - SB_C2DST = 1: the transfer happens at once. To the TA (0x10000000..0x107fffff) its words are split into the lists
- *     the way the TA reads them (a polygon or sprite header opens the list its PCW names; sizes as ta_parse.c reads
- *     them; an end of list closes it and raises that list's end interrupt); to texture memory's 64-bit path
- *     (0x11000000..) it is a copy into the kit's VRAM; to the YUV converter (0x10800000..0x10ffffff) its bytes are
- *     macroblocks (yuv_input). Then "channel 2 DMA end" (bit 19).
- *   - The YUV converter (TA_YUV_TEX_BASE, TA_YUV_TEX_CTRL): each 16x16 macroblock (YUV420: U 8x8, V 8x8, then Y as four
- *     8x8 blocks, top left, top right, bottom left, bottom right; YUV422: U and V 8x16) becomes YUV422 texels (U Y0 V Y1
- *     a pair) in texture memory at the base, rows of (U size + 1) * 16 texels, macroblocks left to right then down;
- *     TA_YUV_TEX_CNT counts them, and the last of the picture raises "end of YUV" (bit 6). Sofdec's movie frames
- *     (kmLoadYUVTexture) come this way (PenPen).
- *   - A store-queue send whose QACR selects area 4 (Kamui's vertex writers): the 32 bytes are the TA's input, or
- *     texture memory's on its 64-bit path (sq_sent, given to guest_mem.c's port_sq_away: the play build's
- *     store-queue helpers, port/tools/tx_sqfast.py, send no such block to RAM).
- *   - An end of list with no list open (Kamui ends an empty list with a bare end word each frame) raises the end
- *     interrupt of the list its PCW names, as the TA does.
- *   - TA_LIST_INIT bit 31: a new scene; lists not drawn yet are kept to be drawn at the next render start.
- *   - STARTRENDER written: the lists are drawn through pvr_render (one pass, autosort unless ISP_FEED_CFG says presort,
- *     depth cleared) and shown, then "render end" (bits 0..2).
- *   - Interrupts go to Kamui's handler through kamui_hw_raise, one call with every bit pending.
- *   - Time passes while the CPU works: a wait loop on a word the handler changes (the render call's) needs vertical
- *     blanks to come, which the port only makes when something waits for one. CALLS_A_FRAME guest calls with no
- *     vertical blank count as a frame of CPU time: the hook waits for the next vertical blank then (deterministic: it
- *     counts calls, not host time).
- *   - At render start read the palette, texture stride, fog registers and
- *     untextured ISP background plane from the current VRAM bank.
- * Not done yet: textured background planes, 32-bit-path transfers, the YUV converter's one-texture-a-macroblock mode, TA_LIST_CONT.
- * Needs: translator C (port_hook_call is tx/tx_rt.c's); started by kamui_hw.c when Kamui registers its handler. */
+/* PowerVR Tile Accelerator for guests driving the registers, with or without a native SDK handler (bring-up only,
+ * docs/RUNTIME_TARGET.md). Polled at vertical blank, before guest calls once active, and in kmiReadRegister.
+ *   - SB_C2DST = 1: the transfer happens at once. To the TA (0x10000000..) its words split into lists as the TA reads
+ *     them (a PCW header opens its list, sizes as ta_parse.c reads them, an end of list raises that list's interrupt);
+ *     to 64-bit texture memory (0x11000000..) a copy; to the YUV converter (0x10800000..) macroblocks. Then bit 19.
+ *   - YUV converter (TA_YUV_TEX_BASE/CTRL): each 16x16 macroblock (YUV420 or 422) becomes YUV422 texels at the base,
+ *     macroblocks left to right then down; TA_YUV_TEX_CNT counts them, the picture's last raises bit 6 (Sofdec movies).
+ *   - An area-4 store-queue send (QACR): its 32 bytes are TA or 64-bit texture input (sq_sent, via port_sq_away).
+ *   - An end of list with no list open (a bare end word) raises the end interrupt of the list its PCW names.
+ *   - TA_LIST_INIT bit 31: a new scene (undrawn lists kept). STARTRENDER: the lists drawn through pvr_render (autosort
+ *     unless ISP_FEED_CFG says presort; palette, stride, fog and untextured background from VRAM), then bits 0..2.
+ *   - Interrupts go to the registered SDK handler, else the guest's Holly dispatcher. CALLS_A_FRAME guest calls with no
+ *     blank count as a frame of CPU time. Not done: textured backgrounds, 32-bit-path transfers, TA_LIST_CONT.
+ * Starts on a TA request, an area-4 send or kamui_hw.c's handler; never beside a native kamui1/2 (PORT_NATIVE_KAMUI). */
 #include <stdlib.h>
 #include <string.h>
-#include "game.h"
 #include "platform.h"
 #include "port.h"
 #include "pvr.h"
 #include "dc_rewind_memory.h"
+#include "dc_rewind_region.h" /* the device state rewinds with the guest (game.h brought it before) */
 
 #define R(phys) (((phys) - 0x005f0000u) / 4u)
 #define SB_C2DSTAT R(0x005f6800u)
@@ -81,7 +54,9 @@
 #define SPRITE_TYPE 15u
 #define MODVOL_TYPE 17u
 #include "kamui_background.h"
-void kamui_hw_raise(u32 bits);
+static void (*sdk_raise)(u32);
+void holly_ta_raise(u32 bits);
+void kamui_ta_start(void (*raise_irq)(u32));
 void kamui_ta_poll(void);
 
 typedef struct List {
@@ -287,11 +262,20 @@ static void render(volatile u32 *r)
     if (g_scenes <= 3u) port_log("kamui_ta: scene %u drawn at vblank %u\n", g_scenes - 1u, port_vblank_count());
 }
 
-/* At each kit vertical blank (kamui_hw.c, after Kamui's handler): every REPORT_EVERY, what the model has done. */
+/* Check for direct register use even if no library registered an interrupt handler. */
 void kamui_ta_vblank(void)
 {
     u32 vb = port_vblank_count();
-    if (g_started && vb && vb % REPORT_EVERY == 0u)
+    if (!g_started) {
+#ifndef PORT_NATIVE_KAMUI
+        volatile u32 *r = guest_hw_regs();
+        if (!r || (!(r[TA_LIST_INIT] & 0x80000000u) && !(r[SB_C2DST] & 1u) && !r[STARTRENDER])) return;
+        kamui_ta_start(NULL);
+#else
+        return; /* the native kamui1/kamui2 module draws */
+#endif
+    }
+    if (vb && vb % REPORT_EVERY == 0u)
         port_log("kamui_ta: vblank %u: %u scenes drawn, %u store-queue sends, %u DMAs, %u interrupt calls, %u frames of CPU "
                  "time with no wait\n", vb, g_scenes, g_sq_sends, g_dmas, g_raised, g_time_frames);
     kamui_ta_poll();
@@ -345,7 +329,8 @@ void kamui_ta_poll(void)
         u32 bits = g_pending;
         g_pending = 0;
         g_raised++;
-        kamui_hw_raise(bits);
+        if (sdk_raise) sdk_raise(bits);
+        else holly_ta_raise(bits);
     }
     busy_leave();
 }
@@ -385,8 +370,9 @@ static void sq_sent(u32 phys, const u32 *block)
     }
 }
 
-void kamui_ta_start(void)
+void kamui_ta_start(void (*raise_irq)(u32))
 {
+    sdk_raise = raise_irq;
     if (g_started) return;
     g_started = 1;
     for (u32 l = 0; l < PVRX_LISTS; ++l) {
@@ -397,4 +383,18 @@ void kamui_ta_start(void)
     port_sq_set_ta(sq_sent);
     port_hook_call(0u, any_call, NULL, NULL);
     port_log("kamui_ta: the TA's DMA input, list ends and render start are looked at before each guest call (bring-up)\n");
+}
+
+/* guest_sq.inc: an area-4 send with no sink yet starts the device, so the scene it opened takes the send. */
+int kamui_ta_autostart(void)
+{
+#ifdef PORT_NATIVE_KAMUI
+    return 0;
+#else
+    volatile u32 *r = guest_hw_regs();
+    if (!r) return 0;
+    if (!g_started) kamui_ta_start(NULL);
+    if (r[TA_LIST_INIT] & 0x80000000u) r[TA_LIST_INIT] = 0u, list_init();
+    return 1;
+#endif
 }

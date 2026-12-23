@@ -24,6 +24,14 @@ void dc_rewind_save(int slot, u64 key);
 int dc_rewind_load(u64 key);
 enum { DC_TALKS = 8 };
 u8 *dc_talk_region(u32 i, u32 *bytes);
+/* dc_rewind_preview.c, on the manager's stack: checkpoints apart from the history, which stays as it is */
+void *dc_preview_capture(int anchor); /* anchor: only if it fits the budget */
+void dc_preview_restore(void *state);
+void dc_preview_release(void *state);
+u32 dc_preview_vblank(const void *state);
+void *dc_preview_tip(void *back); /* NULL: holds and returns the checkpoint the next one is compared with; else gives it back */
+void dc_rewind_preview_park(void);
+void dc_rewind_preview_start(void);
 int dc_video_busy(void);
 int dc_maple_writing(void);
 void dc_audio_restored(void);

@@ -14,8 +14,9 @@
  * views are read-only until written: the first store to a page faults once (dispatch.c asks guest_vram_fault), the page
  * opens, and it is noted. At the start of each render (port_vram_sync) the noted pages are reported to the texture cache
  * (port_texture_written: pvr_vram_written and the pack), merged (32-bit) and closed again. A game that never stores
- * there pays nothing; one that does pays one fault per page per frame it writes. The mirrors at 0x06000000/0x07000000
- * are not mapped. A store made during an in-between frame (frame_extra.c) is not undone after it. */
+ * there pays nothing; one that does pays one fault per page per frame it writes. Each path is also seen in its P3 form
+ * (0xc4../0xc5..) and, best effort, its P0 form (0x04../0x05..): with the MMU off both are the physical address, and
+ * a game may copy through the cached P3 form at start-up. The mirrors at 0x06000000/0x07000000 are not mapped. A store made during an in-between frame (frame_extra.c) is not undone after it. */
 #include <string.h>
 #include <windows.h>
 #include "port.h"
@@ -27,8 +28,10 @@
 #define BANK_BIT 0x00400000u
 #define TEX_WINDOW 0x04000000u /* port_texture_written's address form */
 
-enum { V64_P2, V64_P1, V32_P2, V32_P1, VIEWS };
-static const u32 k_view[VIEWS] = {0xa4000000u, 0x84000000u, 0xa5000000u, 0x85000000u};
+enum { V64_P2, V64_P1, V64_P3, V64_P0, V32_P2, V32_P1, V32_P3, V32_P0, VIEWS };
+#define PATH_VIEWS 4u /* each path's P2, P1, P3 and P0 forms; the 64-bit path's come first */
+static const u32 k_view[VIEWS] = {0xa4000000u, 0x84000000u, 0xc4000000u, 0x04000000u,
+                                  0xa5000000u, 0x85000000u, 0xc5000000u, 0x05000000u};
 static int g_mapped[VIEWS];
 static volatile LONG g_open[VIEWS][VPAGES / 32u]; /* pages written since the last sync (made writable) */
 static volatile LONG g_any;
@@ -42,10 +45,11 @@ static struct {
 static void map_views(HANDLE sec, u32 first, const char *what)
 {
     DWORD old;
-    for (u32 i = first; i < first + 2u; i++) {
+    for (u32 i = first; i < first + PATH_VIEWS; i++) {
         void *at = (void *)(uintptr_t)k_view[i];
         if (!sec || MapViewOfFileEx(sec, FILE_MAP_ALL_ACCESS, 0, 0, VRAM_SIZE, at) != at) {
-            port_log("video memory (%s path): view at %08x left out (%lu)\n", what, k_view[i], GetLastError());
+            port_log("video memory (%s path): view at %08x left out (%lu)%s\n", what, k_view[i], GetLastError(),
+                     host_taken_by(k_view[i]));
             continue;
         }
         g_mapped[i] = VirtualProtect(at, VRAM_SIZE, PAGE_READONLY, &old) != 0;
@@ -65,7 +69,16 @@ void guest_vram_init(void)
     map_views(s64, V64_P2, "64-bit");
     map_views(s32, V32_P2, "32-bit");
     g_shadow = (u32 *)VirtualAlloc(NULL, VRAM_SIZE, MEM_RESERVE | MEM_COMMIT, PAGE_READWRITE);
-    if (!g_shadow) g_mapped[V32_P2] = g_mapped[V32_P1] = 0;
+    if (!g_shadow)
+        for (u32 v = V32_P2; v < VIEWS; v++) g_mapped[v] = 0;
+}
+
+/* A mapped view of the 32-bit path (they all show one section), or VIEWS if none is. */
+static u32 view32(void)
+{
+    u32 v = V32_P2;
+    while (v < VIEWS && !g_mapped[v]) v++;
+    return v;
 }
 
 /* dispatch.c's exception handler: a store into a closed page of a guest view opens it; 1 if it was one. */
@@ -92,9 +105,8 @@ int guest_vram_fault(struct _EXCEPTION_POINTERS *ep)
 /* A 32-bit page's changed words into texture memory; the 64-bit pages they fall in are set in dirty. */
 static void merge32(u32 p, u32 *dirty)
 {
-    const u32 *view = (const u32 *)(uintptr_t)(k_view[V32_P2] + p * VPAGE);
+    const u32 *view = (const u32 *)(uintptr_t)(k_view[view32()] + p * VPAGE);
     u32 *shadow = g_shadow + p * (VPAGE / 4u), base = p * VPAGE, n = 0;
-    if (!g_mapped[V32_P2]) view = (const u32 *)(uintptr_t)(k_view[V32_P1] + p * VPAGE);
     for (u32 i = 0; i < VPAGE / 4u; i++) {
         u32 w = view[i];
         if (w == shadow[i]) continue;
@@ -165,7 +177,8 @@ u8 *dc_vram_shadow(void) { return g_st.pages32 ? (u8 *)g_shadow : NULL; }
 void dc_vram_restore(void)
 {
     if (!g_st.pages32) return;
-    u32 v = g_mapped[V32_P2] ? V32_P2 : V32_P1;
+    u32 v = view32();
+    if (v == VIEWS) return;
     void *p = (void *)(uintptr_t)k_view[v];
     DWORD old;
     if (VirtualProtect(p, VRAM_SIZE, PAGE_READWRITE, &old)) {

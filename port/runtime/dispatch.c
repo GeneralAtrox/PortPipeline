@@ -260,6 +260,7 @@ static LONG CALLBACK handler(EXCEPTION_POINTERS *ep)
         fatal(ep);
     }
     if (guest_vram_fault(ep)) return EXCEPTION_CONTINUE_EXECUTION;
+    if (guest_guard_fault(ep)) return EXCEPTION_CONTINUE_EXECUTION;
     if (rom_read(ep)) return EXCEPTION_CONTINUE_EXECUTION;
     switch (code) {
     case EXCEPTION_ACCESS_VIOLATION:

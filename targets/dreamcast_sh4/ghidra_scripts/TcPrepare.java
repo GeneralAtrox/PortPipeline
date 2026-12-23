@@ -159,7 +159,7 @@ public class TcPrepare extends TcVectors {
             proto = copyOf(proto);
             proto.unsupported = hwWhy;
         }
-        callWide |= proto.fpuState;  // TcOracle: the 57-field call record (r0..r3, r8..r14, then the FPU)
+        callWide = true;  // always r0..r3, r8..r14: a callee run on into (no meta record) is judged on its signature's (call_regs)
         String cText = "1".equals(System.getenv("DP_SKIP_GHIDRA_C"))
             ? "/* ghidra.c skipped (coverage mode: DP_SKIP_GHIDRA_C=1) */\n"
             : null;
@@ -192,6 +192,7 @@ public class TcPrepare extends TcVectors {
                 hex(c.getEntryPoint().getOffset()), regs, esc(cSignature("fn_" + hex(c.getEntryPoint().getOffset()), cp))));
         }
         TcOut.prepare(this, facts.paramSummaries, facts.tcoutTail);  // r4..r7 outputs: its own, then its callees' (TcLive.of)
+        TcOut.retLive(proto);  // a nonstandard result register in r1..r7 is read at the exits: no mock junks it
         TcTflag.prepare(this, facts.paramSummaries);  // T handed back: its own, then its callees' (TcLive.of)
         live = facts.paramSummaries ? TcLive.of(this, calledBy(fn, body)) : null;  // callees changing r8..r14, r4..r7
         TcSledRun.on = TcSledRun.of(listing, body, live);  // branch sleds: their index stays inside them (TcSledRun)

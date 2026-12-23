@@ -42,7 +42,7 @@ def build(exe, source=None):
     flags = ["/nologo", "/W4", "/WX", "/std:c11", "/O2", "/fp:strict", "/MT", "/Gy", "/utf-8", "/DWIN32_LEAN_AND_MEAN",
              "/D_CRT_SECURE_NO_WARNINGS", "/DPVR_GPU_REPLAY", *("/I" + str(p) for p in paths)]
     sources = sorted(pvr.glob("*.c")) + [pvr / "tools/replay_host.c"] + [
-        base / name for name in ("scene_radar.c", "frame_capture.c", "present_device.c", "present.c", "present_aspect.c", "path_utf8.c",
+        base / name for name in ("scene_radar.c", "frame_capture.c", "present_device.c", "present.c", "present_defer.c", "present_aspect.c", "path_utf8.c",
                                  "port_log.c", "scene_host.c")]
     ok, lines = build_native.cl_step(vc, "compile_pvr", flags + ["/MP4", "/c", "/Fo" + str(obj) + "\\"] +
                                      [str(path) for path in sources], out, 90)

@@ -103,6 +103,12 @@ def fv_logical(text, mnemonic):
     return text[:start] + fixed + text[end:]
 
 
+# Ghidra's :mac.w multiplies @Rn's word by itself (tmpN * tmpN): the SH-4 multiplies @Rm's by @Rn's. V8 8c08eb40's
+# dot product, `mac.w @r4+,@r5+`, got r5's word squared as its expected result (2026-12-19).
+MACW_OLD = "\tlocal product:4 = tmpN * tmpN;"
+MACW_NEW = "\tlocal product:4 = tmpM * tmpN;"
+
+
 def replace_once(text, old, new, what):
     if text.count(old) != 1:
         sys.exit(f"install_lang: expected exactly one {what} block, found {text.count(old)}")
@@ -138,6 +144,7 @@ def main():
     sinc = patch_bsr(sinc)
     sinc = fv_logical(sinc, "fipr")
     sinc = fv_logical(sinc, "ftrv")
+    sinc = replace_once(sinc, MACW_OLD, MACW_NEW, "mac.w product")
     (lang / "SuperH4_tc.sinc").write_text(sinc, encoding="utf-8")
     (lang / "SuperH4_tc_le.slaspec").write_text(SLASPEC, encoding="utf-8")
     (lang / "SuperH4_tc.ldefs").write_text(LDEFS, encoding="utf-8")

@@ -79,6 +79,14 @@ final class TcOut {
         exported = TcStrict.exitLive = ex;
     }
 
+    // A nonstandard result register (TcSig: Proto.retReg) in r1..r7 is compared at exit (RETX), so it is live at the
+    // returns: a mocked callee's junk never lands there (TcStrict.junk) and a callee's output is handed back (outs).
+    // Without it V8 8c064780 (r4 = r8 for a call, then returned in r4) and Sonic 8c0a375e expected the
+    // mock's junk in r4, which no C can give.
+    static void retLive(TcBase.Proto p) {
+        if (p.retReg != null) TcStrict.exitLive |= TcFlow.maskOf(p.retReg) & TcStrict.R1_7;
+    }
+
     // The registers of want read after the reference r (in c) to a function: a call's, walked from its return address
     // (TcStrict.walk); a tail jump's (bra, braf, jmp) are those c's own callers read, up the chain. A cycle adds
     // nothing; a chain past MAX_CHAIN reads all of want (as the walk past the code did).

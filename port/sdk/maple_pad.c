@@ -99,6 +99,11 @@ typedef struct Vib {
     u32 strength, hold_ms; /* strength 0: stopped */
 } Vib;
 static Vib g_vib[HOST_PADS];
+extern int g_scrub_replaying; /* base/scrub_pick.h: a Scrubber preview's replay shakes nobody's controller */
+static void rumble(u32 player, u32 strength, u32 ms)
+{
+    if (!g_scrub_replaying) host_pad_rumble(player, strength, ms);
+}
 
 typedef struct Lcd {
     u8 block[LCD_BYTES]; /* the last block written */
@@ -177,7 +182,7 @@ void pdExitPeripheral(void)
     for (u32 p = 0; p < HOST_GAME_PADS; p++) {
         if (g_vib[p].strength) port_log("maple: vib %c stop (pdExitPeripheral)\n", 'A' + p);
         g_vib[p] = (Vib){0};
-        host_pad_rumble(p, 0, 0);
+        rumble(p, 0, 0);
     }
 }
 
@@ -246,7 +251,7 @@ static s32 vib_start(s32 p, const PDS_VIBPARAM *param, const char *call)
                  (int)param->power, (unsigned)param->flag, (unsigned)param->freq, strength, hold);
     v->strength = strength;
     v->hold_ms = hold;
-    host_pad_rumble((u32)p, strength, hold);
+    rumble((u32)p, strength, hold);
     return VIB_OK;
 }
 
@@ -301,7 +306,7 @@ s32 pdVibMxStop(u32 port)
     if (p < 0) return VIB_NO_VIBRATOR;
     if (g_vib[p].strength) port_log("maple: vib %c stop\n", 'A' + p);
     g_vib[p].strength = g_vib[p].hold_ms = 0;
-    host_pad_rumble((u32)p, 0, 0);
+    rumble((u32)p, 0, 0);
     return VIB_OK;
 }
 

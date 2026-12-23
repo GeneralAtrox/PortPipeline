@@ -251,7 +251,10 @@ static int create(TexEntry *e, u32 w, u32 h)
     g_st.pack_us += (t1 = now_us()) - t0;
     if (levels) {
         if (levels > 16u) levels = 16u;
-        pack = (e->tcw & TCW_MIP) && !(e->tcw & TCW_NON_TWIDDLED) ? PVR_PACK_MIPPED : PVR_PACK_FLAT;
+        /* the layout bits: a palettized TCW's bits 26..21 select its palette (always twiddled), so bit 26 set
+         * there must not drop the D adjust of a mip-mapped guest's pack image */
+        u32 layout = pvr_tcw_layout(e->tcw);
+        pack = (layout & TCW_MIP) && !(layout & TCW_NON_TWIDDLED) ? PVR_PACK_MIPPED : PVR_PACK_FLAT;
     } else if (need > g_texels_cap) {
         u32 *p = realloc(g_texels, (size_t)need * sizeof *g_texels);
         if (!p) return 0;

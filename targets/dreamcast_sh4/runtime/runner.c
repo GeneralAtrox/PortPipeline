@@ -254,6 +254,7 @@ again:;
         } else if (line[0] == 'E') {
             if (rflag[3]) tcrt_set_run_flag(r[rflag[3] - 4] + rflag[0], rflag[1], rflag[2]); /* rREG at entry + offset */
             tcrt_set_xf(xf);
+            tcrt_set_fargs(fr); /* fr4..fr11 as the oracle's entry has them (line F), for C reading sh4_fr there */
             tcrt_set_fh(fh);
             tcrt_set_gs(gs);
             tcrt_set_low(low);

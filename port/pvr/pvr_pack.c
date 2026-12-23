@@ -285,6 +285,17 @@ const char *pvr_pack_image(u32 tcw, u32 w, u32 h, u32 stride, char *path, size_t
     return path[0] ? path : NULL;
 }
 
+/* The Scrubber's: what the packs in use have for a texture's key */
+const char *pvr_pack_status(u64 key, u32 *wide, u32 *rim, u32 *over)
+{
+    const PackEntry *e;
+    *wide = *rim = *over = 0;
+    if (!enabled()) return "off";
+    if (!(e = find_entry(key))) return "miss";
+    *wide = e->wide, *rim = e->rim, *over = e->over;
+    return e->failed ? "failed" : "hit";
+}
+
 u32 pvr_pack_levels(u32 tcw, u32 w, u32 h, u32 stride, const u32 **texels, ID3D11Texture2D **tex, u32 *pw, u32 *ph)
 {
     PackEntry *e;

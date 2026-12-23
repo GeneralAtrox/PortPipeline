@@ -259,7 +259,7 @@ public abstract class TcOracle extends TcInputs {
                 if (dirs != null) dirs.hit(res.dirs, prev, pc); if (edges != null) edges.hit(res.edges, pc, ms::getValue);  // the direction the branch at prev took; the compare edges at pc
                 if (pc == SENTINEL) break;
                 Address pca = toAddr(pc);
-                if (!body.contains(pca)) {
+                if (!body.contains(pca) || TcCalls.intoBody(listing, prev, pca)) {  // a computed call into it: mocked
                     if (!entersCallee(prev, pca)) {
                         if (TcMirror.inputJump(this, prev, pc)) {  // an invalid vector, not a refusal
                             res.reason = "jumps outside its body to " + hex(pc) + ", not code (a target from the inputs)";

@@ -1,9 +1,8 @@
 // The FPU mode in the oracle. Ghidra's p-code float ops keep IEEE denormals and always round to nearest; the game
 // runs with FPSCR.DN=1 and, in Toy Commander, RM=1 (round toward zero: TcFacts.fpscrEntry 0x00040001).
-// DN (always): a denormal source operand of a float arithmetic instruction counts as a signed zero, and a denormal
-// result is flushed to a signed zero. Around each such step the oracle zeroes denormal sources (restoring the
-// registers that are not results afterwards) and flushes denormal results. The C runner does the same with SSE
-// DAZ|FTZ (tc_rt.c). fipr and ftrv have no float intermediate values (below: their products and sums are double).
+// DN (always): a denormal source operand or result of a float operation (single or double, FPSCR.PR, fcnvsd/fcnvds
+// included) flushes to a signed zero. Around each step the oracle zeroes denormal sources (restoring non-results
+// afterwards) and flushes denormal results, as SSE DAZ|FTZ does. fipr/ftrv products and sums are double.
 // RM (only with TcFacts.fpscrModel, target.json "fpscr_model"): every float result of the step is recomputed from the
 // source operands with TcRound, in the precision FPSCR.PR selects, as the patched SLEIGH orders the operations
 // (fipr/ftrv element order 0..3, fsrra = 1/sqrt, each rounded on its own). The recomputation is first done
@@ -46,7 +45,7 @@ public class TcFpu {
 
     static final Pattern OP_RE = Pattern.compile(
         "^(fadd|fsub|fmul|fdiv|fmac|fsqrt|fcmp/eq|fcmp/gt|fipr|ftrv|fsrra|float|fcnvds|fcnvsd|ftrc)\\s+(\\S+)$");
-    static final Set<String> MODEL_ONLY = Set.of("float", "fcnvds", "fcnvsd"); // no denormal source: DN-only ignores them
+    static final Set<String> MODEL_ONLY = Set.of("float"); // integer source, normal or zero result: DN-only ignores it
     static final Set<String> PAIRED = Set.of("fadd", "fsub", "fmul", "fdiv", "fsqrt", "fcmp/eq", "fcmp/gt");
     static final Set<String> ONCE = Set.of("fmac", "fipr", "ftrv"); // rounded once by the SH-4, at every step by p-code
 
@@ -199,9 +198,9 @@ public class TcFpu {
         if (list.isEmpty()) return null;
         State st = new State();
         st.ops = list;
+        st.pr = (TcMemo.smallOn() ? TcKeep.read(emu, "FPSCR_PR") : emu.readRegister("FPSCR_PR")).longValue() != 0;
         if (facts.fpscrModel) {
             st.rm = (int) emu.readRegister("FPSCR_RM").longValue();
-            st.pr = emu.readRegister("FPSCR_PR").longValue() != 0;
             long dn = emu.readRegister("FPSCR_DN").longValue();
             long want = facts.fpscrEntry;
             boolean modal = TcKeep.flag(this, pca, list, false, () -> list.stream().anyMatch(o -> !o.kind.equals("ftrc")));
@@ -222,7 +221,7 @@ public class TcFpu {
                 set(emu, r, signOf(r, b));
             }
             if (op.kind.equals("ftrc")) {
-                String r = emu.readRegister("FPSCR_PR").longValue() != 0 ? dr(op.a[0]) : op.a[0];
+                String r = st.pr ? dr(op.a[0]) : op.a[0];
                 st.ftrc.put(r, bits(emu, r));
             }
             String why = st.pr ? null : intermediate(emu, op, st.rm);

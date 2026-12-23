@@ -14,6 +14,7 @@
 #include "host.h"
 #include "session.h"
 #include "rewind.h"
+#include "rewind_preview.h"
 #include "play_stats.h"
 #include "prof.h"
 #include "present.h"
@@ -40,7 +41,7 @@ static u32 count, capacity, next, plant;
 static int registered, active, silent, direct, fixed, command_done;
 static LARGE_INTEGER due, hz;
 
-int dc_net_silent(void) { return silent; }
+int dc_net_silent(void) { return silent || g_scrub_replaying; } /* or a Scrubber preview's replay */
 
 int dc_net_paced(void) { return active && !fixed; }
 

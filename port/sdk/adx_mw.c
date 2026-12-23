@@ -2,10 +2,11 @@
  *
  * ADXT_StartFname reads the whole file through the kit's gdFs and plays it into the kit's mix (base/media, the Core: the
  * ADX decoder and the talk, mixed beside the AICA's voices at each vertical blank), looping as its header says, at
- * the handle's output volume (0.1 dB steps, 0 the loudest); ADXT_GetStat answers the talk's state, ADXT_Pause holds
- * it and ADXT_GetErrCode has no error to report. A game that fades music by reading the volume back
- * (ADXT_GetOutVol, then ADXT_SetOutVol a step further) sees its own steps and the fade ends. Sofdec's start-up and
- * the middleware servers do nothing. The error callback is kept and never called.
+ * the handle's output volume (0.1 dB steps, 0 the loudest); ADXT_GetStat answers the talk's state, ADXT_GetTimeReal
+ * the time played, ADXT_IsCompleted its end, ADXT_GetLpCnt and ADXT_SetLpFlg its loops; ADXT_Pause holds it and
+ * ADXT_GetErrCode has no error to report (ADXT_ClearErrCode none to clear). A game that fades music by reading the
+ * volume back (ADXT_GetOutVol, then ADXT_SetOutVol a step further) sees its own steps and the fade ends. Sofdec's
+ * start-up and the middleware servers do nothing. The error callback is kept and never called.
  *
  * A file the game's clip table names (game.json "media", base/media/media_clip.c) plays with that clip's rate, loop,
  * volume and skip; any other file, or every file with --media-table off (kept in the recording), plays as before.
@@ -127,6 +128,35 @@ s32 ADXT_GetStat(ADXT adxt)
     return i < HANDLES && g_talks[i].talk ? media_talk_state(g_talks[i].talk) : MEDIA_TALK_STOP;
 }
 
+/* 1 once a stream that does not loop has played to its end */
+s32 ADXT_IsCompleted(ADXT adxt) { return ADXT_GetStat(adxt) == MEDIA_TALK_PLAYEND; }
+
+/* The time played in 1/100 s, counting on through each loop; 0 for a stream that is stopped */
+s32 ADXT_GetTimeReal(ADXT adxt)
+{
+    s32 stat = ADXT_GetStat(adxt);
+    const MediaTalk *t;
+    const AdxInfo *h;
+    if (stat != MEDIA_TALK_PLAYING && stat != MEDIA_TALK_PLAYEND) return 0;
+    t = g_talks[slot(adxt)].talk;
+    h = media_talk_info(t);
+    return (s32)((media_talk_pos(t) + (u64)media_talk_loops(t) * (h->loop_end - h->loop_start)) * 100u / h->rate);
+}
+
+/* Loops taken since the start */
+s32 ADXT_GetLpCnt(ADXT adxt)
+{
+    u32 i = slot(adxt);
+    return i < HANDLES && g_talks[i].talk ? (s32)media_talk_loops(g_talks[i].talk) : 0;
+}
+
+/* flag 0 plays a looping stream on to its end, 1 loops it as its header says (each start sets it) */
+void ADXT_SetLpFlg(ADXT adxt, s32 flag)
+{
+    u32 i = slot(adxt);
+    if (i < HANDLES && g_talks[i].talk) media_talk_loop(g_talks[i].talk, flag != 0);
+}
+
 /* sw 1 holds the stream where it is (a game's pause menu), 0 plays on from there */
 void ADXT_Pause(ADXT adxt, s32 sw)
 {
@@ -140,6 +170,8 @@ s32 ADXT_GetErrCode(ADXT adxt)
     (void)adxt;
     return 0;
 }
+
+void ADXT_ClearErrCode(ADXT adxt) { (void)adxt; }
 
 void ADXT_SetOutVol(ADXT adxt, s32 volume)
 {

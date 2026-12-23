@@ -1,6 +1,8 @@
 """Dreamcast hooks (core/target_hooks): only which functions a scoped oracle change reaches.
 
-"listed_limits_or_rw": the per-function limits (TcOracle.limits, core/oracle_limits) reach only a function
+"fpu_pr_double": TcFpu's DN flush on FPSCR.PR=1 (dr) operands and on fcnvsd/fcnvds without fpscr_model
+reaches only a function (fpscr_model off) whose body has fcnvsd or fcnvds or can run a TcFpu step with PR != 0
+(core/fpu_pr.scope). "listed_limits_or_rw": the per-function limits (TcOracle.limits, core/oracle_limits) reach only a function
 project.json "oracle_limits" lists, and the stored value of a hardware register (TcHw.atExit) only one whose listing
 both reads and writes a register. "unlisted_call_args": TcTrack's CA lines at a call no callee record lists reach
 only a function core/unchecked_args.sh_in_scope names. "hw_auto_derive": TcHw's automatic listing
@@ -16,6 +18,7 @@ from core import oracle_limits
 
 _LOOSE = {}  # pruned_functions.tsv path: whether TcPrune cleared fsca words in that workspace
 _LOW = {}  # workspace: the functions TcOut's r1..r3 can change (core/regout_low.scope)
+_PR = {}  # (workspace, binary): core/fpu_pr.scope, or None (no binary or bodies)
 
 
 def _reads_and_writes(cfg, addr):
@@ -24,6 +27,15 @@ def _reads_and_writes(cfg, addr):
 
 
 def stamp_scope(cfg, addr, scope):
+    if scope == "fpu_pr_double":  # fpscr_model already read PR and flushed fcnv*: only model-off functions differ
+        if cfg.get("fpscr_model"):
+            return False
+        from core import fpu_pr, paths
+        key = (str(paths.ROOT), str(cfg.get("binary_path")))
+        if key not in _PR:
+            _PR[key] = fpu_pr.scope(cfg, paths.FUNCTION_BODIES)
+        got, a = _PR[key], addr.lower().rjust(8, "0")
+        return True if got is None or a not in got[0] else a in got[1]  # unknown: in scope (costs a prepare)
     if scope == "tcout_low":  # TcOut's r1..r3 reach only core/regout_low.scope's functions
         from core import paths, regout_low
         if str(paths.ROOT) not in _LOW:

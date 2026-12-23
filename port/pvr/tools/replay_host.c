@@ -79,6 +79,8 @@ void rdc_post_device_init(void *device) { (void)device; }
 void rdc_frame_end(void) {}
 void rewind_live_present(void) {} /* present.c: no rewind in the replay */
 void rewind_live_close(void) {}
+int rewind_preview_skip_draw(void) { return 0; }
+void rewind_preview_unarmed(void) {}
 int qa_step_skip_draw(void) { return 0; } /* no --step-ipc here: every render is drawn */
 int gfx_capture_asked(void) { return 0; }
 int port_menu_check_on(const char *setting) { (void)setting; return 0; }

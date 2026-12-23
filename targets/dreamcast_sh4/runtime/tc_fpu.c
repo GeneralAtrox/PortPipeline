@@ -159,6 +159,8 @@ void tcrt_fpu_reset(void)
 
 void tcrt_set_xf(const u32 bits[16]) { memcpy(g_xf, bits, sizeof g_xf); }
 
+void tcrt_set_fargs(const f32 v[8]) { for (int i = 0; i < 8; i++) g_fr[4 + i] = f2u(v[i]); }
+
 void tcrt_set_fh(const u32 bits[4]) { memcpy(g_fr + 12, bits, 4 * sizeof(u32)); }
 
 void tcrt_report_fh(FILE *out) { fprintf(out, "FH %08x %08x %08x %08x\n", g_fr[12], g_fr[13], g_fr[14], g_fr[15]); }

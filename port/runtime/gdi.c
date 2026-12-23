@@ -9,6 +9,7 @@
 #include <string.h>
 #include "work_count.h"
 #include "play_stats.h"
+#include "play_hitch.h"
 #include "gdi_int.h"
 #include "qa_force.h"
 
@@ -278,7 +279,10 @@ int host_disc_read(u32 lba, u32 count, void *out)
 {
     work_add(WC_DISC_BYTES, count * 2048u);
     play_stats_disc(count * 2048u); /* a load: the play verdict leaves its frames out */
-    return host_disc_read_quiet(lba, count, out);
+    u64 start = hitch_begin();
+    int ok = host_disc_read_quiet(lba, count, out);
+    hitch_end(HT_FILE, start);
+    return ok;
 }
 
 int host_disc_read_quiet(u32 lba, u32 count, void *out) { return g_run_disc && read_sectors(g_run_disc, lba, count, out); }
@@ -335,8 +339,11 @@ int host_disc_read_audio(u32 lba, u32 count, void *out)
             t->f = NULL;
             return 0;
         }
+        u64 start = hitch_begin();
         _fseeki64(t->f, t->offset + (long long)(lba - t->lba) * RAW, SEEK_SET);
-        return fread(out, RAW, count, t->f) == count;
+        int ok = fread(out, RAW, count, t->f) == count;
+        hitch_end(HT_FILE, start);
+        return ok;
     }
     return 0;
 }

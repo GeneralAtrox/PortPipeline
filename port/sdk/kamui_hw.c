@@ -51,7 +51,7 @@
 
 static u32 g_handler;  /* the guest address of Kamui's interrupt handler, 0 before it registers one */
 static int g_task;
-void kamui_ta_start(void);
+void kamui_ta_start(void (*raise_irq)(u32));
 void kamui_ta_poll(void);
 void kamui_ta_vblank(void);
 static u32 g_line, g_field; /* SYNC_STATUS's scan line and field (header comment) */
@@ -94,6 +94,7 @@ void kamui_hw_raise(u32 bits)
 static void vblank(void *unused)
 {
     (void)unused;
+    if (!g_handler) return;
     kamui_hw_raise(INT_VBLANK_IN);
     kamui_ta_vblank(); /* the handler starts a render at the vertical blank */
 }
@@ -106,7 +107,7 @@ void kmiRegisterPhIntHandler(u32 handler)
         port_add_vblank_task(vblank, NULL);
         g_task = 1;
     }
-    kamui_ta_start();
+    kamui_ta_start(handler ? kamui_hw_raise : NULL);
     port_log("kamui_hw: interrupt handler %08x called at each vertical blank (bring-up)\n", handler);
 }
 

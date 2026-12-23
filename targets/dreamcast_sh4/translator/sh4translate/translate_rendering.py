@@ -22,15 +22,16 @@ class Rendering:
                 return "t = sh4_t();"
             return f"{r} = sh4_fr({r[2:]});" if r.startswith("fr") else f"{r} = sh4_r({r[1:]});"
         ret_clean = None
-        if sig.ret == "void" and self.sp_input:
+        if sig.ret == "void" and (self.sp_input or self.recursive):
             # the port form's body hands back r0 all the same: DP's signature says nothing comes back, but a caller
-            # in the port may take the original's r0 (the outer function the judge runs still returns nothing)
+            # in the port may take the original's r0 (the outer function the judge runs still returns nothing); so
+            # does a recursion's, whose code after the self-call reads the inner run's r0 (V8 8c0e2600: tst r0,r0)
             self.use("r0")
             ret = "return r0;"
             # a function that writes fr0 and never r0 (no call either) returns a float DP typed as nothing (PenPen
             # 8c0c4610: fsca, then fmov fr1,fr0 in rts's slot): a caller reads fr0 = u2f(r0), so r0 carries fr0's bits
             wr = set().union(*((writes(i) or set()) for i in self.insns.values()))
-            if "fr0" in wr and "r0" not in wr:
+            if self.sp_input and "fr0" in wr and "r0" not in wr:
                 self.use("fr0")
                 frs = frs if "fr0" in frs else sorted(frs + ["fr0"], key=regkey)
                 self.helpers.add("f2u")
@@ -136,6 +137,12 @@ class Rendering:
                 if keep_out:
                     body.append(ind + " ".join(keep_out))
                 body.append(ind + ret)
+            elif y == "@SELF_ARGS@":
+                # an r4..r7 the body takes from the runtime at entry (entry_args): the inner run's is the caller's
+                # value at the self-call, as the original's bsr leaves it (Speed Devils 8c0b2ca0 passes r7 on)
+                regs_ = sorted((r for r in self.entry_args() if r not in self.state and r in self.used), key=regkey)
+                if regs_:
+                    body.append(ind + " ".join(put(r) for r in regs_))
             elif y == "@SELF_IN@":
                 if keep_in:
                     body.append(ind + " ".join(keep_in))
@@ -180,7 +187,7 @@ class Rendering:
             out.append("/* The function's body" + (", which calls itself" if self.recursive else "") +
                        ": sp and ret_addr are r15 and PR on entry. */")
             head = sig.text[:k].replace(sig.name, "body")
-            if sig.ret == "void" and self.sp_input:
+            if sig.ret == "void":
                 head = head.replace("void", "u32", 1)
             line = "static " + head + "(u32 sp, u32 ret_addr" + (")" if rest.strip() in ("void)", ")") else ", " + rest)
             out.append(line[:-1] + ", u32 *so_out)" if keep else line)
@@ -283,7 +290,10 @@ class Rendering:
                     out.append(f"    {r} = {name if kind == 'f32' else 'u2f(' + name + ')'};")
             elif r in extra:
                 out.append(f"    {r} = in_{r};")
-            elif r in self.state and r in self.live_in[self.entry]:
+            elif (r in self.state and r in self.live_in[self.entry]) or (
+                    live0 is not None and not self.sp_input and r in self.sim_live_real):
+                # (a float no parameter names that the body reads at entry is the caller's, as the runtime holds it:
+                # V8 8c04dfa8 pushes fr0..fr15 on a stack in the image, which the judge compares)
                 out.append(f"    {r} = sh4_fr({r[2:]});")
         if "fpul" in decl:
             out.append("    fpul = sh4_fpul();")  # FPUL as the caller left it (fpul_use)
@@ -317,7 +327,7 @@ class Rendering:
             zero = ["0.0f" if x.startswith("fr") else f"sh4_r({x[1:]})" if x in self.sig.r_out else "0u" for x in extra]
             call = f"body({', '.join([h(self.f.entry_sp), h(self.f.sentinel)] + [n for n, _, _ in sig.params] + zero + ['so'] * bool(keep))})"
             out += ["", sig.text, "{"] + ["    u32 so[20] = {0};"] * bool(keep)
-            out += [f"    {call};" if sig.ret == "void" else f"    return {call};", "}"]
+            out += [f"    (void){call};" if sig.ret == "void" else f"    return {call};", "}"]
         k = out.index("@HELPERS@")
         out[k:k + 1] = self.helper_lines()
         return "\n".join(out) + "\n"

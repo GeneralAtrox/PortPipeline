@@ -96,6 +96,18 @@ final class TcCalls {
             + TcBase.hex(flag[1]) + "\", \"call\": " + flag[2] + "}";
     }
 
+    // A computed call (jsr @Rn, bsrf) from prev into the function's own body at pca, to an address the listing gives
+    // no reference for: the target is a value, as any computed call's, so it is mocked like one. The C calls it
+    // through tc_call; running it inline instead made Urban Chaos 8c084b28 (a pointer word that held the entry) and
+    // Sonic Shuffle 8c0b8a50 (jsr @r10 after a callee's r10) expect a nested run no C makes. A direct self-call
+    // (bsr, or a pool constant Ghidra references) still runs inline: the C recurses there too.
+    static boolean intoBody(ghidra.program.model.listing.Listing listing, long prev, ghidra.program.model.address.Address pca) {
+        var last = prev < 0 ? null : listing.getInstructionAt(pca.getNewAddress(prev));
+        if (last == null || !last.getFlowType().isCall() || !last.getFlowType().isComputed()) return false;
+        for (var r : last.getReferencesFrom()) if (r.getToAddress().equals(pca)) return false;
+        return true;
+    }
+
     // A call to t (folded) is from the inputs and invalid: not NULL, outside guest RAM, not a constant of the body.
     static boolean fromInputs(long t, Set<Long> bodyConsts) {
         return t != 0 && (t < TcBase.RAM_LO || t >= TcBase.RAM_HI) && !bodyConsts.contains(t);

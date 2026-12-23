@@ -57,6 +57,10 @@ typedef struct PvrBatch {
     u16 clip[4];       /* scissor in 640x480 pixels: x0, y0, x1, y1 (exclusive) */
 } PvrBatch;
 
+#define PVR_TOUCH_SIDES 1 /* and of beyond */
+#define PVR_TOUCH_ENDS 2
+#define PVR_ART_LEFT 4 /* a flat picture as tall as the screen ends at its left edge */
+#define PVR_ART_RIGHT 8
 /* The parsed scene: every pass's lists as ranges of batches. */
 typedef struct PvrScene {
     PvrVtx *vtx;
@@ -66,7 +70,8 @@ typedef struct PvrScene {
     u32 range[PVRX_MAX_PASSES][PVRX_LISTS][2]; /* [first, end) batches of each pass's list */
     u32 passes;
     f32 max_z; /* the largest 1/w drawn: the depth buffer's scale */
-    int beyond; /* a triangle reaches past the 640x480 screen: the world is drawn there, so a wider frame shows it */
+    int beyond; /* PVR_TOUCH_SIDES, _ENDS: a triangle reaches past the 640x480 screen: the world is drawn there, so a wider frame shows it */
+    int touch; /* PVR_TOUCH_*, PVR_ART_*: the screen's edges its triangles reach; with none, the background plane shows there */
     /* the strip being assembled */
     PvrVtx strip[2];
     u32 strip_n;
@@ -95,6 +100,9 @@ void tb_poly(PvrScene *s, u32 list, u32 isp, u32 tsp, u32 tcw, u32 flags, const 
 void tb_vertex(PvrScene *s, const PvrVtx *v, int end_of_strip);
 void tb_quad(PvrScene *s, const PvrVtx v[4]); /* a sprite: a, b, c, d around the quad */
 void ta_sprite_field_copies(PvrScene *s, u32 tsp, const PvrVtx v[4]); /* ta_sprite_field.c */
+int tb_framed(const PvrScene *s); /* a screen of 2D art: the frame around it is the border colour */
+void tb_letterbox(PvrScene *s); /* the scene is parsed: a letterbox's bars reach a wider frame's edges */
+PvrVtx *tb_extend(PvrScene *s, u32 batch, u32 more); /* pvr_game_wide: room for more vertices in a batch */
 void tb_tri(PvrScene *s, const PvrVtx v[3]);  /* a modifier volume triangle */
 
 /* pvr_blend.c: in-between frames from the scene before this one (--interp-scene) */
@@ -106,6 +114,7 @@ int pvr_blend_have(void);
 const PvrVtx *pvr_blend_vertices(const PvrScene *cur, f32 t, u32 *blended);
 /* pvr_wide.c: a pack's wide= images, on a scene whose textures are decoded and whose vertices are not uploaded yet */
 void pvr_wide_scene(PvrScene *s);
+void pvr_wide_check(const PvrScene *s, const PvrBatch *b, u32 index); /* pvr_wide_check.c, --wide-check */
 u32 pvr_blend_scene(void); /* changes with the scene: the blend at t = 0 changes only with it */
 /* pvr_blend_gpu.c: --interp-gpu, in-between frames blended by the GPU */
 int pvr_blend_gpu_option(const char *value);
@@ -129,6 +138,7 @@ int pvr_parts_blend_option(const char *value);
 u32 pvr_parts_seq(void);           /* ta_parse.c vertex: the polygon vertex just tagged (1-based, 0 none) */
 void pvr_parts_from(PvrScene *s);  /* ta_parse.c, a scene parsed: where its vertices were a tick before */
 const PvrVtx *pvr_parts_blend(const PvrScene *cur, f32 t, u32 *blended); /* pvr_blend_vertices, has_from */
+void pvr_parts_follow(f32 from[3], const PvrVtx *v, const f32 raw[3]);
 /* pvr_parts_fit.c: a part's 3x4 map from one tick to another, fitted from vertex pairs (index arrays, NULL in order) */
 typedef struct PartMap {
     double mean[3], scale, c[3][4];
@@ -244,6 +254,7 @@ u32 pvr_palette_stamp(u32 first, u32 count);
  * the pack's. pvr_pack_generation changes when the pack is switched on or off. */
 u32 pvr_pack_levels(u32 tcw, u32 w, u32 h, u32 stride, const u32 **texels, ID3D11Texture2D **tex, u32 *pw, u32 *ph);
 u64 pvr_pack_key(const u8 *vram, u32 tcw, u32 w, u32 h, u32 stride);
+const char *pvr_pack_status(u64 key, u32 *wide, u32 *rim, u32 *over); /* "off", "miss", "hit", "failed"; the line's words */
 u32 pvr_pack_generation(void);
 /* The colour a pack gives the untextured polygon after this texture (0x1000000 | RRGGBB), 0 for none. */
 u32 pvr_pack_rim(u32 tcw, u32 tsp);

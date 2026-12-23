@@ -12,7 +12,8 @@ class Calls:
         """A call from the node being emitted (self.cur). A tail call returns at once: r8..r14 are then the
         runtime's (handed over before the call), so nothing is copied back. halt: the callee never returns."""
         if target_expr.startswith("0x") and int(target_expr[:-1], 16) == self.entry and not tail and not halt:
-            return [f"@SYNC_OUT:{self.cur}@"] + self.fpul_call(self.self_call()) + [f"@SYNC_IN:{self.cur}@", "@SELF_IN@"]
+            return ([f"@SYNC_OUT:{self.cur}@", "@SELF_ARGS@"] + self.fpul_call(self.self_call())
+                    + [f"@SYNC_IN:{self.cur}@", "@SELF_IN@"])
         self.use("r0")
         self.has_calls = True
         if target_expr.startswith("0x"):
@@ -138,11 +139,9 @@ class Calls:
         self.recursive = True
         call = f"body({', '.join(['r15', h(a + 4)] + args + self.in_regs())}@SO_IN@)"  # render: ", so_in" or nothing
         sig = self.sig
-        if sig.ret == "void" and self.sp_input:  # the port form's body hands back r0
+        if sig.ret == "void":  # the body hands back r0 (the port form's, and a void recursion's: the inner run's r0)
             self.use("r0")
             return [f"r0 = {call};"]
-        if sig.ret == "void":
-            return [call + ";"]
         if sig.ret == "f32":
             self.use("fr0")
             return [f"fr0 = {call};"]

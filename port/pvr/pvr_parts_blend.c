@@ -4,6 +4,15 @@
 #include <string.h>
 #include "pvr_int.h"
 
+/* A vertex the renderer moved for a wider frame after the parse (a full-screen fill, a letterbox, pvr_game_wide), from
+ * raw, where the game put it: where it was a tick before moves with it, or the in-between frames pull it back in and
+ * the frame's sides flicker. */
+void pvr_parts_follow(f32 from[3], const PvrVtx *v, const f32 raw[3])
+{
+    from[0] += v->x - raw[0], from[1] += v->y - raw[1];
+    if (v->z != raw[2] && raw[2] > 0.0f) from[2] *= v->z / raw[2];
+}
+
 /* pvr_blend_vertices, a scene with has_from: its vertices t of the way from where they were a tick before, in
  * (x w, y w, w) with w = 1/z, so a part moves as it and the camera did, in perspective. Valid until the next call. */
 const PvrVtx *pvr_parts_blend(const PvrScene *cur, f32 t, u32 *blended)

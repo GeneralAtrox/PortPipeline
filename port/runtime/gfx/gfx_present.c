@@ -9,6 +9,7 @@
 #include "platform.h"
 #include "pvr.h"
 #include "scene_dump.h"
+#include "rewind_preview.h"
 #include "game_log.h"
 #include "prof.h"
 #include "play_stats.h"
@@ -38,7 +39,11 @@ void gfx_frame_done(void)
 {
     u64 pt;
     if (!g_gfx.dev) return;
-    if (dc_net_silent()) { g_gfx.frames++; return; }
+    if (dc_net_silent()) {
+        if (g_scrub_replaying) rewind_preview_frame(port_vblank_count());
+        g_gfx.frames++;
+        return;
+    }
     pt = prof_begin(PROF_DONE);
     gfx_lock();
     gfx_movie_draw();
@@ -91,7 +96,7 @@ __declspec(noinline) void gfx_show(void) /* not inlined: its return address is i
     if (!port_extra_thread_on() && gfx_present_pending()) gfx_present_retry();
     present_show();
     port_extra_thread_shown(); /* --present-thread with the game's own draw function: it may be shown again */
-    play_stats_shown();        /* under the lock: that thread shows frames too */
+    if (!gfx_on_present_thread() || !present_defer_due()) play_stats_shown(); /* under the lock: that thread shows frames too; a deferred one counts at its Present */
     gfx_unlock();
     prof_end(pt);
 }

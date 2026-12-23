@@ -103,8 +103,10 @@ float fog_lookup(float invw)
     return lerp((float)(entry >> 8) / 255.0, (float)(entry & 255u) / 255.0, frac(m));
 }
 
-// The batch's colour for one pixel, before the punch-through test and the blend.
-float4 shade(PSIn i, Batch b)
+// The batch's colour for one pixel, before the punch-through test and the blend. scale: the cheap shadow's intensity
+// on a shadow receiver (ps_receiver), applied after texturing and the offset colour, before the colour clamp and fog,
+// as the PowerVR shades; 1 elsewhere.
+float4 shade_scaled(PSIn i, Batch b, float scale)
 {
     float4 col = i.base;
     float4 c;
@@ -129,12 +131,18 @@ float4 shade(PSIn i, Batch b)
         if (b.flags & BF_OFFSET)
             c.rgb += i.off.rgb;
     }
+    c.rgb *= scale;
     if (b.tsp & (1u << 21)) c = clamp(c, clamp_min, clamp_max);
     if (fog == 0u)
         c.rgb = lerp(c.rgb, fog_color.rgb, fog_lookup(i.invw));
     else if (fog == 1u && (b.flags & BF_OFFSET))
         c.rgb = lerp(c.rgb, fog_vertex.rgb, i.off.a);
     return saturate(c);
+}
+
+float4 shade(PSIn i, Batch b)
+{
+    return shade_scaled(i, b, 1.0);
 }
 
 #ifdef PVR_CHAN
@@ -172,9 +180,34 @@ float4 ps_main(PSIn i) : SV_Target
     return c;
 }
 
-// Cheap shadow (pvr_modvol.c): over the shadow pixels inside a modifier volume, blended as source alpha / inverse
-// source alpha, black at 1 - intensity leaves the colour scaled by the intensity.
+// Cheap shadow on an opaque or punch-through receiver (pvr_modvol.c): the batch drawn again where it is the visible
+// surface inside a volume, its colour scaled by the intensity before the colour clamp and fog.
+float4 ps_receiver(PSIn i) : SV_Target
+{
+    Batch b = batches[i.batch];
+    float4 c = shade_scaled(i, b, 1.0 - shadow_alpha);
+    if ((b.flags & BF_PUNCH) && c.a < punch_ref)
+        discard;
+    return c;
+}
+
+// The --pvr-debug shadowflag and shadowvol views (pvr_modvol.c): over the shadow pixels inside a modifier volume,
+// blended as source alpha / inverse source alpha, black at 1 - intensity leaves the colour scaled by the intensity.
 float4 ps_shadow() : SV_Target
 {
     return float4(0.0, 0.0, 0.0, shadow_alpha);
 }
+
+#ifdef PICK_PASS
+// The Scrubber's draw-id pass (scrub_pick.h, pvr_scrub.c): ps_main's shading and tests, then the draw's id into the pick
+// targets for each pixel that passes the depth test (early, so a hidden pixel leaves nothing); no colour output.
+[earlydepthstencil]
+void ps_pick(PSIn i)
+{
+    Batch b = batches[i.batch];
+    float4 c = shade(i, b);
+    if ((b.flags & BF_PUNCH) && c.a < punch_ref)
+        discard;
+    scrub_pick_write(i.pos, c.a);
+}
+#endif

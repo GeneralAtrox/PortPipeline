@@ -166,6 +166,7 @@ static int extra_ram_init(void)
     }
     port_log("extra RAM: 16 MB at %08x, mirrors at %08x and %08x (game.json extra_ram)\n", g_extra[0], g_extra[1],
              g_extra[2]);
+    guest_guard_init();
     return 1;
 }
 #endif
@@ -350,6 +351,7 @@ void guest_p4_report(void)
 {
     hw_regs_report();
     guest_vram_report();
+    guest_guard_report();
     maple_bus_report();
     p4_blocks_report();
     aica_trap_report();

@@ -20,7 +20,7 @@ from __future__ import annotations
 
 import re
 from collections import Counter
-from .conditions import FLOATY, IDENT, INVERT, neg, paren, top_ops, wrapped
+from .conditions import FLOATY, IDENT, INVERT, both, neg, paren, top_ops, wrapped
 
 LABEL = re.compile(r"^(L_\w+):;$")
 GOTO = re.compile(r"^goto (L_\w+);$")
@@ -140,11 +140,11 @@ def candidates(us, refs, memo, found):
                 a_, b_ = u.cond, v.cond
                 if v.name == u.name:
                     found.append((h - g, us, g, h + 1, lambda us, s, e, a_=a_, b_=b_, n=u.name:
-                                  us[s + 1:e - 1] + [U("goto", n, f"{paren(a_)} || {paren(b_)}")]))
+                                  us[s + 1:e - 1] + [U("goto", n, both(a_, "||", b_))]))
                     continue
                 if p > h and all(w.kind == "label" or is_comment(w) for w in us[h + 1:p]):
                     found.append((h - g, us, g, h + 1, lambda us, s, e, a_=a_, b_=b_, n=v.name:
-                                  us[s + 1:e - 1] + [U("goto", n, f"{paren(neg(a_))} && {paren(b_)}")]))
+                                  us[s + 1:e - 1] + [U("goto", n, both(neg(a_), "&&", b_))]))
                     continue
         if p < 0:
             continue
@@ -284,7 +284,7 @@ def cleanup(us, fall=frozenset()):
             if not u.b and len(inner) == 1 and inner[0].kind == "if" and not inner[0].b:
                 # if (A) { if (B) { X } } -> if (A && B) { X }
                 v = inner[0]
-                u.cond = f"{paren(u.cond)} && {paren(v.cond)}"
+                u.cond = both(u.cond, "&&", v.cond)
                 u.a = [w for w in u.a if is_comment(w)] + v.a
                 u.b = None
                 changed = True

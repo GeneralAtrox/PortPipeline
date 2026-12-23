@@ -181,6 +181,7 @@ void ta_parse(PvrScene *s, const PvrPass *passes, u32 count)
     work_add(WC_SCENE_HEADERS, p.headers);
     work_add(WC_SCENE_TRIANGLES, s->nvtx / 3u);
     f32 width = port_widescreen();
+    tb_letterbox(s);
     if (width > 1.0f) pvr_game_wide(s, width);
     pvr_parts_from(s);
     if (scenes++ % STATS_EVERY == 0)

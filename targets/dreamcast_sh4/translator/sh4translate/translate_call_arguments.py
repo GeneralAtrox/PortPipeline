@@ -138,7 +138,8 @@ class CallArguments:
             while work:
                 x = work.pop()
                 out = frozenset(node(set(fin[x]), x))
-                for y in self.succ.get(x, ()):
+                back = [x + 4] if self.insns[x].op in ("bsr", "bsrf", "jsr", "bsrl") and x + 4 in self.pr_targets else []
+                for y in [*self.succ.get(x, ()), *back]:    # (a call into the body comes back: MvC2 8c1a3de8)
                     if y in self.insns and not out <= fin.get(y, frozenset()):
                         fin[y] = fin.get(y, frozenset()) | out
                         work.append(y)

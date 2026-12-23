@@ -1,6 +1,7 @@
 /* The spin words of translator C (game.json's sources name one with port_spin_word) and the display's SPG_STATUS: see
  * rd32 in tx_rt.c. */
 #include <stdint.h>
+#include <stdlib.h>
 #include <string.h>
 #include "platform.h"
 #include "port.h"
@@ -181,48 +182,96 @@ u32 port_tx_spin_poll(u32 addr, u32 value, u32 size)
     return port_tx_spin_poll_at(addr, value, size, 0, 0);
 }
 
-/* A poll by call: a guest function that calls nothing, called again and again with the same arguments and giving the same
- * result, with no other guest call between, is a loop waiting for an interrupt to change what it reads. A drive library's
- * retry loop around a read request is one: its delay loop between tries counts a register down, which the C compiler
- * drops, so no time passed and the vertical blank whose handler frees the drive never came (Hydro Thunder's race load
- * gave up after 20000 tries within one blank). POLL_CALLS such calls within one vertical blank and the next one waits
- * for the next blank, as spin_read does for a word. Each function is logged the first time. */
+/* A poll by call: a guest call, or a short cycle of calls, made again and again with the same arguments and giving the
+ * same results, with no other guest call or store-queue write between, is a loop waiting for an interrupt to change what
+ * it reads. A drive library's retry loop around a read request is one: its delay loop between tries counts a register
+ * down, which the C compiler drops, so no time passed and the vertical blank whose handler frees the drive never came
+ * (Hydro Thunder's race load gave up after 20000 tries within one blank). A loop may check for a free slot, then invoke
+ * an idle callback while waiting for a vertical-blank handler to release one. Each call is an event when it returns (a
+ * call made inside another comes first); an event equal to the one CYCLE_MAX or fewer before it, with exactly that many
+ * calls started between and no store-queue write, continues a cycle of that length. A single call that makes no call
+ * is the cycle of one. POLL_CALLS such events in a row within one vertical blank and the next waits for the next blank,
+ * as spin_read does for a word.
+ * A longer cycle can also be work whose progress the arguments do not show (a cursor in r8..r14, a bit reader's
+ * position in RAM), so it must also leave r8..r14 and guest RAM unchanged: RAM is copied when the run is reached and
+ * compared CONFIRM_CYCLES cycles later, at the same point of the cycle. A cycle that changed it is work, and no longer
+ * cycle is taken for a wait until the next blank; at most COPIES_A_BLANK copies are made in one. Nothing of this runs
+ * until a run is reached. Each first call of a cycle is logged once. */
 #define POLL_CALLS 256u
 #define POLL_LOGGED 16
+#define CYCLE_MAX 4u
+#define RING 8u /* a power of two above CYCLE_MAX */
+#define CONFIRM_CYCLES 16u
+#define COPIES_A_BLANK 2u
 /* Restoring a suspended polling loop must also restore its call sequence. */
 uint32_t port_tx_call_seq = 0;
 
+typedef struct {
+    u32 target, seq;
+    PortTcArgs a;
+    PortTcRet r;
+    u32 gs[7]; /* r8..r14 after it */
+} PollEvent;
+
+static int same_event(const PollEvent *e, u32 target, const PortTcArgs *a, const PortTcRet *r, u32 period)
+{
+    return e->target == target && !memcmp(&e->r, r, sizeof *r) && !memcmp(e->a.r, a->r, sizeof a->r) &&
+           !memcmp(e->a.fr, a->fr, sizeof a->fr) && !memcmp(e->a.s, a->s, sizeof a->s) &&
+           (period == 1u || !memcmp(e->gs, port_sh4_gs, sizeof e->gs));
+}
+
+static u8 *ram_copy(void);
+
 void port_tx_poll_call(u32 target, const PortTcArgs *a, const PortTcRet *result, u32 seq)
 {
-    static PortTcArgs last_args;
-    static PortTcRet last_result;
-    static u32 last_target, last_seq, last_blank, calls, logged[POLL_LOGGED];
-    static int nlogged;
-    u32 blank;
-    if (seq != port_tx_call_seq) { /* nested call or store-queue output */
-        last_target = 0;
-        return;
+    static PollEvent ring[RING];
+    static u32 n, period, run, last_blank, copies, work_blank, logged[POLL_LOGGED];
+    static int nlogged, work_logged;
+    u32 now = port_tx_call_seq, blank = port_vblank_count();
+    (void)seq; /* the call's own number: now - seq is the calls it made */
+    if (blank != last_blank) n = 0, period = 0, run = 0, copies = 0;
+    last_blank = blank;
+    if (period && !(n > period && same_event(&ring[(n - period) % RING], target, a, result, period) &&
+                    now - ring[(n - period) % RING].seq == period))
+        period = 0, run = 0;
+    for (u32 p = 1u; !period && p <= CYCLE_MAX && p < n + 1u; p++) {
+        const PollEvent *e = &ring[(n - p) % RING];
+        if (n >= p && same_event(e, target, a, result, p) && now - e->seq == p) period = p, run = 0;
     }
-    blank = port_vblank_count();
-    if (target != last_target || seq != last_seq + 1u || blank != last_blank ||
-        memcmp(result, &last_result, sizeof last_result) || memcmp(a->r, last_args.r, sizeof a->r) ||
-        memcmp(a->fr, last_args.fr, sizeof a->fr) || memcmp(a->s, last_args.s, sizeof a->s))
-        calls = 0;
-    else if (++calls >= POLL_CALLS) {
-        int i = 0;
-        while (i < nlogged && logged[i] != target) i++;
-        if (i == nlogged && nlogged < POLL_LOGGED) {
-            logged[nlogged++] = target;
-            port_log("tx: call %08x polled %u times within a vertical blank (same arguments, same result): the next waits "
-                     "for the next blank\n", target, POLL_CALLS);
+    PollEvent *e = &ring[n % RING];
+    e->target = target, e->seq = now, e->a = *a, e->r = *result;
+    memcpy(e->gs, port_sh4_gs, sizeof e->gs);
+    n++;
+    if (!period || ++run < POLL_CALLS) return;
+    if (period > 1u) {
+        u8 *copy = work_blank == blank + 1u ? NULL : ram_copy();
+        const u8 *ram = (const u8 *)(uintptr_t)GUEST_RAM_BASE;
+        if (!copy) return;
+        if (run == POLL_CALLS) {
+            if (copies++ < COPIES_A_BLANK) memcpy(copy, ram, GUEST_RAM_SIZE);
+            else work_blank = blank + 1u;
+            return;
         }
-        port_wait_vblank();
-        calls = 0;
-        blank = port_vblank_count();
+        if (run < POLL_CALLS + period * CONFIRM_CYCLES) return;
+        if (memcmp(copy, ram, GUEST_RAM_SIZE)) {
+            work_blank = blank + 1u;
+            if (!work_logged++)
+                port_log("tx: a cycle of %u calls ending at %08x changed guest RAM between its rounds: work, not a wait "
+                         "(logged once)\n", period, target);
+            return;
+        }
     }
-    last_target = target, last_seq = seq, last_blank = blank;
-    last_result = *result;
-    last_args = *a;
+    int i = 0;
+    while (i < nlogged && logged[i] != target) i++;
+    if (i == nlogged && nlogged < POLL_LOGGED) {
+        logged[nlogged++] = target;
+        port_log("tx: call %08x polled in a cycle of %u call(s) %u times within a vertical blank (same arguments, same "
+                 "results%s): the next waits for the next blank\n", target, period, run,
+                 period > 1u ? ", r8..r14 and RAM unchanged" : "");
+    }
+    port_wait_vblank();
+    n = 0, period = 0, run = 0;
+    last_blank = port_vblank_count();
 }
 
 /* Readable C's way to a spin word (gen_port.py: game.json spin_words): the word's address, after one read of it counted
@@ -241,3 +290,19 @@ volatile void *port_rd_spin(unsigned int addr)
     port_tx_spin_read(addr, *(const volatile u32 *)(uintptr_t)addr);
     return (volatile void *)(uintptr_t)addr;
 }
+
+/* Host memory, outside the rewind region: the copy of guest RAM a long poll cycle is checked against. */
+#pragma data_seg()
+#pragma bss_seg()
+static u8 *g_ram_copy;
+static int g_ram_copy_failed;
+
+static u8 *ram_copy(void)
+{
+    if (!g_ram_copy && !g_ram_copy_failed) {
+        g_ram_copy = (u8 *)malloc(GUEST_RAM_SIZE);
+        g_ram_copy_failed = !g_ram_copy;
+    }
+    return g_ram_copy;
+}
+

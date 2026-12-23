@@ -142,13 +142,16 @@ void ExtraFighters_SelectList(void);
 int ExtraFighters_LoadData(void);
 
 /* The story and arcade flows supply four fighter specs. Only Original
- * builds the expanded selection table. Reapply counts at battle entry
- * because the global move counts are outside rewind's guest regions. */
+ * builds the expanded selection table. Set the count before the selection
+ * screen is built (8c102574 and 8c101f98 loop to it) as well as on every
+ * battle frame: a run that comes from Story or Arcade still has four. */
 static void battle_slots(u32 addr, void *arg)
 {
     (void)addr;
     (void)arg;
+#if PORT_PS2_FIGHTER_DATA
     Fighters8_SetOriginal(g_config.gameType == 1);
+#endif
 }
 
 static void extra_slots(u32 addr, void *arg)
@@ -179,7 +182,8 @@ static void fighter_hud(u32 addr, void *arg)
 
 static int fighters_init(void)
 {
-    port_hook_call(0x8c101f98u, NULL, extra_slots, NULL);
+    port_hook_call(0x8c102574u, battle_slots, NULL, NULL);
+    port_hook_call(0x8c101f98u, battle_slots, extra_slots, NULL);
     port_hook_call(0x8c05f450u, battle_slots, fighter_hud, NULL);
     return 1;
 }
@@ -193,7 +197,9 @@ static void kraken_select(u32 addr, void *arg)
 
 static int kraken_init(void)
 {
+#if PORT_PS2_FIGHTER_DATA
     if (!ExtraFighters_LoadData()) return 0;
+#endif
     port_hook_call(0x8c101f98u, NULL, kraken_select, NULL);
     return 1;
 }

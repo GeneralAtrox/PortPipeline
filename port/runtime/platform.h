@@ -39,6 +39,9 @@ f32 port_tallscreen(void);
  * alone. */
 int port_wide_cull_begin(u32 viewport, f32 saved[4]);
 void port_wide_cull_end(u32 viewport, const f32 saved[4]);
+/* game.json wide_cull "search": true (port/tools/wide_cull_search.py): each wrapper names itself; --wide-cull-only
+ * picks which widen */
+int port_wide_cull_fn_begin(u32 fn, u32 viewport, f32 saved[4]);
 /* pvr/pvr_parts.c: game.json part_draw's wrapper brackets each call of the game's per-part 3D draw */
 /* live: each TA list's write position now (PVRX order), from game.json part_draw.lists; NULL for the SDK's */
 void port_part_begin(const void *obj, const void *part, u32 stamp_at, u32 world_at, const u32 *live);
@@ -160,6 +163,9 @@ void pvr_oit_report(void); /* pvr/pvr_oit.c: the autosort pool, its largest pass
 void *host_map_fixed(u32 addr, u32 size); /* commits read/write host memory at a fixed address; NULL if taken */
 /* one zeroed read/write section at addr (NULL if taken) and its second view at also (best effort, logged if taken) */
 void *host_map_shared(u32 addr, u32 size, u32 also);
+void present_defer_arm(void);       /* base/present_defer.c, for frame_thread.c */
+void present_defer_finish(void);
+void present_defer_line(double secs);
 void host_hold(u32 addr, u32 size); /* reserve a fixed window early, for a view mapped there later */
 void host_unhold(u32 addr);         /* release it (host_map_shared and the register views do, just before mapping) */
 const char *host_taken_by(u32 addr); /* ": taken by ..." for a fixed view that failed, or "" */

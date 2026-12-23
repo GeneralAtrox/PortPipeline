@@ -54,6 +54,8 @@ FLOATY = re.compile(r"\bfr\d+\b|\b(?:rdf32|u2f|f_abs|f_dn|sh4_\w+)\s*\(|\(f32\)|
 def neg(c):
     """The negation of condition c (an integer comparison turns around; an ordered float one does not)."""
     c = c.strip()
+    if c in ("0", "1"):
+        return "1" if c == "0" else "0"
     if IDENT.match(c):
         return c[1:] if c.startswith("!") else "!" + c
     if c.startswith("!") and wrapped(c[1:]):
@@ -80,3 +82,29 @@ def neg(c):
 def paren(c):
     """c as an operand of && or ||."""
     return f"({c})" if any(op in ("&&", "||", "?") for _, op in top_ops(c)) else c
+
+
+EQ_TEST = re.compile(r"^([A-Za-z_]\w*) (==|!=) (0x[0-9a-fA-F]+|\d+)u?$")
+
+
+def fold_join(a, op, b):
+    """a op b when a constant decides it, else None. One register variable compared with two different constants
+    cannot be otherwise: x != A || x != B is always true, x == A && x == B always false (a game's own such test,
+    compiled as two branches, would not build: clang -Wtautological-overlap-compare). A variable has no side
+    effect, so nothing the original read is lost. A constant operand that leaves the other deciding (&& 1, || 0)
+    drops out."""
+    a, b = a.strip(), b.strip()
+    ma, mb = EQ_TEST.match(a), EQ_TEST.match(b)
+    if ma and mb and ma.group(1) == mb.group(1) and int(ma.group(3), 0) != int(mb.group(3), 0):
+        if op == "||" and ma.group(2) == mb.group(2) == "!=":
+            return "1"
+        if op == "&&" and ma.group(2) == mb.group(2) == "==":
+            return "0"
+    unit = "1" if op == "&&" else "0"
+    return a if b == unit else b if a == unit else None
+
+
+def both(a, op, b):
+    """a op b (op && or ||) as one condition, folded when a constant decides it (fold_join)."""
+    k = fold_join(a, op, b)
+    return k if k is not None else f"{paren(a)} {op} {paren(b)}"

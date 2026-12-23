@@ -3,6 +3,7 @@
  * when the build has one (sdk/kamui_ta.c sets it), anything else is dropped, as the console's boot ROM and an unwired
  * area drop it; each area is logged once. a: the queue address; the 32 bytes the queue sent. */
 static PortSqSink g_sq_ta;
+int kamui_ta_autostart(void);
 /* game.json sq_queue_only: SQ0 and SQ1 as the hardware holds them (byte a & 63 of a store at a in the window), filled by every
  * translated store into the window (tx/tc_rt_inline.h); a send away from RAM (port/tools/tx_sqfast.py) takes its queue's 32. */
 u8 port_sq_hw[64];
@@ -23,6 +24,7 @@ int port_sq_direct(int enabled)
 void port_sq_away(u32 a, u32 qacr, const u32 *block)
 {
     u32 area = (qacr >> 2) & 7u, phys = area << 26 | (a & 0x03ffffe0u);
+    if (area == 4u && !g_sq_ta) kamui_ta_autostart(); /* a guest driving the TA itself (sdk/kamui_ta.c) */
     if (!(g_sq_away_seen & 1u << area)) {
         g_sq_away_seen |= 1u << area;
         port_log("store queues: first send to area %u (%08x, QACR %08x)%s\n", area, phys, qacr,

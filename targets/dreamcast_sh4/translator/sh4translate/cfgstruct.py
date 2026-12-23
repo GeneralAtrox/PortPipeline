@@ -24,7 +24,9 @@ from __future__ import annotations
 
 import re
 
+from .cfgflags import foreign_flags
 from .structure import GOTO, GOTO_ANY, IFGOTO, LABEL, LABEL_ANY, neg, paren, top_ops
+from .conditions import fold_join
 
 IFOPEN = re.compile(r"^if \((.+)\) \{$")
 CASE = re.compile(r"^case (0x[0-9a-f]+u): goto (L_\w+);$")
@@ -628,7 +630,7 @@ def tail_at(seq, i, single):
         return None
     if single:
         own = set(constructs_in(rest, []))
-        if all(j.x in own for j in jumps_in(rest, [])):
+        if all(j.x in own for j in jumps_in(rest, [])) and not foreign_flags(rest, walk):
             return rest
     if any(s.k != "ops" for s in rest):
         return None
@@ -937,7 +939,8 @@ def join(a, op, b):
     def part(x):
         ops = {o for _, o in top_ops(x) if o in ("&&", "||", "?")}
         return x if not ops or ops == {op} else f"({x})"
-    return f"{part(a)} {op} {part(b)}"
+    k = fold_join(a, op, b)
+    return k if k is not None else f"{part(a)} {op} {part(b)}"
 
 
 def merge_conditions(nodes, succ):

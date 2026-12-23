@@ -6,6 +6,27 @@ from .translate_model import (
 )
 
 
+class _St(dict):
+    """symexec's state: registers, and the words of the stack frame by their offset from r15 at the start ("@d"). A
+    word not stored since reads as its value at the start, ("x", "@d", 1, 0), unless a store may have reached it."""
+    def __missing__(self, k):
+        if not k.startswith("@") or self.get("@dirty"):
+            return ("?",)
+        d = int(k[1:])
+        return ("?",) if any(abs(d - e) < 4 for e in self.get("@w", ())) else ("x", k, 1, 0)
+
+    def store(self, ea, v):
+        """A word store to ea (a symbolic address): the frame word, else every frame word unknown."""
+        if ea[0] == "x" and ea[1] == "r15" and ea[2] == 1:
+            d = ea[3]
+            for e in [e for e in self.get("@w", ()) if abs(d - e) < 4 and e != d]:
+                self[f"@{e}"] = ("?",)
+            self["@w"] = self.get("@w", ()) + (d,)
+            self[f"@{d}"] = v
+        else:
+            self["@dirty"] = True
+
+
 class JumpTables:
     # ---------------------------------------------------------------------------------------------- jump tables
     def block_start(self, a):
@@ -15,11 +36,22 @@ class JumpTables:
             a -= 2
         return a
 
-    def symexec(self, lo, hi):
+    def symexec(self, lo, hi, consts=False):
         """Symbolic values of the registers after running [lo, hi) straight-line: ('c', v) constant,
         ('x', reg, scale, add) affine in reg's value at lo, ('ld', size, base, reg, scale, add) a table load (then
-        extra, an added constant, and mul, the entry's multiplier: entry * mul + extra)."""
-        st = {R(k): ("x", R(k), 1, 0) for k in range(16)}
+        extra, an added constant, and mul, the entry's multiplier: entry * mul + extra). A word loaded from the stack
+        frame is the frame word's value ("@d", _St), so a range check and a table index loaded apart from the same local
+        are one value (V8 8c0b1d20: mov.l @(r0,r15),r0; cmp/hi; then mov.l @(r0,r15),r1 for the index). consts: lo is a
+        block's start, and an r0 still as it was there may be the constant every edge brings (in_const)."""
+        st = _St({R(k): ("x", R(k), 1, 0) for k in range(16)})
+
+        def frame(p, q):    # the frame word at p + q, or None
+            for x, y in ((p, q), (q, p)):
+                if consts and x == ("x", "r0", 1, 0) and lo == self.block_start(lo):
+                    x = in_const(self, lo, x)
+                if x[0] == "c" and y[0] == "x" and y[1] == "r15" and y[2] == 1:
+                    return st[f"@{(y[3] + x[1]) & U32 if (y[3] + x[1]) & U32 < 0x80000000 else (y[3] + x[1]) - (1 << 32)}"]
+            return None
         a = lo
         while a < hi:
             i = self.img.insn(a)
@@ -67,6 +99,16 @@ class JumpTables:
                     elif x[0] == "c" and y[0] == "ld":
                         v = y[:6] + ((y[6] if len(y) > 6 else 0) + x[1],) + y[7:]
                 st[n] = v or ("?",)
+            elif o == "mov.l@r0_ld" and (w := frame(st["r0"], st[m])) is not None:
+                st[n] = w
+            elif o == "mov.l@disp_ld" and (w := frame(("c", i.imm), st[m])) is not None:
+                st[n] = w
+            elif o in ("mov.l@disp_st", "mov.l@r0_st"):
+                b = st[n] if o == "mov.l@disp_st" else st["r0"]
+                k = ("c", i.imm) if o == "mov.l@disp_st" else st[n]
+                ea = (b[0], b[1], b[2], b[3] + k[1]) if b[0] == "x" and k[0] == "c" else \
+                    (k[0], k[1], k[2], k[3] + b[1]) if k[0] == "x" and b[0] == "c" else ("?",)
+                st.store(ea, st[m])
             elif o in ("mov.w@r0_ld", "mov.l@r0_ld", "mov.b@r0_ld", "mov.w@_ld", "mov.l@_ld"):
                 size = {"b": 1, "w": 2, "l": 4}[o[4]]
                 if o.endswith("@r0_ld"):
@@ -87,11 +129,15 @@ class JumpTables:
                 for w in writes(i):
                     if w in st:
                         st[w] = ("?",)
+                if o.endswith("@-_st") or o in ("sts.l", "stc.l"):
+                    st["@dirty"] = True    # (a push below the frame words: kept simple)
                 if not o.endswith("@+_ld") or p != n:
                     d = -k if p == n else k
                     st[p] = (x[0], x[1], x[2], x[3] + d) if x[0] == "x" else \
                         ("c", (x[1] + d) & U32) if x[0] == "c" else ("?",)
             else:
+                if o.endswith("_st") or o in ("tas.b", "movca.l", "and.b@gbr", "or.b@gbr", "xor.b@gbr"):
+                    st["@dirty"] = True
                 for w in writes(i):
                     if w in st:
                         st[w] = ("?",)
@@ -100,7 +146,10 @@ class JumpTables:
 
     def bound(self, blk, reg):
         """(N, mul, off): reg at blk is mul * v + off for a value v the unsigned range check that guards the block
-        bounds to v < N (reg itself, or a copy or a doubling of it in the branch's delay slot)."""
+        bounds to v < N (reg itself, or a copy or a doubling of it in the branch's delay slot). reg may be a frame word
+        ("@d"). A branch whose own run sets no T (a loop's back edge enters at the branch: V8 8c0bcf60, `bra 8c0bd07c;
+        cmp/hi r1,r11` and a fall into it after `cmp/hi r1,r11`) takes the compare that ends every edge into it, when
+        they all give the same bound."""
         preds = []
         for a in self.primary:
             i = self.insns[a]
@@ -115,32 +164,57 @@ class JumpTables:
             return None
         on_true = (br.op.startswith("bt")) == taken  # the block runs when T is 1
         start = self.block_start(a)  # the T setter: last T writer before the branch in its straight-line run
+        hi = a + (4 if br.op.endswith("/s") else 2)
         k = a - 2
         while k >= start and "t" not in writes(self.insns[k]):
             k -= 2
-        if k < start:
-            return None
-        c = self.insns[k]
+        if k >= start:
+            # reg at blk in terms of the registers at the compare: what runs between them (the branch, its delay
+            # slot) may copy or double the compared register into reg
+            return self._bound_at(start, k, hi, on_true, reg)
+        if start == self.entry or start in self.pr_targets or any(
+                "t" in writes(self.img.insn(x)) for x in range(start, hi, 2)):
+            return None     # (the entry and a PR return target have edges succ does not list)
+        got = set()
+        for p, succ in self.succ.items():
+            if start not in succ:
+                continue
+            q = self.insns[p]
+            if q.op in ("bt", "bf", "bt/s", "bf/s", "jsr", "bsr", "bsrf"):
+                return None     # a conditional edge's T is the branch's; a call's return changes T
+            kc = p + 2 if q.delayed else p
+            got.add(self._bound_at(self.block_start(p), kc, None, on_true, reg, start, hi))
+        return got.pop() if len(got) == 1 and None not in got else None
+
+    def _bound_at(self, cstart, k, hi, on_true, reg, start=None, bhi=None):
+        """bound() for the compare at k (its run starts at cstart); reg's value at the block from what runs after
+        the compare up to hi, or (start, bhi): the branch's own run, entered right after the compare."""
+        c = self.img.insn(k)
         if c.op not in ("cmp/hs", "cmp/hi"):
             return None
-        st = self.symexec(start, k)
-        # reg at blk in terms of the registers at the compare: what runs between them (the branch, its delay slot)
-        # may copy or double the compared register into reg
-        hi = a + (4 if br.op.endswith("/s") else 2)
-        if any(self.img.insn(x).op in ("extu.b", "extu.w") for x in range(k + 2, hi, 2)):
+        lo, hi = (k + 2, hi) if start is None else (start, bhi)
+        if any(self.img.insn(x).op in ("extu.b", "extu.w") for x in range(lo, hi, 2)):
             return None     # symexec keeps an extu's operand unmasked: not a value to follow past the check
-        rv = self.symexec(k + 2, hi)[reg]
+        st = self.symexec(cstart, k, True)
+        rv = self.symexec(lo, hi)[reg]
         if rv[0] != "x":
             return None
-        src, mul, off = int(rv[1][1:]), rv[2], rv[3]
-        rn, rm = in_const(self, start, st[R(c.n)]), in_const(self, start, st[R(c.m)])
-        if c.n == src and rm[0] == "c":
+        name, mul, off = rv[1], rv[2], rv[3]
+
+        def holds(r):   # register r holds name's value at the compare (r15 there as at lo: the compare keeps it)
+            if R(r) == name:
+                return True
+            s15 = st["r15"]
+            return name.startswith("@") and s15[:3] == ("x", "r15", 1) and \
+                st[R(r)] == ("x", f"@{int(name[1:]) + s15[3]}", 1, 0)
+        rn, rm = in_const(self, cstart, st[R(c.n)]), in_const(self, cstart, st[R(c.m)])
+        if holds(c.n) and rm[0] == "c":
             N = rm[1]
             if c.op == "cmp/hs" and not on_true:
                 return N, mul, off          # v < N
             if c.op == "cmp/hi" and not on_true:
                 return N + 1, mul, off      # v <= N
-        if c.m == src and rn[0] == "c":
+        if holds(c.m) and rn[0] == "c":
             N = rn[1]
             if c.op == "cmp/hs" and on_true:
                 return N + 1, mul, off      # N >= v
@@ -167,8 +241,14 @@ class JumpTables:
         """Targets of the computed jump at a (braf/jmp through a bounded table), or None."""
         i = self.insns[a]
         blk = self.block_start(a)
-        st = self.symexec(blk, a)
+        st = self.symexec(blk, a, True)
         v = st[R(i.m)]
+        if v[0] == "x" and blk - 2 in self.primary and [p for p, q in self.succ.items() if blk in q] == [blk - 2] \
+                and not self.insns[blk - 2].delayed and self.insns[blk - 2].op not in ("bt", "bf"):
+            # a label on the jump itself, reached only by falling in (V8 8c0b8426): the run before it loads the table
+            blk = self.block_start(blk - 2)
+            st = self.symexec(blk, a, True)
+            v = st[R(i.m)]
         if v[0] != "ld":
             return None
         size, base, reg, scale, add = v[1], v[2], v[3], v[4], v[5]

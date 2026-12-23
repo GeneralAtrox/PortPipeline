@@ -85,6 +85,7 @@ static void regions(DcMemory *m)
     add(m, (void *)GUEST_RAM_BASE, GUEST_RAM_SIZE);
 #if PORT_EXTRA_RAM
     add(m, (void *)GUEST_EXTRA_BASE, GUEST_RAM_SIZE);
+    add(m, g_move_count, sizeof g_move_count); /* the moved tables' run-time entry counts */
 #endif
     add(m, pvr_vram(), PVRX_VRAM_SIZE);
     add(m, aica_ram(), AICA_RAM_SIZE);

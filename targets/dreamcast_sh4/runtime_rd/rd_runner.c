@@ -94,6 +94,8 @@ int main(int argc, char **argv)
             tcrt_set_fpscr((u32)strtoul(line + 1, NULL, 16));
         } else if (line[0] == 't') { /* T compared at exit, before the first vector (TcTflag) */
             tcrt_set_t_export();
+        } else if (line[0] == 'w') { /* Same process window as the raw runner (TcBase.CE_WINDOW). */
+            tcrt_ce_window = 1;
         } else if (line[0] == 'y') { /* area-5 reads return 0, before the first vector (TcHw "read area5") */
             tcrt_set_area5();
         } else if (line[0] == 'v') { /* video memory window reads (TcHw "read vram") */
@@ -232,6 +234,7 @@ int main(int argc, char **argv)
         } else if (line[0] == 'E') {
             if (rflag[3]) tcrt_set_run_flag(r[rflag[3] - 4] + rflag[0], rflag[1], rflag[2]); /* rREG at entry + offset */
             tcrt_set_xf(xf);
+            tcrt_set_fargs(fr); /* fr4..fr11 for raw C reading sh4_fr at entry (runner.c) */
             tcrt_set_fh(fh);
             tcrt_set_gs(gs);
             tcrt_set_low(low);

@@ -5,9 +5,11 @@
  * sign of their screen-space area (y down: positive is clockwise on screen): mode 2 culls counter-clockwise, mode 3
  * clockwise. Flat-shaded polygons (no Gouraud bit) take the colours of each triangle's last vertex.
  * A wider or taller frame (port_widescreen, port_tallscreen): an untextured triangle that covers exactly the 640x480 screen (a fade, a dimmed
- * backdrop) is widened to the frame; everything else keeps its screen place, so 2D art stays 4:3. A scene with no
- * triangle past the screen (a menu: 2D art only) is noted, so the frame around its screen is the border colour rather
- * than the background plane's, which the art hid on the console. */
+ * backdrop) is widened to the frame, and so are the bars of a letterbox over a world (tb_letterbox); everything else
+ * keeps its screen place, so 2D art stays 4:3. A scene with no triangle past the screen but a flat fill (a menu: 2D art
+ * only, with its fade) is noted, so the frame around its screen is the border colour rather than the background
+ * plane's, which the art hid on the console. If nothing reaches the screen's edges either (a logo on a plain
+ * background) the background plane is what the console showed there, and it goes on to the frame's edges. */
 #include <stdlib.h>
 #include <string.h>
 #include "pvr_int.h"
@@ -29,7 +31,7 @@ void tb_reset(PvrScene *s)
     s->nbatch = 0;
     s->passes = 0;
     s->max_z = 0.0f;
-    s->beyond = 0;
+    s->beyond = s->touch = 0;
     s->strip_n = 0;
     s->open = 0;
     memset(s->range, 0, sizeof s->range);
@@ -72,10 +74,18 @@ static int finite_depth(f32 z) { return z > 0.0f && z < 3.0e38f; }
 
 /* A full-screen triangle that is a fill, not art, covers a wider or taller frame: untextured (a fade), or textured
  * with the smallest texture, 8x8, which holds no picture at 640x480 (Power Stone 2's white EIDOS screen). */
+static f32 off(f32 a, f32 b) { return a < b ? b - a : a - b; }
+/* One depth, give or take the rounding of a projected flat picture's corners. */
+static int is_flat(const PvrVtx *o)
+{
+    return off(o[0].z, o[1].z) <= o[0].z * 1e-4f && off(o[0].z, o[2].z) <= o[0].z * 1e-4f;
+}
+static int is_fill(u32 flags, u32 tsp) { return !(flags & PVR_BF_TEXTURE) || !(tsp & 0x3fu); }
+
 static void widen_full_screen(PvrVtx *o, u32 flags, u32 tsp)
 {
     f32 k = port_widescreen(), ky = port_tallscreen(), x0 = o[0].x, x1 = o[0].x, y0 = o[0].y, y1 = o[0].y;
-    if ((k <= 1.0f && ky <= 1.0f) || ((flags & PVR_BF_TEXTURE) && (tsp & 0x3fu))) return;
+    if ((k <= 1.0f && ky <= 1.0f) || !is_fill(flags, tsp)) return;
     for (u32 i = 1; i < 3u; i++) {
         x0 = o[i].x < x0 ? o[i].x : x0;
         x1 = o[i].x > x1 ? o[i].x : x1;
@@ -98,9 +108,87 @@ static void widen_full_screen(PvrVtx *o, u32 flags, u32 tsp)
 #define OVERSCAN 8.0f
 static int past_screen(const PvrVtx *o)
 {
-    for (u32 i = 0; i < 3u; i++)
-        if (o[i].x < -OVERSCAN || o[i].x > 640.0f + OVERSCAN || o[i].y < -OVERSCAN || o[i].y > 480.0f + OVERSCAN) return 1;
-    return 0;
+    int past = 0;
+    for (u32 i = 0; i < 3u; i++) {
+        if (o[i].x < -OVERSCAN || o[i].x > 640.0f + OVERSCAN) past |= PVR_TOUCH_SIDES;
+        if (o[i].y < -OVERSCAN || o[i].y > 480.0f + OVERSCAN) past |= PVR_TOUCH_ENDS;
+    }
+    return past;
+}
+
+/* The screen's edges a triangle reaches: PVR_TOUCH_SIDES, PVR_TOUCH_ENDS (top or bottom); and PVR_ART_LEFT, _RIGHT if
+ * it is flat and one of its sides runs down that whole edge (a menu's backdrop, or half of one). */
+static int touches(const PvrVtx *o)
+{
+    int t = 0, flat = is_flat(o);
+    for (u32 i = 0; i < 3u; i++) {
+        const PvrVtx *n = &o[i == 2u ? 0u : i + 1u];
+        if (flat && off(o[i].x, n->x) <= 0.01f && off(o[i].y, n->y) >= 479.0f) {
+            if (o[i].x >= -OVERSCAN && o[i].x <= 0.5f) t |= PVR_ART_LEFT;
+            if (o[i].x >= 639.5f && o[i].x <= 640.0f + OVERSCAN) t |= PVR_ART_RIGHT;
+        }
+        if (o[i].x <= 0.5f || o[i].x >= 639.5f) t |= PVR_TOUCH_SIDES;
+        if (o[i].y <= 0.5f || o[i].y >= 479.5f) t |= PVR_TOUCH_ENDS;
+    }
+    return t;
+}
+
+/* Also with something past the top or bottom only (a title dropping in), if a picture ends at both sides. */
+int tb_framed(const PvrScene *s)
+{
+    int art = (s->touch & (PVR_ART_LEFT | PVR_ART_RIGHT)) == (PVR_ART_LEFT | PVR_ART_RIGHT) && !(s->beyond & PVR_TOUCH_SIDES);
+    return (port_widescreen() > 1.0f && (art || (!s->beyond && (s->touch & PVR_TOUCH_SIDES)))) ||
+           (port_tallscreen() > 1.0f && !s->beyond && (s->touch & PVR_TOUCH_ENDS));
+}
+
+/* A letterbox over a world the wider frame shows more of: its bars are flat fills as wide as the screen, or a little
+ * wider (Power Stone 2's opening: -11 to 651), that reach the screen's top or bottom. They grow about the screen's
+ * centre as a full-screen fill does. Only once the scene is parsed: over 2D art (nothing beyond) a bar stays with it. */
+#define BAR_OVER 16.0f
+void tb_letterbox(PvrScene *s)
+{
+    f32 k = port_widescreen(), ky = port_tallscreen();
+    if (!s->beyond || (k <= 1.0f && ky <= 1.0f)) return;
+    for (u32 b = 0; b < s->nbatch; b++) {
+        const PvrBatch *bt = &s->batch[b];
+        if (!is_fill(bt->flags, bt->tsp) || bt->list == PVRX_LIST_OPAQUE_MOD || bt->list == PVRX_LIST_TRANS_MOD) continue;
+        for (PvrVtx *o = s->vtx + bt->first, *end = o + bt->count; o + 2 < end; o += 3) {
+            f32 x0 = o[0].x, x1 = o[0].x, y0 = o[0].y, y1 = o[0].y;
+            int square = is_flat(o);
+            for (u32 i = 1; i < 3u; i++) {
+                x0 = o[i].x < x0 ? o[i].x : x0, x1 = o[i].x > x1 ? o[i].x : x1;
+                y0 = o[i].y < y0 ? o[i].y : y0, y1 = o[i].y > y1 ? o[i].y : y1;
+            }
+            for (u32 i = 0; i < 3u; i++) square &= (o[i].x == x0 || o[i].x == x1) && (o[i].y == y0 || o[i].y == y1);
+            if (!square || x0 > 0.5f || x0 < -BAR_OVER || x1 < 639.0f || x1 > 640.0f + BAR_OVER || (y0 > 0.5f && y1 < 479.0f))
+                continue;
+            for (u32 i = 0; i < 3u; i++) {
+                o[i].x = 320.0f + (o[i].x - 320.0f) * k;
+                if (o[i].y <= 0.5f || o[i].y >= 479.0f) o[i].y = 240.0f + (o[i].y - 240.0f) * ky;
+            }
+        }
+    }
+}
+
+/* For pvr_game_wide: `more` further vertices at the end of batch b, for the caller to fill; returns the batch's first.
+ * The vertices after it move up, so pointers into s->vtx are stale. */
+PvrVtx *tb_extend(PvrScene *s, u32 b, u32 more)
+{
+    u32 end = s->batch[b].first + s->batch[b].count, after = s->nvtx - end;
+    s->vtx = grow(s->vtx, &s->vcap, s->nvtx + more, sizeof *s->vtx);
+    memmove(s->vtx + end + more, s->vtx + end, (size_t)after * sizeof *s->vtx);
+    memset(s->vtx + end, 0, (size_t)more * sizeof *s->vtx);
+    if (s->seq) {
+        s->seq = grow(s->seq, &s->seq_cap, s->nvtx + more, sizeof *s->seq);
+        memmove(s->seq + end + more, s->seq + end, (size_t)after * sizeof *s->seq);
+        memset(s->seq + end, 0, (size_t)more * sizeof *s->seq); /* no guest vertex: still between ticks */
+    }
+    for (u32 i = 0; i < s->nbatch; i++)
+        if (i != b && s->batch[i].first >= end) s->batch[i].first += more;
+    for (u32 i = 0; i < more; i++) s->vtx[end + i].batch = b;
+    s->batch[b].count += more;
+    s->nvtx += more;
+    return s->vtx + s->batch[b].first;
 }
 
 /* Some engines bias the far edge of every 2D tile inward by a fraction
@@ -160,7 +248,10 @@ static void emit(PvrScene *s, const PvrVtx *a, const PvrVtx *b, const PvrVtx *c)
         o[0].base = o[1].base = c->base;
         o[0].offset = o[1].offset = c->offset;
     }
-    if (!s->beyond && past_screen(o)) s->beyond = 1;
+    if (!(is_fill(bt->flags, bt->tsp) && is_flat(o))) { /* a flat fill (a fade) is neither */
+        if (s->beyond != (PVR_TOUCH_SIDES | PVR_TOUCH_ENDS)) s->beyond |= past_screen(o);
+        if (!(s->beyond & PVR_TOUCH_SIDES)) s->touch |= touches(o); /* past the sides: a world, never framed */
+    }
     snap_tile(o, bt->flags);
     widen_full_screen(o, bt->flags, bt->tsp);
     for (u32 i = 0; i < 3u; i++) {

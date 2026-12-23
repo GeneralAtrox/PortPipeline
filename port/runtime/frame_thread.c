@@ -102,6 +102,7 @@ static void lock_split_line(u64 now)
              "(%.1f of it in retries)\n", (g_held_us + retry) / 1000.0, (now - g_split_from) / 1e6,
              (g_held_us > copy + present - retry ? g_held_us - copy - present + retry : 0u) / 1000.0, copy / 1000.0,
              present / 1000.0, retry / 1000.0);
+    present_defer_line((now - g_split_from) / 1e6);
     g_held_us = 0, g_split_from = now;
 }
 
@@ -110,6 +111,7 @@ static DWORD WINAPI present_thread(void *arg)
     u64 done = 0; /* the frame last drawn with nothing left to blend: drawing it again would show nothing new */
     (void)arg;
     gfx_lock_present_thread();
+    present_defer_arm(); /* base/present_defer.c: its Present waits for the GPU holding no lock */
     for (;;) {
         int what = 0, finished = 0;
         u64 held;
@@ -141,6 +143,7 @@ static DWORD WINAPI present_thread(void *arg)
         if (finished) done = g_start_us;
         gfx_unlock();
         g_held_us += now_us() - held, lock_split_line(now_us());
+        present_defer_finish();
         t0 = g_xcost ? xcost_now() : 0u;
         if (what == 2) gfx_show_wait();
         else if (what == 3) nap_to_slot(g_own == 1 ? g_own_nap : g_nap_us); /* --fps: not yet */

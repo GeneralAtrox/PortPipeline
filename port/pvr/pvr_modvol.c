@@ -6,15 +6,20 @@
  *   0x01  inside: at a volume's last triangles (instruction 1, inclusion), the pixels with the parity set join the
  *         ones earlier volumes enclosed, and the parity is cleared for the next volume.
  * Last, the pixels with 0x80 and 0x01 are scaled by the cheap shadow intensity (FPU_SHAD_SCALE, kmSetCheapShadowMode)
- * and the volume bits are cleared. Exclusion volumes (instruction 2) and the two-parameter mode are to-dos. The same
- * scheme as Flycast's renderers (reference only).
+ * and the volume bits are cleared. The scale comes before fog, as the PowerVR shades: the pass's shadow-bit opaque and
+ * punch-through batches are drawn again over those pixels (draw_receivers) with their colour scaled before the colour
+ * clamp and fog. Scaling the finished colour darkened the fog as well (Speed Devils' fogged road under the cars).
+ * Exclusion volumes (instruction 2) and the two-parameter mode are to-dos. The same scheme as Flycast's renderers
+ * (reference only).
  * Translucent modifier volumes act on the autosort pass's fragments instead (pvr_oit.hlsl ps_volume, ps_merge): the
  * same parity and inside bits, kept per fragment, between the gather and the resolve. */
 #include <string.h>
 #include "pvr_int.h"
 #include "pvr_fcap.h"
+#include "pvr_pipeline.h"
 #include "platform.h"
 #include "pvr_shadow.h"
+#include "pvr_receiver.h"
 #include "pvr_tvolume.h"
 #include "pvr_tmerge.h"
 
@@ -26,11 +31,11 @@
 #define STENCIL_INSIDE 0x01u
 #define STENCIL_VOLUME (STENCIL_PARITY | STENCIL_INSIDE)
 
-enum { MV_PARITY, MV_INCLUDE, MV_DROP, MV_SHADE, MV_DBG_FLAG, MV_DBG_VOL, MV_STATES };
+enum { MV_PARITY, MV_INCLUDE, MV_DROP, MV_SHADE, MV_DBG_FLAG, MV_DBG_VOL, MV_RECEIVER, MV_STATES };
 
 static ID3D11DepthStencilState *g_mv[MV_STATES];
 static ID3D11BlendState *g_no_color, *g_shade;
-static ID3D11PixelShader *g_shadow;
+static ID3D11PixelShader *g_shadow, *g_receiver;
 static int g_ready, g_broken;
 static ID3D11PixelShader *g_tvolume, *g_tmerge;
 static ID3D11DepthStencilState *g_tnone; /* no depth or stencil: the fragments' own depths decide */
@@ -53,6 +58,24 @@ static int stencil_state(u32 i, int depth, u32 read, u32 write, D3D11_COMPARISON
     d.FrontFace.StencilDepthFailOp = D3D11_STENCIL_OP_KEEP;
     d.BackFace = d.FrontFace;
     return SUCCEEDED(ID3D11Device_CreateDepthStencilState(g_gfx.dev, &d, &g_mv[i]));
+}
+
+/* A receiver drawn again: where its depth is the visible one ("greater" is nearer, so nothing nearer passes) and the
+ * stencil holds 0x80 and 0x01 exactly. Neither depth nor stencil changes. */
+static int receiver_state(void)
+{
+    D3D11_DEPTH_STENCIL_DESC d;
+    memset(&d, 0, sizeof d);
+    d.DepthEnable = TRUE;
+    d.DepthWriteMask = D3D11_DEPTH_WRITE_MASK_ZERO;
+    d.DepthFunc = D3D11_COMPARISON_GREATER_EQUAL;
+    d.StencilEnable = TRUE;
+    d.StencilReadMask = STENCIL_SHADOW | STENCIL_VOLUME;
+    d.StencilWriteMask = 0;
+    d.FrontFace.StencilFunc = D3D11_COMPARISON_EQUAL;
+    d.FrontFace.StencilPassOp = d.FrontFace.StencilFailOp = d.FrontFace.StencilDepthFailOp = D3D11_STENCIL_OP_KEEP;
+    d.BackFace = d.FrontFace;
+    return SUCCEEDED(ID3D11Device_CreateDepthStencilState(g_gfx.dev, &d, &g_mv[MV_RECEIVER]));
 }
 
 static int blend_state(ID3D11BlendState **out, int shade)
@@ -90,9 +113,10 @@ static int ready(void)
                             D3D11_STENCIL_OP_ZERO) &&
               stencil_state(MV_DBG_VOL, FALSE, STENCIL_INSIDE, STENCIL_VOLUME, D3D11_COMPARISON_EQUAL, D3D11_STENCIL_OP_ZERO,
                             D3D11_STENCIL_OP_ZERO) &&
-              blend_state(&g_no_color, 0) && blend_state(&g_shade, 1) &&
+              receiver_state() && blend_state(&g_no_color, 0) && blend_state(&g_shade, 1) &&
               pvr_full_vs() &&
-              SUCCEEDED(ID3D11Device_CreatePixelShader(dev, g_pvr_shadow, sizeof g_pvr_shadow, NULL, &g_shadow));
+              SUCCEEDED(ID3D11Device_CreatePixelShader(dev, g_pvr_shadow, sizeof g_pvr_shadow, NULL, &g_shadow)) &&
+              SUCCEEDED(ID3D11Device_CreatePixelShader(dev, g_pvr_receiver, sizeof g_pvr_receiver, NULL, &g_receiver));
     if (!g_ready) {
         g_broken = 1;
         port_log("pvr: no modifier volume resources; shadows are not drawn\n");
@@ -116,6 +140,31 @@ static void draw_batches(const PvrScene *s, u32 first, u32 end, u32 state, UINT 
 {
     ID3D11DeviceContext_OMSetDepthStencilState(g_gfx.ctx, g_mv[state], ref);
     draw_range(s, first, end);
+}
+
+/* The pass's shadow-bit opaque and punch-through batches again, with the batch pipeline still bound (the same vertex
+ * shader, so the same depths) and each batch's own texture and sampler: ps_receiver shades the enclosed pixels.
+ * Not a draw of its own to the Scrubber's picking (pvr_scrub_draw) or the frame capture: the batch's first draw, in
+ * draw_list, already gave those pixels its id, and a second one would count them twice. */
+static void draw_receivers(const PvrScene *s, u32 pass, ID3D11Buffer *frame_consts)
+{
+    static const u32 lists[2] = {PVRX_LIST_OPAQUE, PVRX_LIST_PUNCH};
+    ID3D11DeviceContext *cx = g_gfx.ctx;
+    ID3D11DeviceContext_PSSetShader(cx, g_receiver, NULL, 0);
+    ID3D11DeviceContext_PSSetConstantBuffers(cx, 0, 1, &frame_consts);
+    ID3D11DeviceContext_OMSetBlendState(cx, pvr_blend_state(PVRX_LIST_OPAQUE, 0u), NULL, 0xffffffffu);
+    ID3D11DeviceContext_OMSetDepthStencilState(cx, g_mv[MV_RECEIVER], STENCIL_SHADOW | STENCIL_INSIDE);
+    for (u32 l = 0; l < 2u; l++)
+        for (u32 i = s->range[pass][lists[l]][0]; i < s->range[pass][lists[l]][1]; i++) {
+            const PvrBatch *b = &s->batch[i];
+            ID3D11SamplerState *smp;
+            if (!b->count || !(b->flags & PVR_BF_SHADOW) || pvr_depth_mode(lists[l], b->isp, 0) == 0u) continue;
+            smp = pvr_sampler_state(b->tsp, b->uv_out, pvr_tex_pack_mode(g_pvr_batch_srvs[i]));
+            ID3D11DeviceContext_PSSetShaderResources(cx, 0, 1, &g_pvr_batch_srvs[i]);
+            ID3D11DeviceContext_PSSetSamplers(cx, 0, 1, &smp);
+            pvr_scissor(b);
+            ID3D11DeviceContext_Draw(cx, b->count, b->first);
+        }
 }
 
 static f32 min3(f32 a, f32 b, f32 c) { return a < b ? (a < c ? a : c) : (b < c ? b : c); }
@@ -161,6 +210,7 @@ void pvr_modvol_draw(const PvrScene *s, u32 pass, ID3D11Buffer *frame_consts)
     const u32 *r = s->range[pass][PVRX_LIST_OPAQUE_MOD];
     D3D11_RECT all = {0, 0, (LONG)g_gfx.draw_w, (LONG)g_gfx.draw_h};
     u32 base = r[0];
+    int debug;
     if (g_pvr_drawn->shadow < 0) {
         pvr_todo("pvr: modifier volumes with two-parameter polygons (cheap shadow off)");
         return;
@@ -177,12 +227,15 @@ void pvr_modvol_draw(const PvrScene *s, u32 pass, ID3D11Buffer *frame_consts)
         draw_batches(s, base, i + 1u, mode == VOLUME_INCLUSION ? MV_INCLUDE : MV_DROP, STENCIL_INSIDE);
         base = i + 1u;
     }
+    debug = (g_pvr_debug & (PVR_DBG_SHADOWFLAG | PVR_DBG_SHADOWVOL)) != 0u;
+    if (!debug) draw_receivers(s, pass, frame_consts);
     ID3D11DeviceContext_RSSetScissorRects(cx, 1, &all);
     ID3D11DeviceContext_IASetInputLayout(cx, NULL);
     ID3D11DeviceContext_VSSetShader(cx, pvr_full_vs(), NULL, 0);
     ID3D11DeviceContext_PSSetShader(cx, g_shadow, NULL, 0);
     ID3D11DeviceContext_PSSetConstantBuffers(cx, 0, 1, &frame_consts);
-    ID3D11DeviceContext_OMSetBlendState(cx, g_shade, NULL, 0xffffffffu);
+    /* the debug views darken the finished colour; otherwise this draw only clears the volume bits */
+    ID3D11DeviceContext_OMSetBlendState(cx, debug ? g_shade : g_no_color, NULL, 0xffffffffu);
     if (g_pvr_debug & PVR_DBG_SHADOWFLAG)
         ID3D11DeviceContext_OMSetDepthStencilState(cx, g_mv[MV_DBG_FLAG], STENCIL_SHADOW);
     else if (g_pvr_debug & PVR_DBG_SHADOWVOL)

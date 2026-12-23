@@ -354,10 +354,12 @@ void pvr_parts_from(PvrScene *s)
                     if (g_own[e->pos] != NONE) memcpy(s->from[i], g_pv->vtx[g_own[e->pos]], sizeof s->from[0]);
                     else if (pvr_parts_map(&g_map[e->part], &e->x, m) && fmaxf(fabsf(m[0] - v->x), fabsf(m[1] - v->y)) <= g_map[e->part].lim)
                         memcpy(s->from[i], m, sizeof s->from[0]);
+                    if (g_own[e->pos] != NONE || s->from[i][0] != v->x || s->from[i][1] != v->y) pvr_parts_follow(s->from[i], v, &e->x);
                     continue;
                 }
                 memcpy(s->from[i], g_pv->vtx[g_pv->part[g_pair[e->part]].first + e->pos - g_parts[e->part].first],
                        sizeof s->from[0]);
+                if (s->from[i][2] != g_clamp) pvr_parts_follow(s->from[i], v, &e->x);
                 if (s->from[i][2] == g_clamp) s->from[i][0] = v->x, s->from[i][1] = v->y, s->from[i][2] = v->z; /* then */
                 else if (g_turned[e->part] && s->from[i][2] > 0.0f) s->from[i][2] = -s->from[i][2]; /* held */
             }

@@ -13,6 +13,7 @@
 #include "platform.h"
 #include "session.h"
 #include "rewind.h"
+#include "rewind_preview.h"
 #include "rewind_limits.h"
 #include "media/video.h"
 
@@ -36,7 +37,7 @@ typedef struct Snapshot {
 static unsigned generation;
 static u64 retained;
 static Snapshot *latest, *pending, *slots[SAVE_STATE_SLOTS];
-static int parked, have_slot;
+static int parked, have_slot, keep_history;
 static const char *second_test;
 
 /* Kamui can present inside the vertical blank interrupt. A presentation
@@ -121,7 +122,7 @@ static Snapshot *capture_now(u32 vb)
     s->bytes += sizeof *s + stack;
     retained += sizeof *s + stack;
     size_t limit = rewind_budget();
-    while (retained + dc_memory_bytes() > limit) {
+    while (!keep_history && retained + dc_memory_bytes() > limit) {
         if (!rewind_evict_oldest()) {
             release(s);
             return NULL;
@@ -164,12 +165,8 @@ static int restore(void *token)
 
 static const ConsoleRewindOps ops = {.safe = history_valid, .capture = capture, .restore = restore, .release = release};
 
-static void apply(void)
+static void load(Snapshot *s)
 {
-    Snapshot *s = pending;
-    pending = NULL;
-    for (int i = 0; i < SAVE_STATE_SLOTS; i++)
-        if (slots[i] && slots[i]->vb > s->vb) release(slots[i]), slots[i] = NULL;
     gfx_lock();
     port_vram_sync();
     dc_memory_restore(s->memory);
@@ -196,13 +193,24 @@ static void apply(void)
         host_virt_to_tick();
     } else dc_clock_restore(&s->clock);
     latest = s;
-    port_log("dc rewind: resumed vb=%u frame=%u\n", port_vblank_count(), s->frame);
+    port_log("dc rewind: %s vb=%u frame=%u\n", g_scrub_replaying ? "preview from" : "resumed", port_vblank_count(), s->frame);
+}
+
+static void apply(void)
+{
+    Snapshot *s = pending;
+    pending = NULL;
+    for (int i = 0; i < SAVE_STATE_SLOTS; i++)
+        if (slots[i] && slots[i]->vb > s->vb) release(slots[i]), slots[i] = NULL;
+    load(s);
     release(s);
     if (second_test && !np_current()) {
         rewind_option("--rewind-test", second_test);
         second_test = NULL;
     }
 }
+
+#include "dc_rewind_keep.h"
 
 /* Keep two client hash boundaries. A desync can invalidate the newest one,
  * so resume at the preceding boundary and validate against the host. */
@@ -237,6 +245,10 @@ u32 dc_net_recover_prefix(u32 prefix)
 void dc_rewind_barrier(void)
 {
     if (console_rewind_ops != &ops) return;
+    if (g_scrub_replaying) { /* the live run did not do this here, and the history is not the replay's to drop */
+        rewind_preview_fail("the replay left the recorded run");
+        return;
+    }
     dc_net_forget();
     generation++;
     have_slot = 0;
@@ -272,11 +284,16 @@ void dc_rewind_start(void)
 {
     if ((host_fixed_clock() && !host_fast_until() && !dc_net_direct()) || !dc_coro_init()) return;
     console_rewind_ops = &ops;
+    dc_rewind_preview_start();
     port_log("dc rewind: 64 KiB block history, parked game fibers\n");
 }
 
 void dc_rewind_boundary(void)
 {
+    if (g_scrub_replaying) {
+        dc_coro_park();
+        return;
+    }
     /* Merge 32-bit VRAM stores at the same boundary on both peers. A
      * prediction can capture a partially uploaded movie texture between
      * renders. Capturing must not change the order of guest VRAM writes. */
@@ -292,6 +309,7 @@ void dc_rewind_boundary(void)
         }
         if (latest || pending || have_slot) dc_rewind_barrier();
     }
+    if (rewind_preview_pending()) rewind_preview_work(); /* it cannot begin here: the Scrubber opens again and says so */
     dc_state_requests();
 }
 
@@ -300,6 +318,8 @@ void dc_rewind_boundary(void)
 void dc_rewind_poll(void)
 {
     parked = 1;
+    if (g_scrub_replaying) dc_rewind_preview_park();
+    if (!pending && rewind_preview_work()) { parked = 0; return; }
     if (!pending && dc_net_poll()) { parked = 0; return; }
     if (!pending) dc_state_requests();
     if (!pending) rewind_tick(port_vblank_count());

@@ -130,17 +130,19 @@ s32 sh4_dftrc(f32 h, f32 l)
     return _mm_cvttsd_si32(x);
 }
 
-/* fcnvsd and fcnvds: the oracle converts exactly (TcFpu leaves them alone without fpscr_model: no DN), so they run
- * with DAZ and FTZ off; the conversion rounds by MXCSR.RC (FPSCR.RM). Undefined with PR=0: SH4D_UNDEFINED. */
+/* fcnvsd and fcnvds run in MXCSR's mode, as every helper above: RC from FPSCR.RM, DAZ|FTZ from FPSCR.DN. With DN=1 (the
+ * SH-4 manual's data_type_of) a denormal operand is a signed zero and a denormal result is flushed, as TcFpu does: a
+ * denormal single widens to +-0.0, a double whose single is denormal narrows to +-0. With DN=0 MXCSR has neither bit
+ * and the conversion is IEEE's (exact widening, gradual underflow); the console raises an FPU error there, which no game
+ * runs into (every Dreamcast game sets DN=1). No MXCSR write: these clears of DAZ|FTZ were the one place the runtime
+ * left the console's mode (the SHC float formatter in Dynamite Cop, Giga Wing, Hydro Thunder, Soulcalibur, 2026-12-20).
+ * Undefined with PR=0: SH4D_UNDEFINED. */
 void sh4_fcnvsd(f32 *nh, f32 *nl, u32 fpul)
 {
-    unsigned int csr = _mm_getcsr();
     Sh4dWord x;
     if (SH4D_PR()) {
         x.u = fpul;
-        _mm_setcsr(csr & ~0x8040u);
         dr_set(nh, nl, _mm_cvtss_sd(_mm_setzero_pd(), _mm_set_ss(x.f)));
-        _mm_setcsr(csr);
     } else {
         SH4D_UNDEFINED("fcnvsd-with-PR0"); /* (nothing after it: the readable runtime's does not return) */
     }
@@ -148,13 +150,10 @@ void sh4_fcnvsd(f32 *nh, f32 *nl, u32 fpul)
 
 u32 sh4_fcnvds(f32 h, f32 l)
 {
-    unsigned int csr = _mm_getcsr();
     Sh4dWord x;
     x.u = 0u;
     if (SH4D_PR()) {
-        _mm_setcsr(csr & ~0x8040u);
         x.f = sh4d_f(_mm_cvtss_f32(_mm_cvtsd_ss(_mm_setzero_ps(), dr_get(h, l))));
-        _mm_setcsr(csr);
     } else {
         SH4D_UNDEFINED("fcnvds-with-PR0");
     }

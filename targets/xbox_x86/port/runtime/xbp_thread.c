@@ -37,6 +37,7 @@ typedef struct XbpThread {
 
 static XbpThread s_t[THREADS];
 static u32 s_n, s_cur, s_switches, s_made, s_ended;
+u32 xbp_threads_live(void) { u32 n = 0; for (u32 i = 0; i < s_n; i++) n += s_t[i].state != T_FREE && s_t[i].state != T_DONE; return n; }
 static u64 s_idle_ms;
 static u32 s_boosts;
 static void *s_sched;

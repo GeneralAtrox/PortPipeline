@@ -46,7 +46,7 @@ def build(out):
            "/DXB_REPLAY_SHADERS=64", "/DXB_REPLAY_SHADER_BASE=0x100", "/DXB_REPLAY_OBJECTS=64",
            str(TOOLS / "xb_gpu_replay.c"), str(TOOLS / "xb_gpu_replay_dv.c"), str(TOOLS / "xb_gpu_replay_host.c"),
            *(str(runtime / name) for name in ("xb_gpu.c", "xb_state.c")),
-           *(str(base / name) for name in ("frame_capture.c", "path_utf8.c", "scene_host.c")),
+           *(str(base / name) for name in ("frame_capture.c", "path_utf8.c", "scene_host.c", "zip_mem.c", "zip_deflate.c")),
            f"/Fe:{exe}", "/link", "/WX", "/OPT:REF", "d3d11.lib", "shell32.lib", "user32.lib"]
     print(subprocess.list2cmdline(cmd), flush=True)
     result = subprocess.run(cmd, cwd=out, env=env, stdout=subprocess.PIPE, stderr=subprocess.STDOUT,

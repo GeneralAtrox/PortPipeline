@@ -93,6 +93,9 @@ void xb_gfx_lock(void);        /* xb_serial.h: gfx_lock, or on a serial check ru
 u64 xb_image_hash(void);          /* xb_mem.c */
 void xb_image_dump(const char *path); /* xb_mem.c: XB_STATE_DUMP */
 void xb_sound_tick(void);           /* xb_sound_out.c */
+typedef struct XbSoundStats { u64 over, clipped, repaired; double peak; u32 underruns, dropped; } XbSoundStats; /* since the start; peak: of the mix-down, 1 full scale */
+void xb_sound_stats(XbSoundStats *out);
+void xb_telemetry_begin(void);      /* console_x360.c */
 void xb_sound_close(void);
 void xb_sound_driver_frame(u32 samples); /* xb_sound_out.c: one frame the game's own mixer gave the audio driver */
 

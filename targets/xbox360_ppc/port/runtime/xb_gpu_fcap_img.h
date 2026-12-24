@@ -164,3 +164,14 @@ static void fcap_tex_stats(XbHostTex *t, unsigned long long *hash, double mean[4
     }
     ID3D11Texture2D_Release(st);
 }
+
+/* The shown picture as final.png: the surface scanned out, else the frame target. */
+static void fcap_final(XbHostTex *src)
+{
+    unsigned w = 0, h = 0;
+    unsigned char *px = tex_read_rgba8(src && src->tex ? src->tex : g_gfx.frame, &w, &h);
+    if (!px) return;
+    for (size_t i = 0; i < (size_t)w * h; i++) px[i * 4 + 3] = 255;
+    fcap_final_rgba(w, h, px, w * 4u);
+    free(px);
+}

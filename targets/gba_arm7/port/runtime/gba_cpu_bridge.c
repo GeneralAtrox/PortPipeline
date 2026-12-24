@@ -1,6 +1,8 @@
 #include "gba_inline_mem.h"
 #include "base.h"
 #include "gba_interp.h"
+#include "gba_state.h"
+#include "save_state.h"
 
 #include <stdlib.h>
 #include <string.h>
@@ -178,6 +180,12 @@ static void log_miss(gba_cpu_t *cpu, uint32_t address)
     }
 }
 
+/* Asked where the guest's next instruction is known. Costs one test until a state is wanted. */
+static int state_point(gba_cpu_t *cpu, uint32_t pc, uint32_t t)
+{
+    return save_state_pending && !s_inside_irq && gba_state_poll(cpu, pc, t, &s_interp_next);
+}
+
 void gba_unhandled(gba_cpu_t *cpu, uint32_t address)
 {
     /* The dispatcher passes cpu->pc. Translated code passes its own undefined instruction's address. */
@@ -185,6 +193,7 @@ void gba_unhandled(gba_cpu_t *cpu, uint32_t address)
         unhandled_fatal(cpu, address, "no translated code");
         return;
     }
+    if (state_point(cpu, address, cpu->t)) return;
     log_miss(cpu, address);
     if (!gba_interp_step(cpu, &gba_machine)) {
         unhandled_fatal(cpu, address, "undefined instruction");
@@ -213,6 +222,10 @@ void gba_swi(gba_cpu_t *cpu, uint32_t n)
         cpu->halted = 1; /* unwind translated calls to the dispatcher */
     } else {
         wait_cpu(cpu);
+        if (save_state_pending && !s_inside_irq && !cpu->halted) {
+            uint32_t back = gba_swi_resume(cpu, n);
+            if (back) state_point(cpu, back & ~1u, 1);
+        }
     }
 }
 
@@ -223,6 +236,7 @@ void gba_cpu_run(void)
     cpu.r[13] = 0x03007f00;
     cpu.pc = 0x08000000;
     for (;;) {
+        if (state_point(&cpu, cpu.pc, cpu.t)) cpu.halted = 0;
         wait_cpu(&cpu);
         bus_tick(&cpu, 0);
         if (!cpu.t && cpu.pc == 0x08000000 && gba_machine.rom_size >= 4) {

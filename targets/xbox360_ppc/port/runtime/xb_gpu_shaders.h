@@ -3,7 +3,7 @@
  * on the compiler: the user's run of 2026-11-12 compiled 203 during play, 8.2 s in all). A row with no bytecode (a build without the compiler) is
  * compiled here from its HLSL as before. *compiled says which */
 extern int g_fcap_on;   /* port/base/frame_capture.h: xb_gpu.c takes it in after this file (xb_gpu_fcap.h); the indexed draw tests it here */
-static void make_host(HostShader *h, const XbShader *s, int *compiled)
+static void make_host_objects(HostShader *h, const XbShader *s, int *compiled)
 {
     *compiled = 0;
     h->addr = s->addr;
@@ -54,6 +54,13 @@ static void make_host(HostShader *h, const XbShader *s, int *compiled)
             *compiled = 1;
         }
     }
+}
+
+static void make_host(HostShader *h, const XbShader *s, int *compiled)
+{
+    u64 began = hitch_begin();
+    make_host_objects(h, s, compiled);
+    hitch_end(HT_SHADER, began);
 }
 
 /* Before play: worker threads make every row with bytecode (the device is free-threaded), and the first draw waits for them, so no shader is made

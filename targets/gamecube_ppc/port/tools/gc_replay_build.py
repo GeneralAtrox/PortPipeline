@@ -64,7 +64,8 @@ def build(exe, *, plants=False, entry=RUNTIME / "gc_gpu_replay.c"):
     shaders(vc, out, plants)
     sources = sorted(RUNTIME.glob("gc_gx_*.c"))
     sources += [entry, RUNTIME / "gc_replay_pack.c"]
-    sources += [HERE / "gc_replay_host.c", BASE / "scene_radar.c", BASE / "frame_capture.c", BASE / "present_aspect.c", BASE / "path_utf8.c"]
+    sources += [HERE / "gc_replay_host.c", BASE / "scene_radar.c", BASE / "frame_capture.c", BASE / "present_aspect.c", BASE / "path_utf8.c",
+                BASE / "zip_mem.c", BASE / "zip_deflate.c"]
     flags = ["/nologo", "/std:c11", "/W4", "/WX", "/O2", "/fp:strict", "/utf-8", "/DWIN32_LEAN_AND_MEAN",
              "/DGC_GPU_REPLAY", f"/I{out}", f"/I{RUNTIME}", f"/I{BASE}", f"/I{RUNTIME.parents[1] / 'runtime'}"]
     if plants:

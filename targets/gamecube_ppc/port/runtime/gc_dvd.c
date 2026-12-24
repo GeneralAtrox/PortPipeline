@@ -9,6 +9,7 @@
  *
  * Nearest existing: targets/gamecube_ppc/tools/gcdisc.py (reads the same ISO/CISO layout offline: header, DOL, FST). */
 #include "gc_rewind_internal.h"
+#include "play_hitch.h"
 #include <windows.h>
 #include <string.h>
 #include <math.h>
@@ -271,7 +272,10 @@ void gc_dvd_update(void)
     if (!s_rd.busy || (s64)(gc_timebase() - s_rd.due) < 0) return;
     s_rd.busy = 0;
     p = gc_ram(s_rd.mar, s_rd.count);
-    if (p) gc_dvd_read(s_rd.off, p, s_rd.count), gc_mem_dma(s_rd.mar, s_rd.count, "dvd read");
+    u64 hitch = hitch_begin();
+    if (p) gc_dvd_read(s_rd.off, p, s_rd.count);
+    hitch_end(HT_FILE, hitch);
+    if (p) gc_mem_dma(s_rd.mar, s_rd.count, "dvd read");
     gc_reg_set(0x6014u, s_rd.mar + s_rd.count, 4);
     gc_reg_set(0x6018u, 0, 4);
     complete();
@@ -342,6 +346,8 @@ void gc_dvd_report(void)
     port_log("dvd: %u commands, %u reads, %llu bytes, %.1f s of drive time\n", s_cmds, s_reads, (unsigned long long)s_bytes,
              (double)s_wait_tb / GC_TB_HZ);
 }
+
+void gc_dvd_last(u64 *off, u32 *mar, u32 *count, int *busy) { *off = s_rd.off, *mar = s_rd.mar, *count = s_rd.count, *busy = s_rd.busy; }
 
 u64 gc_dvd_deadline(void) { return s_rd.busy ? s_rd.due : ~0ull; }
 

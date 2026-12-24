@@ -338,7 +338,7 @@ void *xbp_tex_view(const XbpTexHead *head, u32 stage)
     }
     replacement = (TexEnt){.data = t.data, .fmt = fmtw, .size = sizew, .pal = pal_data, .frame = g_xd.frames, .bytes = bytes,
                            .hash = h, .seen = now, .src = src, .pal_src = pal};
-    u64 xt = xl_begin();
+    u64 xt = xl_io_begin();
     int uploaded = upload(&replacement, &t, src, (const u32 *)pal) != NULL;
     xl_end(e ? XL_TEX_UPDATE : XL_TEX_CREATE, xt);
     if (!uploaded) {

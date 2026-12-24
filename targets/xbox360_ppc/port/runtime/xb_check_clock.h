@@ -1,7 +1,13 @@
-/* Xbox 360 headless checks only. Use the base's virtual time, as xbp_main.c
+/* What a headless --fixed-clock run is on the Xbox 360: every clock the game can see is the base's virtual time, as xbp_main.c
  * and xbp_thread.c do. Keep the guest's real event, semaphore and mutex
  * operations, including atomic signal-and-wait. A kernel timer is an event
- * signalled by the virtual clock. No Win32 timer supplies guest time here. */
+ * signalled by the virtual clock. No Win32 timer supplies guest time here.
+ *
+ * Until 2026-12-24 this was asked for with XB_CHECK_CLOCK=1, and a plain fixed-clock run mixed two times: the time base and
+ * KeTimeStampBundle (GetTickCount) moved only at a Swap, while waits, kernel timers, the audio and the display clock ran on
+ * real time. Viva Pinata's loading screen (821c0238) calls Swap only once GetTickCount is 33 ms on, so it never did again.
+ * Too Human started its movie player over and over in frame 2 until guest memory ran out, 6 runs in 8.
+ * XB_CHECK_CLOCK=0 is that old route, to compare with. A run with a window still takes it: this clock is not proven there. */
 #include "present.h"
 
 static SRWLOCK s_check_lock = SRWLOCK_INIT;
@@ -10,7 +16,7 @@ static CONDITION_VARIABLE s_check_changed = CONDITION_VARIABLE_INIT;
 void xb_check_begin(void)
 {
     const char *e = getenv("XB_CHECK_CLOCK");
-    s_check = e && !strcmp(e, "1") && g_gfx.headless && host_fixed_clock();
+    s_check = g_gfx.headless && host_fixed_clock() && !(e && !strcmp(e, "0"));
     if (s_check) {
         t_guest = 1;
         s_running = 1;

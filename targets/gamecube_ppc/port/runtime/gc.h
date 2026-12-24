@@ -91,6 +91,8 @@ void gc_vi_update(void);   /* the beam from the time base: a retrace sets the en
 u64 gc_vi_next_tb(void);  /* the time base of the next retrace */
 u32 gc_vi_xfb(void);
 void gc_dvd_report(void);
+void gc_dvd_last(u64 *off, u32 *mar, u32 *count, int *busy); /* the last read asked for */
+void gc_telemetry_begin(void); /* console_gc.c */
 void gc_si_report(void);
 void gc_si_sample(void);  /* the base's pad, once a shown frame */
 void gc_si_retrace(void); /* gc_vi.c: SIPOLL's ports polled at the retrace */
@@ -103,6 +105,7 @@ void gc_ai_update(void);      /* block groups whose time has come: played, AID r
 u64 gc_ai_next_tb(void);      /* the time base of the next (all ones when stopped) */
 u32 gc_ai_blocks_left(void);
 void gc_ai_report(void);
+void gc_ai_stats(u32 *gaps, u32 *skips, u32 *dropped); /* device gaps, late block groups, frames over the queue */
 /* gc_musyx_dsp.c: MusyX's DSP command lists mixed (game.json musyx run) */
 void gc_musyx_dsp_frame(u32 list, u32 size);
 void gc_stems_register(void);

@@ -103,7 +103,7 @@ def main():
                         "/D_CRT_SECURE_NO_WARNINGS", "/I"+str(Path.cwd()), "/I"+str(KIT), "/I"+str(BASE),
                         "/I"+str(args.sdl/"include"), "/DPLAY", "/DGEN_HOST", f"/DREGION={code}",
                         f'/DGEN_GAME="{args.title}"', f"/DEXPECTED={digest}u", *defines, *audio,
-                        KIT/"machine.c", KIT/"gen_host.c", KIT/"gen_hook.c", *sources, *shards, *objects, "/Fe:"+region+"play.exe",
+                        KIT/"machine.c", KIT/"gen_host.c", KIT/"gen_hook.c", KIT/"gen_fcap.c", *sources, *shards, *objects, "/Fe:"+region+"play.exe",
                         "/link", "/WX", args.sdl/"lib"/"SDL3.lib", *(lib+".lib" for lib in LIBS.split())],
                        check=True)
 

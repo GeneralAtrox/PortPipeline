@@ -52,6 +52,8 @@ u32 gx_submit_take(u32 count)
     return first;
 }
 
+void gx_submit_stats(u64 *draws, u64 *uploads) { *draws = s_draws, *uploads = s_uploads; }
+
 void gx_submit_draw(u32 count)
 {
     ID3D11DeviceContext_Draw(g_gfx.ctx, count, gx_submit_take(count));

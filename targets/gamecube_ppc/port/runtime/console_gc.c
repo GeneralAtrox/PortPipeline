@@ -6,6 +6,8 @@
 #include <string.h>
 #include "gc_gx_fcap.h"
 #include "gc_gx_interp.h"
+#include "gc_gx_dev.h"
+#include <math.h>
 #include "console.h"
 #include "region_guard.h"
 #include "scene_json.h"
@@ -73,9 +75,62 @@ const u8 *console_guest_ptr(u32 addr, u32 size)
     }
 }
 
+/* The graphics registers as the renderer holds them (gc_gx.h): the raw words, with the few fields a reader asks for
+ * first taken out. An XF float that is not a number is written as 0. */
+static void gx_state(struct Json *j)
+{
+    const u32 *bp = g_gx.bp;
+    json_f(j, ",\n    \"gx\": {\"genmode\": \"%06x\", \"textures\": %u, \"colors\": %u, \"tev_stages\": %u, \"zmode\": \"%06x\", \"cmode0\": \"%06x\", "
+              "\"cmode1\": \"%06x\", \"pe_control\": \"%06x\", \"alpha_compare\": \"%06x\"",
+           bp[0], bp[0] & 15u, bp[0] >> 4 & 7u, (bp[0] >> 10 & 15u) + 1u, bp[0x40], bp[0x41], bp[0x42], bp[0x43], bp[0xf3]);
+    json_f(j, ",\n      \"efb_copy\": {\"source\": \"%06x\", \"size\": \"%06x\", \"dest\": \"%06x\", \"stride\": \"%06x\", \"trigger\": \"%06x\", \"copies\": %u}",
+           bp[0x49], bp[0x4a], bp[0x4b], bp[0x4d], bp[0x52], gx_bp_count(0x52));
+    json_put(j, ",\n      \"xf\": {\"viewport\": [");
+    for (u32 i = 0x101a; i <= 0x1025; i++) {
+        f32 v;
+        memcpy(&v, &g_gx.xf[i], sizeof v);
+        json_f(j, "%s%.6g", i == 0x101a ? "" : i == 0x1020 ? "], \"projection\": [" : ", ", isfinite(v) ? (double)v : 0.0);
+    }
+    json_f(j, "], \"projection_type\": %u}, \"palette_loads\": %u}", g_gx.xf[0x1026], gx_tlut_loads());
+}
+
+/* The register file's stored words: the display's timing, the command FIFO, the last ARAM transfer and disc read. */
+static void machine_state(struct Json *j)
+{
+    u64 off;
+    u32 mar, count, gaps, skips, dropped;
+    int busy;
+    gc_dvd_last(&off, &mar, &count, &busy);
+    gc_ai_stats(&gaps, &skips, &dropped);
+    json_f(j, ",\n    \"vi\": {\"retraces\": %u, \"xfb\": \"%08x\", \"timing\": \"%04x\", \"control\": \"%04x\"}", gc_vi_retraces(), gc_vi_xfb(),
+           gc_reg(0x2000u, 2), gc_reg(0x2002u, 2));
+    json_f(j, ",\n    \"fifo\": {\"status\": \"%04x\", \"control\": \"%04x\", \"high_mark\": \"%04x%04x\", \"low_mark\": \"%04x%04x\", \"distance\": \"%04x%04x\"}",
+           gc_reg(0u, 2), gc_reg(2u, 2), gc_reg(0x2au, 2), gc_reg(0x28u, 2), gc_reg(0x2eu, 2), gc_reg(0x2cu, 2), gc_reg(0x32u, 2), gc_reg(0x30u, 2));
+    json_f(j, ",\n    \"disc\": {\"offset\": %llu, \"to\": \"%08x\", \"bytes\": %u, \"busy\": %s}", off, mar, count, busy ? "true" : "false");
+    json_f(j, ",\n    \"aram\": {\"main\": \"%08x\", \"aram\": \"%08x\", \"count\": \"%08x\"}", gc_reg(0x5020u, 4), gc_reg(0x5024u, 4), gc_reg(0x5028u, 4));
+    json_f(j, ",\n    \"audio\": {\"device_gaps\": %u, \"late_groups\": %u, \"dropped_frames\": %u, \"dsp_frames\": %u, \"blocks_left\": %u}",
+           gaps, skips, dropped, gc_dsp_frames(), gc_ai_blocks_left());
+}
+
+/* A frame's live numbers (base/console.h). */
+static void telemetry(ConsoleTelemetry *t, struct Json *x)
+{
+    static u64 last;
+    u64 draws, uploads;
+    u32 gaps, skips, dropped;
+    gx_submit_stats(&draws, &uploads);
+    gc_ai_stats(&gaps, &skips, &dropped);
+    t->draws_frame = draws - last, t->draws_total = last = draws, t->underruns = gaps;
+    json_f(x, ",\"gx\":{\"vertex_uploads\":%llu,\"efb_copies\":%u,\"textures_made\":%u,\"palette_loads\":%u},\"ai\":{\"late\":%u,\"dropped\":%u}",
+           uploads, gx_bp_count(0x52), gx_surfaces_made(), gx_tlut_loads(), skips, dropped);
+}
+void gc_telemetry_begin(void) { console_telemetry = telemetry; }
+
 void console_scene_extra(struct Json *j)
 {
     json_f(j, ",\n    \"frame\": {\"number\": %u}", gc_frame_number());
+    gx_state(j);
+    machine_state(j);
 #ifdef GC_LUA_MODS
     /* F9 and the equivalent menu action share the base's scene request. Reload after capture. */
     if (mod_profile()) gc_lua_capture();

@@ -93,6 +93,7 @@ static HostShader *vpal_host(const XbShader *orig)
     if (!s_vp_host && !(s_vp_host = (HostShader *)calloc(xb_vpal_count, sizeof *s_vp_host))) xb_stop("d3d_host", "no memory for the palette shaders", xb_vpal_count);
     h = &s_vp_host[f - xb_vpal_table];
     if (h->vs) return h;
+    u64 began = hitch_begin();
     h->addr = orig->addr, h->registers = 256, h->vertex_texture = orig->vertex_texture;
     if (orig->cgrp_ok)
         while (h->registers > 16 && !(orig->cgrp >> ((h->registers - 16) / 4))) h->registers -= 16;
@@ -102,6 +103,7 @@ static HostShader *vpal_host(const XbShader *orig)
         h->vs_bytes = ID3D10Blob_GetBufferPointer(h->vs_code), h->vs_len = ID3D10Blob_GetBufferSize(h->vs_code);
     }
     if (FAILED(ID3D11Device_CreateVertexShader(s_dev, h->vs_bytes, h->vs_len, 0, &h->vs))) xb_stop("d3d_host", "cannot make a palette vertex shader", f->addr);
+    hitch_end(HT_SHADER, began);
     port_log("d3d host: palette shader %08x made (%u inputs of %u, %u palette fetches)\n", f->addr, f->n_prim, f->n_in, f->n_vpal);
     return h;
 }

@@ -1,4 +1,4 @@
-#include "gba.h"
+#include "gba_port.h"
 #include "console.h"
 #include "present.h"
 #include "present_cpu.h"
@@ -11,7 +11,6 @@
 #define GBA_GAME_NAME "Game Boy Advance"
 #endif
 
-extern Gba gba_machine;
 static ID3D11Texture2D *s_texture;
 const PortConsole port_console = {
     "gba", "Game Boy Advance", GBA_GAME_NAME, "GBA port 1",
@@ -37,14 +36,33 @@ const char scene_root[] = "";
 u32 port_vblank_count(void) { return gba_machine.frames; }
 int port_extra_drawing(void) { return 0; }
 const u8 *console_guest_ptr(u32 addr, u32 size) { return gba_guest_ptr(&gba_machine, addr, size); }
-void console_scene_extra(struct Json *j) { json_f(j, ",\n    \"vcount\": %u", gba_machine.line); }
+static unsigned io16(unsigned at) { return gba_le16(gba_machine.io + at); }
+void console_scene_extra(struct Json *j)
+{
+    const Gba *g = &gba_machine;
+    json_f(j, ",\n    \"vcount\": %u,\n    \"lcd\": {\"dispcnt\": \"%04x\", \"dispstat\": \"%04x\", \"bgcnt\": [\"%04x\", \"%04x\", \"%04x\", \"%04x\"], "
+              "\"winin\": \"%04x\", \"winout\": \"%04x\", \"bldcnt\": \"%04x\"}",
+           g->line, io16(0), io16(4), io16(8), io16(10), io16(12), io16(14), io16(0x48), io16(0x4a), io16(0x50));
+    json_f(j, ",\n    \"irq\": {\"enable\": \"%04x\", \"request\": \"%04x\", \"master\": %u}, \"halted\": %u,\n    \"dma\": [",
+           io16(0x200), io16(0x202), io16(0x208) & 1, g->halted);
+    for (unsigned i = 0; i < 4; i++)
+        json_f(j, "%s{\"on\": %u, \"control\": \"%04x\", \"src\": \"%08x\", \"dst\": \"%08x\", \"count\": %u}", i ? ", " : "",
+               io16(0xba + 12 * i) >> 15, io16(0xba + 12 * i), g->dma[i].src, g->dma[i].dst, g->dma[i].count);
+    json_put(j, "],\n    \"timers\": [");
+    for (unsigned i = 0; i < 4; i++)
+        json_f(j, "%s{\"control\": \"%04x\", \"counter\": %u, \"reload\": %u}", i ? ", " : "", io16(0x102 + 4 * i),
+               g->timer[i].counter, g->timer[i].reload);
+    json_put(j, "]");
+}
+static void telemetry(ConsoleTelemetry *t, struct Json *x)
+{
+    t->underruns = gba_audio_gaps();
+    json_f(x, ",\"lcd\":{\"dispcnt\":%u,\"halted\":%u}", io16(0), gba_machine.halted);
+}
+void gba_telemetry_begin(void) { console_telemetry = telemetry; }
 void console_replay_args(struct Json *j, int after)
 {
-    const char *rom = host_arg("--rom");
-    if (!after && rom) {
-        json_put(j, " --rom ");
-        json_str(j, rom, (u32)strlen(rom));
-    }
+    if (!after) scene_carry(j, "--rom", 1);
 }
 
 int console_capture_bmp(const char *path)

@@ -1,5 +1,7 @@
 #include "gba_port.h"
 #include "gba_capture.h"
+#include "gba_state.h"
+#include "save_state.h"
 #include "frame_capture.h"
 #include "game_log.h"
 #include "host.h"
@@ -53,6 +55,12 @@ static void frame_timing(unsigned frame)
     ++s_timed_frames;
 }
 
+unsigned gba_audio_gaps(void)
+{
+    u32 missing;
+    return s_audio ? audio_out_gaps(s_audio, &missing) : 0;
+}
+
 static void audio_sample(void *user, int16_t left, int16_t right)
 {
     (void)user;
@@ -94,6 +102,7 @@ void gba_host_frame(void)
         gba_video_post();
         scene_dump_poll(frame);
     }
+    gba_state_frame(frame);
     qa_step_vblank(); /* --step-ipc: a step may end at this blank, rendered or not */
     if (!(frame % 60) && !session_replaying()) gba_save_flush(&gba_machine);
     if (s_limit && frame >= s_limit) port_exit("frame limit reached", PORT_EXIT_OK);
@@ -218,13 +227,14 @@ int port_main(int argc, char **argv)
     size_t bytes = 0;
     int play;
     host_set_args(argc, argv);
+    gba_telemetry_begin();
     for (int i = 1, used; i < argc; i += used) {
         const char *a = argv[i], *v = i + 1 < argc ? argv[i + 1] : NULL;
         if (!(used = input_live_option(a, v)) && !(used = own_option(a, v, &rom, &log)) &&
             !(used = input_option(a, v)) && !(used = session_option(a, v)) &&
             !(used = game_log_option(a, v)) && !(used = scene_dump_option(a, v)) &&
             !(used = cpu_present_option(a, v)) && !(used = fcap_option(a, v)) &&
-            !(used = port_speed_option(a, v)) && !(used = pace_option(a, v)) &&
+            !(used = save_state_test_option(a, v)) && !(used = port_speed_option(a, v)) && !(used = pace_option(a, v)) &&
             !(used = play_stats_option(a, v)))
             used = 1;
     }
@@ -240,6 +250,7 @@ int port_main(int argc, char **argv)
     }
     gba_init(&gba_machine, s_rom, bytes, save_type(s_rom, bytes), save_name);
     gba_machine.rtc_clock = cartridge_clock;
+    gba_state_register();
     if (!gba_video_open()) port_exit("GBA video initialization failed", PORT_EXIT_DISC);
     play = !g_gfx.headless && !g_gfx.warp && !host_fixed_clock() && !session_replaying() && input_live();
     s_preserve_video = s_frames_path || host_arg("--fcap-pack") || host_arg("--dump-frames") || host_arg("--scene-dump-at") ||

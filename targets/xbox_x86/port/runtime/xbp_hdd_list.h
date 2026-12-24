@@ -34,11 +34,12 @@ u32 xbp_hdd_list(XbCpu *c, XbpObj *o)
     if (KARG(8) && xbp_astr(KARG(8), m, sizeof m) > 0) strcpy_s(s_mask[s], sizeof s_mask[0], m);
     u32 result = xbp_state_loading ? 0 : next_file(c, o, s, &fd);
     xbp_state_event(&result, sizeof result);
-    if (xbp_state_loading) writer[s] = 1; /* unfinished enumeration cannot resume */
+    if (xbp_state_loading) writer[s] = 1, s_last[s][0] = 0; /* rw_hdd_settle takes the listing up again */
     if (result) return fail(iosb, result);
     xbp_state_event(&fd, sizeof fd);
     fd.cFileName[MAX_PATH - 1] = 0;
     u32 nl = (u32)strlen(fd.cFileName);
+    if (xbp_state_loading) strcpy_s(s_last[s], sizeof s_last[0], fd.cFileName);
     if (len < 64u + nl) return fail(iosb, 0x80000005u); /* BUFFER_OVERFLOW */
     for (u32 i = 0; i < 64u; i += 4u) wr32(info + i, 0);
     FILETIME t3[3] = {fd.ftCreationTime, fd.ftLastAccessTime, fd.ftLastWriteTime};

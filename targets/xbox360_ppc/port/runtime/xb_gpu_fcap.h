@@ -395,5 +395,5 @@ static void fcap_present(XbHostTex *src)
         pd_finish("xbox360_ppc", fcap_id(src), s_game_w, s_game_h);
     }
     if (!g_fcap_on) return;
-    fcap_rec("\"k\":\"present\",\"src\":{\"id\":%u,\"w\":%u,\"h\":%u},\"game\":[%u,%u]", fcap_id(src), src ? src->w : 0, src ? src->h : 0, s_game_w, s_game_h);
+    fcap_rec("\"k\":\"present\",\"src\":{\"id\":%u,\"w\":%u,\"h\":%u},\"game\":[%u,%u]", fcap_id(src), src ? src->w : 0, src ? src->h : 0, s_game_w, s_game_h), fcap_final(src);
 }

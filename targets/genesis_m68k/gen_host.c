@@ -1,5 +1,6 @@
 #include "gen_host.h"
 #include "gen_hook.h"
+#include "gen_fcap.h"
 #include "port_addon.h"
 #include "native_game.h"
 #include "console.h"
@@ -13,6 +14,7 @@
 #include "present.h"
 #include "present_cpu.h"
 #include "scene_dump.h"
+#include "scene_host.h"
 #include "scene_json.h"
 #include "session.h"
 
@@ -21,7 +23,7 @@
 
 const PortConsole port_console = {
     "genesis", "Mega Drive", GEN_GAME, "Genesis port 1",
-    320, 224, REGION & 64 ? 50 : 60, PORT_CONSOLE_SPEED | PORT_CONSOLE_STEP_SAFE, 0, NULL
+    320, 224, REGION & 64 ? 50 : 60, PORT_CONSOLE_FCAP | PORT_CONSOLE_SPEED | PORT_CONSOLE_STEP_SAFE, 0, NULL
 };
 const PortOptions port_console_options = {NULL, 0};
 const PortOptions port_game_options = {NULL, 0};
@@ -68,13 +70,11 @@ const u8 *console_guest_ptr(u32 addr, u32 size)
     if (!work_ram || addr < 0xe00000 || addr > 0xffffff || size > 65536 - (addr & 65535)) return NULL;
     return work_ram + (addr & 65535);
 }
-void console_scene_extra(struct Json *j) { json_f(j, ",\n    \"width\": %u", width); }
+u32 gen_host_audio(u32 *late) { u32 us; return *late = audio.late, audio.out ? audio_out_gaps(audio.out, &us) : 0; }
 void console_replay_args(struct Json *j, int after)
 {
-    if (!after && cart) {
-        json_put(j, " --rom ");
-        json_str(j, cart, (u32)strlen(cart));
-    }
+    char path[MAX_PATH];
+    if (!after && cart) json_f(j, " --rom \"%s\"", scene_full_path(cart, path, sizeof path));
 }
 
 int console_capture_bmp(const char *path)
@@ -122,7 +122,7 @@ int console_install(const char *image, const char *work, const char *assets)
     (void)image; (void)work; (void)assets;
     return -1; /* cartridge validation belongs to the regional launcher */
 }
-int console_present_option(const char *a, const char *v) { (void)a; (void)v; return 0; }
+int console_present_option(const char *a, const char *v) { return fcap_option(a, v); }
 void console_present_over(void *back_buffer) { (void)back_buffer; }
 void console_present_release(void) {}
 int console_widens(void) { return gen_wide_enabled(); }
@@ -235,6 +235,8 @@ int genesis_begin(void)
     speed = frames < fast_until ? PORT_SPEED_FREE : port_speed();
     u64 now = audio_out_now_ns() / 1000;
     show_frame = speed != PORT_SPEED_FREE || now >= next_post || frames + 1 == limit;
+    fcap_poll_frame(frames + 1);
+    if (g_fcap_on) show_frame = 1;
     if (field_list) show_frame = sample_field();
     if (show_frame) {
         unsigned fps = cpu_present_fps();
@@ -289,6 +291,7 @@ void genesis_frame(const u32 *pixels, unsigned stride, unsigned w, unsigned h, u
     } else gfx_pump();
     if (field_list) record_field(frame, w, h);
     port_menu_pick_poll(frame);
+    if (g_fcap_on) gen_fcap_frame(picture, width, height);
     scene_dump_poll(frame);
     save_state_tick(frame);
     if (save_state_poll()) {
@@ -336,7 +339,7 @@ int port_main(int argc, char **argv)
 {
     const char *log = "genesis.log";
     register_genesis_stems();
-    host_set_args(argc, argv);
+    host_set_args(argc, argv), gen_telemetry_begin();
     for (int i = 1, used; i < argc; i += used) {
         const char *a = argv[i], *v = i+1 < argc ? argv[i+1] : NULL;
         if (!strcmp(a, "--version-json")) { puts(VERSION_JSON); return 0; }

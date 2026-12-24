@@ -65,6 +65,8 @@ void gx_submit_bind(const GxPipeline *state, const u32 words[GX_TEV_CB_WORDS], u
 void gx_submit_view(const D3D11_VIEWPORT *view, const D3D11_RECT *scissor);
 GxVtx *gx_submit_map(u32 count);
 void gx_submit_unmap(void);
+void gx_submit_stats(u64 *draws, u64 *uploads); /* since the start */
+u32 gx_surfaces_made(void);                    /* gc_gx_texstore.c: textures created, those reused left out */
 void gx_submit_draw(u32 count);
 u32 gx_submit_take(u32 count); /* the mapped vertices' first number; the ring moves past them */
 void gx_submit_input(void);    /* the ring, its layout and the vertex shader */

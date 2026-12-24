@@ -18,17 +18,18 @@
 #include "scene_dump.h"
 #include "scene_host.h"
 #include "present.h"
+#include "frame_capture.h"
 #include <d3d10.h>
 #include "xb_game.h"
 
 /* A replay's time limit at 2 frames a second: Too Human ran 12653 frames in 900 s headless on a test laptop (14 a second), but only 2 to 4 a second in its first
  * 90 s while it loads, and the limit is only a guard against a hang: --stop-at ends the run at its frame */
-/* No fixed-clock replay yet. The fixed clock moves a microsecond on every look at the time base from any guest thread, and Too Human runs some thirty
- * guest threads on host threads. In a dump's replay on it, the render thread's loader started the movie player 39 times in frame 2 until guest
- * memory ran out (likely its time-outs passing at once; not proven). A dump replays on the real clock instead and says so */
+/* No fixed-clock replay of a dump yet. The fixed clock is one time for everything the game sees (xb_check_clock.h), but Too Human runs some thirty
+ * guest threads on host threads and Windows picks their order, so two runs still differ unless they take turns (XB_SERIAL=1, a check build).
+ * A dump replays on the real clock instead and says so */
 const PortConsole port_console = {"xbox360", "Xbox 360", XB_GAME_NAME, "xbox360 kit 1", 1280u, 720u, 60u, PORT_CONSOLE_FCAP | PORT_CONSOLE_SPEED | PORT_CONSOLE_STEP_LITE | PORT_CONSOLE_STEP_REAL_CLOCK, 2u,
-                                  "its guest threads run on the host's threads, so the fixed clock does not give the same run (on it the movie player "
-                                  "started over and over in frame 2 until guest memory ran out)"};
+                                  "its guest threads run on the host's threads, so the fixed clock does not give the same run "
+                                  "unless they take turns (XB_SERIAL=1)"};
 
 /* ---- run state ---- */
 /* Only IPC counts blanks without a Swap. The presenter and the fallback clock hold gfx_lock. */
@@ -341,10 +342,17 @@ int console_check_image(const char *image)
 /* ---- the presenter's hooks: xb_gpu.c draws into g_gfx's frame target. The display add-on selects the scene shape. ---- */
 int console_present_option(const char *arg, const char *value)
 {
-    (void)arg;
-    (void)value;
-    return 0;
+    return fcap_option(arg, value);
 }
+static void telemetry(ConsoleTelemetry *t, struct Json *x)
+{
+    XbSoundStats s;
+    xb_sound_stats(&s);
+    t->draws_frame = xb_gpu_draw_count(1), t->draws_total = xb_gpu_draw_count(0);
+    t->underruns = s.underruns, t->clipped_samples = s.clipped, t->downmix_peak = s.peak;
+    json_f(x, ",\"xaudio\":{\"dropped\":%u,\"over_range\":%llu,\"repaired\":%llu}", s.dropped, s.over, s.repaired);
+}
+void xb_telemetry_begin(void) { console_telemetry = telemetry; }
 void console_present_over(void *back_buffer) { (void)back_buffer; }
 void console_present_release(void) {}
 int console_widens(void) { return 1; }

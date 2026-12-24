@@ -11,6 +11,7 @@ struct ID3D10Effect;
 #include <string.h>
 #include "gc_gx_fcap.h"
 #include "base.h"
+#include "play_hitch.h"
 
 static ID3D11PixelShader *s_ps, *s_ps_early, *s_opaque, *s_opaque_logic;
 static u64 s_picked[2]; /* draws: tested, opaque */
@@ -64,10 +65,11 @@ ID3D10Blob *gx_compile_tev(const char *entry, const char *profile)
 ID3D11PixelShader *gx_pixel_shader(const char *entry)
 {
     ID3D11PixelShader *ps = NULL;
+    u64 hitch = hitch_begin();
     ID3D10Blob *code = gx_compile_tev(entry, "ps_5_0");
-    if (!code) return NULL;
-    if (FAILED(ID3D11Device_CreatePixelShader(g_gfx.dev, ID3D10Blob_GetBufferPointer(code), ID3D10Blob_GetBufferSize(code), NULL, &ps))) ps = NULL;
-    ID3D10Blob_Release(code);
+    if (code && FAILED(ID3D11Device_CreatePixelShader(g_gfx.dev, ID3D10Blob_GetBufferPointer(code), ID3D10Blob_GetBufferSize(code), NULL, &ps))) ps = NULL;
+    if (code) ID3D10Blob_Release(code);
+    hitch_end(HT_SHADER, hitch);
     return ps;
 }
 

@@ -59,3 +59,10 @@ int target_set(u32 addr,u32 width,u32 size);
 void target_flush(void);
 void capture_task(const char *path,u32 data,u32 size);
 int replay_task(const char *path);
+/* n64_fcap.c: the frame's records for the base's frame capture, called while g_fcap_on */
+void fcap_begin(const Frame *f,int kept);
+struct tagRECT; /* a Windows RECT */
+void fcap_draw(const Frame *f,u32 i,u32 end,u32 mode,const struct tagRECT *clip);
+void fcap_present(void);
+extern u32 task_at,task_size; /* the last graphics task's display list */
+void telemetry_begin(void); /* console_n64.c */

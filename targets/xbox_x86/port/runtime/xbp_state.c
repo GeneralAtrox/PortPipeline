@@ -19,7 +19,7 @@ const char *host_online_locked(void);
 int xbp_rate_taped(void);
 int xbp_state_sums_put(SaveStateOut *out, const u8 *memory, size_t bytes);
 void xbp_state_sums_take(const SaveStateIn *in);
-void xbp_state_explain(const u8 *memory, size_t bytes, u32 target, int busy, char *why, size_t n);
+void xbp_state_explain(const u8 *memory, size_t bytes, u32 target, const char *file, char *why, size_t n);
 
 typedef struct {
     RwState state;
@@ -229,20 +229,22 @@ static void resolve_video(int undo)
 
 static void finish(void)
 {
-    char hash[65], why[160], text[224];
+    char hash[65], why[400], text[512];
     u8 *p = malloc(BYTES);
-    int ok = 0, busy = rw_hdd_busy(), compared = 0;
-    if (p && xbp_tape_done() == 1 && xbp_frame_number() == target.frame && !busy) {
+    const char *file = rw_hdd_settle();
+    int ok = 0, compared = 0;
+    if (p && xbp_tape_done() == 1 && xbp_frame_number() == target.frame && !file) {
         copy_memory(p);
         compared = 1;
         ok = xbp_sha256(p, BYTES, hash) && !memcmp(hash, target.memory, sizeof hash);
     }
-    if (!ok) xbp_state_explain(compared ? p : NULL, BYTES, target.frame, busy, why, sizeof why);
+    if (!ok) xbp_state_explain(compared ? p : NULL, BYTES, target.frame, file, why, sizeof why);
     free(p);
     xbp_state_loading = 0;
     resolve_video(!ok);
     xbp_tape_end(ok);
     if (ok) {
+        rw_hdd_rebuilt(1);
         legacy_frames = loading_legacy;
         SessionCursor empty = {0};
         session_truncate(&empty);
@@ -254,6 +256,7 @@ static void finish(void)
         port_log("xbox state: replay mismatch at frame %u, rolling back: %s\n", xbp_frame_number(), why);
         if (!rw_hdd_undo(RW_ROLLBACK)) xbp_stop("state", "cannot undo cache writes", target.frame);
         restore(&rollback);
+        rw_hdd_rebuilt(0);
         snprintf(text, sizeof text, "Xbox state did not match: %s. Resumed the game where it was.", why);
         host_notice(text);
     }
@@ -382,6 +385,7 @@ void xbp_state_end(void)
 {
     if (!xbp_state_active) return;
     save_state_provider(NULL);
+    rw_hdd_rebuilt(0); /* closed while a state was loading */
     release(&quick);
     release(&rollback);
     release(&boot);

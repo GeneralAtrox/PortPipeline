@@ -2,6 +2,8 @@
 #include "console.h"
 #include "region_guard.h"
 #include "scene_json.h"
+#include "scene_dump.h"
+#include "n64_audio.h"
 #include "present.h"
 #include "native_game.h"
 #include "cart.h"
@@ -35,8 +37,18 @@ void console_scene_extra(Json *j) {
     json_f(j,",\n    \"n64\":{\"pc\":%u,\"gfx\":%u,\"audio\":%u,\"fallback\":%llu}",
            m.cpu.pc,m.gfx,m.audio,fallback);
 }
+static void telemetry(ConsoleTelemetry *t,Json *x) {
+    static u32 last;
+    t->underruns=audio_gaps();
+    json_f(x,",\"rsp\":{\"gfx\":%u,\"audio\":%u,\"gfx_new\":%u},\"rdp\":{\"vertices\":%u,\"texels\":%u},\"cpu\":{\"interpreted\":%llu}",
+           m.gfx,m.audio,m.gfx-last,frame.count,frame.used,fallback);
+    last=m.gfx;
+}
+void telemetry_begin(void) { console_telemetry=telemetry; }
 void console_replay_args(Json *j,int after) {
-    if (!after) json_put(j," --disc cart.z64");
+    if (after) return;
+    if (host_arg("--disc")) scene_carry(j,"--disc",1);
+    else json_put(j," --disc cart.z64");
 }
 int console_capture_bmp(const char *path) { return pg_native_capture_bmp(path); }
 void console_view(PortView *v) {

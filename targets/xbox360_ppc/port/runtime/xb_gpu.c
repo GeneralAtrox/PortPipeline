@@ -19,6 +19,7 @@
 #include "present.h"
 #include "host.h"
 #include "xb_display.h"
+#include "play_hitch.h"
 
 #pragma comment(lib, "d3dcompiler.lib")
 #pragma comment(lib, "dxguid.lib")   /* IID_ID3D11DeviceContext1, for ClearView */

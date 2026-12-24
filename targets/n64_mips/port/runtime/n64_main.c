@@ -9,8 +9,10 @@
 #include "cart.h"
 #include "scene_dump.h"
 #include "mod_support.h"
+#include "play_stats.h"
 #include "save_state.h"
 #include "frame_capture.h"
+#include "game_log.h"
 
 void measure_start(void);
 void measure_end(void);
@@ -75,6 +77,8 @@ void port_exit(const char *why,int code) {
     qa_state();
     if (save_path && net_local_save() && !save_flush(save_path)) code=1;
     audio_close();
+    game_log_end(why,code,code!=0); /* a scene dump being packed is finished first */
+    port_log_flush();
     host_stopped(why,code,HOST_STOPPED_AUTO);
     exit(code);
 }
@@ -90,6 +94,7 @@ static void take_shots(void) {
     }
 }
 void before_graphics(u32 data,u32 size) {
+    if (!quiet_step) { task_at=data; task_size=size; }
     if (capture_path && m.vi>=capture_vi && !quiet_step) {
         capture_task(capture_path,data,size);
         capture_path=NULL;
@@ -105,6 +110,8 @@ int port_main(int argc,char **argv) {
     int recover_v1=0;
     save_path=save;
     const char *wav=NULL;
+    host_set_args(argc,argv);
+    telemetry_begin();
     if (!MOD_REGISTER()) return 2;
     stems_init();
     for (int i=1;i<argc;i++) {
@@ -126,6 +133,7 @@ int port_main(int argc,char **argv) {
         if (!n) n=input_option(a,v);
         if (!n) n=save_state_test_option(a,v);
         if (!n) n=scene_dump_option(a,v);
+        if (!n) n=play_stats_option(a,v);
         if (!n) n=fcap_option(a,v);
         if (n) { i+=n-1; continue; }
         if (!strcmp(a,"--nead")) { if (!nead) nead=1; continue; }
@@ -244,6 +252,7 @@ int port_main(int argc,char **argv) {
     }
     QueryPerformanceCounter(&now);
     measure_report();
+    game_log_end(failed?"the run failed":"the frame limit",failed,failed);
     rewind_shutdown();
     if (!g_gfx.headless) net_close();
     if (check || recover_v1) failed=1;

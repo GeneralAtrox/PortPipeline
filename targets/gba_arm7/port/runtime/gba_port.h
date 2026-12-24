@@ -10,5 +10,7 @@ int gba_video_open(void);
 void gba_video_post(void);
 void gba_cpu_tick(gba_cpu_t *cpu, unsigned cycles);
 void gba_cpu_run(void);
+unsigned gba_audio_gaps(void);    /* gba_main.c */
+void gba_telemetry_begin(void); /* console_gba.c */
 
 #endif

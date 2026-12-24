@@ -136,7 +136,7 @@ void port_exit(const char *why, int code)
     pg_native_split_report();
     game_log_end(!strcmp(why, "the window was closed") ? "the window was closed by the user" : why, code, code != 0);
     port_log_flush();
-    ExitProcess((UINT)code);
+    game_log_exit(code);
 }
 
 void xbp_stop(const char *kind, const char *detail, u32 value)
@@ -301,7 +301,7 @@ int port_main(int argc, char **argv)
     xds_stems_begin();
     if (!MOD_REGISTER()) return 2;
     xbp_display_register();
-    host_set_args(argc, argv);
+    host_set_args(argc, argv), xbp_telemetry_begin();
     for (int i = 1, used; i < argc; i += used) {
         const char *o = argv[i], *v = i + 1 < argc ? argv[i + 1] : NULL;
         if ((used = qa_export_option(o, v)) != 0) { if (used < 0) return 2; continue; }

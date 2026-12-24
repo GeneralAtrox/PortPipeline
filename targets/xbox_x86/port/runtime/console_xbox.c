@@ -8,6 +8,9 @@
 #include <stdlib.h>
 #include "xbp.h"
 #include "xbp_display.h"
+#include "xbp_d3d.h"
+#include "xbp_late.h"
+#include "frame_capture.h"
 #include "console.h"
 #include "region_guard.h"
 #include "scene_json.h"
@@ -28,7 +31,56 @@ int port_extra_drawing(void) { return 0; }
 /* guest RAM is little-endian, as the host: handed over in place */
 const u8 *console_guest_ptr(u32 addr, u32 size) { return size ? xbp_ram(addr, size) : NULL; }
 
-void console_scene_extra(struct Json *j) { json_f(j, ",\n    \"frame\": {\"number\": %u}", xbp_frame_number()); }
+/* The combiner setup as one number: two draws with the same one use the same pixel shader (0: none, fixed function) */
+static u32 combiner_hash(u32 handle, u32 *stages)
+{
+    const u32 *def = handle ? xbp_ps_definition(handle) : NULL;
+    u32 h = 2166136261u;
+    *stages = 0;
+    if (!def) return 0;
+    for (u32 i = 0; i < XBP_PS_DEF_WORDS; i++) h = (h ^ def[i]) * 16777619u;
+    *stages = def[53] & 0xffu;
+    return h;
+}
+
+void console_scene_extra(struct Json *j)
+{
+    u32 w, h, stages, hash = combiner_hash(g_xd.pshader, &stages);
+    json_f(j, ",\n    \"frame\": {\"number\": %u}", xbp_frame_number());
+    xbp_target_size(&w, &h);
+    json_f(j, ",\n    \"nv2a\": {\"target\": \"%08x\", \"depth\": \"%08x\", \"size\": [%u, %u], \"vertex_shader\": \"%08x\", "
+              "\"combiner\": {\"handle\": \"%08x\", \"stages\": %u, \"hash\": \"%08x\"}, \"fog\": {\"enable\": %u, \"mode\": %u}, \"lights\": %u, "
+              "\"draws\": %u, \"clears\": %u, \"skipped\": {\"vertex\": %u, \"target\": %u, \"format\": %u}, \"textures\": [",
+           g_xd.rt, g_xd.zs, w, h, g_xd.vshader, g_xd.pshader, stages, hash, g_xd.fog.enable, g_xd.fog.mode, g_xd.lights_on, g_xd.draws, g_xd.clears,
+           g_xd.skipped_vs, g_xd.skipped_rt, g_xd.skipped_fmt);
+    for (u32 i = 0, n = 0; i < 4; i++) {
+        XbpTexInfo t;
+        if (!g_xd.tex[i] || !xbp_tex_info(g_xd.tex[i], &t)) continue;
+        json_f(j, "%s{\"stage\": %u, \"data\": \"%08x\", \"format\": \"%02x\", \"size\": [%u, %u], \"levels\": %u, \"swizzled\": %u, \"cube\": %u}",
+               n++ ? ", " : "", i, t.data, t.fmt, t.w, t.h, t.levels, t.swizzled, t.cube);
+    }
+    json_f(j, "]},\n    \"threads\": %u", xbp_threads_live());
+}
+
+/* xbp_late's figures are the last tick's, and only a run with --play-frames keeps them. */
+static void telemetry(ConsoleTelemetry *t, struct Json *x)
+{
+    static u32 last;
+    u32 gaps, dropped, peak, playing, draws = g_xd.draws;
+    xbp_sound_stats(&gaps, &dropped, &peak, &playing);
+    t->draws_frame = draws - last, t->draws_total = last = draws, t->underruns = gaps;
+    json_f(x, ",\"nv2a\":{\"skipped_draws\":%u,\"clears\":%u},\"dsound\":{\"playing\":%u,\"dropped\":%u,\"peak\":%u},\"threads\":%u",
+           g_xd.skipped_vs + g_xd.skipped_rt + g_xd.skipped_fmt, g_xd.clears, playing, dropped, peak, xbp_threads_live());
+    if (!xbp_late_on) return;
+    LARGE_INTEGER hz;
+    QueryPerformanceFrequency(&hz);
+#define US(part) (u32)(xbp_late_acc[part] * 1000000u / (u64)hz.QuadPart)
+    json_f(x, ",\"late_us\":{\"texture\":%u,\"buffer\":%u,\"shader\":%u,\"file\":%u,\"audio\":%u,\"write_watch\":%u,\"alloc\":%u,\"cpu_vertex_draws\":%u}",
+           US(XL_TEX_CREATE) + US(XL_TEX_UPDATE), US(XL_BUFFER), US(XL_SHADER), US(XL_FILE), US(XL_AUDIO), US(XL_WWATCH), US(XL_ALLOC),
+           (u32)xbp_late_acc[XL_GV_CPU]);
+#undef US
+}
+void xbp_telemetry_begin(void) { console_telemetry = telemetry; }
 
 void console_replay_args(struct Json *j, int after)
 {
@@ -129,8 +181,7 @@ int console_check_image(const char *image)
 
 int console_present_option(const char *arg, const char *value)
 {
-    (void)arg, (void)value;
-    return 0;
+    return fcap_option(arg, value);
 }
 void console_present_over(void *back_buffer) { (void)back_buffer; }
 void console_present_release(void) {}

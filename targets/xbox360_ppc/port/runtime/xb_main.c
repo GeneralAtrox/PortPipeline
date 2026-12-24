@@ -86,7 +86,7 @@ void port_exit(const char *why, int code)
     play_stats_report();
     game_log_end(!strcmp(why, "the window was closed") ? "the window was closed by the user" : why, code, code != 0);
     port_log_flush();
-    ExitProcess((UINT)code);
+    game_log_exit(code);
 }
 void xb_stop(const char *kind, const char *detail, u32 value)
 {
@@ -243,7 +243,7 @@ void xb_tick_end(void)
     game_log_poll(frame);
     dump_presented_frame(frame);
     scene_dump_poll(frame);
-    arm_frame_capture(frame);
+    arm_frame_capture(frame), fcap_poll_frame(frame + 1u);
     shot_frame(frame);
     xb_sound_tick();
     play_stats_shown();
@@ -293,7 +293,7 @@ int port_main(int argc, char **argv)
 {
     KitRun run = {NULL, "xbox360_port.log", 0, 0};
     TcArgs a;
-    host_set_args(argc, argv);
+    host_set_args(argc, argv), xb_telemetry_begin();
     xb_audio_begin();
     if (!MOD_REGISTER() || !xb_display_register()) return 2;
     for (int i = 1, used; i < argc; i += used) {

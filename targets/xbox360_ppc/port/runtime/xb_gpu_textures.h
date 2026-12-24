@@ -1,3 +1,12 @@
+/* A guest texture's host object, its time kept for the slow-frame records (play_hitch.h) */
+static HRESULT make_texture(const D3D11_TEXTURE2D_DESC *d, ID3D11Texture2D **out)
+{
+    u64 began = hitch_begin();
+    HRESULT hr = ID3D11Device_CreateTexture2D(s_dev, d, 0, out);
+    hitch_end(HT_TEX_UPLOAD, began);
+    return hr;
+}
+
 /* Allocations and viewports for a resolved texture must agree on the last pixel. */
 static unsigned scaled_texels(float extent, float scale)
 {
@@ -74,7 +83,7 @@ XbHostTex *xb_gpu_tex(u64 key, unsigned w, unsigned h, int format, int target, i
     d.SampleDesc.Count = 1;
     d.Usage = D3D11_USAGE_DEFAULT;
     d.BindFlags = (depth ? D3D11_BIND_DEPTH_STENCIL | D3D11_BIND_SHADER_RESOURCE : D3D11_BIND_SHADER_RESOURCE) | (target ? D3D11_BIND_RENDER_TARGET : 0);
-    hr = ID3D11Device_CreateTexture2D(s_dev, &d, 0, &t->tex);
+    hr = make_texture(&d, &t->tex);
     if (FAILED(hr)) gpu_fail("CreateTexture2D", hr);
     if (depth) {
         D3D11_DEPTH_STENCIL_VIEW_DESC dv;
@@ -108,7 +117,7 @@ XbHostTex *xb_gpu_tex_plain(u64 key, unsigned w, unsigned h)
     d.SampleDesc.Count = 1;
     d.Usage = D3D11_USAGE_DEFAULT;
     d.BindFlags = D3D11_BIND_SHADER_RESOURCE;
-    hr = ID3D11Device_CreateTexture2D(s_dev, &d, 0, &t->tex);
+    hr = make_texture(&d, &t->tex);
     if (FAILED(hr)) gpu_fail("CreateTexture2D", hr);
     ID3D11Device_CreateShaderResourceView(s_dev, (ID3D11Resource *)t->tex, 0, &t->srv);
     return t;
@@ -132,7 +141,7 @@ XbHostTex *xb_gpu_tex_cube(u64 key, unsigned size)
     d.Usage = D3D11_USAGE_DEFAULT;
     d.BindFlags = D3D11_BIND_SHADER_RESOURCE;
     d.MiscFlags = D3D11_RESOURCE_MISC_TEXTURECUBE;
-    hr = ID3D11Device_CreateTexture2D(s_dev, &d, 0, &t->tex);
+    hr = make_texture(&d, &t->tex);
     if (FAILED(hr)) gpu_fail("CreateTexture2D (cube)", hr);
     memset(&v, 0, sizeof v);
     v.Format = d.Format;

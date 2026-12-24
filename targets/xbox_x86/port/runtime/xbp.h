@@ -83,6 +83,9 @@ void xbp_threads_run(u32 entry); /* the boot thread at entry, then every thread 
 u32 xbp_thread_new(u32 sysr, u32 start, u32 ctx, u32 stack_size, u32 tls_size, int suspended);
 u32 xbp_thread_resume(u32 handle);  /* the suspend count before */
 void xbp_thread_ref(u32 kthread, int add);
+u32 xbp_threads_live(void); /* the guest threads that have not ended */
+void xbp_sound_stats(u32 *gaps, u32 *dropped, u32 *peak, u32 *playing); /* xbp_dsound_mix.c; dropped: 48 kHz frames */
+void xbp_telemetry_begin(void); /* console_xbox.c */
 u32 xbp_thread_suspend(u32 handle); /* the suspend count before; the running thread stops here */
 s32 xbp_thread_priority(u32 kthread, s32 value, int set); /* the base priority before */
 void xbp_thread_yield(int kind, u64 wake_ms, u32 wait_on);

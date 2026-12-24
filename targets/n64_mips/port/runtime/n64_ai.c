@@ -89,3 +89,7 @@ void ai_write(u32 n) {
         }
     }
 }
+u32 audio_gaps(void) {
+    u32 missing;
+    return device?audio_out_gaps(device,&missing):0;
+}

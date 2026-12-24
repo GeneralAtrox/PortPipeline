@@ -191,7 +191,7 @@ static int shader_make(const char *src, const char *entry, const char *target, v
     size_t n = strlen(src);
     u64 key = shader_key(src, n, entry, target, readback != NULL);
     ULONGLONG start = GetTickCount64();
-    u64 xt = GetCurrentThreadId() == s_render_tid ? xl_begin() : 0; /* the worker thread is not the tick's time */
+    u64 xt = GetCurrentThreadId() == s_render_tid ? xl_io_begin() : 0; /* the worker thread is not the tick's time */
     u32 bytes = 0;
     void *saved = shader_load(key, &bytes);
     const void *data = saved;

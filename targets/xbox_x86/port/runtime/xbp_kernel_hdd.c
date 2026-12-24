@@ -105,7 +105,7 @@ static void host(const char *full, char *out, u32 cap)
     if (isolated) check_profile(out);
 }
 
-#include "xbp_rewind_hdd.h"
+#include "xbp_hdd_rebuild.h" /* and xbp_rewind_hdd.h */
 
 static u32 status(DWORD e)
 {
@@ -149,7 +149,8 @@ u32 xbp_hdd_open(const char *full, u32 access, u32 ph, u32 iosb, u32 disp, u32 o
     if ((opts & 1u) || (at != INVALID_FILE_ATTRIBUTES && (at & FILE_ATTRIBUTE_DIRECTORY) && !(opts & 0x40u))) {
         if (at == INVALID_FILE_ATTRIBUTES) {
             if (disp != 2u && disp != 3u) return fail(iosb, status(missing));
-            if (!xbp_state_loading && !CreateDirectoryA(p, NULL)) return fail(iosb, status(GetLastError()));
+            if (xbp_state_loading) replay_folder(full, p);
+            else if (!CreateDirectoryA(p, NULL)) return fail(iosb, status(GetLastError()));
             info = 2u, s_creates++;
         } else if (!(at & FILE_ATTRIBUTE_DIRECTORY)) {
             return fail(iosb, 0xC0000103u); /* NOT_A_DIRECTORY */
@@ -159,14 +160,11 @@ u32 xbp_hdd_open(const char *full, u32 access, u32 ph, u32 iosb, u32 disp, u32 o
         strcpy_s(s_mask[slot], sizeof s_mask[0], "*");
     } else {
         if (at != INVALID_FILE_ATTRIBUTES && (at & FILE_ATTRIBUTE_DIRECTORY)) return fail(iosb, 0xC00000BAu); /* IS_A_DIR */
-        f = CreateFileA(p, GENERIC_READ | GENERIC_WRITE, FILE_SHARE_READ | FILE_SHARE_WRITE | FILE_SHARE_DELETE, NULL,
-                        xbp_state_loading ? OPEN_EXISTING : how[disp], FILE_ATTRIBUTE_NORMAL, NULL);
+        if (!xbp_state_loading) f = open_file(p, how[disp]);
         u32 result = f == INVALID_HANDLE_VALUE ? status(GetLastError()) : 0;
         xbp_state_event(&result, sizeof result);
-        if (result) {
-            if (f != INVALID_HANDLE_VALUE) CloseHandle(f);
-            return fail(iosb, result);
-        }
+        if (result) return fail(iosb, result);
+        if (xbp_state_loading) f = replay_open(full, p, at, how[disp], slot);
         if (at == INVALID_FILE_ATTRIBUTES) info = 2u, s_creates++;
         else if (disp == 0u || disp == 4u || disp == 5u) info = 3u;
         if (f == INVALID_HANDLE_VALUE) s_mask[slot][0] = '#'; /* renamed temp file */
@@ -190,12 +188,12 @@ void xbp_hdd_close(XbpObj *o)
     writer[s] = 0, find_index[s] = 0;
     if (s_file[s]) CloseHandle(s_file[s]);
     if (s_find[s] && s_find[s] != INVALID_HANDLE_VALUE) FindClose(s_find[s]);
-    if (s_delete[s] && !xbp_state_loading) {
+    if (s_delete[s] && !replay_delete(s)) {
         host(o->name, p, sizeof p);
         if (o->d) RemoveDirectoryA(p);
         else DeleteFileA(p);
     }
-    s_file[s] = s_find[s] = NULL, s_delete[s] = 0, s_mask[s][0] = 0;
+    s_file[s] = s_find[s] = NULL, s_own[s] = NULL, s_delete[s] = 0, s_mask[s][0] = 0;
 }
 
 static u64 where(XbpObj *o, u32 poff)
@@ -232,7 +230,8 @@ u32 xbp_hdd_rw(XbCpu *c, XbpObj *o, int write)
     if (result) return fail(iosb, result);
     xbp_state_event(&got, sizeof got);
     if (got > len) return fail(iosb, 0xC000000Du);
-    if (!write && got) xbp_state_event(mem, got);
+    if (write) replay_write(o->a, off, mem, got);
+    else if (got) xbp_state_event(mem, got);
     if (!write && !got && len) return fail(iosb, 0xC0000011u); /* END_OF_FILE */
     if (strstr(o->name, "\\UDATA\\") && GetEnvironmentVariableA("XBP_TRACE_SAVES", NULL, 0))
         port_log("save: %s %s at %llu, %lu bytes\n", write ? "write" : "read", o->name,
@@ -331,7 +330,8 @@ u32 xbp_hdd_rename(XbpObj *o, const char *dest, u32 iosb, int replace)
     if (p[-1] == '\\') return fail(iosb, 0xC0000033u);
     host(o->name, src_path, sizeof src_path);
     host(dest, dst_path, sizeof dst_path);
-    if (!xbp_state_loading && !MoveFileExA(src_path, dst_path, replace ? MOVEFILE_REPLACE_EXISTING : 0))
+    if (xbp_state_loading) replay_rename(o->a, src_path, dst_path);
+    else if (!MoveFileExA(src_path, dst_path, replace ? MOVEFILE_REPLACE_EXISTING : 0))
         return fail(iosb, status(GetLastError()));
     ++rw_disk_generation;
     rw_barrier();
@@ -348,7 +348,7 @@ u32 xbp_hdd_set(XbCpu *c, XbpObj *o)
     if (cls == 13u || cls == 20u) { ++rw_disk_generation; rw_barrier(); }
     if (cls == 13u) s_delete[o->a % SLOTS] = (u8)rd8(info);
     else if (cls == 14u) o->c = rd32(info);
-    else if (cls == 20u && f && !xbp_state_loading) {
+    else if (cls == 20u && f && (!xbp_state_loading || s_own[o->a % SLOTS])) {
         li.QuadPart = (LONGLONG)((u64)rd32(info) | (u64)rd32(info + 4u) << 32);
         if (!SetFilePointerEx(f, li, NULL, FILE_BEGIN) || !SetEndOfFile(f)) return fail(KARG(1), status(GetLastError()));
     } else if (cls != 19u) port_log("hdd: set information class %u ignored (%s)\n", cls, o->name);

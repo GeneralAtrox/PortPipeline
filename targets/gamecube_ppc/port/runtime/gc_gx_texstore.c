@@ -8,6 +8,7 @@
 #include <string.h>
 #include "gc_gx_texstore.h"
 #include "base.h"
+#include "play_hitch.h"
 
 #define SLOTS 8192u
 #define BUCKETS 4096u
@@ -90,6 +91,8 @@ void gx_surface_give(ID3D11Texture2D **tex, ID3D11ShaderResourceView **srv)
     *srv = NULL, *tex = NULL;
 }
 
+u32 gx_surfaces_made(void) { return (u32)s_made; }
+
 int gx_surface_take(u32 w, u32 h, u32 levels, ID3D11Texture2D **tex, ID3D11ShaderResourceView **srv)
 {
     D3D11_TEXTURE2D_DESC d = {0};
@@ -107,8 +110,12 @@ int gx_surface_take(u32 w, u32 h, u32 levels, ID3D11Texture2D **tex, ID3D11Shade
     d.Width = w, d.Height = h, d.MipLevels = levels, d.ArraySize = 1, d.Format = DXGI_FORMAT_R8G8B8A8_UNORM;
     d.SampleDesc.Count = 1, d.Usage = D3D11_USAGE_DEFAULT, d.BindFlags = D3D11_BIND_SHADER_RESOURCE;
     *srv = NULL;
-    if (FAILED(ID3D11Device_CreateTexture2D(g_gfx.dev, &d, NULL, tex))) return *tex = NULL, 0;
-    if (FAILED(ID3D11Device_CreateShaderResourceView(g_gfx.dev, (ID3D11Resource *)*tex, NULL, srv))) {
+    u64 hitch = hitch_begin();
+    HRESULT made = ID3D11Device_CreateTexture2D(g_gfx.dev, &d, NULL, tex);
+    HRESULT seen = FAILED(made) ? made : ID3D11Device_CreateShaderResourceView(g_gfx.dev, (ID3D11Resource *)*tex, NULL, srv);
+    hitch_end(HT_TEX_UPLOAD, hitch);
+    if (FAILED(made)) return *tex = NULL, 0;
+    if (FAILED(seen)) {
         ID3D11Texture2D_Release(*tex);
         *tex = NULL, *srv = NULL;
         return 0;

@@ -1,5 +1,5 @@
 /* The kit's sound output: one tick's mix (44100 Hz, stereo, 16 bit) to the base's output, base/audio_out.c, and to a WAV file with XB_WAV=FILE, which is how
- * a headless or fixed-clock run is checked: no device is opened there. The device's volume is the base's; the WAV file is never scaled.
+ * a headless or fixed-clock run is checked: no device is opened there, unless SDL_AUDIO_DRIVER=dummy asks for the silent one. The device's volume is the base's; the WAV file is never scaled.
  *
  * Nearest existing: port/saturn/sat_audio.c (the same output and WAV file; it is that console's, and this kit stands on its own mixer). */
 #include <windows.h>
@@ -85,7 +85,8 @@ static int submit_mix(const s16 *out, u32 frames, u32 rate, const Downmix *stats
         opened = 1;
         s_wav_rate = rate;
         if (wav && !fopen_s(&s_wav, wav, "wb")) wav_header(0);
-        if (!g_gfx.headless) {
+        const char *driver = getenv("SDL_AUDIO_DRIVER"); /* a headless run asks for a silent device, so a scene bundle has its sound */
+        if (!g_gfx.headless || (driver && !strcmp(driver, "dummy"))) {
             s_out = audio_out_open(rate);
             if (s_out) audio_out_start(s_out);
         }
@@ -133,6 +134,12 @@ void xb_sound_tick(void)
  * to stereo for the same output and WAV file, which then run at 48 kHz. A game that uses XACT has no driver client, so the two never meet */
 enum { DRIVER_RATE = 48000, DRIVER_FRAMES = 256, DRIVER_QUEUE = DRIVER_RATE / 10 };
 static u32 s_underruns;   /* s_underruns: frames put when the device had played everything: a gap, heard as a click */
+void xb_sound_stats(XbSoundStats *o)
+{
+    AcquireSRWLockShared(&s_output_lock);
+    *o = (XbSoundStats){s_downmix.over, s_downmix.clipped, s_downmix.repaired, s_downmix.peak, s_underruns, s_dropped};
+    ReleaseSRWLockShared(&s_output_lock);
+}
 
 void xb_sound_driver_frame(u32 samples)
 {

@@ -180,7 +180,7 @@ void xbp_state_sums_take(const SaveStateIn *in)
 }
 
 /* Why a load's replay did not verify, in the player's words (also the log's). memory: the replayed machine, or NULL. */
-void xbp_state_explain(const u8 *memory, size_t bytes, u32 target, int busy, char *why, size_t n)
+void xbp_state_explain(const u8 *memory, size_t bytes, u32 target, const char *file, char *why, size_t n)
 {
     static const char *const where[] = {"RAM", "page tables", "GPU registers"};
     if (miss.set && !miss.want)
@@ -190,9 +190,8 @@ void xbp_state_explain(const u8 *memory, size_t bytes, u32 target, int busy, cha
                  miss.found ? "tick %u made a %u-byte event where the recording holds a %u-byte one" :
                  "tick %u made a %u-byte event past the recording's end", miss.frame, miss.want, miss.found);
     else if (xbp_frame_number() != target)
-        snprintf(why, n, "the replay fell out of step with the recording at tick %u of %u%s", xbp_frame_number(), target,
-                 busy ? " (hard disk busy)" : "");
-    else if (busy) snprintf(why, n, "the hard disk was still busy at tick %u", xbp_frame_number());
+        snprintf(why, n, "the replay fell out of step with the recording at tick %u of %u", xbp_frame_number(), target);
+    else if (file) snprintf(why, n, "%s", file);
     else {
         u32 first = ~0u, count = 0;
         for (u32 i = 0; memory && i < sums_n && (size_t)(i + 1u) * SUM_BYTES <= bytes; ++i)

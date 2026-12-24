@@ -221,6 +221,10 @@ static int restore(ID3D11DeviceContext *ctx,u32 image) {
     }
     return 0;
 }
+static int image_kept(u32 image) {
+    for (int i=0;image && i<3;i++) if (kept[i].image==image) return 1;
+    return 0;
+}
 /* A kept picture must not carry last frame's pixels into widened margins:
  * whatever the game does not paint there again stays black. */
 static void clear_margins(ID3D11DeviceContext *ctx,ID3D11RenderTargetView *target) {
@@ -258,7 +262,8 @@ void rdp_draw(Frame *f) {
     ID3D11DeviceContext_ClearDepthStencilView(ctx,zview,D3D11_CLEAR_DEPTH|D3D11_CLEAR_STENCIL,1,0);
     if (!restore(ctx,f->image)) ID3D11DeviceContext_ClearRenderTargetView(ctx,target,wide_check_clear_rgba());
     else clear_margins(ctx,target);
-    if (!f->count) return;
+    if (g_fcap_on) fcap_begin(f,image_kept(f->image));
+    if (!f->count) { if (g_fcap_on) fcap_present(); return; }
     if (g_wide_check) n64_wide_check(f);
     D3D11_BOX box={0,0,0,f->count*sizeof(Vertex),1,1};
     ID3D11DeviceContext_UpdateSubresource(ctx,(ID3D11Resource *)buf[0],0,&box,f->v,0,0);
@@ -288,7 +293,7 @@ void rdp_draw(Frame *f) {
         ID3D11DeviceContext_OMSetBlendState(ctx,(mode&DEPTH_MASK)?mask_only:(mode&16)?blend:NULL,NULL,UINT32_MAX);
         ID3D11DeviceContext_DrawIndexed(ctx,j-i,i,0);
         if (scene_radar_active && !(mode&DEPTH_MASK)) radar_batch(f,i,j,s);
-        if (g_fcap_on) fcap_rec("\"k\":\"draw\",\"prim\":%u,\"mode\":%u",(j-i)/3,mode);
+        if (g_fcap_on) fcap_draw(f,i,j,mode,&rect);
     }
     keep(ctx,f->image);
     D3D11_RECT full={0,0,(LONG)g_gfx.frame_w,(LONG)g_gfx.frame_h};
@@ -298,4 +303,5 @@ void rdp_draw(Frame *f) {
         (ID3D11Resource *)color,0,DXGI_FORMAT_R8G8B8A8_UNORM);
     gfx_resolve();
     vi_scanout(ctx);
+    if (g_fcap_on) fcap_present();
 }

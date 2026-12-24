@@ -33,8 +33,9 @@ A disk load replays from entry with recorded clock, controller and drive
 observations, suppressing disk writes and audio output. Xbox-2 slots include
 directory results, open errors and short reads so that a renamed cache file
 cannot change the replay. Xbox-1 slots use a different observation format.
-Rebuilding a long
-session can take minutes. The kit checks the full guest memory digest before
+Cache files (partitions 3-5) the session made are made again from the replayed writes, in `hdd\replay`, and take their
+names once the state verifies; a refused load leaves the disk as it was. Saves are left alone. A cache file from before
+the session cannot be remade: without it the load is refused by name. Rebuilding a long session can take minutes. The kit checks the full guest memory digest before
 resuming and returns to the previous game if verification fails. Native
 stacks, handles and graphics resources stay in process. A recording is
 limited to 256 MiB. Active save writes and online play preclude slot changes.

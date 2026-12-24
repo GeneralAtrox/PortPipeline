@@ -376,3 +376,10 @@ void rw_audio(RwState *s)
 }
 
 u64 rw_pcm_frames(void) { return s_mixed; }
+
+void xbp_sound_stats(u32 *gaps, u32 *dropped, u32 *peak, u32 *playing)
+{
+    u32 missing = 0;
+    *gaps = s_out ? audio_out_gaps(s_out, &missing) : 0;
+    *dropped = (u32)s_dropped, *peak = s_peak, *playing = (u32)s_live;
+}

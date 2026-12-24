@@ -55,6 +55,8 @@ void rw_hdd_branch(void);
 void rw_query_drop(unsigned slot);
 void rw_blocks_drop(unsigned slot);
 int rw_hdd_busy(void);
+const char *rw_hdd_settle(void);
+void rw_hdd_rebuilt(int keep);
 int rw_hdd_capture(unsigned slot);
 int rw_hdd_undo(unsigned slot);
 int rw_hdd_restore(unsigned slot);

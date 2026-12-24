@@ -45,7 +45,9 @@ static inline void xl_end(int part, u64 began)
     if (xbp_late_on) xbp_late_acc[part] += ticks;
     if (part == XL_FILE) hitch_add(HT_FILE, ticks);
     else if (part == XL_AUDIO) hitch_add(HT_AUDIO, ticks);
-    else if (part <= XL_SHADER) hitch_add(HT_GPU, ticks);
+    else if (part == XL_SHADER) hitch_add(HT_SHADER, ticks);
+    else if (part <= XL_TEX_UPDATE) hitch_add(HT_TEX_UPLOAD, ticks);
+    else if (part == XL_BUFFER) hitch_add(HT_GPU, ticks);
 }
 
 /* Time I/O and mixes even without a trace file. Leave the hot per-draw

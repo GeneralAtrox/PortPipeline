@@ -189,7 +189,7 @@ int port_main(int argc, char **argv)
 #ifdef GC_LUA_MODS
     if (!port_addon_register(&lua_mods)) return 2;
 #endif
-    host_set_args(argc, argv);
+    host_set_args(argc, argv), gc_telemetry_begin();
     for (int i = 1, used; i < argc; i += used) {
         const char *o = argv[i], *v = i + 1 < argc ? argv[i + 1] : NULL;
         used = gc_snapshot_option(o, v);

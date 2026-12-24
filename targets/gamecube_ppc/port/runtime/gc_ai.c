@@ -45,7 +45,7 @@ static void open_outputs(void)
     s_rate = gc_reg(0x6C00u, 4) >> 6 & 1u ? 32000u : 48000u;
     if (wav && !s_wav && !fopen_s(&s_wav, wav, "wb")) wav_header(0);
     const char *driver = getenv("SDL_AUDIO_DRIVER");
-    int test_output = driver && !strcmp(driver, "dummy") && gc_rewind_live_test;
+    int test_output = driver && !strcmp(driver, "dummy"); /* a headless run asks for a silent device, so a scene bundle has its sound */
     if ((!g_gfx.headless || test_output) && !s_out && (s_out = audio_out_open(s_rate)) != NULL) audio_out_start(s_out);
 }
 
@@ -177,6 +177,11 @@ u32 gc_ai_blocks_left(void)
     u64 now = gc_timebase();
     if (!s_on || !s_len_tb || (s64)(s_due - now) <= 0) return 0;
     return (u32)((s_due - now) * s_blocks / s_len_tb);
+}
+
+void gc_ai_stats(u32 *gaps, u32 *skips, u32 *dropped)
+{
+    *gaps = s_out ? audio_out_gaps(s_out, NULL) : 0u, *skips = s_skips, *dropped = s_dropped;
 }
 
 void gc_ai_report(void)

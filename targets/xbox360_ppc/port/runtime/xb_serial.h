@@ -1,4 +1,4 @@
-/* xb_imports.c (one translation unit with it): XB_SERIAL=1, with XB_CHECK_CLOCK=1 on a headless --fixed-clock check run only.
+/* xb_imports.c (one translation unit with it): XB_SERIAL=1, on a headless --fixed-clock run (xb_check_clock.h) only.
  *
  * Every host thread that runs guest code or changes guest memory (the game's threads, the entry thread, the audio and display
  * clocks, the XMA decoder) takes turns, one at a time, in a fixed order, so two runs see the same interleaving. Without it each
@@ -7,7 +7,7 @@
  *
  * Each guest thread stays a host thread (its own stack, TLS and processor block). A baton passes between them:
  * - at the guest call safe point, every SERIAL_SLICE dispatched calls (xb_call.c calls xb_thread_safe_point on each one while
- *   xb_suspends is raised, which XB_CHECK_CLOCK does for the whole run),
+ *   xb_suspends is raised, which the check clock does for the whole run),
  * - where a wait, sleep, critical section, spin lock, suspension or the audio, display or XMA clock would block on the host.
  * The next holder is the next live slot in creation order. A blocked thread, given its turn, probes its objects with a zero
  * timeout (only the holder runs, so the answer is the same in every run) and passes the baton on if still blocked. When every

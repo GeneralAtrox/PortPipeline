@@ -33,6 +33,7 @@ extern int sat_peek_n; /* sat_vdp.c */
 extern u32 sat_vwatch_lo, sat_vwatch_hi, sat_vwatch_vb; /* sat_vdp.c */
 extern u32 sat_layer_mask; /* sat_vdp2.c */
 void sat_v1_mode(int scan, int y0, int y1); /* sat_vdp1.c: a walk's rows; scan: only find the lettering (sat_text.c) */
+u32 sat_v1_commands(void);     /* the commands of the last list run */
 int sat_v1_run(u8 *fb);         /* sat_vdp1_list.c: the same into fb; returns the number of commands */
 u8 *sat_v1_draw_fb(void);       /* sat_vdp.c: the framebuffer VDP1 draws into / the CPU sees */
 const u8 *sat_v1_display_fb(void); /* the one VDP2 shows */

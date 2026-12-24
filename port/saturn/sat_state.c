@@ -140,6 +140,8 @@ static int sat_state_save(SaveStateOut *o)
     sat_scu_timer0_state(&io);
     if (!save_state_end(o) || !save_state_begin(o, "SCUDSP", 1)) return 0;
     sat_scu_dsp_state(&io);
+    if (!save_state_end(o) || !save_state_begin(o, "BLANK", 1)) return 0;
+    sat_blank_state(&io); /* its own block: a state without it (older) loads with no VBlank-out pending (sat_blank.c) */
     return save_state_end(o) && save_state_block(o, "WRAMH", 1, sat_ram_h(), SAT_WRAM_SIZE) &&
            save_state_block(o, "WRAML", 1, sat_ram_l(), SAT_WRAM_SIZE) && save_state_begin(o, "VDP1", 1) &&
            save_state_put(o, sat_v1_vram, sizeof sat_v1_vram) && save_state_put(o, sat_v1_fb, sizeof sat_v1_fb) &&
@@ -174,8 +176,8 @@ static int sat_state_load(const SaveStateIn *in)
     u32 dsp_len = 0;
     const u8 *dsp_block = save_state_find(in, "SCUDSP", 1, &dsp_len);
     if (dsp_block && dsp_len != measure(sat_scu_dsp_state)) return 0;
-    const u8 *b[5], *sh2, *dev, *timer0;
-    u32 len, sh2_len, dev_len, timer0_len, d, pend = measure(pend_visit);
+    const u8 *b[5], *sh2, *dev, *timer0, *blank;
+    u32 len, sh2_len, dev_len, timer0_len, d, pend = measure(pend_visit), blank_len;
     u32 fixed = measure(sat_call_state) - ((u32)g_cpu[MASTER].depth + 1u) * SAT_ST_FRAME;
     if (!g_at_point) return 0;
     for (unsigned i = 0; i < 5; i++) {
@@ -188,6 +190,8 @@ static int sat_state_load(const SaveStateIn *in)
     if (timer0 && timer0_len != sizeof timer0_initial) return 0;
     sh2 = save_state_find(in, "SH2", 2, &sh2_len);
     if (!sh2 || sh2_len < pend + 4u) return 0;
+    blank = save_state_find(in, "BLANK", 1, &blank_len);
+    if (blank && blank_len != measure(sat_blank_state)) return 0;
     memcpy(&d, sh2 + pend, 4);
     if (d < 1u || d > MAXDEPTH || sh2_len != pend + fixed + (d + 1u) * SAT_ST_FRAME) return 0;
 
@@ -218,6 +222,11 @@ static int sat_state_load(const SaveStateIn *in)
         SatSt io = {ST_LOAD, NULL, sh2, 0, sh2_len};
         pend_visit(&io), sat_call_state(&io);
     }
+    if (blank) {
+        SatSt io = {ST_LOAD, NULL, blank, 0, blank_len};
+        sat_blank_state(&io);
+    }
+    sat_blank_loaded(blank != NULL);
     if (addons) {
         SatSt io = {ST_LOAD, NULL, addons, 0, addon_len};
         addon_visit(&io);

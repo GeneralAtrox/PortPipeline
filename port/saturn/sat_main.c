@@ -39,6 +39,7 @@
 #include <string.h>
 #include <windows.h>
 #include "sat.h"
+#include "lockstep_vb.h"
 #include "sat_sys.h"
 #include "sat_cd.h"
 #include "sat_disc.h"
@@ -95,6 +96,7 @@ void port_exit(const char *why, int code)
     sat_game_end();
     sat_level_end();
     sat_menus_end();
+    lsv_close(); /* the lockstep trace and coverage (base/lockstep_vb.c) */
     play_stats_report();
     work_count_report();
     game_log_end(end_words(why, code), code, code != 0);
@@ -184,9 +186,14 @@ static int kit_option(const char *a, const char *v, KitRun *r)
         sat_perf_sample(1);
         return 1;
     }
+    if (!strcmp(a, "--allow-stubs")) {
+        sat_stubs_allow();
+        return 1;
+    }
     if (!v) return 0;
     if (!strcmp(a, "--frames")) g_max_frames = (u32)atoi(v);
     else if (!strcmp(a, "--vblank-wait")) sat_set_vblank_wait(strcmp(v, "off") != 0);
+    else if (!strcmp(a, "--vblank-out")) sat_blank_option(v); /* apart (default) or together (sat_blank.c) */
     else if (!strcmp(a, "--vwatch")) {
         char *e;
         sat_vwatch_lo = (u32)strtoul(v, &e, 16);
@@ -271,7 +278,8 @@ int port_main(int argc, char **argv)
     port_utf8_argv(&original);
     if (!MOD_REGISTER()) return 2;
     if (!sat_stems_begin() || !sat_display_register()) return 2;
-    host_set_args(argc, argv);
+    host_set_args(argc, argv), sat_telemetry_begin();
+    sat_lockstep_init(); /* before the options: --lockstep-spec reads guest memory through it */
 #ifdef SAT_FALLBACK_DEFAULT
     sat_fallback_option(SAT_FALLBACK_DEFAULT); /* game.json "fallback": a launcher passes no flags; --fallback still wins */
 #endif
@@ -294,7 +302,7 @@ int port_main(int argc, char **argv)
         } else if (!strcmp(a, "--trace-vb") && i + 2 < argc) { /* VB N */
             sat_set_trace_vb((u32)atoi(argv[i + 1]), (u32)atoi(argv[i + 2]));
             used = 3;
-        } else if ((used = kit_option(a, v, &run)) == 0 && (used = input_option(a, v)) == 0 &&
+        } else if ((used = kit_option(a, v, &run)) == 0 && (used = lsv_option(a, v)) == 0 && (used = input_option(a, v)) == 0 &&
                    (used = session_option(a, v)) == 0 && (used = scene_dump_option(a, v)) == 0 &&
                    (used = game_log_option(a, v)) == 0 && (used = play_stats_option(a, v)) == 0 && (used = work_count_option(a, v)) == 0 &&
                    (used = host_window_option(a, v)) == 0 && (used = sat_video_dump_option(a, v)) == 0 && (used = cpu_present_option(a, v)) == 0 &&

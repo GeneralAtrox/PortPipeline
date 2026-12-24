@@ -88,9 +88,14 @@ void sat_cdda_flush(void)
     InterlockedExchange(&g_cut, (LONG)g_start);
 }
 
+static u32 lost, dry; /* the output full, or empty when the next sector came: a gap in the music (the first of a track counts too) */
+void sat_cdda_stats(u32 *gaps, u32 *lost_sectors, u32 *ran_dry)
+{
+    *gaps = g_out ? audio_out_gaps(g_out, NULL) : 0u, *lost_sectors = lost, *ran_dry = dry;
+}
+
 void sat_cdda_push(const u8 *raw)
 {
-    static u32 lost, dry; /* the output full, or empty when the next sector came: a gap in the music (the first of a track counts too) */
     static s16 fade[SAT_SECTOR / 2];
     u32 tail = (u32)g_tail, used = tail - (u32)InterlockedCompareExchange(&g_head, 0, 0);
     u32 queued = used < tail - g_start ? used : tail - g_start;

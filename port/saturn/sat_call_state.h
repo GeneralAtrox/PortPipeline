@@ -29,7 +29,7 @@ void tc_halt(void)
 void tc_spin(void)
 {
     if (cur == &g_cpu[MASTER]) {
-        g_tt_spin++;
+        sat_tt.spin++, sat_tt.spin_fn[0] = sat_tt_fn(0), sat_tt.spin_fn[1] = sat_tt_fn(1);
         sat_cpu_yield();
         sat_spin();
     } else {

@@ -5,6 +5,8 @@
 #include <stdio.h>
 #include <string.h>
 #include "sat.h"
+#include "lockstep_vb.h"
+#include "console.h"
 #include "sat_sys.h"
 #include "sat_vdp.h"
 #include "sat_gpu.h"
@@ -15,6 +17,7 @@
 u8 sat_v1_vram[0x80000], sat_v1_fb[2][0x40000], sat_v2_vram[0x80000], sat_v2_cram[0x1000];
 u8 sat_v1_reg[0x20], sat_v2_reg[0x200];
 static int g_vblank_flag, g_v1_draw_end, g_fb_swapped, g_manual_pending, g_erase_armed, g_auto_draw;
+static int g_end_later, g_end_held; /* sat_vdp_frame_change: the draw's end interrupt is the caller's to raise later */
 
 enum { FBCR_FCT = 1u, FBCR_FCM = 2u, TVMR_VBE = 8u }; /* FCM set: manual, and FCT says change (1) or erase (0) */
 
@@ -95,10 +98,11 @@ static void v1_start_draw(void)
     sat_v1_draw();
     sat_inb_drawn(sat_v1_draw_fb());
     g_v1_draw_end = 1;
-    sat_scu_raise(13u); /* sprite draw end */
+    if (g_end_later) g_end_held = 1;
+    else sat_scu_raise(13u); /* sprite draw end */
 }
 
-/* the frame change, at the start of the display period. FCM clear: every frame swaps and erases. FCM set: what FBCR
+/* the frame change, at the start of the display period (VBlank-out: sat_blank.c calls it there). FCM clear: every frame swaps and erases. FCM set: what FBCR
  * asked since the last one: FCT set swaps (and with VBE erases the shown framebuffer first), FCT clear erases the shown
  * framebuffer behind the beam, so it is still on the screen for one more picture and is clean when it comes back to be
  * drawn into (SGL's 2-vertical-blank frame writes 2, then 3). PTMR 2 draws the list at a swap and only at a swap. */
@@ -138,11 +142,10 @@ static void v1reg_w(u32 p, u32 s, u32 v)
 
 static u32 v2reg_r(u32 p, u32 s)
 {
-    u32 o = (p - 0x05f80000u) & 0x1ffu, total = 313u, along = 0, line, active, tvmd = get(sat_v2_reg, 0, 2);
+    u32 o = (p - 0x05f80000u) & 0x1ffu, total, along = 0, line, active, tvmd = get(sat_v2_reg, 0, 2);
     if (o == 0x04u || o == 0x08u || o == 0x0au) {
         sat_irq_poll();
-        line = sat_scanline(total, &along);
-        active = ((tvmd >> 4) & 3u) == 0 ? 224u : ((tvmd >> 4) & 3u) == 1 ? 240u : 256u;
+        line = sat_blank_line(&along, &total, &active); /* VCNT is the shown lines' count at VBlank-in (sat_blank.c) */
         if (o == 0x04u) /* TVSTAT: VBLANK bit3, HBLANK bit2, ODD bit1, PAL bit0 */
             return (line >= active ? 8u : 0u) | (along >= 220u ? 4u : 0u) | (((tvmd >> 6) & 3u) >= 2u ? (sat_vblank_count() & 1u) << 1 : 2u) | 1u;
         return o == 0x08u ? (along * 4u) : line; /* HCNT, VCNT */
@@ -226,7 +229,8 @@ void sat_vdp_report(void)
 void sat_vblank_in(void)
 {
     sat_net_vblank();
-    sat_time_trace_vb(); /* --time-trace (sat_call.c) */
+    sat_time_trace_vb(); /* --time-trace (sat_blank.c) */
+    lsv_vblank(); /* the lockstep check's snapshot, as the emulator takes it: before this blank's work (base/lockstep_vb.c) */
     g_vblank_flag = 1;
     sat_perf_vblank();
     sat_sample();
@@ -243,13 +247,20 @@ void sat_vblank_in(void)
         sat_compose();
         sat_screen_make(&pic, &w, &h);
     }
-    v1_frame_change();
+    if (sat_blank_together()) v1_frame_change(); /* the old way: the display period started with the blank */
     sat_cd_frame();
     sat_part_frame();
     sat_scsp_frame();
-    g_vblank_flag = 0;
-    sat_scu_raise(0u); /* VBlank-in */
-    sat_scu_raise(1u); /* VBlank-out */
+    g_vblank_flag = 0; /* VBlank-in, and VBlank-out at its own time: sat_sys.c and sat_blank.c raise them */
+}
+
+/* sat_blank.c, after VBlank-out: VDP1's frame change; 1 if it drew (an automatic draw), whose end interrupt the caller raises */
+int sat_vdp_frame_change(void)
+{
+    g_end_later = 1, g_end_held = 0;
+    v1_frame_change();
+    g_end_later = 0;
+    return g_end_held;
 }
 
 void sat_vdp_init(void)

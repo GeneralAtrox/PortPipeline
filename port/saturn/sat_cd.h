@@ -34,6 +34,7 @@ u32 cdb_actual_size(u32 part, u32 pos, u32 num);  /* bytes */
 void sat_cdda_enable(int on);
 void sat_cdda_flush(void);
 int sat_cdda_playing(void);                     /* sat_cdda.c: a disc track played in the last few blanks */
+void sat_cdda_stats(u32 *gaps, u32 *lost_sectors, u32 *ran_dry); /* since the start */
 void sat_cdda_push(const u8 *raw);                /* one audio sector (2352 bytes) */
 
 /* the data port (0x05818000) */

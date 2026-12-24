@@ -87,15 +87,16 @@ def build(out=None, plant=None):
         (out / "src").mkdir(exist_ok=True)
         (out / "src" / f).write_text(text.replace(old, new), encoding="utf-8")
         srcs = [out / "src" / f if s.name == f else s for s in srcs]
-    deps = srcs + list(KIT.glob("*.h")) + list((KIT / "tools").glob("*.h")) + [TOOL / "port" / "base" / "frame_capture.c"]
+    png = [TOOL / "port" / "base" / f for f in ("frame_capture.c", "zip_mem.c", "zip_deflate.c")]
+    deps = srcs + list(KIT.glob("*.h")) + list((KIT / "tools").glob("*.h")) + png
     if exe.is_file() and exe.stat().st_mtime > max(p.stat().st_mtime for p in deps):
         return exe
     vc = vcvars()
     if not vc:
         raise RuntimeError("no 32-bit Visual Studio environment (VCVARS32 or config.local.json vcvars)")
     inc = [KIT / "tools", KIT, TOOL / "port" / "base", TOOL / "targets" / "saturn_sh2" / "runtime"]
-    cl = ["cl"] + FLAGS + ["/I" + str(i) for i in inc] + [str(s) for s in srcs] + [str(TOOL / "port" / "base" / "frame_capture.c"),
-                                                                                 "/Fo" + str(out) + "\\", "/Fe" + str(exe), "/link", "user32.lib", "kernel32.lib", "d3d11.lib"]
+    cl = ["cl"] + FLAGS + ["/I" + str(i) for i in inc] + [str(s) for s in srcs + png] + [
+        "/Fo" + str(out) + "\\", "/Fe" + str(exe), "/link", "user32.lib", "kernel32.lib", "d3d11.lib"]
     bat = out / "build.bat"
     bat.write_text(f'@echo off\r\ncall "{vc[0]}" {" ".join(vc[1])} >nul\r\nif errorlevel 1 exit /b 1\r\n{subprocess.list2cmdline(cl)}\r\n', encoding="ascii")
     r = subprocess.run(["cmd", "/c", str(bat)], capture_output=True, text=True, timeout=600)

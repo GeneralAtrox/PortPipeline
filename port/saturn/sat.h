@@ -23,6 +23,7 @@ void sat_map(u32 lo, u32 hi, const char *name, SatRead rd, SatWrite wr); /* phys
 void sat_map_regs(u32 lo, u32 hi, const char *name); /* a plain register file that logs each first access */
 u8 *sat_ram_h(void);
 u8 *sat_ram_l(void);
+void sat_lockstep_init(void); /* console_sat.c: the lockstep check's guest memory (base/lockstep_vb.c) */
 void sat_load(u32 addr, const u8 *data, u32 size); /* into work RAM (high or low) */
 u32 sat_dma_rd32(u32 addr);                         /* a word read by the SCU's DMA: not a CPU's poll */
 u32 sat_peek32(u32 addr);                           /* a word without side effects (RAM only, else 0) */
@@ -91,6 +92,7 @@ int sat_pr_took(void);                            /* the function just called di
 u32 sat_call(u32 sp, u32 addr, u32 a0, u32 a1, u32 a2, u32 a3); /* runs a guest function on a stack at sp */
 u32 sat_call_here(u32 addr, u32 level);                         /* an interrupt handler on a fresh frame, registers kept */
 void sat_stub_report(void);
+void sat_stubs_allow(void); /* --allow-stubs: a call with no translated function returns 0 instead of ending the run */
 /* sat_interp.c: the SH-2 interpreter fallback (--fallback on|off; on in the onboard tool's boot runs; else game.json "fallback", off) */
 extern int sat_fallback_on;
 void sat_fallback_option(const char *value);

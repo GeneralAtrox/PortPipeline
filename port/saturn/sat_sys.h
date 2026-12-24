@@ -7,6 +7,25 @@
 u32 sat_vblank_count(void);          /* vertical blanks since boot */
 u32 sat_scanline(u32 total, u32 *along); /* the raster position from the real clock */
 void sat_idle_ask(void);             /* a question that only time answers: enough of them in a frame is a wait */
+void sat_sys_blank_why(u32 *polls, int *spun); /* --time-trace: what brought the last blank */
+/* sat_blank.c: the blanking period's edges (VBlank-in, VBlank-out at its own line) and the interrupts' delivery */
+void sat_blank_option(const char *value);      /* --vblank-out apart (default) | together (the old way) */
+/* --time-trace (sat_blank.c): what brought each blank; sat_call.c counts the polls and spins, and the waiting function */
+typedef struct { int on; u32 spin, callpoll, hint, busy, calls_vb, spin_fn[2]; } SatTimeTrace;
+extern SatTimeTrace sat_tt;
+u32 sat_tt_fn(int up); /* the master's running function (0) or its caller (1) */
+u32 sat_blank_line(u32 *along, u32 *total, u32 *shown); /* the raster: line, along it, the frame's lines, the shown */
+void sat_blank_in(long long at, long long period);      /* sat_sys.c raises a VBlank-in at the machine's time at */
+void sat_blank_poll(long long now, u32 polls); /* each safe point: the VBlank-out when due; polls: safe points since the blank */
+void sat_blank_timer0(long long into, long long period, u32 polls); /* each safe point: SCU Timer 0, into a frame from its blank */
+long long sat_blank_until(long long next);     /* sat_spin: the time a wait goes to */
+int sat_blank_skip(void);                      /* a run that does not wait: the pending VBlank-out at once */
+void sat_irq_deliver(void);                    /* pending SCU interrupts the mask allows */
+int sat_blank_together(void);                  /* VBlank-out comes with VBlank-in (the old way, --det, an older recording) */
+int sat_vdp_frame_change(void);                /* sat_vdp.c: VDP1's frame change after VBlank-out; 1: it drew */
+void sat_blank_state(SatSt *io);               /* sat_state.c: the BLANK block */
+void sat_blank_loaded(int had_block);
+int sat_sys_clock_kept(int kind);              /* a real-clock recording keeps (or its replay gives) this CLOCK stream */
 void sat_spin(void);                 /* tc_spin: let the machine advance to the next vertical blank */
 void sat_wait_poll(void);            /* sat_call.c, a flag wait: sat_irq_poll (fast forward as fast as it goes: no wait) */
 u32 sat_sys_hz(void);                /* the frame rate */
@@ -20,6 +39,7 @@ u64 sat_clock_ticks(u32 rate);        /* time since start-up in 1/rate second */
 long long sat_sys_now(void);
 u32 sat_sys_kept(int kind, u32 v); /* a value read from the real clock: kept in a real-clock recording, the recorded one in its replay */
 u32 sat_sys_speed(void);
+void sat_telemetry_begin(void); /* console_sat.c */
 long long sat_sys_qpc(void);  /* the computer's clock (QueryPerformanceCounter ticks), and its ticks a second */
 long long sat_sys_qpf(void);
 void sat_sys_hold(long long began, unsigned ms); /* sat_cd.c: hold the picture until ms after began (sat_sys_qpc), unseen by the machine */

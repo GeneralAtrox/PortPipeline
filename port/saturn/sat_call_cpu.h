@@ -58,29 +58,31 @@ static const SatFn *find(u32 addr)
     return &sat_fns[first];
 }
 
-/* --time-trace on: a line per vertical blank with what drives the fixed clock's blanks (sat_sys.c sat_irq_poll: a spin is
- * a blank at once; the call count's, bus reads' and wait hints' polls count towards one), so two runs can be lined up and
- * the first blank whose time differs found */
-static int g_tt;
-static u32 g_tt_spin, g_tt_callpoll, g_tt_hint, g_tt_busy, g_tt_calls_vb;
-/* "on", or "calls:VB": also a line per counted call (its target and return address) in blank VB */
-void sat_time_trace_option(const char *v)
-{
-    g_tt = v && (!strcmp(v, "on") || !strncmp(v, "calls:", 6));
-    g_tt_calls_vb = v && !strncmp(v, "calls:", 6) ? (u32)strtoul(v + 6, NULL, 10) : 0u;
-}
-void sat_time_trace_vb(void)
-{
-    if (g_tt)
-        port_log("time vb %u steps %llu calls %u %u reads %u spins %u callpolls %u hints %u busy %u\n", sat_vblank_count(),
-                 (unsigned long long)sat_steps, g_cpu[MASTER].calls, g_cpu[SLAVE].calls, sat_mem_reads(), g_tt_spin, g_tt_callpoll,
-                 g_tt_hint, g_tt_busy);
-}
-
 SatCpu *sat_cpu_cur(void) { return cur; }
 const SatFn *sat_find_fn(u32 addr) { return find(addr); }
 
-static void stub_why(u32 addr, const char *why)
+/* A call with nothing to run for it ends the run (exit code 3), as port_stub.c's does on the Dreamcast, unless it is for
+ * bring-up (--allow-stubs) or game.json "saturn" allow_stubs has the address: then it is logged once and returns 0. */
+#include "sat_game.h"
+#ifndef SAT_ALLOW_STUBS
+#define SAT_ALLOW_STUBS
+#endif
+static int g_allow_stubs;
+void sat_stubs_allow(void) { g_allow_stubs = 1; }
+
+static void stub_stop(u32 addr, const char *what)
+{
+    static const u32 allowed[] = {SAT_ALLOW_STUBS 0u};
+    char end[64];
+    if (!addr || g_allow_stubs) return; /* a null pointer is logged and returns 0, as before */
+    for (int i = 0; allowed[i]; i++)
+        if (allowed[i] == addr) return;
+    snprintf(end, sizeof end, "%s: %08x", what, addr);
+    port_log("%s\n", end);
+    port_exit(end, 3);
+}
+
+static void stub_why(u32 addr, const char *why, const char *what)
 {
     for (int i = 0; i < g_nstub; i++)
         if (g_stub_seen[i] == addr) return;
@@ -93,9 +95,10 @@ static void stub_why(u32 addr, const char *why)
                  sat_peek32(sh4_r(9) - 4u));
         sat_where();
     }
+    stub_stop(addr, what);
 }
 
-static void stub_named(u32 addr) { stub_why(addr, "no translated function"); }
+static void stub_named(u32 addr) { stub_why(addr, "no translated function", "FATAL MISSING DISPATCH"); }
 
 /* The guard gen_saturn.py --guard puts at the start of a translation of code the game loads at run time (Dragon Force's
  * /0 carries code that runs at 00210000 in work RAM low; DF.BIN and FIELD0..7.BIN load over /0 at 06010000): the translation is
@@ -129,7 +132,7 @@ u32 sat_absent(u32 addr)
         for (int i = 0; i < 4; i++) a.r[i] = cur->r[4 + i], a.rlo[i] = cur->in_r[i];
         return sat_interp_marked((u32)(cur - g_cpu), cur->depth, addr, sat_entry_sp, &a, 0); /* the rest of this frame */
     }
-    stub_why(addr, "no matching translation (the code there is not the code translated)");
+    stub_why(addr, "no matching translation (the code there is not the code translated)", "FATAL STUB");
     return 0;
 }
 
@@ -170,7 +173,7 @@ void sat_poll_hint(u32 every)
     if (++cur->hint >= every) {
         cur->hint = 0;
         if (cur == &g_cpu[MASTER]) {
-            g_tt_hint++;
+            sat_tt.hint++;
             sat_perf_poll();
             sat_wait_poll(); /* the flag may be one the vertical-blank handler sets */
         }
@@ -189,7 +192,7 @@ void sat_busy_poll(void)
         g_slave_run = 0;
     }
     if (cur == &g_cpu[MASTER]) {
-        g_tt_busy++;
+        sat_tt.busy++;
         sat_perf_poll();
         sat_wait_poll();
     }

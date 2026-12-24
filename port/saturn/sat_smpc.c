@@ -15,6 +15,8 @@
 #include <string.h>
 #include <time.h>
 #include "sat.h"
+#include "lockstep_vb.h"
+#include "console.h"
 #include "sat_game.h"  /* SAT_SMPC_HARDWARE: the game.json switch */
 #include "sat_sys.h"
 #include "session.h"
@@ -90,6 +92,13 @@ static void intback_status(void)
 {
     time_t s = sat_net_on() ? 852076800 : g_clock0 + (g_clock_on ? (time_t)(sat_vblank_count() / sat_sys_hz()) : 0);
     struct tm t;
+    HostTime h;
+    if (console_lockstep_time(&h)) { /* the lockstep check: the emulator frame's clock (base/lockstep_vb.c) */
+        struct tm e = {0};
+        e.tm_year = h.year - 1900, e.tm_mon = h.month - 1, e.tm_mday = h.day;
+        e.tm_hour = h.hour, e.tm_min = h.minute, e.tm_sec = h.second;
+        s = _mkgmtime(&e);
+    }
     gmtime_s(&t, &s);
     memset(g_reg + 0x20, 0, 0x40);
     g_reg[OREG(0)] = 0x80; /* SETTIME not done */

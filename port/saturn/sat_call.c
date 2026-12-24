@@ -203,13 +203,13 @@ static int hook_menus(u32 fn, const TcArgs **a, TcArgs *tmp, u32 *r) { int d; g_
 static void call_tick(u32 target, u32 ret)
 {
     SatCpu *c = cur;
-    if (g_tt_calls_vb && sat_vblank_count() == g_tt_calls_vb)
+    if (sat_tt.calls_vb && sat_vblank_count() == sat_tt.calls_vb)
         port_log("tick %s %08x ret %08x depth %d reads %u steps %llu\n", c == &g_cpu[SLAVE] ? "S" : "M", target, ret, c->depth,
                  sat_mem_reads(), (unsigned long long)sat_steps);
     if ((++c->calls & 0xfffu) == 0) {
         if (c == &g_cpu[SLAVE] && g_slave_run && g_slave_budget) g_slave_budget = g_slave_budget > 4096u ? g_slave_budget - 4096u : 0;
         else {
-            if (c == &g_cpu[MASTER]) g_tt_callpoll++, sat_irq_poll();
+            if (c == &g_cpu[MASTER]) sat_tt.callpoll++, sat_irq_poll();
             sat_cpu_yield();
         }
     }

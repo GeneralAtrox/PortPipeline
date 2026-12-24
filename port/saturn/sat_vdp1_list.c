@@ -88,6 +88,9 @@ static int walk(int pass, int dump)
 }
 
 /* Runs the list from the top of VRAM into fb. Returns the number of commands. */
+static volatile long s_commands;
+u32 sat_v1_commands(void) { return (u32)s_commands; }
+
 int sat_v1_run(u8 *fb)
 {
     int dump = sat_v1_dump_every && sat_vblank_count() % sat_v1_dump_every == 0 && sat_v1_first_band();
@@ -96,11 +99,11 @@ int sat_v1_run(u8 *fb)
         sat_v1_begin(fb);
         (void)walk(SHADOWS, 0);
         sat_v1_begin(fb);
-        return walk(REST, dump);
+        return s_commands = walk(REST, dump);
     }
 #endif
     sat_v1_begin(fb);
-    return walk(ALL, dump);
+    return s_commands = walk(ALL, dump);
 }
 
 static int g_v1_bands = 1; /* --v1-bands on|off */

@@ -76,6 +76,7 @@ void sat_fcap_v2(u32 ww, u32 h)
             p[0] = (u8)(c >> 16), p[1] = (u8)(c >> 8), p[2] = (u8)c, p[3] = 255;
         }
     png = fcap_png("pass_001", ww, h, sat_fcap_rgba, ww * 4u);
+    fcap_final_rgba(ww, h, sat_fcap_rgba, ww * 4u);
     sat_fcap_stats(st, sizeof st, sat_fcap_rgba, ww, h);
     fcap_rec("\"k\":\"copy\",\"pass_id\":1,\"kind\":\"present\",\"src\":\"vdp2_frame\",\"src_box\":[0,0,%u,%u],\"dst_png\":\"%s\",%s", ww, h, png ? "pass_001.png" : "", st);
     fcap_rec("\"k\":\"present\",\"pass_id\":1,\"width\":%u,\"height\":%u", ww, h);

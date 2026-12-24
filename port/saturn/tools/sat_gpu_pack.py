@@ -106,7 +106,7 @@ def write_pack(p, folder):
 
 
 def read_png(path):
-    """(w, h, rows of RGBA bytes) of a PNG whose rows all use filter 0 (frame_capture.c's writer)."""
+    """(w, h, rows of RGBA bytes) of a PNG as frame_capture.c writes it: row filters none, left and up."""
     data = pathlib.Path(path).read_bytes()
     if data[:8] != b"\x89PNG\r\n\x1a\n":
         raise ValueError(f"{path} is not a PNG")
@@ -122,9 +122,19 @@ def read_png(path):
             idat += body
         at += 12 + n
     raw, row = zlib.decompress(idat), w * 4 + 1
-    if any(raw[y * row] for y in range(h)):
-        raise ValueError(f"{path}: a row with a filter other than 0")
-    return w, h, [raw[y * row + 1:(y + 1) * row] for y in range(h)]
+    rows, above = [], bytes(w * 4)
+    for y in range(h):
+        kind, line = raw[y * row], bytearray(raw[y * row + 1:(y + 1) * row])
+        if kind == 1:
+            for x in range(4, len(line)):
+                line[x] = (line[x] + line[x - 4]) & 255
+        elif kind == 2:
+            line = bytearray((a + b) & 255 for a, b in zip(line, above))
+        elif kind:
+            raise ValueError(f"{path}: a row with filter {kind}")
+        above = bytes(line)
+        rows.append(above)
+    return w, h, rows
 
 
 class V1List:

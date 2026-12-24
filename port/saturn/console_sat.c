@@ -10,6 +10,7 @@
 #include "sat_sys.h"
 #include "sat_vdp.h"
 #include "sat_disc.h"
+#include "sat_scsp.h"
 #include "sat_cd.h"
 #include "sat_part.h"
 const PortMenuItem *sat_level_menu(void); /* sat_level.c */
@@ -23,6 +24,7 @@ const PortMenuItem *sat_logos_menu(void); /* sat_logos.c */
 #include "present_cpu.h"
 #include "sat_gpu.h"
 #include "sat_display.h"
+#include "lockstep_vb.h"
 
 #define SAT_CONSOLE_FLAGS (PORT_CONSOLE_FPSCAP | PORT_CONSOLE_ONLINE | PORT_CONSOLE_SPEED | PORT_CONSOLE_FCAP | PORT_CONSOLE_STEP_LITE) /* online play (sat_net.c): the Online menu */
 const PortConsole port_console = {"saturn", "Saturn", SAT_GAME_NAME, "saturn kit 1", 320u, 224u, SAT_FRAME_HZ, SAT_CONSOLE_FLAGS};
@@ -60,6 +62,17 @@ void console_scene_extra(struct Json *j)
            r2[2], r2[3], (sat_v2_reg[0x0e] << 8) | sat_v2_reg[0x0f], (sat_v2_reg[0x10] << 8) | sat_v2_reg[0x11]);
     json_f(j, ",\n    \"frame\": {\"width\": %u, \"height\": %u, \"vblank\": %u}", sat_frame_w, sat_frame_h, sat_vblank_count());
 }
+
+/* A frame's live numbers (base/console.h): the VDP1's list, the SCSP's slots and the disc music. */
+static void telemetry(ConsoleTelemetry *t, struct Json *x)
+{
+    u32 gaps, lost, dry;
+    sat_cdda_stats(&gaps, &lost, &dry);
+    t->underruns = gaps;
+    json_f(x, ",\"vdp1\":{\"commands\":%u,\"gpu_commands\":%u},\"scsp\":{\"voices\":%u},\"cdda\":{\"gaps\":%u,\"lost\":%u,\"dry\":%u}",
+           sat_v1_commands(), sat_v1g_cmds, sat_mix_active(), gaps, lost, dry);
+}
+void sat_telemetry_begin(void) { console_telemetry = telemetry; }
 
 void console_replay_args(struct Json *j, int after)
 {
@@ -152,20 +165,34 @@ int console_poke(u32 addr, u8 value)
     return 1;
 }
 
-/* ---- the answer-key emulator: none for the Saturn ---- */
-int console_lockstep_pad(HostPad *pad)
+/* ---- the answer-key emulator (base/lockstep_vb.c; tools/lockstep_bizhawk.py plays BizHawk, Mednafen's Saturn core):
+ * the watch list reads work RAM high (either mirror, 0x06/0x07 and their cache-through 0x26/0x27) and low as the SH-2
+ * does, big-endian; the pads and the SMPC's clock come from the paired emulator frame. No timer: the game counts its
+ * own frames. ---- */
+static u8 *ls_at(u32 a)
 {
-    (void)pad;
-    return 0;
+    u32 p = a & 0x1fffffffu;
+    if (a & 3u) return NULL;
+    if (p >> 24 == 6u || p >> 24 == 7u) return sat_ram_h() + (p & (SAT_WRAM_SIZE - 1u));
+    if (p - SAT_WRAM_L_BASE < SAT_WRAM_SIZE) return sat_ram_l() + (p - SAT_WRAM_L_BASE);
+    return NULL;
 }
+static int ls_word(u32 a, u32 *w)
+{
+    const u8 *p = ls_at(a);
+    if (!p) return 0;
+    *w = (u32)p[0] << 24 | (u32)p[1] << 16 | (u32)p[2] << 8 | p[3];
+    return 1;
+}
+static volatile u32 *ls_host(u32 a) { return (volatile u32 *)ls_at(a); }
+static const LsMem k_ls_mem = {ls_word, ls_host, NULL, NULL};
+void sat_lockstep_init(void) { lsv_init(&k_ls_mem); }
+
+int console_lockstep_pad(HostPad *pad) { return lsv_pad(pad); }
 
 s32 console_lockstep_timer(s32 live) { return live; }
 
-int console_lockstep_time(HostTime *t)
-{
-    (void)t;
-    return 0;
-}
+int console_lockstep_time(HostTime *t) { return lsv_time(t); }
 
 /* ---- the menu bar: Display > Fast disc loads (sat_cd.c), Native movie player (sat_movie.c) for a game that names its
  * movie routine, Shadows for a game that names its floor shadows

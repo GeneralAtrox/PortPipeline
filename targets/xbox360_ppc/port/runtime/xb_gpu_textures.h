@@ -49,8 +49,8 @@ XbHostTex *xb_gpu_tex(u64 key, unsigned w, unsigned h, int format, int target, i
     } else if (w == h) {
         w = h = square_texels((float)w);
     } else {   /* every other target follows the same scale: bind_targets scales every viewport, and Too Human's post passes draw into 320x180 and
-                * 162x162 targets with viewports their own size. Kept at the game's size, the picture came out in their top-left quarter (MAGNUS
-                * headless at scale 0.5, 2026-11-06) */
+                * 162x162 targets with viewports their own size. Kept at the game's size, the picture came out in their top-left quarter
+                * (headless at scale 0.5, 2026-11-06) */
         w = scaled_texels((float)w, s_scale);
         h = scaled_texels((float)h, s_scale_y);
     }

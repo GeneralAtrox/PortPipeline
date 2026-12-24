@@ -226,7 +226,7 @@ Both merge gates check each section’s source fingerprint. See [TOOLS.md](TOOLS
 
 ## targets/xbox360_ppc (400 files)
 
-<!-- d2e9ac04e7002374 -->
+<!-- c5c335f9d0fc43f4 -->
 - `targets/xbox360_ppc/hooks.py` (64) Xbox 360 hooks (core/target_hooks) `run_check, build_sandbox`
 - `targets/xbox360_ppc/translate.py` (90) DP's translator contract `main, summaries_ready`
 - `targets/xbox360_ppc/ghidra_scripts/TcCatalog.java` (178) Writes a JSON catalog of every function with difficulty features `TcCatalog, readString`

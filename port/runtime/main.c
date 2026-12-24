@@ -301,7 +301,7 @@ static int start_main(int argc, char **argv)
 {
     const char *image = NULL, *log = "port.log", *fsca = NULL, *dump = NULL, *must = NULL;
     int retail = 0;
-    host_set_args(argc, argv);
+    host_set_args(argc, argv), dc_telemetry_begin();
     audio_stems_begin();
     if (!dc_addons_register()) return PORT_EXIT_FAILED;
     for (int i = 1, used; i < argc; i += used) {
@@ -327,6 +327,7 @@ static int start_main(int argc, char **argv)
         else if (!strcmp(a, "--check-fsca") && v) fsca = v;
         else if (!strcmp(a, "--dump-boot") && v) dump = v;
         else if (!strcmp(a, "--must-work") && v) must = v;
+        else if (!strcmp(a, "--allow-stubs")) port_stubs_allow(), used = 1;
         else if (!strcmp(a, "--fixed-clock") && v) host_set_fixed_clock(atoi(v) != 0);
         else if (!strcmp(a, "--fast-until") && v) {
             host_set_fixed_clock(1);

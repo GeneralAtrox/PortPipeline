@@ -5,7 +5,8 @@
  * the kit waits for. Slot 0 runs when kmRender has drawn (Kamui calls it last in its end-of-render interrupt) and
  * slot 3 when kmCreateTextureSurface finds texture memory full (Kamui calls it when the allocator returns 3). Fog
  * and the background plane go to pvr/ in the hardware's own terms, as does the palette (pvr/pvr_pal.c, which Kamui 1
- * feeds the same way).
+ * feeds the same way). The fatal error callback, the scan line interrupt and the latency and filter choices are kept or
+ * answered here: the port has no renderer that can fail, no line interrupt to move and no video encoder.
  *
  * Needs from the game's headers: KmCallbackFunc (void (*)(void *)), KmVersionInfo (12 bytes) and the function
  * names below as the game's registry has them (the Km_* ones are registry names for library functions with no SDK
@@ -17,6 +18,7 @@
 
 #define SLOT_RENDER_DONE 0
 #define SLOT_TEXTURE_FULL 3
+#define SLOT_WAIT_VSYNC 7 /* kmSetWaitVsyncCallback: runs while Kamui itself spins for the blank; the kit's wait does not spin */
 #define SLOT_VBLANK 8
 #define SLOT_LINES 11
 #define FOG_ENTRIES 128u
@@ -28,8 +30,12 @@
 #define LINE_MODES 5u
 #define PALETTE_MODES 4u /* kmSetPaletteMode: ARGB1555, RGB565, ARGB4444, ARGB8888 */
 #define PALETTE_ENTRIES 1024u
+#define US_PER_FRAME (1000000u / PORT_VBLANK_HZ)
 
 static KmCallbackFunc g_lines_fn;
+static KmCallbackFunc g_wait_fn, g_fatal_fn; /* kept, never called: see kmSetFatalErrorCallback and SLOT_WAIT_VSYNC */
+static void *g_wait_arg, *g_fatal_arg;
+static s32 g_hsync_line;
 static KmCallbackFunc g_slot_fn[SLOT_TEXTURE_FULL + 1];
 static void *g_slot_arg[SLOT_TEXTURE_FULL + 1];
 static u32 g_palette_mode;
@@ -83,9 +89,66 @@ s32 Km_SetCallback(s32 slot, KmCallbackFunc func, void *arg)
     } else if (slot == SLOT_RENDER_DONE || slot == SLOT_TEXTURE_FULL) {
         g_slot_fn[slot] = func;
         g_slot_arg[slot] = arg;
+    } else if (slot == SLOT_WAIT_VSYNC) {
+        g_wait_fn = func;
+        g_wait_arg = arg;
     } else if (func) {
         pvr_todo("kamui2: Km_SetCallback slot %d", slot);
     }
+    return K2_OK;
+}
+
+/* The same line-count callback under the SDK's name (it extends a PAL mode's lines). */
+s32 kmSetPALEXTCallback(KmCallbackFunc func, void *arg)
+{
+    (void)arg; /* Kamui passes its own {mode, line mode} words, never this */
+    return Km_SetCallback11(func);
+}
+
+/* Kamui calls it with its own error word when a render or a DMA times out. Rendering is synchronous here and cannot
+ * time out, so the callback is kept and never called. */
+s32 kmSetFatalErrorCallback(KmCallbackFunc func, void *arg)
+{
+    g_fatal_fn = func;
+    g_fatal_arg = arg;
+    return K2_OK;
+}
+
+/* The scan line of the horizontal interrupt (SPG_HBLANK_INT). The port raises no line interrupt. */
+s32 kmSetHSyncLine(s32 line)
+{
+    g_hsync_line = line;
+    return K2_OK;
+}
+
+/* The line the beam would be on: the time since the last vertical blank, as a share of the frame's lines. */
+s32 kmGetCurrentScanline(s32 *scanline)
+{
+    u32 us = (u32)(port_guest_ticks(1000000u) % US_PER_FRAME);
+    if (scanline) *scanline = (s32)(us * g_frame_lines / US_PER_FRAME);
+    return K2_OK;
+}
+
+/* The video encoder's dither and flicker filter: the kit's window has neither. */
+s32 kmChangeDisplayFilterMode(s32 dither, s32 antiAlias)
+{
+    (void)dither;
+    (void)antiAlias;
+    return K2_OK;
+}
+
+/* How many frames Kamui queues between the game and the screen. The kit draws the scene inside kmRender. */
+s32 kmChangeLatencyModel(s32 latencyModel, s32 bufferModel)
+{
+    (void)latencyModel;
+    (void)bufferModel;
+    return K2_OK;
+}
+
+/* FOG_CLAMP_MAX and FOG_CLAMP_MIN. */
+s32 kmSetColorClampValue(u32 maxArgb, u32 minArgb)
+{
+    pvr_set_color_clamp(minArgb, maxArgb);
     return K2_OK;
 }
 
@@ -178,6 +241,13 @@ s32 kmSetFogTableColor(u32 unusedR4, u32 unusedR5, u32 unusedR6, u32 unusedR7, u
     return K2_OK;
 }
 #endif
+
+/* FOG_COL_VERT: the colour of per-vertex fog. */
+s32 kmSetFogVertexColor(u32 argb)
+{
+    pvr_set_fog_vertex(argb);
+    return K2_OK;
+}
 
 s32 kmSetFogDensity(u32 density)
 {

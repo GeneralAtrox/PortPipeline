@@ -44,6 +44,17 @@
 #define LOAD_REACH 4u       /* emulator frames a load may pair away from the paired one */
 
 static LsSpec g_spec;
+
+/* Main RAM for the watch list (base/lockstep_spec.c). */
+static int dc_word(u32 a, u32 *out)
+{
+    u32 p = a & 0x1fffffffu;
+    if ((a & 3u) || p < 0x0c000000u || p >= 0x0c000000u + GUEST_RAM_SIZE) return 0;
+    *out = *(const volatile u32 *)(uintptr_t)(GUEST_RAM_BASE + (p - 0x0c000000u));
+    return 1;
+}
+static volatile u32 *dc_host(u32 a) { return (volatile u32 *)(uintptr_t)(GUEST_RAM_BASE + ((a & 0x1fffffffu) - 0x0c000000u)); }
+static const LsMem k_mem = {dc_word, dc_host, port_rand_state, port_rand_word};
 static FILE *g_trace;
 static EmuFrame *g_emu;
 static u32 g_nemu, g_ei, g_seg, g_calls, g_unmatched, g_jump_next; /* the first emulator frame a load may pair with */
@@ -60,6 +71,7 @@ int lockstep_option(const char *arg, const char *value)
 {
     if (!value) return 0;
     if (!strcmp(arg, "--lockstep-spec")) {
+        lockstep_spec_mem(&k_mem);
         if (!lockstep_spec_load(value, &g_spec)) exit(2);
     } else if (!strcmp(arg, "--lockstep-trace")) {
         if (fopen_s(&g_trace, value, "w") || !g_trace) {

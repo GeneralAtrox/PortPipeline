@@ -237,6 +237,8 @@ class Discovery:
         self.fall_out = {}
         self.pr_targets = set()
         self.pr_lds = set()     # (translate: the pr_targets a tail call tests)
+        self._entry_pr = None
+        pr_back = []            # `lds Rm,pr` of a register, looked at once the flow is known
         self.local_calls = set()
         self.jsr_local = {}
         work, seen = [self.entry], set()
@@ -290,10 +292,11 @@ class Discovery:
             if i.op == "lds" and i.imm == 2:
                 # PR redirected: a later return (rts, or a callee's return after a tail call) goes to this address
                 v = self.reg_const(a, R(i.m))
-                if v is None or not self.local(v):
-                    raise TranslateError(f"lds Rm,pr at {a:08x}: PR set to "
-                                         f"{'a computed value' if v is None else f'{v:08x}, outside the body'}")
-                if v not in self.pr_targets:
+                if v is None:
+                    pr_back.append((a, R(i.m)))
+                elif not self.local(v):
+                    raise TranslateError(f"lds Rm,pr at {a:08x}: PR set to {v:08x}, outside the body")
+                elif v not in self.pr_targets:
                     self.pr_targets.add(v)
                     self.leaders.add(v)
                     work.append(v)
@@ -343,6 +346,9 @@ class Discovery:
                 succ = [x for x in succ if x not in out]
             self.succ[a] = succ
             work.extend(succ)
+        for a, reg in pr_back:  # the function's own return address kept in a register over a call is only put back
+            if not self.holds_entry_pr(a, reg):
+                raise TranslateError(f"lds Rm,pr at {a:08x}: PR set to a computed value")
         for a in list(self.leaders):  # a branch into a delay slot: that slot also runs as an instruction of its own
             if a in self.slots and a not in self.primary:
                 raise TranslateError(f"branch into the delay slot at {a:08x}")

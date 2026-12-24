@@ -3,9 +3,10 @@
  * Kamui 1 keeps its callbacks in numbered slots (Kamui's own numbering: 0 end of render, 1 vertical sync, 2
  * horizontal sync, 3 texture overflow, 4 strip overrun, 5 end of vertex, 6 end of YUV, 7 wait vsync, 8 fatal error).
  * The library's registration functions carry no SDK name in the game's registry (Km_SetCallbackN, N the slot).
- * The kit fires the two a game can wait on: the end of render after kmRender draws (k1_render_done) and the
- * vertical sync at each vertical blank the kit waits for. The others need hardware the port has none of (an
- * overflowing texture memory, an overrunning strip, the horizontal sync), so they never fire.
+ * The kit fires the three a game can depend on: the end of render after kmRender draws (k1_render_done), the
+ * vertical sync at each vertical blank the kit waits for, and wait vsync while a flip waits (k1_wait_vsync). The
+ * others need hardware the port has none of (an overflowing texture memory, an overrunning strip, the horizontal
+ * sync), so they never fire.
  *
  * Fog, the border, the background plane, the pixel clip and the palette (pvr/pvr_pal.c, which Kamui 2 feeds the same
  * way) go to pvr/ in the hardware's own terms. The culling threshold is kept separately.
@@ -20,6 +21,7 @@
 
 #define SLOT_EOR 0u
 #define SLOT_VSYNC 1u
+#define SLOT_WAIT 7u
 #define SLOTS 10u
 #define FOG_ENTRIES 128u
 #define VTX_TYPE_PACKED 0 /* the background plane's vertex type 0: x, y, 1/w at 4..12, packed ARGB at 0x18 */
@@ -27,7 +29,6 @@
 #define VTX_ARGB 0x18u
 #define FRAME_LINES 480u
 #define US_PER_FRAME (1000000u / PORT_VBLANK_HZ)
-#define PALETTE_ENTRIES 1024u
 
 static struct {
     KmCallbackFunc fn;
@@ -55,11 +56,15 @@ static void vsync_task(void *arg)
 /* kamui1_scene.c's kmRender, after the lists are drawn: the frame is rendered at once. */
 static void end_of_render(void) { fire(SLOT_EOR); }
 
+/* kamui1_scene.c's kmFlipFrameBuffer, while it waits. */
+static void wait_vsync(void) { fire(SLOT_WAIT); }
+
 static KMSTATUS set_callback(u32 slot, KmCallbackFunc func, void *arg)
 {
     g_cb[slot].fn = func;
     g_cb[slot].arg = arg;
     if (slot == SLOT_EOR) k1_render_done = func ? end_of_render : NULL;
+    if (slot == SLOT_WAIT) k1_wait_vsync = func ? wait_vsync : NULL;
     if (slot == SLOT_VSYNC && func && !g_vsync_task) {
         port_add_vblank_task(vsync_task, NULL);
         g_vsync_task = 1;
@@ -73,6 +78,7 @@ KMSTATUS Km_SetCallback2(KmCallbackFunc func, void *arg) { return set_callback(2
 KMSTATUS Km_SetCallback3(KmCallbackFunc func, void *arg) { return set_callback(3u, func, arg); }
 KMSTATUS Km_SetCallback4(KmCallbackFunc func, void *arg) { return set_callback(4u, func, arg); }
 KMSTATUS Km_SetCallback5(KmCallbackFunc func, void *arg) { return set_callback(5u, func, arg); }
+KMSTATUS kmSetWaitVsyncCallback(KmCallbackFunc func, void *arg) { return set_callback(SLOT_WAIT, func, arg); }
 /* The fatal error callback gets Kamui's own error word, not a user argument. */
 KMSTATUS Km_SetCallback8(KmCallbackFunc func) { return set_callback(8u, func, NULL); }
 
@@ -82,6 +88,26 @@ KMSTATUS Km_SetInterruptCallback(KmCallbackFunc func, void *arg)
     g_irq_fn = func;
     g_irq_arg = arg;
     return K1_OK;
+}
+
+/* The display is the kit's window: these two answer as the library does and set up nothing. */
+#define VIDEO_MODES 3 /* 0 NTSC, 1 VGA, 2 PAL */
+#define BPP_MODES 6u  /* the frame buffer formats; 2 is none */
+#define BPP_NONE 2u
+#define INVALID_DISPLAY_MODE 1
+#define INVALID_VIDEO_MODE 2
+
+KMSTATUS kmInitDevice(s32 videoMode)
+{
+    port_log("kamui1: video mode %d\n", videoMode);
+    return videoMode < 0 || videoMode >= VIDEO_MODES ? INVALID_VIDEO_MODE : K1_OK;
+}
+
+KMSTATUS kmSetDisplayMode(u32 mode, u32 bpp, u32 dither, u32 antiAlias)
+{
+    port_log("kamui1: display mode %02x, pixel format %u, dither %u, anti-alias %u\n", mode, bpp, dither != 0,
+             antiAlias != 0);
+    return bpp >= BPP_MODES || bpp == BPP_NONE || (mode & 3u) == 3u ? INVALID_DISPLAY_MODE : K1_OK;
 }
 
 void kmSetHSyncLine(s32 line) { g_hsync_line = line; }
@@ -106,6 +132,14 @@ KMSTATUS kmChangeDisplayFilterMode(s32 bDither, s32 bAntiAlias)
 KMSTATUS kmSetCullingRegister(f32 cullValue)
 {
     g_cull_value = cullValue;
+    return K1_OK;
+}
+
+/* FPU_SHAD_SCALE, as kamui2_misc.c: shadow polygons inside a modifier volume are scaled by intensity / 256; a negative
+ * intensity selects two-parameter polygons instead. */
+KMSTATUS kmSetCheapShadowMode(s32 intensity)
+{
+    pvr_set_cheap_shadow(intensity);
     return K1_OK;
 }
 
@@ -154,15 +188,20 @@ KMSTATUS kmSetFogDensity(u32 density)
 /* PAL_RAM_CTRL: the palette entries' format (0 ARGB1555, 1 RGB565, 2 ARGB4444, 3 ARGB8888). */
 KMSTATUS kmSetPaletteMode(s32 mode)
 {
-    pvr_set_palette_format((u32)mode);
+    volatile u32 *regs = guest_hw_regs();
+    if (regs) regs[K1_PAL_CTRL] = (u32)mode;
+    else pvr_set_palette_format((u32)mode);
     return K1_OK;
 }
 
 /* PAL_RAM: the 1024 entries. */
 KMSTATUS kmSetPaletteData(const u32 *palette)
 {
+    volatile u32 *regs = guest_hw_regs();
     if (!palette) return K1_ERROR;
-    pvr_set_palette(0, palette, PALETTE_ENTRIES);
+    if (regs)
+        for (u32 i = 0; i < K1_PAL_ENTRIES; i++) regs[K1_PAL_RAM + i] = palette[i];
+    else pvr_set_palette(0, palette, K1_PAL_ENTRIES);
     return K1_OK;
 }
 

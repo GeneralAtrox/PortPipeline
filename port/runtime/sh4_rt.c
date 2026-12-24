@@ -294,7 +294,10 @@ static void dispatch_irq(u32 event, u32 vector_offset, int pass_event)
     if (vector - GUEST_RAM_BASE > GUEST_RAM_SIZE - sizeof(u32)) return;
     u32 target = *(const u32 *)(uintptr_t)vector;
     PortCodeFn fn = guest_is_ram(target) ? port_code_function(target) : NULL;
-    if (!fn) return;
+    if (!fn) { /* a zero vector is no handler; any other word is one the port cannot run: never dropped in silence */
+        port_missing_dispatch(target);
+        return;
+    }
     Sh4Context context;
     u32 intevt = g_intevt;
     sh4_context_save(&context);

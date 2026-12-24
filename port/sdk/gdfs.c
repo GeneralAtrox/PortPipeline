@@ -13,7 +13,9 @@
  * game's library only with: gdFsInit. (sdk_auto.py: else the game's own gdFsInit and these handles would mix.) */
 #include "game.h"
 #include "platform.h"
+#include "port.h"
 #include "qa_force.h"
+#include "sh4_context.h"
 
 /* The library's return codes and entry flags, by value (the game compares against these numbers). */
 #define FS_ERR_OK 0
@@ -174,6 +176,8 @@ static GDFS open_file(const char *name, u32 lba, u32 size)
         h->sectors = (s32)((size + GD_SECTOR - 1) / GD_SECTOR);
         h->pos = h->completed = 0;
         h->logged = 0;
+        h->end_func = 0;
+        h->end_due = 0;
         int n;
         for (n = 0; n < GD_NAME - 1 && name[n]; n++) h->name[n] = name[n];
         h->name[n] = 0;
@@ -194,6 +198,20 @@ GDFS gdFsOpenRange(s32 fad, s32 sectors)
 {
     if (fad < (s32)GD_FAD_OFFSET || sectors <= 0 || (u32)sectors > 0x7fffffffu / GD_SECTOR || !mount()) return NULL;
     return open_file("sector range", (u32)fad - GD_FAD_OFFSET, (u32)sectors * GD_SECTOR);
+}
+
+/* A name in the current directory: its first sector (FAD), byte size and entry flags, 12 bytes at info. */
+s32 gdFsGetDirInfo(const char *fileName, void *info)
+{
+    u32 *out = (u32 *)info;
+    HostDirEnt e;
+    if (!fileName || !info || !mount()) return FS_ERR_DIRREC;
+    if (find_file(fileName, NULL, &out[0], &out[1]) == FS_ERR_OK) e.is_dir = 0;
+    else if (host_disc_find(g_cur_lba, g_cur_size, fileName, &e) && e.is_dir) out[0] = e.lba, out[1] = e.size;
+    else return FS_ERR_NOTFOUND;
+    out[0] += GD_FAD_OFFSET;
+    *(u8 *)&out[2] = (u8)(FS_ENTRY_EXISTS | (e.is_dir ? FS_ENTRY_DIR : 0u));
+    return FS_ERR_OK;
 }
 
 void gdFsClose(GDFS gdfs) { if (gdfs) gdfs->used = 0; }
@@ -254,6 +272,37 @@ s32 gdFsRead(GDFS gdfs, s32 sectors, void *buffer)
     return FS_ERR_OK;
 }
 
+/* A requested read's end call. The console makes it from the GD-ROM DMA end interrupt, after the request has returned
+ * (a game marks its request busy then, and the end call clears the mark), so here it comes at the next vertical blank. */
+typedef void (*GdfsEndFn)(void *obj);
+static int g_end_task;
+
+static void read_ends(void *unused)
+{
+    (void)unused;
+    for (int i = 0; i < GD_MAX_OPEN; i++) {
+        GDFS h = &g_handles[i];
+        if (!h->end_due) continue;
+        h->end_due = 0;
+        if (!h->used || !h->end_func || h->status != FS_HANDLE_READY) continue;
+        Sh4Context context;
+        sh4_context_save(&context);
+        ((GdfsEndFn)(uintptr_t)guest_fold(h->end_func))(h->end_obj);
+        sh4_context_load(&context);
+    }
+}
+
+void gdFsEntryRdEndFunc(GDFS gdfs, SdkProc func, void *obj)
+{
+    if (!valid(gdfs)) return;
+    gdfs->end_func = (u32)(uintptr_t)func;
+    gdfs->end_obj = obj;
+    if (func && !g_end_task) {
+        port_add_vblank_task(read_ends, NULL);
+        g_end_task = 1;
+    }
+}
+
 /* Return sectors accepted, not a success code. Streaming readers retry while zero. */
 s32 gdFsReqRd32(GDFS gdfs, s32 sectors, void *buffer)
 {
@@ -263,7 +312,10 @@ s32 gdFsReqRd32(GDFS gdfs, s32 sectors, void *buffer)
     if (((uintptr_t)buffer & 31u) != 0) return FS_ERR_32ALIGN;
     count = gdfs->sectors - gdfs->pos < sectors ? gdfs->sectors - gdfs->pos : sectors;
     if (count <= 0) return 0;
-    return gdFsRead(gdfs, count, buffer) == FS_ERR_OK ? count : FS_ERR_READ;
+    if (gdFsRead(gdfs, count, buffer) != FS_ERR_OK) return FS_ERR_READ;
+    gdfs->status = FS_HANDLE_READY;
+    gdfs->end_due = gdfs->end_func != 0;
+    return count;
 }
 
 s32 gdFsGetStat(GDFS gdfs) { return valid(gdfs) ? FS_TRANSFER_DONE : FS_ERR_ILLHNDL; }

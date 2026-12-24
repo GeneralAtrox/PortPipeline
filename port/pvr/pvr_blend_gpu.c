@@ -7,6 +7,7 @@
 #include <string.h>
 #include "pvr_int.h"
 #include "platform.h"
+#include "play_hitch.h"
 #include "pvr_blend_vs.h"
 
 /* Threaded presentation can redraw a scene several times under gfx_lock. */
@@ -45,9 +46,12 @@ static int init(void)
     d.Usage = D3D11_USAGE_DYNAMIC;
     d.BindFlags = D3D11_BIND_CONSTANT_BUFFER;
     d.CPUAccessFlags = D3D11_CPU_ACCESS_WRITE;
-    if (FAILED(ID3D11Device_CreateVertexShader(g_gfx.dev, g_pvr_blend_vs, sizeof g_pvr_blend_vs, NULL, &g_vs)) ||
-        FAILED(ID3D11Device_CreateInputLayout(g_gfx.dev, el, 9, g_pvr_blend_vs, sizeof g_pvr_blend_vs, &g_layout)) ||
-        FAILED(ID3D11Device_CreateBuffer(g_gfx.dev, &d, NULL, &g_cb))) {
+    u64 hitch = hitch_begin();
+    int bad = FAILED(ID3D11Device_CreateVertexShader(g_gfx.dev, g_pvr_blend_vs, sizeof g_pvr_blend_vs, NULL, &g_vs)) ||
+              FAILED(ID3D11Device_CreateInputLayout(g_gfx.dev, el, 9, g_pvr_blend_vs, sizeof g_pvr_blend_vs, &g_layout)) ||
+              FAILED(ID3D11Device_CreateBuffer(g_gfx.dev, &d, NULL, &g_cb));
+    hitch_end(HT_SHADER, hitch);
+    if (bad) {
         port_log("pvr: no GPU blend (--interp-gpu); the CPU blends the in-between frames\n");
         g_broken = 1;
         return 0;

@@ -1,13 +1,13 @@
 /* The PowerVR's side of the Scrubber's draw-id picking (scrub_pick.h): while a frame is recorded, each batch is drawn a
- * second time right before its real draw, with pvr.hlsl's ps_pick (the batch's own shading and alpha test, no colour). */
+ * second time right before its real draw, with pvr.hlsl's ps_pick (the batch's own shading and alpha test, no colour),
+ * which fxc compiles at build time as it does the renderer's own shaders. */
 #include <stdio.h>
-#include <stdlib.h>
 #include <string.h>
 #include "pvr_pipeline.h"
 #include "scrub_pick.h"
 #include "rewind_preview.h"
 #include "perf.h"
-#include <d3dcompiler.h> /* after gfx.h: the COM macros */
+#include "pvr_pick_ps.h"
 
 #define DEPTH_ALWAYS 7u
 static ID3D11PixelShader *g_ps;
@@ -50,43 +50,6 @@ static void describe_texture(ScrubTexInfo *t, const PvrBatch *b)
     snprintf(t->src_pack, sizeof t->src_pack, "pack:%s%s%s%s", status, wide ? " wide" : "", rim ? " rim" : "", over ? " over" : "");
 }
 
-/* pvr.hlsl beside this source file, as the build's fxc read it, behind the pick prelude and with PICK_PASS. */
-static int build_ps(void)
-{
-    typedef HRESULT (WINAPI *Compile)(LPCVOID, SIZE_T, LPCSTR, const D3D_SHADER_MACRO *, ID3DInclude *, LPCSTR, LPCSTR, UINT, UINT,
-                                      ID3DBlob **, ID3DBlob **);
-    char path[600], *name, *text;
-    ID3DBlob *code = NULL, *err = NULL;
-    HMODULE dll = LoadLibraryW(L"d3dcompiler_47.dll");
-    Compile fn = dll ? (Compile)(void *)GetProcAddress(dll, "D3DCompile") : NULL;
-    const char *prelude = scrub_pick_prelude();
-    size_t pre = strlen(prelude), n;
-    FILE *f;
-    int ok = 0;
-    strcpy_s(path, sizeof path - 16, __FILE__);
-    name = strrchr(path, '\\');
-    if (strrchr(path, '/') > name) name = strrchr(path, '/');
-    strcpy_s(name ? name + 1 : path, 16, "pvr.hlsl");
-    f = fn ? port_fopen(path, "rb") : NULL;
-    if (!f) return 0;
-    fseek(f, 0, SEEK_END);
-    n = (size_t)ftell(f);
-    fseek(f, 0, SEEK_SET);
-    text = malloc(pre + n + 1);
-    if (text && fread(text + pre, 1, n, f) == n) {
-        memcpy(text, prelude, pre);
-        text[pre + n] = 0;
-        ok = SUCCEEDED(fn(text, pre + n, "pvr.hlsl", NULL, NULL, "ps_pick", "ps_5_0", D3DCOMPILE_OPTIMIZATION_LEVEL3, 0, &code, &err)) &&
-             SUCCEEDED(ID3D11Device_CreatePixelShader(g_gfx.dev, ID3D10Blob_GetBufferPointer(code), ID3D10Blob_GetBufferSize(code), NULL, &g_ps));
-        if (err) port_log("scrub: pvr ps_pick: %s\n", (const char *)ID3D10Blob_GetBufferPointer(err));
-    }
-    if (err) ID3D10Blob_Release(err);
-    if (code) ID3D10Blob_Release(code);
-    free(text);
-    fclose(f);
-    return ok;
-}
-
 /* Before a render's draws: records this one if the Scrubber asked. */
 void pvr_scrub_begin(void)
 {
@@ -101,7 +64,8 @@ void pvr_scrub_begin(void)
     g_keys = 0;
     g_scrub_near_high = 1; /* the PowerVR keeps 1/w: a larger depth is nearer */
     scrub_pick_begin_frame(g_gfx.draw_w, g_gfx.draw_h);
-    if (g_scrub_pick_active && !g_ps && !build_ps()) scrub_pick_close();
+    if (g_scrub_pick_active && !g_ps && FAILED(ID3D11Device_CreatePixelShader(g_gfx.dev, g_pvr_pick_ps, sizeof g_pvr_pick_ps, NULL, &g_ps)))
+        scrub_pick_fail("the PowerVR's pick shader could not be made");
 }
 
 /* After a render: the frame's native snapshot and statistics; the shader goes. */

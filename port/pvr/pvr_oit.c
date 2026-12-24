@@ -18,6 +18,7 @@
 #include "pvr_full.h"
 #include "pvr_resolve.h"
 #include "play_stats.h"
+#include "play_hitch.h"
 
 #define OIT_NODE_BYTES 20u
 /* the busiest passes measured drew 8.8 a pixel at 640x480 (2.69 M), 8.4 at 1920x1440 and 8.3 at 2560x1600 (33.95 M):
@@ -180,6 +181,8 @@ static void read_counts(void)
     }
 }
 
+void pvr_oit_stats(u32 *pool, u32 *peak, u32 *overflows) { *pool = g_pool, *peak = g_peak, *overflows = g_overflows; }
+
 void pvr_oit_report(void)
 {
     if (g_pool)
@@ -208,11 +211,14 @@ static int ready(void)
 {
     ID3D11Device *dev = g_gfx.dev;
     if (g_broken) return 0;
-    if (!g_gather &&
+    u64 hitch = g_gather ? 0 : hitch_begin();
+    int first = !g_gather;
+    if (first &&
         (FAILED(ID3D11Device_CreatePixelShader(dev, g_pvr_gather, sizeof g_pvr_gather, NULL, &g_gather)) ||
          !pvr_full_vs() ||
          FAILED(ID3D11Device_CreatePixelShader(dev, g_pvr_resolve, sizeof g_pvr_resolve, NULL, &g_resolve))))
         g_broken = 1;
+    if (first) hitch_end(HT_SHADER, hitch);
     if (!g_broken && g_heads) read_counts();
     if (g_after_t.QuadPart && g_gfx.frames != g_after_frame) { /* a sizing's cost: the frame it was in, and the next */
         LARGE_INTEGER t, hz;

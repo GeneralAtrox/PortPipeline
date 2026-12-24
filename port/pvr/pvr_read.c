@@ -12,6 +12,7 @@
 #include "platform.h"
 #include "host.h"
 #include "prof.h"
+#include "play_hitch.h"
 
 static ID3D11Texture2D *g_tick, *g_staging;
 static ID3D11Texture2D *g_pixel;
@@ -100,8 +101,10 @@ static int map_frame(D3D11_MAPPED_SUBRESOURCE *m)
         prof_end(pt);
         return 0;
     }
+    u64 hitch = hitch_begin();
     ID3D11DeviceContext_CopyResource(g_gfx.ctx, (ID3D11Resource *)g_staging, (ID3D11Resource *)src);
     ok = !FAILED(ID3D11DeviceContext_Map(g_gfx.ctx, (ID3D11Resource *)g_staging, 0, D3D11_MAP_READ, 0, m));
+    hitch_end(HT_READBACK, hitch);
     prof_end(pt);
     return ok;
 }
@@ -141,10 +144,11 @@ static int read_pixel_locked(u32 x, u32 y, u16 *rgb565_out)
         d.CPUAccessFlags = D3D11_CPU_ACCESS_READ;
         if (FAILED(ID3D11Device_CreateTexture2D(g_gfx.dev, &d, NULL, &g_pixel))) return 0;
     }
-    u64 pt = prof_begin(PROF_READ);
+    u64 pt = prof_begin(PROF_READ), hitch = hitch_begin();
     ID3D11DeviceContext_CopySubresourceRegion(g_gfx.ctx, (ID3D11Resource *)g_pixel, 0, 0, 0, 0,
                                              (ID3D11Resource *)src, 0, &box);
     HRESULT hr = ID3D11DeviceContext_Map(g_gfx.ctx, (ID3D11Resource *)g_pixel, 0, D3D11_MAP_READ, 0, &m);
+    hitch_end(HT_READBACK, hitch);
     prof_end(pt);
     if (FAILED(hr)) return 0;
     const u32 local[4] = {0, 0, box.right - box.left, box.bottom - box.top};

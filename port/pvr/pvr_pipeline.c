@@ -4,6 +4,7 @@
 #include <string.h>
 #include "pvr_pipeline.h"
 #include "platform.h"
+#include "play_hitch.h"
 #include "pvr_vs.h"
 #include "pvr_ps.h"
 
@@ -39,7 +40,7 @@ static const char *const k_timers[PVR_T_END - PVR_T_TEX] = {"pvr textures", "pvr
     "pvr clears", "pvr pipeline bind", "pvr batch states", "pvr draw calls", "pvr modifier volumes and autosort",
     "pvr wait for the graphics lock", "pvr ta log once"}; /* the PVR_T_* timers (pvr_int.h) */
 
-static int init_pipeline(void)
+static int make_pipeline(void)
 {
     static const D3D11_INPUT_ELEMENT_DESC el[] = {
         {"POSITION", 0, DXGI_FORMAT_R32G32B32_FLOAT, 0, 0, D3D11_INPUT_PER_VERTEX_DATA, 0},
@@ -49,7 +50,6 @@ static int init_pipeline(void)
         {"BATCH", 0, DXGI_FORMAT_R32_UINT, 0, 28, D3D11_INPUT_PER_VERTEX_DATA, 0},
     };
     D3D11_BUFFER_DESC d;
-    if (g_vs) return 1;
     perf_kit_timers(k_timers, PVR_T_END - PVR_T_TEX);
     if (FAILED(ID3D11Device_CreateVertexShader(g_gfx.dev, g_pvr_vs, sizeof g_pvr_vs, NULL, &g_vs)) ||
         FAILED(ID3D11Device_CreatePixelShader(g_gfx.dev, g_pvr_ps, sizeof g_pvr_ps, NULL, &g_ps)) ||
@@ -61,6 +61,15 @@ static int init_pipeline(void)
     d.BindFlags = D3D11_BIND_CONSTANT_BUFFER;
     d.CPUAccessFlags = D3D11_CPU_ACCESS_WRITE;
     return SUCCEEDED(ID3D11Device_CreateBuffer(g_gfx.dev, &d, NULL, &g_pvr_frame_cb));
+}
+
+static int init_pipeline(void)
+{
+    if (g_vs) return 1;
+    u64 hitch = hitch_begin();
+    int ok = make_pipeline();
+    hitch_end(HT_SHADER, hitch);
+    return ok;
 }
 
 static int ensure_depth(void)

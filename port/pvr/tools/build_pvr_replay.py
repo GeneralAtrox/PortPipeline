@@ -12,6 +12,7 @@ ROOT = Path(__file__).resolve().parents[3]
 PORT = ROOT / "port"
 sys.path.insert(0, str(PORT / "tools"))
 import build_native  # noqa: E402
+import pick_prelude  # noqa: E402
 
 
 def build(exe, source=None):
@@ -24,14 +25,15 @@ def build(exe, source=None):
     (obj / "port_config.h").write_text('#define PORT_GAME_ID "replay"\n#define PORT_PRESENT_THREAD 0\n', encoding="ascii")
     vc = build_native.vcvars64(32)
     cmake = (PORT / "CMakeLists.txt").read_text(encoding="utf-8")
-    shaders = re.findall(r'/T (\w+_5_0) /E (\w+) /Vn (g_pvr_\w+) /Fh "\$\{PORT_SHADERS\}/(\w+\.h)"\s+'
+    shaders = re.findall(r'((?:/D \w+=\w+ )?)/T (\w+_5_0) /E (\w+) /Vn (g_pvr_\w+) /Fh "\$\{PORT_SHADERS\}/(\w+\.h)"\s+'
                          r'"\$\{CMAKE_CURRENT_SOURCE_DIR\}/pvr/(\w+\.hlsl)"', cmake)
     if not shaders:
         raise RuntimeError("no PowerVR shader recipes in port/CMakeLists.txt")
+    pick_prelude.write(obj / "scrub_pick_prelude.hlsli")
     bat = obj / "shaders.bat"
     commands = ["@echo off", f'call "{vc[0]}"{vc[1]} >nul', "if errorlevel 1 exit /b 1"]
-    for profile, entry, symbol, header, shader in shaders:
-        commands += [f'fxc /nologo /O3 /WX /T {profile} /E {entry} /Vn {symbol} /Fh "{obj / header}" "{pvr / shader}"',
+    for define, profile, entry, symbol, header, shader in shaders:
+        commands += [f'fxc /nologo /O3 /WX /I "{obj}" {define}/T {profile} /E {entry} /Vn {symbol} /Fh "{obj / header}" "{pvr / shader}"',
                      "if errorlevel 1 exit /b 1"]
     bat.write_text("\n".join(commands) + "\n", encoding="ascii")
     rc, log = build_native.bounded(bat, 60)
@@ -43,7 +45,7 @@ def build(exe, source=None):
              "/D_CRT_SECURE_NO_WARNINGS", "/DPVR_GPU_REPLAY", *("/I" + str(p) for p in paths)]
     sources = sorted(pvr.glob("*.c")) + [pvr / "tools/replay_host.c"] + [
         base / name for name in ("scene_radar.c", "frame_capture.c", "present_device.c", "present.c", "present_defer.c", "present_aspect.c", "path_utf8.c",
-                                 "port_log.c", "scene_host.c")]
+                                 "port_log.c", "scene_host.c", "zip_mem.c", "zip_deflate.c")]
     ok, lines = build_native.cl_step(vc, "compile_pvr", flags + ["/MP4", "/c", "/Fo" + str(obj) + "\\"] +
                                      [str(path) for path in sources], out, 90)
     if not ok:

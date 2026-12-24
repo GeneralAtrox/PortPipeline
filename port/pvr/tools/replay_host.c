@@ -11,6 +11,9 @@
 #include "audio_stems.h"
 #include "netplay_ui.h"
 #include "renderdoc_cap.h"
+#include "perf.h"
+#include "scrub_pick.h"
+#include "wide_check.h"
 
 const PortConsole port_console = {
     "dreamcast", "Dreamcast", "pvr_gpu_replay", "DCTA v1", 640u, 480u, 60u, PORT_CONSOLE_FCAP, 0, NULL,
@@ -113,3 +116,26 @@ void gfx_lock_report(double secs) { (void)secs; }
 void show_count_used(void *latency) { (void)latency; }
 int show_count_take(void *latency, unsigned wait) { (void)latency; (void)wait; return 0; }
 long show_count_held(void) { return 0; }
+int gfx_lock_wanted(void) { return 0; }
+void play_stats_shown_slow(void) {}
+/* No Scrubber: no frame is armed, so pvr_scrub.c records no draw. */
+u32 g_perf_depth, g_perf_stack[PERF_DEPTH];
+volatile int g_scrub_arm_next;
+int g_scrub_pick_active, g_scrub_near_high;
+void scrub_pick_begin_frame(u32 canvas_w, u32 canvas_h) { (void)canvas_w; (void)canvas_h; }
+u32 scrub_pick_add_draw(const ScrubDrawInfo *info) { (void)info; return 0; }
+int scrub_pick_begin_draw(u32 draw_id, ID3D11PixelShader *ps_pick) { (void)draw_id; (void)ps_pick; return 0; }
+void scrub_pick_end_draw(void) {}
+void scrub_pick_end_frame(void) {}
+void scrub_pick_fail(const char *why) { (void)why; }
+/* No --wide-check: g_wide_check stays 0, so pvr_draw.c and present.c never reach the detectors. */
+int g_wide_check;
+int wide_check_option(const char *arg, const char *value) { (void)arg; (void)value; return 0; }
+void wide_check_draw(const WideDraw *d) { (void)d; }
+void wide_check_object(u64 id, f32 x0, f32 y0, f32 x1, f32 y1, f32 z0, f32 z1, u32 verts)
+{
+    (void)id; (void)x0; (void)y0; (void)x1; (void)y1; (void)z0; (void)z1; (void)verts;
+}
+void wide_check_present(void) {}
+void wide_check_d3d_scissor(f32 s[4]) { s[0] = s[1] = -1.0f; s[2] = s[3] = 1.0f; }
+u64 wide_check_hash(const void *p, size_t n, u64 h) { (void)p; (void)n; return h; }

@@ -16,7 +16,7 @@
  * means the library made the thread anew). The constants are read from the boot file's own code (port_boot_image; the
  * thunks overwrite function starts in guest RAM): the core's two calls must be the plain store `rts; mov.l r5,@r4` and
  * load `rts; mov.l @r4,r0`, and the frame layout comes from the core's pops after the load. A switch armed in an
- * interrupt runs at the end of the vertical blank's tasks (port_add_vblank_task, added after the game's handler's).
+ * interrupt runs when the vertical blank has ended (port_set_irq_return), also when it is the game's first switch.
  * A new thread whose entry the port has no function for cannot run: the switch returns at once, as one that switched
  * straight back would, and its entry goes to the log as a call with no host function (the Boot step's auto entries
  * then make it a catalog function). A thread whose entry returns ends the run (the guest's PR is 0: a crash there).
@@ -60,7 +60,6 @@ static struct {
 } g_lib;
 static u32 g_pending = NONE;
 void guest_ctx_switch(u32 thread);
-static int g_task;
 
 static u32 rd32(u32 a) { return *(volatile u32 *)(uintptr_t)guest_fold(a); }
 static void wr32(u32 a, u32 v) { *(volatile u32 *)(uintptr_t)guest_fold(a) = v; }
@@ -217,6 +216,7 @@ static int make_thread(u32 s, u32 sp)
         g_thr[s].entry = entry;
         port_log("CALL %08x: guest code with no host function (a thread's entry, guest_ctx.c); switching to it returns "
                  "at once\n", guest_fold(entry));
+        port_missing_dispatch(entry);
         return 0;
     }
     if (g_thr[s].coro && g_thr[s].coro != host_coro_self()) host_coro_delete(g_thr[s].coro);
@@ -233,10 +233,9 @@ static int make_thread(u32 s, u32 sp)
     return 1;
 }
 
-static void vblank_end(void *unused)
+static void vblank_end(void)
 {
     u32 t = g_pending;
-    (void)unused;
     g_pending = NONE;
     if (t != NONE) guest_ctx_switch(t);
 }
@@ -246,7 +245,6 @@ void guest_ctx_switch(u32 thread)
     u32 cur, me, to, sp;
     if (!read_lib()) return;
     if (!host_coro_self()) port_exit("guest_ctx: the host cannot make coroutines", 1);
-    if (!g_task) port_add_vblank_task(vblank_end, NULL), g_task = 1;
     cur = rd32(g_lib.cur);
     if (thread == cur) return;
     me = slot_of(cur, 1);
@@ -264,4 +262,8 @@ void guest_ctx_switch(u32 thread)
 
 void guest_ctx_switch_b(u32 thread) { guest_ctx_switch(thread); }
 
-void guest_ctx_switch_irq(u32 thread) { g_pending = thread; }
+void guest_ctx_switch_irq(u32 thread)
+{
+    port_set_irq_return(vblank_end);
+    g_pending = thread;
+}

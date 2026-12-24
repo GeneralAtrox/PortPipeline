@@ -124,21 +124,12 @@ def inside(ranges, a, n=WINDOW):
     return any(lo <= a and a + n <= hi for lo, hi in ranges)
 
 
-def same_code(own, read, blocks, rr):
-    """1 if a rival holds the unit's very code wherever its ranges overlap the unit's blocks (only data differs):
-    either build of it runs right, so the two need no telling apart."""
-    for s, e in blocks:
-        for lo, hi in rr:
-            a, b = max(s, lo), min(e, hi)
-            if a < b and own(a, b - a) != read(a, b - a):
-                return 0
-    return 1
-
-
-def pick_windows(uid, own, ranges, blocks, rivals):
+def pick_windows(uid, own, ranges, blocks, rivals, last=False):
     """[(addr, bytes)] for one unit. own(a, n) and each rival's read(a, n) give image bytes; blocks: [(start, end)]
-    of the unit's code; rivals: [(id, rival ranges, read)]."""
-    for stride in (WINDOW, 2):  # a unit of a few small functions: overlapping windows over what code it has
+    of the unit's code; rivals: [(id, rival ranges, read)]. last: no window inside one function tells a rival apart
+    (two files that differ only in a 4-byte function), so windows over a function's edge count too, and one is enough:
+    it is all the difference there is."""
+    for stride in (2,) if last else (WINDOW, 2):  # a unit of a few small functions: overlapping windows over what code it has
         cands = []
         for s, e in sorted(blocks):
             for a in range(s, e - WINDOW + 1, stride):
@@ -147,13 +138,17 @@ def pick_windows(uid, own, ranges, blocks, rivals):
                     cands.append((a, b))
         if len(cands) >= MAX_WINDOWS + MIN_WINDOWS:
             break
+    inner = len(cands)
+    if last:
+        cands += slots.edge_windows(own, ranges, blocks, WINDOW)
     # a rival whose ranges hold none of the unit's code windows cannot overwrite them: nothing to tell apart
     # and one with the same code there runs right as the unit does
-    want = {rid: 0 if same_code(own, read, blocks, rr) else min(NEED, sum(1 for a, _ in cands if inside(rr, a)))
+    want = {rid: 0 if slots.same_code(own, read, blocks, rr) else min(NEED, sum(1 for a, _ in cands if inside(rr, a)))
             for rid, rr, read in rivals}
-    need = dict(want)
     tells = [{rid for rid, rr, read in rivals if inside(rr, a) and read(a, WINDOW) != b} for a, b in cands]
-    chosen = []
+    if last:
+        want = {r: min(n, max(1, sum(r in t for t in tells))) for r, n in want.items()}
+    need, chosen = dict(want), []
     while len(chosen) < MAX_WINDOWS and any(need.values()):
         gain, best = max(((sum(1 for r in t if need[r]), -i) for i, t in enumerate(tells)), default=(0, 0))
         if gain == 0:
@@ -164,10 +159,12 @@ def pick_windows(uid, own, ranges, blocks, rivals):
             need[r] = max(0, need[r] - 1)
         tells[i] = set()
     short = [(r, want[r] - n) for r, n in need.items() if n]
+    if short and not last:
+        return pick_windows(uid, own, ranges, blocks, rivals, True)
     if short:
         r, have = short[0]
         raise OverlayError(f"overlays {uid} and {r}: only {have} code window(s) tell them apart (need {want[r]})")
-    rest = [i for i in range(len(cands)) if i not in chosen]
+    rest = [i for i in range(inner) if i not in chosen]
     step = max(1, len(rest) // max(1, MIN_WINDOWS))
     for i in rest[::step]:
         if len(chosen) >= MIN_WINDOWS:
@@ -358,7 +355,7 @@ def generate(game_dir, out, timeout=600, tx_root=None, tx_mode=None):
     for i, u in enumerate(units):
         inu = [b for b in infos[u["prefix"]]["blocks"] if any(lo <= b[0] < hi for lo, hi in u["ranges"])]
         same = [rid for rid, rr, rd in slots.rivals_of(units, grp, reads, i)
-                if same_code(reads[i], rd, inu, rr) and any(max(s, lo) < min(e, hi) for s, e in inu for lo, hi in rr)]
+                if slots.same_code(reads[i], rd, inu, rr) and any(max(s, lo) < min(e, hi) for s, e in inu for lo, hi in rr)]
         report.append(f"  {u['id']}: group {grp[i]}, {len(rows[i])} functions, {len(windows[i])} identity windows"
                       + (f"; same code as {', '.join(same)}" if same else ""))
     report += [f"  {p}: " + (", ".join(f"{k} {v}" for k, v in i["counts"].items()) if i["files"] is not None else

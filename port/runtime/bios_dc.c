@@ -13,6 +13,11 @@
  * (country, language, broadcast) as the console's own settings would; the ROM font uses the SDK replacement face.
  * The first call of each service and selector is logged ("bios:").
  *
+ * Leaving the game: misc 1 goes to the console's own menu and misc 3 starts the disc again (Shinobi's syBtExit), and
+ * a jump to RAM + 8300, where a disc's program is started, hands over to another program the game has loaded there (the
+ * web browser on the disc). None of them comes back to the game and the port has nothing to go to, so each ends the
+ * run cleanly.
+ *
  * Nearest existing: port/sdk/sy_sys.c and sy_font.c - they answer the same questions one library level up, for a
  * game whose registry names those library functions; a game whose library code runs as translated C reaches the
  * boot ROM itself, which nothing answered (Dynamite Cop's Sofdec server calls gdGdcExecServer: the vector held 0). */
@@ -38,6 +43,9 @@
 #define AT_GD (RAM_LO + 0x1000u)
 #define AT_GD2 (RAM_LO + 0x10f0u)
 #define AT_MISC (RAM_LO + 0x800u)
+#define AT_PROGRAM (RAM_LO + 0x8300u) /* where a program loaded from the disc is started */
+#define MISC_MENU 1u    /* misc: to the console's menu */
+#define MISC_RESTART 3u /* misc: start the disc again */
 
 #define ROM_FONT 0xa0100020u /* the ROM font's address in the boot ROM */
 #define SYSINFO_AT (RAM_LO + 0x68u) /* where the system-information call leaves the console's id and settings */
@@ -203,6 +211,7 @@ int port_bios_call(u32 target, const PortTcArgs *a, PortTcRet *o)
 {
     u32 at = guest_fold(target), sel, r0 = 0;
     const char *name = vec_name(at);
+    if (at == AT_PROGRAM) port_exit("the game handed over to another program on its disc", 0);
     if (!name) return 0;
     sel = at == AT_FONT ? a->rlo[1] : at == AT_MISC ? a->r[0] : at == AT_GD ? a->r[2] << 8 | (a->r[3] & 0xffu) : a->r[3];
     if (bios_first(at, sel))
@@ -213,7 +222,10 @@ int port_bios_call(u32 target, const PortTcArgs *a, PortTcRet *o)
     case AT_FONT: r0 = sel == 0 ? ROM_FONT : 0; break; /* 1 lock, 2 unlock: always granted */
     case AT_FLASH: r0 = flash(a); break;
     case AT_GD: r0 = bios_gd(a); break;
-    default: r0 = 0; break; /* the second GD-ROM vector and misc (initialise, set a vector): nothing to do */
+    case AT_MISC:
+        if (sel == MISC_MENU || sel == MISC_RESTART) port_exit("the game left for the console's menu", 0);
+        break; /* initialise: nothing to do */
+    default: break; /* the second GD-ROM vector: nothing to do */
     }
     o->r0 = r0;
     o->fr0 = 0.0f;

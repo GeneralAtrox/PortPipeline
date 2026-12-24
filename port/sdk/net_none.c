@@ -8,6 +8,9 @@
  * Lib_RunServers is the stack's server pump, which a game calls every tick: it runs the stack's servers once the
  * stack reports its link up, which with no modem it never does, so it does nothing.
  *
+ * Serial_Open is the driver under the stack: it would start the modem and hand back a port, so it fails as well and
+ * none of the driver's own code runs.
+ *
  * Needs from the game's headers: the function names below as the game's registry has them. */
 #include "game.h"
 
@@ -152,5 +155,7 @@ void Net_UdpSendTo(s32 sock, const void *buf, s32 length, u32 ipAddr, s32 port)
     (void)port;
 }
 void Net_UdpClose(s32 sock) { (void)sock; }
+
+s32 Serial_Open(s32 port) { (void)port; return NET_NONE; }
 
 void Lib_RunServers(void) {}

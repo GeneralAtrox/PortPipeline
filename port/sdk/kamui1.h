@@ -15,6 +15,10 @@
 
 /* Word indices in guest_hw_regs(), whose physical base is 0x005f0000. */
 #define K1_FOG_COL_RAM (0x80b0u / 4u)
+#define K1_TEXT_CTRL (0x80e4u / 4u)
+#define K1_PAL_CTRL (0x8108u / 4u)
+#define K1_PAL_RAM (0x9000u / 4u)
+#define K1_PAL_ENTRIES 1024u
 #define K1_FOG_COL_VERT (0x80b4u / 4u)
 
 #define K1_OK 0
@@ -86,6 +90,7 @@ const K1SysConfig *k1_config(void);         /* the system configuration, NULL be
 u32 k1_texture_bytes(const K1SysConfig *c); /* the configuration's texture memory in bytes */
 u32 *k1_global_param(void);                 /* the global parameter buffer (16 words), NULL before the buffer exists */
 u32 *k1_list_state(void);                   /* the list state words: list type, global parameter bytes */
+extern void (*k1_wait_vsync)(void);         /* called while a flip waits for its vertical blank (slot 7) */
 extern void (*k1_render_done)(void);        /* called after kmRender draws (kamui1_misc.c's end of render) */
 
 #endif

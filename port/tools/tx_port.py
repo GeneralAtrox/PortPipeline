@@ -26,24 +26,18 @@ import re
 
 import sha_stat
 import tx_unproven
+from tx_text import (  # noqa: F401  (COMMENT, GlueError: callers)
+    COMMENT, GUEST_CRT, GlueError, convert, definitions, frame_bound, returns_fr0, tail_return
+)
 MODES = ("mix", "only")
-DYNAMIC = 0x2000   # a frame the text cannot bound (a computed stack move, a self call): 8 KB
-MARGIN = 64        # bytes past the bound, and the word an outgoing call's argument area may reach
 ARGS = 32          # the 8 stack argument words s0..s7 above a callee's sp (tc_rt.h TcArgs.s)
 CHUNK = 180
 # The C types a glue uses for each core/readable Registry.kind: 32-bit words, floats, the narrow ints as themselves
 CTYPE = {"f": "f32", "c": "s8", "C": "u8", "h": "s16", "H": "u16", "i": "u32", "L": "u64", "v": "void"}
-DEF = re.compile(r"(static\s+)?\b(void|u8|s8|u16|s16|u32|s32|u64|f32)\s+(\w+)\s*\(([^()]*)\)\s*\{")
-R15 = re.compile(r"\br15\s*((?:[-+*/%&|^]|<<|>>)?)=(?!=)\s*([^;,]*)")
-COMMENT = re.compile(r"/\*.*?\*/", re.S)
 REG_PARAM = re.compile(r"(?:in|param)_(f?r\d+)")  # a body parameter named by its argument register: in_r5, param_fr4
 RESULTS = re.compile(r"results_translated_sp_(.+?)(?:_all)?(?:_part\d+of\d+)?\.json")  # _all: dp_judge --all
 SCRATCH_STATE = "SH-4 scratch registers use runtime state."
 GDFS_SERVERS = ("Gd_ServerTick", "gdFsExecServer")  # prefer the library's tick entry when it names both
-
-
-class GlueError(Exception):
-    pass
 
 
 def judge_rows(tx_dir):
@@ -94,41 +88,6 @@ def pick(mode, readable, passing, tx, platform, sq=frozenset()):
     return use_rd, sorted(tx - set(use_rd))
 
 
-def frame_bound(text):
-    """Bytes below its entry sp that a judged body can write: every `r15 -= K` (and `r15 += K` with K negative)
-    summed, which covers any path through it; DYNAMIC for a computed stack move or a call of itself."""
-    code = COMMENT.sub(" ", text)
-    if re.search(r"\bbody\s*\(\s*r15\b", code):
-        return DYNAMIC
-    n = 0
-    for op, rhs in R15.findall(code):
-        rhs = rhs.strip()
-        k = re.fullmatch(r"(0x[0-9a-f]+|\d+)u", rhs)
-        if op == "" and rhs in ("sp", "0"):
-            continue
-        if op in ("-", "+") and k:
-            v = int(k.group(1), 0)
-            n += v if op == "-" else (1 << 32) - v if v & 0x80000000 else 0
-        else:
-            return DYNAMIC
-    return min(n, DYNAMIC) + MARGIN
-
-
-def definitions(text):
-    """(body's (ret, parameters), the judged function's (ret, name, parameters)) of a judged file; parameters are
-    [(type, name)]. The port form's body returns r0 (u32) where DP's signature returns nothing."""
-    body = outer = None
-    for m in DEF.finditer(COMMENT.sub(" ", text)):
-        ps = [tuple(p.split()) for p in m.group(4).split(",") if p.strip() and p.strip() != "void"]
-        if m.group(3) == "body":
-            body = (m.group(2), [p for p in ps if not p[-1].endswith("*so_out")])  # a recursion's registers out: glue's so
-        elif not m.group(1):
-            outer = (m.group(2), m.group(3), ps)
-    if body is None or outer is None or len(body[1]) < 2:
-        raise GlueError("not the port form (no body(sp, ret_addr, ...) and judged function)")
-    return (body[0], body[1][2:]), outer
-
-
 def ctype(reg, t):
     k = reg.kind(t)
     if k not in CTYPE:
@@ -136,64 +95,7 @@ def ctype(reg, t):
     return k, CTYPE[k]
 
 
-def convert(value, have, want):
-    """value (C type have) as the C type want: a float and a word move as bits (port_tx_u2f, port_tx_f2u)."""
-    if have == want:
-        return value
-    if want == "f32":
-        return f"port_tx_u2f((u32){value})"
-    if have == "f32":
-        return f"({want})port_tx_f2u({value})"
-    return f"({want}){value}"
-
-
 KEPT = "returns the body's r0 where the registry returns nothing"
-TAIL_CALL = re.compile(r"(?:r0 = tc_call|fr0 = tc_callf)\(")
-INSN = re.compile(r"[0-9a-f]{8}\s+(\S+)\s*([^;]*)")
-
-
-def writes_result(insn, ops, fpu):
-    """Whether one disassembled instruction may write the result register (r0, or fr0 for a float)."""
-    ops = [o.strip() for o in ops.split(",")] if ops.strip() else []
-    if any(re.fullmatch(r"@r0\+|@-r0", o) for o in ops):
-        return True
-    if fpu:
-        return insn == "frchg" or bool(ops) and ops[-1] in ("fr0", "dr0", "xd0", "fv0")
-    return bool(ops) and ops[-1] == "r0"
-
-
-def tail_return(text, fpu):
-    """Whether every exit of a judged body that the translator wrote as returning nothing returns what its last call
-    returned: each `return;` follows a tc_call with no branch between and no instruction after the call that writes
-    the result register (the instruction comments say; the translator leaves out a write the judge never reads)."""
-    m = re.search(r"static (?:void|u32) body\(", text)
-    start = m.start() if m else -1
-    end = text.find("\n}", start)
-    if start < 0 or end < 0:
-        return False
-    lines = [ln.strip() for ln in text[start:end + 2].splitlines()]
-    exits = [i for i, ln in enumerate(lines) if ln in ("return;", "return r0;")]
-    last = len(lines) - 1
-    if not exits or any(ln and ln != "}" for ln in lines[exits[-1] + 1:last]):
-        return False
-    for i in exits:
-        j = i - 1
-        while j >= 0 and not TAIL_CALL.match(lines[j]):
-            ln = lines[j]
-            if ln.startswith("/*"):
-                for insn, ops in INSN.findall(ln[2:-2]):
-                    if writes_result(insn, ops, fpu):
-                        return False
-            elif re.match(r"[{}]|.*[{}]\s*$|(if|while|do|for|goto|case|default)\b|\w+:", ln):
-                return False
-            elif re.match(r"fr0\b" if fpu else r"r0\b", ln):
-                return False
-            j -= 1
-        if j < 0:
-            return False
-    return True
-
-
 def meta_storages(meta):
     return [p["storage"] if p["storage"] != "stack" else f"stack+{p['stack_offset']}" for p in meta["params"]]
 
@@ -206,7 +108,7 @@ def inbound_c(reg, readable_abi, addr, proto, meta, src, text, prefix=""):
     if is_variadic(proto):
         raise GlueError("a variadic prototype")
     ret, name, params = parse_proto(proto)
-    sym, txj = (f"{prefix}__{name}", f"{prefix}__txj_{addr}") if prefix else (name, f"txj_{addr}")
+    sym, txj = (f"{prefix}__{name}", f"{prefix}__txj_{addr}") if prefix else (GUEST_CRT.get(name, name), f"txj_{addr}")
     st = readable_abi.own_storages(reg, addr, proto, meta)
     (bret, bparams), (oret, oname, _) = definitions(text)
     mst = meta_storages(meta)
@@ -275,7 +177,7 @@ def inbound_c(reg, readable_abi, addr, proto, meta, src, text, prefix=""):
         lines += [f"    u32 r = {call};"]
     elif rk == "v":
         lines += [f"    {call};" if oret == "void" else f"    (void){call};"]
-    elif oret == "void" and bret == "u32" and rk != "f":  # the body's r0
+    elif oret == "void" and bret == "u32" and (rk != "f" or returns_fr0(text)):  # the body's r0, or fr0's bits in it
         lines += [f"    {rt} r = {convert(call, 'u32', rt)};"]
     elif oret == "void":
         if not tail_return(text, rk == "f"):

@@ -9,7 +9,8 @@ after 64 unchanged reads of the address within one vertical blank, waits for the
 rule spin_read keeps for a word a game names. A loop that sees the word change never waits.
 
 The shapes taken are do/while, while, and a label with a conditional backward jump. The pass may read a constant in
-its test, directly or through a register, or load once in its body and test the result. A register used as the read
+its test, directly or through a register, or load once in its body and test the result, directly or through the T bit
+(`r2 = rd32(r0); t = r4 == r2; } while (t);`, a wait for a frame count to move). A register used as the read
 address must come from a constant plain RAM assignment on the path into the loop. As move_tables.apply, each wrapper whose C has one includes a
 rewritten copy (out/tx_spin/ADDR.c); the judged file is not touched.
 
@@ -22,7 +23,7 @@ import re
 import nativiser_wait as nw
 
 COND = r"(?P<cond>[^;{}]*?)"
-BODY = r"(?P<body>[^;{}]*(?:;[^;{}]*)?)"
+BODY = r"(?P<body>[^;{}]*(?:;[^;{}]*){0,2})"
 SHAPES = (
     re.compile(r"\bdo\s*\{" + BODY + r"\}\s*while\s*\(" + COND + r"\)\s*;"),
     re.compile(r"\bwhile\s*\(" + COND + r"\)\s*\{" + BODY + r"\}"),
@@ -30,7 +31,7 @@ SHAPES = (
 )
 HEX = r"0x[0-9a-fA-F]+[uU]?"
 READ = re.compile(rf"(?P<read>\brd(?P<size>8|16|32)\s*\(\s*(?P<addr>{HEX}|r\d+)\s*\))")
-LOAD = re.compile(r"\s*(?P<dest>r\d+)\s*=\s*" + READ.pattern + r"\s*;\s*")
+LOAD = re.compile(r"\s*(?P<dest>r\d+)\s*=\s*" + READ.pattern + r"\s*;\s*(?:t\s*=(?!=)(?P<flag>[^;]*);\s*)?")
 IDENT = re.compile(r"\b[A-Za-z_]\w*\b")
 NUMBER = re.compile(rf"\b(?:{HEX}|\d+[uU]?)\b")
 REG = re.compile(r"^(r\d+|t)$")
@@ -88,7 +89,13 @@ def loop_read(loop, code):
             if addr and condition_regs(cond[:read.start()] + " 0 " + cond[read.end():]) is not None:
                 return read, loop.start("cond") + read.start(), addr
     load = LOAD.fullmatch(body)
-    if not load or load["dest"] == load["addr"] or load["dest"] not in (condition_regs(cond) or ()):
+    if not load or load["dest"] == load["addr"]:
+        return None
+    if load["flag"] is not None:  # the test is made on T, set from the value read
+        if condition_regs(cond) != {"t"}:
+            return None
+        cond = load["flag"]
+    if load["dest"] not in (condition_regs(cond) or ()):
         return None
     label = loop.groupdict().get("label")
     if label and len(re.findall(rf"\bgoto\s+{label}\b", code)) != 1:

@@ -251,6 +251,7 @@ typedef struct HostDirEnt {
 } HostDirEnt;
 int host_disc_root(u32 *lba, u32 *size);
 int host_disc_read(u32 lba, u32 count, void *out); /* 0 on a read error */
+void host_disc_last(u32 *lba, u32 *count, u64 *bytes); /* the last host_disc_read, and all of them; lba ~0: none yet */
 int host_disc_read_quiet(u32 lba, u32 count, void *out); /* the same, not counted as a load; any thread */
 int host_disc_find(u32 lba, u32 size, const char *name, HostDirEnt *out); /* case-insensitive; 0 if absent */
 /* Lists the directory at lba/size without "." and "..": the count, -1 on a read error, -2 if over max. */

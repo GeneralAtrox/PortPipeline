@@ -108,7 +108,7 @@ def run_port(b, cfg, script, rd, skip=(), must=None, cover=False):
     secs = int(script.get("seconds", 60))
     cmd = [str(b.exe), "--disc", str(cfg["disc"]), "--headless", "--fixed-clock", "1", "--present", "tick",
            "--seconds", str(secs), "--no-dialog", "--data-directory", str(rd / "data"), "--log", str(rd / "port.log"),
-           "--must-work", str(must_path), "--diag-skip", str(rd / "skip.txt"),
+           "--allow-stubs", "--must-work", str(must_path), "--diag-skip", str(rd / "skip.txt"),
            "--dump-every", str(script.get("dump_every", 300)), "--dump-dir", str(rd / "frames")]
     if cfg.get("fsca_table"):
         cmd += ["--check-fsca", str(cfg["fsca_table"])]

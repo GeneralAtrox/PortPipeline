@@ -289,6 +289,7 @@ static void call_target(u32 target, const PortTcArgs *a, PortTcRet *o, int want_
         if (dc_first_call(0, target))
             port_log("tx: call %08x from port.exe+%08x: no host function; returns 0 (r4..r7 %08x %08x %08x %08x, caller r0..r3 %08x %08x %08x %08x; each target is logged once; %u calls so far)\n",
                      target, site_off(site), a->r[0], a->r[1], a->r[2], a->r[3], a->rlo[0], a->rlo[1], a->rlo[2], a->rlo[3], g_no_fn);
+        port_missing_dispatch(target); /* ends the run, but for bring-up */
         return;
     }
     g_word_calls++;

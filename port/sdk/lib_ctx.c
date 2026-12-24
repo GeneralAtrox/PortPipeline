@@ -19,6 +19,7 @@
  * function names. */
 #include "game.h"
 #include "platform.h"
+#include "port.h"
 
 #define CTX_BYTES 0x50u     /* what Lib_InitContext clears */
 #define CTX_TAG 0x58544324u /* "$CTX" */
@@ -85,6 +86,7 @@ void Lib_SwapContext(LibCpuContext *load, LibCpuContext *save)
             port_log("Lib_SwapContext: context %08x starts at %08x, guest code the port has no function for; "
                      "switching to it returns at once\n", (u32)(uintptr_t)load, load->pr);
         g_ctx[l].logged = 1;
+        port_missing_dispatch(load->pr);
         return;
     }
     s = slot_of(save, 1);

@@ -18,6 +18,7 @@
 #include "pvr_fcap.h"
 #include "pvr_pipeline.h"
 #include "platform.h"
+#include "play_hitch.h"
 #include "pvr_shadow.h"
 #include "pvr_receiver.h"
 #include "pvr_tvolume.h"
@@ -99,6 +100,7 @@ static int ready(void)
 {
     ID3D11Device *dev = g_gfx.dev;
     if (g_ready || g_broken) return g_ready;
+    u64 hitch = hitch_begin();
     /* parity: flip on each face in front of the surface; include: (value & 3) >= 1 becomes 1, the rest 0; drop: the
      * parity cleared (an exclusion volume, not applied); shade: 0x81 exactly, and the volume bits cleared everywhere */
     g_ready = stencil_state(MV_PARITY, TRUE, 0, STENCIL_PARITY, D3D11_COMPARISON_ALWAYS, D3D11_STENCIL_OP_INVERT,
@@ -117,6 +119,7 @@ static int ready(void)
               pvr_full_vs() &&
               SUCCEEDED(ID3D11Device_CreatePixelShader(dev, g_pvr_shadow, sizeof g_pvr_shadow, NULL, &g_shadow)) &&
               SUCCEEDED(ID3D11Device_CreatePixelShader(dev, g_pvr_receiver, sizeof g_pvr_receiver, NULL, &g_receiver));
+    hitch_end(HT_SHADER, hitch);
     if (!g_ready) {
         g_broken = 1;
         port_log("pvr: no modifier volume resources; shadows are not drawn\n");
@@ -250,12 +253,14 @@ static int trans_ready(void)
     ID3D11Device *dev = g_gfx.dev;
     D3D11_DEPTH_STENCIL_DESC d;
     if (g_tready || g_tbroken) return g_tready;
+    u64 hitch = hitch_begin();
     memset(&d, 0, sizeof d);
     d.DepthWriteMask = D3D11_DEPTH_WRITE_MASK_ZERO;
     d.DepthFunc = D3D11_COMPARISON_ALWAYS;
     g_tready = SUCCEEDED(ID3D11Device_CreateDepthStencilState(dev, &d, &g_tnone)) &&
                SUCCEEDED(ID3D11Device_CreatePixelShader(dev, g_pvr_tvolume, sizeof g_pvr_tvolume, NULL, &g_tvolume)) &&
                SUCCEEDED(ID3D11Device_CreatePixelShader(dev, g_pvr_tmerge, sizeof g_pvr_tmerge, NULL, &g_tmerge));
+    hitch_end(HT_SHADER, hitch);
     if (!g_tready) {
         g_tbroken = 1;
         port_log("pvr: no translucent modifier volume resources; they are not applied\n");

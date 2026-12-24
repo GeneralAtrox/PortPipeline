@@ -29,8 +29,6 @@ const u8 *console_guest_ptr(u32 addr, u32 size)
     return (const u8 *)(uintptr_t)a;
 }
 
-void console_scene_extra(struct Json *j) { (void)j; }
-
 void console_replay_args(struct Json *j, int after)
 {
     if (!after) {

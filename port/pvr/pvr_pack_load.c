@@ -334,6 +334,12 @@ void pvr_pack_load_reset(void)
     ReleaseSRWLockExclusive(&g_lock);
 }
 
+void pvr_pack_load_stats(PvrTexStats *t)
+{
+    t->pack_kicks = g_st.kicks, t->pack_early = g_st.early, t->pack_dropped = g_st.dropped, t->pack_waits = g_st.waits;
+    t->pack_wait_us = g_st.wait_us, t->pack_wait_max_us = g_st.wait_max_us;
+}
+
 void pvr_pack_load_report(void)
 {
     if (!g_st.kicks) return;

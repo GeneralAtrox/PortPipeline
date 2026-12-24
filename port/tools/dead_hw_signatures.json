@@ -1,0 +1,43 @@
+{
+ "comment": "Library code for hardware no port has (port/tools/dead_hw.py). keep_fatal: registry/FID name patterns that must NEVER be routed to port_dead_hw (real halts and crash dumpers stay fatal stubs even if they touch SCIF registers). names: whole registry names (regular expressions). modules: every name a kit module in sdk/ defines. strings: a function holding a string that contains one. registers: a function loading an address in [first, last]. returns: the 'no device' value by C result type; 0 for the rest. No game address belongs here: a game's own ranges go in its game.json dead_hw.",
+ "keep_fatal": ["Gfx_Halt", "syIntChk\\w+", "syIntAdrChk\\w*"],
+ "families": {
+  "modem": {
+   "what": "Rockwell L8570A modem firmware and its data pump on the G2 bus",
+   "strings": ["L8570A", "Data Pump Error Code", "Country Fail To Init", "V32bis 14400"],
+   "registers": [["a0600000", "a06007ff"]]
+  },
+  "ppp": {
+   "what": "Dial-up PPP and the Access AVE-TCP stack; sdk/net_none.c answers its names the same way, with real prototypes",
+   "modules": ["net_none"],
+   "strings": ["custom\\pk_drv.c", "custom\\tcp_disp.c", "custom\\emb_misc.c", "custom\\main0.c", "custom\\os.c",
+               "kernel\\ppp.c", "pppcon\\pppcon.c", "pppcon\\pppapi.c", "CONFIG_REQ", "Packet Driver"],
+   "returns": {"s32": -1}
+  },
+  "keyboard": {
+   "what": "Shinobi's keyboard driver and its layout tables",
+   "names": ["pdKbd\\w+", "pdSetKbdData(Null)?", "kbCfg\\w+"]
+  },
+  "lightgun": {
+   "what": "Shinobi's light gun",
+   "names": ["pdGun\\w+", "kdExecGun", "kdDevGetGunInfo"]
+  },
+  "microphone": {
+   "what": "Shinobi's sound input peripheral",
+   "names": ["pdMic\\w+", "pdSip\\w+", "kdDevGetSIPInfo"]
+  },
+  "scif": {
+   "what": "The SH-4's serial port with a buffer, as the modem and link code drives it",
+   "names": ["Serial_(Open|Close|Read|Write|SetBuffers|SetLine|ApplyLine|FlushRx|FlushTx)"]
+  },
+  "debug-serial": {
+   "what": "Shinobi's debug prints over the serial port (crash dumpers syIntChk* stay fatal via keep_fatal)",
+   "names": ["vmsfs_dpf", "mpdrv_dpf"],
+   "registers": [["ffe80000", "ffe80024"]]
+  },
+  "debug-font": {
+   "what": "Development-kit debug font (Gfx_Halt stays fatal via keep_fatal)",
+   "names": ["DbgFont_\\w+"]
+  }
+ }
+}

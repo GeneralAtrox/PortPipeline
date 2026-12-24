@@ -24,6 +24,7 @@
 #include "game.h"
 #include "dc_vmu.h"
 #include "vmu_flash.h"
+#include "port.h"
 
 #define DRIVES 8
 #define ERR_OK 0
@@ -152,6 +153,7 @@ s32 buInit(s32 capacity, s32 drive, void *work, SdkProc func)
     if (func) { /* a guest address, or host code in the game's P0 form (runtime/dispatch.c) */
         PortCodeFn init = port_code_function((u32)(uintptr_t)func);
         if (init) init();
+        else port_missing_dispatch((u32)(uintptr_t)func);
     }
     return ERR_OK;
 }

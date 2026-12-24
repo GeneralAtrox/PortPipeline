@@ -15,6 +15,7 @@ import tx_edits  # noqa: E402 (game.json extra_ram, move_tables, tx_edits)
 import part_draw  # noqa: E402 (beside this file, as every importer of game_config has it on the path)
 import play_keys  # noqa: E402 (game.json coop, pads, game_menu)
 import media_table  # noqa: E402 (game.json media: the clip table, port_media.c)
+import stub_gate  # noqa: E402 (game.json allow_stubs, dead_hw, sdk_auto)
 import pack_builds as _pack_builds  # noqa: E402 (game.json pack_builds, vram_init)
 from contract_doc import GAME_KEYS, SATURN_KEYS  # noqa: E402,F401 (each kit's game.json keys with their meanings)
 
@@ -281,7 +282,7 @@ def load(game_dir):
     return {"dir": game_dir, "name": str(raw["name"]), "id": gid, **region_config.parse(raw, _int, ConfigError), "decomp": path("decomp"),
             "entry": {"name": entry["name"], "addr": _addr(entry.get("addr"), "entry.addr")},
             "image_base": _addr(raw["image_base"], "image_base"), "boot_file": boot, "disc": path("disc"),
-            "fsca_table": path("fsca_table"), "must_work": path("must_work"),
+            "fsca_table": path("fsca_table"), "must_work": path("must_work"), **stub_gate.keys(raw, game_dir, ConfigError),
             "sdk": [mods[m] for m in sdk], "sources": sources, "hardware": hardware, "wrap": wrap, "wide_cull": wide_cull,
             "part_draw": part_draw.config(raw.get("part_draw"), wrap, hardware, wide_cull, ConfigError),
             "sq_fast": sq_fast, "game_o2": game_o2, **players, "arrows": arrows, "left_stick": left_stick, "widescreen": widescreen, "interp_scene": interp_scene, "present_thread": present_thread, "audio_catchup": audio_catchup, "border_edges": border_edges, "loose_dir": raw.get("loose_dir"), "texture_pack": path("texture_pack"), "pack_builds": pack_builds, "texture_pack_choice": texture_pack_choice, "aica_arm": aica_arm, "aica_arm_fast": aica_arm_fast, "aica_arm_native": native_c, **tx_edits.configs(raw, game_dir, ConfigError), "kamui1": kamui1, "vram_init": vram_init, "sprite_fields": sprite_fields, "sq_queue_only": sq_queue_only,
@@ -306,7 +307,7 @@ def port_config_h(cfg, own_crt=(), bu_image=False, guest_init=(), gdfs_server=No
     lines.append(f"#define PORT_ARROWS_STICK {stick} /* 1: the arrow keys move only the stick (game.json arrows) */")
     left_stick = ("off", "choice", "on").index(cfg.get("left_stick", "off"))
     lines.append(f"#define PORT_LEFT_STICK {left_stick} /* the left stick as movement: 0 not offered, 1 a choice, 2 on until changed (game.json left_stick) */")
-    lines += [f"#define PORT_WIDESCREEN {int(bool(cfg.get('widescreen')))} /* 1: Hor+ in play runs (game.json) */", f"#define PORT_INTERP_SCENE {int(bool(cfg.get('interp_scene')))} /* 1: in-between frames by scene blending (game.json) */", f"#define PORT_PART_DRAW {int(bool(cfg.get('part_draw')))} /* 1: those frames from object parts (game.json part_draw) */", f"#define PORT_PRESENT_THREAD {int(bool(cfg.get('present_thread')))} /* 1: those frames on a thread of their own (game.json) */", f"#define PORT_AUDIO_CATCHUP {int(bool(cfg.get('audio_catchup')))} /* 1: a voice read mid-blank mixes up to it first (game.json) */", f"#define PORT_BORDER_EDGES {int(bool(cfg.get('border_edges')))} /* 1: bars beside the screen take its edge pixels (game.json) */"] + play_keys.defines(cfg)
+    lines += [f"#define PORT_WIDESCREEN {int(bool(cfg.get('widescreen')))} /* 1: Hor+ in play runs (game.json) */", f"#define PORT_INTERP_SCENE {int(bool(cfg.get('interp_scene')))} /* 1: in-between frames by scene blending (game.json) */", f"#define PORT_PART_DRAW {int(bool(cfg.get('part_draw')))} /* 1: those frames from object parts (game.json part_draw) */", f"#define PORT_PRESENT_THREAD {int(bool(cfg.get('present_thread')))} /* 1: those frames on a thread of their own (game.json) */", f"#define PORT_AUDIO_CATCHUP {int(bool(cfg.get('audio_catchup')))} /* 1: a voice read mid-blank mixes up to it first (game.json) */", f"#define PORT_BORDER_EDGES {int(bool(cfg.get('border_edges')))} /* 1: bars beside the screen take its edge pixels (game.json) */"] + play_keys.defines(cfg) + stub_gate.defines(cfg)
     if cfg.get("vram_init"):  # pvr/pvr_state.c: texture memory starts with these bytes (game.json vram_init)
         lines.append("#define PORT_VRAM_INIT " + ", ".join(
             "{0x%xu, %s}" % (at, c_string(h)) for at, h in cfg["vram_init"]) + ", {0, 0}")

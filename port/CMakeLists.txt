@@ -227,18 +227,25 @@ endif()
 
 # The PowerVR renderer's shaders: fxc (Windows SDK) compiles pvr/pvr.hlsl into headers at build time.
 find_program(PORT_FXC fxc REQUIRED)
+find_package(Python3 REQUIRED COMPONENTS Interpreter)
 set(PORT_SHADERS "${CMAKE_CURRENT_BINARY_DIR}/shaders")
 set(PORT_SHADER_HEADERS "${PORT_SHADERS}/pvr_vs.h" "${PORT_SHADERS}/pvr_blend_vs.h" "${PORT_SHADERS}/pvr_ps.h" "${PORT_SHADERS}/pvr_gather.h"
+    "${PORT_SHADERS}/pvr_pick_ps.h" "${PORT_SHADERS}/pvr_chan_ps.h"
     "${PORT_SHADERS}/pvr_full.h" "${PORT_SHADERS}/pvr_resolve.h" "${PORT_SHADERS}/pvr_shadow.h" "${PORT_SHADERS}/pvr_receiver.h"
     "${PORT_SHADERS}/pvr_tvolume.h" "${PORT_SHADERS}/pvr_tmerge.h" "${PORT_SHADERS}/gfx_movie_ps.h"
     "${PORT_SHADERS}/gfx_movie_rgba_ps.h" "${PORT_SHADERS}/gfx_movie_yuv_ps.h")
 add_custom_command(OUTPUT ${PORT_SHADER_HEADERS}
   COMMAND ${CMAKE_COMMAND} -E make_directory "${PORT_SHADERS}"
+  COMMAND "${Python3_EXECUTABLE}" "${CMAKE_CURRENT_SOURCE_DIR}/pvr/tools/pick_prelude.py" "${PORT_SHADERS}/scrub_pick_prelude.hlsli"
   COMMAND ${PORT_FXC} /nologo /O3 /WX /T vs_5_0 /E vs_main /Vn g_pvr_vs /Fh "${PORT_SHADERS}/pvr_vs.h"
           "${CMAKE_CURRENT_SOURCE_DIR}/pvr/pvr.hlsl"
   COMMAND ${PORT_FXC} /nologo /O3 /WX /T vs_5_0 /E vs_blend /Vn g_pvr_blend_vs /Fh "${PORT_SHADERS}/pvr_blend_vs.h"
           "${CMAKE_CURRENT_SOURCE_DIR}/pvr/pvr.hlsl"
   COMMAND ${PORT_FXC} /nologo /O3 /WX /T ps_5_0 /E ps_main /Vn g_pvr_ps /Fh "${PORT_SHADERS}/pvr_ps.h"
+          "${CMAKE_CURRENT_SOURCE_DIR}/pvr/pvr.hlsl"
+  COMMAND ${PORT_FXC} /nologo /O3 /WX /I "${PORT_SHADERS}" /D PICK_PASS=1 /T ps_5_0 /E ps_pick /Vn g_pvr_pick_ps /Fh "${PORT_SHADERS}/pvr_pick_ps.h"
+          "${CMAKE_CURRENT_SOURCE_DIR}/pvr/pvr.hlsl"
+  COMMAND ${PORT_FXC} /nologo /O3 /WX /D PVR_CHAN=1 /T ps_5_0 /E ps_main /Vn g_pvr_chan_ps /Fh "${PORT_SHADERS}/pvr_chan_ps.h"
           "${CMAKE_CURRENT_SOURCE_DIR}/pvr/pvr.hlsl"
   COMMAND ${PORT_FXC} /nologo /O3 /WX /T ps_5_0 /E ps_shadow /Vn g_pvr_shadow /Fh "${PORT_SHADERS}/pvr_shadow.h"
           "${CMAKE_CURRENT_SOURCE_DIR}/pvr/pvr.hlsl"
@@ -260,7 +267,7 @@ add_custom_command(OUTPUT ${PORT_SHADER_HEADERS}
           "${CMAKE_CURRENT_SOURCE_DIR}/runtime/gfx/gfx_movie.hlsl"
   COMMAND ${PORT_FXC} /nologo /O3 /WX /T ps_5_0 /E ps_movie_yuv422 /Vn g_gfx_movie_yuv_ps /Fh "${PORT_SHADERS}/gfx_movie_yuv_ps.h"
           "${CMAKE_CURRENT_SOURCE_DIR}/runtime/gfx/gfx_movie.hlsl"
-  DEPENDS pvr/pvr.hlsl pvr/pvr_oit.hlsl runtime/gfx/gfx_movie.hlsl
+  DEPENDS pvr/pvr.hlsl pvr/pvr_oit.hlsl base/scrub_pick_hlsl.h pvr/tools/pick_prelude.py runtime/gfx/gfx_movie.hlsl
   COMMENT "fxc pvr/pvr.hlsl pvr/pvr_oit.hlsl runtime/gfx/gfx_movie.hlsl")
 
 add_executable(port ${PORT_HOST} ${PORT_RUNTIME} ${PORT_TX_RUNTIME} ${PORT_SDK_SOURCES} ${PORT_GAME_SOURCES} ${PORT_GENERATED} "${PORT_GEN}/port_entry.c"

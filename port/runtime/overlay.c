@@ -199,12 +199,16 @@ static const PortDispatch *glue_for(Cached *e, u32 a)
     return e->glue;
 }
 
-static u32 __cdecl no_function(void) { return 0; }
-
-/* A call into overlay RAM that no loaded unit has a function for: logged loudly once per group, a checked build
- * stops; it never falls through to main's table or another unit. */
+/* A call into overlay RAM that no loaded unit has a function for: logged loudly once per group, and the call itself ends
+ * the run (port_stub.c; a lookup alone does not); it never falls through to main's table or another unit. */
+static u32 __cdecl no_function(void);
 static PortDispatch g_miss = {0, (PortFn)no_function, "(no loaded overlay)"};
 static u8 g_miss_logged[MAX_GROUPS];
+static u32 __cdecl no_function(void)
+{
+    port_missing_dispatch(g_miss.addr);
+    return 0;
+}
 
 /* What the slot holds at a miss: its first 16 bytes (a name-headed overlay's name and entries) and, for each unit of
  * the group with a function at a, the first identity window that differs from RAM (or that all match). */
@@ -243,9 +247,6 @@ static const PortDispatch *miss(const PortOverlay *o, u32 a)
         port_log("OVERLAY MISS: call to %08x in %s's range: no loaded unit has a function there; returns 0 (logged "
                  "once per group)\n", a, o->id);
         miss_detail(o, a);
-#ifdef PORT_CHECKED
-        port_exit("overlay: a call into overlay RAM with no loaded function", 3);
-#endif
     }
     g_miss.addr = a;
     return &g_miss;
@@ -304,6 +305,7 @@ PortFn port_guest_target(u32 addr)
     if (!d) d = port_dispatch_find(guest_fold(addr));
     if (d && d->fn) return d->fn;
     port_log("CALL %08x (overlay trampoline): no host function; returns 0\n", addr);
+    g_miss.addr = addr;
     return (PortFn)no_function;
 }
 

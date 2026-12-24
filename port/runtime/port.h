@@ -114,6 +114,7 @@ int extra_option(const char *arg, const char *value);
 int dispatch_install(void);
 int dispatch_count(void);
 void dispatch_report(void); /* the calls through guest pointers, most called first */
+void dispatch_log_callers(void); /* the host code this thread was called from, as port.exe+offset */
 void dispatch_thunks(u32 lo, u32 hi); /* jump thunks at the function starts of guest code lo..hi (P1) */
 
 /* diag.c: --diag-skip FILE, --diag-cover FILE (tools/bu_sweep.py; off by default); 0 if not ours */
@@ -140,6 +141,8 @@ void maple_bus_report(void);
 /* base/live.c: --live-input on|off; notes the arguments that make a run play by itself (never consumes them) */
 /* gfx/gfx_audio.c: --audio on|off, --audio-dump FILE.wav; 0 if not ours */
 int audio_option(const char *arg, const char *value);
+u32 gfx_audio_gaps(void); /* gfx_audio.c: times the device ran out of sound */
+void dc_telemetry_begin(void); /* console_dc_scene.c */
 
 /* gfx/gfx_vmu.c: --vmu-screen off|side|over (the menu bar's Display > VMU screen, runtime/console_dc.c) */
 void gfx_vmu_set_mode(int mode);
@@ -158,6 +161,10 @@ void port_stub_hot(int top); /* the most-called stubs */
 /* Reads the must-work list (one function name per line, '#' comments): the first call of a listed stub ends the
  * run with exit code 3, since start-up cannot go on correctly past it. Returns 0 if the file cannot be read. */
 int port_stub_must_work(const char *path);
+void port_stubs_allow(void); /* --allow-stubs: stubs and missing dispatch rows return 0 instead of ending the run */
+/* A call to a guest address with no function there, made where the call lands (never in a lookup): ends the run with exit
+ * code 3 under the same rules as a stub's. Returns when allowed, or for target 0. */
+void port_missing_dispatch(u32 target);
 
 /* port_entry.c (generated): calls the game's entry function, game.json "entry"; port_version is --version's line */
 extern const char port_version[];

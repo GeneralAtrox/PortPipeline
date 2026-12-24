@@ -280,6 +280,16 @@ ID3D11ShaderResourceView *pvr_tex_get(u32 tcw, u32 tsp); /* NULL: draw untexture
 #define PVR_PACK_MIPPED 1u
 #define PVR_PACK_FLAT 2u
 u32 pvr_tex_pack_mode(ID3D11ShaderResourceView *srv);
+/* What the scene dump says of the renderer (runtime/console_dc_scene.c): counts since the start. */
+typedef struct PvrTexStats {
+    u64 writes, decodes, decode_us, kept, changed;
+    u32 entries, pack_kicks, pack_early, pack_dropped, pack_waits;
+    u64 pack_wait_us, pack_wait_max_us;
+} PvrTexStats;
+void pvr_tex_stats(PvrTexStats *t);
+void pvr_pack_load_stats(PvrTexStats *t); /* pvr_pack_load.c: its pack_ members */
+void pvr_oit_stats(u32 *pool, u32 *peak, u32 *overflows);
+extern u32 g_ta_batches[PVRX_LISTS]; /* ta_parse.c: the last scene's batches in each list, every pass */
 int pvr_tex_option(const char *arg, const char *value); /* --tex-recheck on|off */
 
 /* pvr_states.c: D3D11 state objects, created once per distinct state */

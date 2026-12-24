@@ -23,9 +23,14 @@ needs types or constants from the game's headers stays a person's choice in game
 game's types, so a registry that does not declare them (plain u32 / void * rows from the matcher) would not compile
 against it.
 
+game.json "sdk_auto": false adds none of them (the modules a listed one needs still come). A module listed by hand in
+"sdk" is never added again or replaced. "sdk_auto": {"fid": "FILE"} also names library functions the registry does not,
+from tools/sdk_classify.py's table of Ghidra Function ID matches (bind_fid), so the modules already chosen take them over.
+
 Nearest existing: kit_features.py - lists every module's names for gap reports, chooses nothing; game_config.load -
 reads game.json "sdk" as written (and is at its 400-line cap).
 """
+import csv
 import pathlib
 import re
 import sys
@@ -38,6 +43,46 @@ MODS = re.compile(r"Needs kit modules?:\s*([\w, ]+)\.")
 WITH = re.compile(r"Takes over the game's library only with:\s*([\w, ]+)\.")
 TYPEDEF = re.compile(r"typedef\b[^;{]*?\b(\w+)\s*(?:\)\s*\([^;]*\))?\s*;")
 TYPES_H = "sdk_types.h"
+
+
+def config(value, game_dir, error):
+    """game.json sdk_auto, checked: True (absent), False, or {"fid": the table's path, relative to game.json}."""
+    if value is None or isinstance(value, bool):
+        return value is not False
+    if isinstance(value, dict) and set(value) == {"fid"} and isinstance(value["fid"], str):
+        f = (pathlib.Path(game_dir) / value["fid"]).resolve()
+        if f.is_file():
+            return {"fid": f}
+    raise error(f"game.json sdk_auto: {value!r} (true, false, or {{\"fid\": \"FILE\"}}: tools/sdk_classify.py's classify.tsv)")
+
+
+def fid_names(cfg):
+    """{address: name} of the certain matches in the table game.json sdk_auto "fid" gives; {} without one."""
+    table = cfg["sdk_auto"]["fid"] if isinstance(cfg.get("sdk_auto"), dict) else None
+    if not table:
+        return {}
+    with open(table, encoding="utf-8", newline="") as f:
+        return {r["addr"]: r["fid_names"].removeprefix("_") for r in csv.DictReader(f, delimiter="\t")
+                if r["status"] == "match" and re.fullmatch(r"\w+", r["fid_names"])}
+
+
+def bind_fid(cfg, registry, names, log=print):
+    """Names, from the table game.json sdk_auto "fid" gives, the functions of the chosen kit modules the registry leaves
+    unnamed: one certain match, a name no registry function has and no second address claims. A module's functions share
+    its state, so every one the table finds is bound, translated C or not. Returns {addr: name}."""
+    if not isinstance(cfg.get("sdk_auto"), dict):
+        return {}
+    protos = {n: p for m in cfg["sdk"] for n, p in module_protos(pathlib.Path(m).stem, pathlib.Path(m).parent.parent)}
+    found = {}
+    for addr, name in fid_names(cfg).items():
+        if name in protos and name not in names:
+            found.setdefault(name, []).append(addr)
+    out = {a[0]: n for n, a in sorted(found.items()) if len(a) == 1 and a[0] not in registry.functions}
+    for addr, name in out.items():
+        registry.functions[addr] = {"proto": protos[name].rstrip(";"), "machine": "dclib", "tier": "fid"}
+        names.add(name)
+    log(f"gen_port: Function ID names {len(out)} function(s) of the chosen kit modules: {', '.join(sorted(out.values()))}")
+    return out
 
 
 def guest_adxt(cfg, names, defined_by_game, log=print):
@@ -70,11 +115,11 @@ def bind_rf_jump(cfg, registry, names):
 
 def bind_disc_ranges(cfg, registry):
     """Older library matches named these APIs before the kit provided their prototypes."""
-    names = {"adxf": "ADXF_GetFileRange", "gdfs": "gdFsOpenRange"}
+    names = {"adxf": ["ADXF_GetFileRange"], "gdfs": ["gdFsOpenRange", "gdFsGetDirInfo", "gdFsEntryRdEndFunc"],
+             "kamui1_misc": ["kmSetWaitVsyncCallback"]}
     replacements = {}
     for module in cfg["sdk"]:
-        if module.stem in names:
-            name = names[module.stem]
+        for name in names.get(module.stem, []):
             proto = dict(module_protos(module.stem, module.parent.parent))[name]
             replacements[f"u32 {name}(void)"] = proto.rstrip(";")
     for row in registry.functions.values():
@@ -166,6 +211,8 @@ def extend(cfg, names, defined_by_game, log=print, kit=kit_features.KIT):
     defined_by_game (the game's own sources), after the modules the listed ones need (hand_deps). Returns the modules
     added."""
     hand_deps(cfg, kit)
+    if cfg.get("sdk_auto") is False:
+        return []
     have = {pathlib.Path(p).stem for p in cfg["sdk"]}
     added, mods = [], auto_modules(kit)
 

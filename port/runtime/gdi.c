@@ -7,6 +7,7 @@
 #include <ctype.h>
 #include <stdlib.h>
 #include <string.h>
+#include <windows.h>
 #include "work_count.h"
 #include "play_stats.h"
 #include "play_hitch.h"
@@ -275,8 +276,14 @@ void disc_set_run(PortDisc *d) { g_run_disc = d; }
 PortDisc *gdi_run_disc(void) { return g_run_disc; }
 int host_disc_root(u32 *lba, u32 *size) { return g_run_disc && gdi_root_dir(g_run_disc, lba, size); }
 
+static volatile LONG g_last_lba = -1, g_last_count;
+static volatile LONG64 g_read_bytes;
+void host_disc_last(u32 *lba, u32 *count, u64 *bytes) { *lba = (u32)g_last_lba, *count = (u32)g_last_count, *bytes = (u64)g_read_bytes; }
+
 int host_disc_read(u32 lba, u32 count, void *out)
 {
+    InterlockedExchange(&g_last_lba, (LONG)lba), InterlockedExchange(&g_last_count, (LONG)count);
+    InterlockedAdd64(&g_read_bytes, (LONG64)count * 2048);
     work_add(WC_DISC_BYTES, count * 2048u);
     play_stats_disc(count * 2048u); /* a load: the play verdict leaves its frames out */
     u64 start = hitch_begin();

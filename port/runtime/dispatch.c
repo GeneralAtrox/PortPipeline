@@ -97,13 +97,33 @@ void dispatch_report(void)
     }
 }
 
-static u32 __cdecl no_function(void) { return 0; }
+static u32 g_no_fn_at; /* the guest address call_guest last found no function for */
+static u32 __cdecl no_function(void)
+{
+    port_missing_dispatch(g_no_fn_at); /* here, not in the exception handler: port_exit may wait on other threads */
+    return 0;
+}
 
 /* A host code address as module+offset (the linker map, port.map, names it). */
 static void log_host(const char *what, uintptr_t a)
 {
     if (a >= g_mod_lo && a < g_mod_hi) port_log("  %s: port.exe+%08x\n", what, (u32)(a - g_mod_lo));
     else port_log("  %s: %08x\n", what, (u32)a);
+}
+
+__declspec(no_sanitize_address) static void log_stack(const u32 *sp) /* reads other frames' words */
+{
+    const NT_TIB *tib = (const NT_TIB *)NtCurrentTeb();
+    const u32 *lo = (const u32 *)tib->StackLimit, *base = (const u32 *)tib->StackBase;
+    int words = sp >= lo && sp < base && base - sp < 512 ? (int)(base - sp) : 512; /* never past the stack's end */
+    for (int i = 0, n = 0; i < words && n < 12; i++)
+        if (sp[i] >= g_mod_lo && sp[i] < g_mod_hi) log_host("stack return?", sp[i]), n++;
+}
+
+void dispatch_log_callers(void)
+{
+    u32 here = 0;
+    log_stack(&here);
 }
 
 static void fatal(EXCEPTION_POINTERS *ep)
@@ -117,9 +137,7 @@ static void fatal(EXCEPTION_POINTERS *ep)
     port_log("\n  eax=%08lx ebx=%08lx ecx=%08lx edx=%08lx esi=%08lx edi=%08lx ebp=%08lx esp=%08lx\n", c->Eax, c->Ebx,
              c->Ecx, c->Edx, c->Esi, c->Edi, c->Ebp, c->Esp);
     log_host("eip", c->Eip);
-    const u32 *sp = (const u32 *)(uintptr_t)c->Esp;
-    for (int i = 0, n = 0; i < 512 && n < 12; i++)
-        if (sp[i] >= g_mod_lo && sp[i] < g_mod_hi) log_host("stack return?", sp[i]), n++;
+    log_stack((const u32 *)(uintptr_t)c->Esp);
     diag_fault_chain(c->Esp);
     dispatch_report();
     port_stub_report();
@@ -225,7 +243,7 @@ void dispatch_thunks(u32 lo, u32 hi)
     free(t);
 }
 
-/* A call into guest code: resumes in its host function (or in no_function, logged, if it is not one). */
+/* A call into guest code: resumes in its host function (or, logged, in no_function, which ends the run). */
 static LONG call_guest(CONTEXT *c)
 {
     u32 target = (u32)c->Eip;
@@ -238,6 +256,7 @@ static LONG call_guest(CONTEXT *c)
         return EXCEPTION_CONTINUE_EXECUTION;
     }
     port_log("CALL %08x: guest code with no host function (not a function start); returns 0\n", target);
+    g_no_fn_at = target;
     c->Eip = (DWORD)(uintptr_t)no_function;
     return EXCEPTION_CONTINUE_EXECUTION;
 }

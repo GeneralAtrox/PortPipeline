@@ -35,6 +35,13 @@ more or fewer there), a place is ranked by the one source row there whose code e
 literal pool, when no other place there equals that row (Dynamite Cop's syHwInit: one function more before
 syHwInit2 than the Memory Card Utility's object); the signals above still decide.
 
+Called (named_by_call, after the order pass): a place no signature fits is the function a source names at the call or
+pointer slot an exactly matched function reaches it from. The caller's code is equal in both programs, so the slot is
+the same function, whether or not any source holds that function's own code. Every caller must say the same name, and
+the name must fit that one place. Equal functions of two games name 528 such slots the same way and none differently
+(2026-12-24). Record of Lodoss War: ADXF_GetFileRange stayed guest code, reading a partition table the kit's own
+ADXF_LoadPartition never fills.
+
 Nearest existing: libmatch.match - exact matches and the calls tier, no notion of order or near code; core/xmatch.match -
 near matches by 4-grams between two projects, no names' order and no second signal.
 """
@@ -313,3 +320,25 @@ def propagate(img, pl, named, cands, orders, groups, facts, level):
             added += 1
             changed = True
     return added
+
+
+def named_by_call(img, pl, named, cands, groups):
+    """Names the places no signature fits by the slot an exactly matched caller reaches them from (see the module
+    docstring); adds to named, returns how many."""
+    said = collections.defaultdict(lambda: collections.defaultdict(set))  # place -> {name: callers}
+    for a, r in named.items():
+        for v in cands.get(a, ()) if r["tier"] in ("unique", "calls") else ():
+            if v["name"] != r["name"] or xmatch.pair_slots(v["slots"], list(pl[a][1])) is None:
+                continue
+            for i, callee in v["callees"].items():
+                said[fn(pl[a][1][int(i)])][groups.of(callee)].add(a)
+    owner = collections.Counter(g for names in said.values() for g in names)
+    taken = {groups.of(r["name"]) for r in named.values()}
+    new = {}
+    for t, names in said.items():
+        g = next(iter(names))
+        if t in pl and t not in named and t not in cands and len(names) == 1 and owner[g] == 1 and g not in taken:
+            new[t] = {"name": g, "tier": "called", "variant": None, "agree": len(names[g]),
+                      "evidence": {"caller": sorted(names[g])}}
+    named.update(new)
+    return len(new)

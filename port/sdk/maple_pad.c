@@ -166,6 +166,13 @@ void pdInitPeripheral(s32 logic, void *recvBuffer, void *sendBuffer)
              " the memory card in A1\n", HOST_GAME_PADS);
 }
 
+/* The later libraries' start, with the receive buffer count and its size after the same three arguments. */
+void pdInitPeripheralEx(s32 logic, void *recvBuffer, void *sendBuffer, u32 buffers)
+{
+    (void)buffers;
+    pdInitPeripheral(logic, recvBuffer, sendBuffer);
+}
+
 /* A game can start the peripheral system through an SDK entry the port does not bind (a newer library's variant of
  * pdInitPeripheral with more arguments): the console's bus finds the controllers all the same, so the first server
  * pass or read sets the records up as pdInitPeripheral would. Without this every pad reads as unplugged. */

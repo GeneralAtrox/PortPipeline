@@ -152,6 +152,8 @@ static void dump(u32 scene, const PvrPass *passes, u32 count)
     port_log("ta: scene %u written to %s\n", scene, name);
 }
 
+u32 g_ta_batches[PVRX_LISTS];
+
 void ta_parse(PvrScene *s, const PvrPass *passes, u32 count)
 {
     static u32 scenes;
@@ -162,6 +164,7 @@ void ta_parse(PvrScene *s, const PvrPass *passes, u32 count)
     memset(&p, 0, sizeof p);
     p.s = s;
     tb_reset(s);
+    memset(g_ta_batches, 0, sizeof g_ta_batches);
     s->passes = count < PVRX_MAX_PASSES ? count : PVRX_MAX_PASSES;
     for (u32 i = 0; i < s->passes; i++) {
         for (u32 l = 0; l < PVRX_LISTS; l++) {
@@ -170,6 +173,7 @@ void ta_parse(PvrScene *s, const PvrPass *passes, u32 count)
             s->range[i][l][0] = s->nbatch;
             parse_list(&p, passes[i].start[l], passes[i].end[l]);
             s->range[i][l][1] = s->nbatch;
+            g_ta_batches[l] += s->nbatch - s->range[i][l][0];
         }
     }
     if (p.odd && g_dump_odd) {

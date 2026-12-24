@@ -309,6 +309,7 @@ def match(img, sigs, leave_out=None, level=liborder.DEFAULT_LEVEL, leave_own=Fal
         # order too (2026-12-08: kept, it stopped the api tier naming Dynamite Cop's ADXF/gdFs objects, 17 rows; no title)
         librun.name_objects(img, pl, named, orders, groups, libwrite.kit_protos())  # api tier: no code, kit API
         liborder.propagate(img, pl, named, cands, orders, groups, liborder.Facts(used, groups), level)
+        liborder.named_by_call(img, pl, named, cands, groups)
         best = {}
         for v in used:
             best.setdefault(groups.of(v["name"]), v) if v["entry"] else None
@@ -325,7 +326,7 @@ def match(img, sigs, leave_out=None, level=liborder.DEFAULT_LEVEL, leave_own=Fal
             "numbers": {"catalog functions": len(img.functions), "signatures": len(by_key),
                         "places with a signature": len(cands), "named": len(named), "named unique": tiers["unique"],
                         "named by calls": tiers["calls"], "named by order": tiers["order"],
-                        "named by api": tiers["api"],
+                        "named by api": tiers["api"], "named by caller": tiers["called"],
                         "ambiguous (not named)": len(amb), "refused": len(refused),
                         "own game's variants left out": len(sigs["variants"]) - len(used)}, "own game": own}
 

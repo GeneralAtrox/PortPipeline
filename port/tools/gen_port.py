@@ -10,7 +10,7 @@ dispatch table and the kit's per-game files.
   fnv/ADDR.c       a readable file that uses a function name as a value, that use its guest address (fn_values.py)
   include/port_config.h, port_entry.c, port_files.cmake, port_media.c   from game.json (game_config.py, media_table.py)
   stubs_NN.c       a logging stub for every declared function that no readable file, game source, chosen kit SDK
-                   module or the host C library defines
+                   module or the host C library defines; one for hardware no port has calls port_dead_hw (dead_hw.py)
   dispatch_NN.c    {guest address, host function, name} for every catalog function and every declared function,
                    sorted, in chunks; dispatch_index.c lists the chunks (runtime/dispatch.c searches them)
   scene_map.c      the scene dump's map from the game's scene_dump.json (tools/scene_map.py)
@@ -28,6 +28,7 @@ import sys
 
 HERE = pathlib.Path(__file__).resolve().parent
 sys.path.insert(0, str(HERE))
+import dead_hw  # noqa: E402
 import fn_values  # noqa: E402
 import game_config  # noqa: E402
 import gen_gate  # noqa: E402
@@ -42,6 +43,7 @@ import tx_unproven  # noqa: E402
 import tx_sqfast  # noqa: E402  (DP_TX_HUGE_FN: port_files.cmake's per-file flag)
 import tx_edits  # noqa: E402  (the translated C's rewrites: sq_fast, tx_edits, move_tables)
 import wide_cull  # noqa: E402
+from tx_text import GUEST_CRT  # noqa: E402
 from gen_wrap import OWN_CRT, no_pch, own_float_maths, pointer_adapter, wrap_defines, wrapper_proto  # noqa: E402,F401  (gen_port.wrap_defines etc.: callers and tests)
 from gen_port_names import DEF, defined_names  # noqa: E402,F401  (hw_tags and tests reach them here)
 from gen_hw import hw_forwarders  # noqa: E402,F401  (tests reach it as gen_port.hw_forwarders)
@@ -52,11 +54,6 @@ CHUNK_STUBS, CHUNK_ROWS = 36, 180
 CRT = {"acosf", "atoi", "ceilf", "floorf", "memcmp", "memmove", "memset", "memcpy", "rand", "srand", "sinf", "cosf", "tanf",
        "atan2f", "log10f", "powf", "sqrtf", "sprintf", "vsprintf", "strcat", "strchr", "strlen", "strncmp", "strncpy",
        "strcpy", "strcmp", "abs", "fabsf", "qsort", "ldexpf", "sscanf", "strstr"}
-# Registry names the guest's own library defines over guest RAM (Shinobi's syMalloc_ object replaces the SHC heap
-# functions with entries on the syMalloc allocator): never the host CRT's. game.h maps each onto the kit's name
-# (sdk/sy_heap.c), so readable calls, dispatch rows and any logging stub use it and the host CRT keeps its own.
-GUEST_CRT = {"malloc": "sy_guest_malloc", "free": "sy_guest_free", "calloc": "sy_guest_calloc",
-             "realloc": "sy_guest_realloc"}
 # sy_sys's no-op is for native ports with no guest init. The Shinobi wrapper sets up the guest's G2 DMA driver.
 GUEST_INIT = {"syHwInit2"}
 
@@ -119,10 +116,14 @@ def port_game_h(readable, reg, sigs, names=(), spin=(), moves=None, added=()):
     return fn_values.tail("\n".join(lines) + "\n"), done
 
 
-def stub_c(readable, addr, proto):
+def stub_c(readable, addr, proto, dead=None):
     ret, name, params = readable.parse_proto(proto)
     body = [f"{proto.strip().rstrip(';')}", "{"] + [f"    (void){n};" for _, n in params]
     call = f'port_stub(0x{addr}u, "{name}")'  # r0: 0, or what --survey 1 forces (runtime/survey.c)
+    if dead:  # the family of dead_hw.py: "no device", never the end of the run
+        call = f'port_dead_hw(0x{addr}u, "{dead}")'
+        if ret.strip() != "void" and (absent := dead_hw.result(dead, ret)):
+            body, call = [*body, f"    {call};"], f"({absent})"
     body.append(f"    {call};" if ret.strip() == "void" else f"    return ({ret.strip()}){call};")
     body.append("}")
     return body
@@ -217,6 +218,7 @@ def main():
     game_names = defined_names(cfg["sources"])
     sdk_added = sdk_auto.extend(cfg, sdk_names, game_names)
     sdk_auto.bind_disc_ranges(cfg, reg)
+    sdk_auto.bind_fid(cfg, reg, sdk_names)
     if sdk_auto.guest_adxt(cfg, sdk_names, game_names):
         cfg["guest_adxt"] = True
     files = sorted(p.stem for p in readable.SRC.glob("*.c") if re.fullmatch(r"[0-9a-f]{8}", p.stem))
@@ -288,12 +290,14 @@ def main():
         plat = {x for x in declared if GUEST_CRT.get(names[x], names[x]) in pnames and x not in defined and x not in hw}
         guest = sorted(names[x] for x in declared if names[x] in GUEST_CRT)
         stubs = [x for x in declared if x not in defined and x not in hw and x not in crt and x not in plat]
-        blocks = [stub_c(readable, x, protos[x]) for x in stubs] + hw_forwarders(readable, hw, names, protos)
+        cat_rows = json.loads(paths.CATALOG.read_text(encoding="utf-8"))["functions"]
+        unnamed = {f["addr"] for f in cat_rows} - set(declared) - set(hw) - set(cfg["not_code"])
+        dead = dead_hw.find(cfg, paths, names, cat_rows, {*stubs, *unnamed})
+        blocks = [stub_c(readable, x, protos[x], dead.get(x)) for x in stubs] + hw_forwarders(readable, hw, names, protos)
         chunks = [sum(blocks[i:i + CHUNK_STUBS], []) for i in range(0, len(blocks), CHUNK_STUBS)]
         write_chunks(out, "stubs", chunks, ["/* Generated by port/tools/gen_port.py: logging stubs. */",
                                             '#include "game.h"', '#include "port_stub.h"', ""])
 
-        cat_rows = json.loads(paths.CATALOG.read_text(encoding="utf-8"))["functions"]
         catalog, body_bytes = [f["addr"] for f in cat_rows], {f["addr"]: int(f.get("bytes") or 0) for f in cat_rows}
         named = sorted(x for x in cfg["not_code"] if x in names)
         if named:
@@ -313,7 +317,8 @@ def main():
             own = [x for x in part if x not in names and x not in hw]
             text = ["/* Generated by port/tools/gen_port.py: guest address -> host function. */", '#include "game.h"',
                     '#include "port_dispatch.h"', '#include "port_stub.h"', ""]
-            text += [f'static u32 fn_{x}(void) {{ return port_stub(0x{x}u, "fn_{x}"); }}' for x in own]
+            text += [f'static u32 fn_{x}(void) {{ return port_dead_hw(0x{x}u, "{dead[x]}"); }}' if x in dead else
+                     f'static u32 fn_{x}(void) {{ return port_stub(0x{x}u, "fn_{x}"); }}' for x in own]
             # a hardware function at an unnamed address: the game's sources define it (called by argument words)
             text += [f"u32 {hw[x]}(void);" for x in part if x not in names and x in hw]
             text += [wrapper_proto(protos[x], names[x], wrap[x]) for x in part if x in wrap]
@@ -348,13 +353,13 @@ def main():
 
         report = [f"readable files: {len(files)}", f"registry functions: {len(reg.functions)}; unnamed functions declared "
                   f"from raw signatures: {len(sigs)}", f"globals at fixed guest addresses: {nglob}",
-                  f"logging stubs: {len(stubs)} in {len(chunks)} file(s); port hardware functions: {len(hw)}; wrapped: {len(wrap)}; host C "
+                  dead_hw.summary(dead.values()), f"logging stubs: {len(set(stubs) - set(dead))} in {len(chunks)} file(s); port hardware functions: {len(hw)}; wrapped: {len(wrap)}; host C "
                   f"runtime: {len(crt)} ({', '.join(sorted(names[x] for x in crt))}); the game's own C of host C "
                   f"runtime names: {len(own_crt)} ({', '.join(sorted(names[x] for x in own_crt))}); platform layer: "
                   f"{len(plat)}; guest C "
                   f"library: {len(guest)} ({', '.join(f'{n}={GUEST_CRT[n]}' for n in guest)})",
                   f"dispatch rows: {len(rows)} in {len(parts)} chunk(s); catalog functions with no declaration "
-                  f"(bare logging stub): {len(bare)}; pointer-call adapters (parameters that skip or reorder r4..r7): "
+                  f"(bare logging stub): {len(set(bare) - set(dead))}; pointer-call adapters (parameters that skip or reorder r4..r7): "
                   f"{adapted}", *[f"note: {n}" for n in notes[:20]]]
         if tx:
             report += [f"translator C ({tx[1]}, {tx[0]}): {len(txs)} functions; readable C: {len(files)}; "

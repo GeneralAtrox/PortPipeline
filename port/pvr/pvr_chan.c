@@ -1,7 +1,7 @@
 /* One list's draws alone on black, one shader value at a time, matching FlycastRedux's QA channel dump: blending off,
  * every channel from the depth and stencil the list starts with (on a private copy: the frame's stay untouched), one
- * target per list and channel kept over the frame's TA passes and renders. The pixel shader is pvr.hlsl compiled with
- * PVR_CHAN by the system's d3dcompiler when the option is given, so the play build's shaders do not change.
+ * target per list and channel kept over the frame's TA passes and renders. The pixel shader is pvr.hlsl's ps_main, built
+ * a second time with PVR_CHAN by fxc, so the play build's own shaders do not change.
  * Nearest existing: pvr_fcap.c - records the frame's resolved target list by list, not one list's shader inputs. */
 #include <stdlib.h>
 #include <string.h>
@@ -9,16 +9,11 @@
 #include "pvr_pipeline.h"
 #include "frame_capture.h"
 #include "platform.h"
-#pragma warning(push)
-#pragma warning(disable : 4115 4201)
-#include <d3dcompiler.h> /* after gfx.h: the COM macros */
-#pragma warning(pop)
+#include "pvr_chan_ps.h"
 
 #define CHANNELS 6u
 #define OUT_W 640u
 #define OUT_H 480u
-typedef HRESULT(WINAPI *CompileFile)(LPCWSTR, const D3D_SHADER_MACRO *, ID3DInclude *, LPCSTR, LPCSTR, UINT, UINT,
-                                     ID3DBlob **, ID3DBlob **);
 
 static u32 g_lists; /* a bit per PVRX_LIST_* asked for */
 static int g_forced, g_ready;
@@ -81,32 +76,6 @@ static void make_dirs(const char *path)
     (void)port_create_directory(part, NULL);
 }
 
-/* pvr.hlsl beside this source file, as the build's fxc read it. */
-static int compile_shader(void)
-{
-    static const D3D_SHADER_MACRO macros[] = {{"PVR_CHAN", "1"}, {NULL, NULL}};
-    char path[600], *name;
-    WCHAR wide[600];
-    ID3DBlob *code = NULL, *err = NULL;
-    HMODULE dll = LoadLibraryW(L"d3dcompiler_47.dll");
-    CompileFile fn = dll ? (CompileFile)(void *)GetProcAddress(dll, "D3DCompileFromFile") : NULL;
-    int ok;
-    if (!fn) return 0;
-    strcpy_s(path, sizeof path - 16, __FILE__);
-    name = strrchr(path, '\\');
-    if (strrchr(path, '/') > name) name = strrchr(path, '/');
-    strcpy_s(name ? name + 1 : path, 16, "pvr.hlsl");
-    if (!MultiByteToWideChar(CP_UTF8, 0, path, -1, wide, (int)_countof(wide))) return 0;
-    ok = SUCCEEDED(fn(wide, macros, NULL, "ps_main", "ps_5_0",
-                      D3DCOMPILE_OPTIMIZATION_LEVEL3 | D3DCOMPILE_WARNINGS_ARE_ERRORS, 0, &code, &err)) &&
-         SUCCEEDED(ID3D11Device_CreatePixelShader(g_gfx.dev, ID3D10Blob_GetBufferPointer(code),
-                                                  ID3D10Blob_GetBufferSize(code), NULL, &g_ps));
-    if (err) port_log("qa-channel: %s\n", (const char *)ID3D10Blob_GetBufferPointer(err));
-    if (err) ID3D10Blob_Release(err);
-    if (code) ID3D10Blob_Release(code);
-    return ok;
-}
-
 /* Depth copy, staging copy, mode constants, and the depth test that leaves the nearest fragment: what the autosort
  * resolve's back-to-front order shows with blending off. The sizes are the draw target's, fixed for a QA run. */
 static int setup(void)
@@ -115,7 +84,7 @@ static int setup(void)
     D3D11_BUFFER_DESC b = {16, D3D11_USAGE_DEFAULT, D3D11_BIND_CONSTANT_BUFFER, 0, 0, 0};
     D3D11_DEPTH_STENCIL_DESC z;
     ID3D11Resource *depth = NULL;
-    if (!compile_shader()) return 0;
+    if (FAILED(ID3D11Device_CreatePixelShader(g_gfx.dev, g_pvr_chan_ps, sizeof g_pvr_chan_ps, NULL, &g_ps))) return 0;
     ID3D11DepthStencilView_GetResource(g_pvr_dsv, &depth);
     ID3D11Texture2D_GetDesc((ID3D11Texture2D *)depth, &d);
     ID3D11Resource_Release(depth);
@@ -207,7 +176,7 @@ void pvr_chan_list(u32 pass, u32 list, int autosort, const PvrScene *s, int is_t
     if (!g_lists) return;
     if (!checked) check_options(), checked = 1;
     if (!(is_target || g_forced) || !(g_lists & 1u << list)) return;
-    if (!g_ready && !(g_ready = setup())) fail("the channel shader or its targets could not be made (pvr.hlsl?)");
+    if (!g_ready && !(g_ready = setup())) fail("the channel shader or its targets could not be made");
     ID3D11DepthStencilView_GetResource(g_pvr_dsv, &depth);
     ID3D11DeviceContext_PSSetShader(cx, g_ps, NULL, 0);
     ID3D11DeviceContext_PSSetConstantBuffers(cx, 2, 1, &g_mode_cb);

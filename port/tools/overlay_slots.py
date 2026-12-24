@@ -91,13 +91,15 @@ def rebase_text(text, ranges):
 
 def rebased(texts, ok, ranges, folder):
     """tx_ADDR.c texts (tx_port.inbound) with each function inside ranges compiled from a rebased copy of its judged
-    file in folder (the #include line names it)."""
+    file in folder (the #include line names it). Only its own block moves with it: an address in another unit's block is
+    a fixed place in RAM (a stage reading a shared table that another stage's base happens to cover) and stays."""
     rb = [(lo & 0x0fffffff, hi & 0x0fffffff) for lo, hi in ranges]
     for a, t in list(texts.items()):
-        if not any(lo <= int(a, 16) & 0x0fffffff < hi for lo, hi in rb):
+        own = [(lo, hi) for lo, hi in rb if lo <= int(a, 16) & 0x0fffffff < hi]
+        if not own:
             continue
         folder.mkdir(parents=True, exist_ok=True)
-        copy, new = folder / f"{a}.c", rebase_text(ok[a].read_text(encoding="utf-8"), rb)
+        copy, new = folder / f"{a}.c", rebase_text(ok[a].read_text(encoding="utf-8"), own)
         if not copy.exists() or copy.read_text(encoding="utf-8") != new:
             copy.write_text(new, encoding="utf-8", newline=chr(10))
         texts[a] = t.replace(f'#include "{ok[a].as_posix()}"', f'#include "{copy.as_posix()}"')
@@ -112,3 +114,28 @@ def off_header(u, win, window=16):
         return win
     lo = u["ranges"][0][0]
     return [w for w in win if w[0] + window <= lo or w[0] >= lo + window]
+
+
+def same_code(own, read, blocks, rr):
+    """1 if a rival holds the unit's very code wherever its ranges overlap the unit's blocks (only data differs):
+    either build of it runs right, so the two need no telling apart."""
+    for s, e in blocks:
+        for lo, hi in rr:
+            a, b = max(s, lo), min(e, hi)
+            if a < b and own(a, b - a) != read(a, b - a):
+                return 0
+    return 1
+
+
+def edge_windows(own, ranges, blocks, n):
+    """[(addr, bytes)] of the n-byte windows that hold both code and what lies next to it: a function shorter than n, seen
+    with its neighbours or with the constants before it. None that holds a RAM address: the loader may have moved it."""
+    out = []
+    for s, e in sorted(blocks):
+        for a in [*range(s - n + 2, s, 2), *range(max(s, e - n + 2), e, 2)]:
+            words = [int.from_bytes(own(k, 4), "little") for k in range(a & ~3, a + n, 4)]
+            b = own(a, n)
+            if (any(lo <= a and a + n <= hi for lo, hi in ranges) and len(b) == n and len(set(b)) > 1
+                    and not any(w & 0x1f000000 == 0x0c000000 for w in words)):
+                out.append((a, b))
+    return sorted(set(out))

@@ -200,6 +200,11 @@ void ADXT_EntryErrFunc(AdxtErrFunc func, void *obj)
     g_err_obj = obj;
 }
 
+/* The library's start and end clear the guest player's, decoder's and stream server's tables; the player here is the
+ * host's and starts with its first ADXT_Create. */
+void ADXT_Init(void) {}
+void ADXT_Finish(void) {}
+
 /* The per-frame ADX server: the base's media mix advances the streams. */
 void ADXT_ExecServer(void) {}
 #endif

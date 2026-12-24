@@ -9,6 +9,7 @@
 #include <stdlib.h>
 #include <string.h>
 #include "pvr_int.h"
+#include "play_hitch.h"
 #include "platform.h"
 
 #define TEX_SLOTS 8192u /* a power of two */
@@ -115,6 +116,11 @@ int pvr_tex_option(const char *arg, const char *value)
 }
 
 u64 pvr_tex_writes(void) { return g_st.writes; }
+void pvr_tex_stats(PvrTexStats *t)
+{
+    *t = (PvrTexStats){g_st.writes, g_st.decodes, g_st.decode_us, g_st.kept, g_st.changed, g_count, 0, 0, 0, 0, 0, 0};
+    pvr_pack_load_stats(t);
+}
 
 void pvr_tex_invalidate(u32 offset, u32 size)
 {
@@ -350,7 +356,10 @@ ID3D11ShaderResourceView *pvr_tex_get(u32 tcw, u32 tsp)
         e->pal_first = pal_first;
         e->pal_count = pal_count;
         note_pages(e);
-        if (!create(e, w, h)) {
+        u64 hitch = hitch_begin();
+        int made = create(e, w, h);
+        hitch_end(HT_TEX_UPLOAD, hitch);
+        if (!made) {
             e->failed = 1;
             return NULL;
         }

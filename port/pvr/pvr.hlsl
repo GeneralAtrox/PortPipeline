@@ -146,7 +146,7 @@ float4 shade(PSIn i, Batch b)
 }
 
 #ifdef PVR_CHAN
-// --qa-channel-dump (pvr_chan.c compiles this file with PVR_CHAN at run time): one value of the pixel in place of its
+// --qa-channel-dump (pvr_chan.c; built with PVR_CHAN): one value of the pixel in place of its
 // colour. The alpha test, clip and depth stay as drawn, so every channel covers the same pixels.
 cbuffer Chan : register(b2)
 {
@@ -199,6 +199,8 @@ float4 ps_shadow() : SV_Target
 }
 
 #ifdef PICK_PASS
+#include "scrub_pick_prelude.hlsli" // written from port/base/scrub_pick_hlsl.h by pvr/tools/pick_prelude.py
+
 // The Scrubber's draw-id pass (scrub_pick.h, pvr_scrub.c): ps_main's shading and tests, then the draw's id into the pick
 // targets for each pixel that passes the depth test (early, so a hidden pixel leaves nothing); no colour output.
 [earlydepthstencil]

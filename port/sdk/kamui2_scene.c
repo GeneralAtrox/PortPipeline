@@ -24,6 +24,8 @@
 #define RAM_CACHED 0x8c000000u
 #define RAM_UNCACHED 0xac000000u
 #define LIST_ALIGN 32u
+#define TILE 32u                     /* a region tile's side, pixels */
+#define FRAME_ALL 2047u              /* an edge past any frame: the frame's own */
 
 K2SysConfig *g_k2_config;
 static u32 g_bank, g_list_ptrs[K2_LISTS], g_last_flip;
@@ -35,6 +37,8 @@ static u32 g_list_state[4];
 static s32 g_render_id;
 static PvrPass g_passes[PVRX_MAX_PASSES];
 static u32 g_pass_count;
+static u32 g_pixel_clip[4] = {0, 0, FRAME_ALL, FRAME_ALL}; /* frame buffer pixels and lines, inclusive */
+static s32 g_region[4] = {0, 0, 63, 63}; /* kmSetRegionClipping's tiles, inclusive; the whole frame until it's called */
 
 static u32 cached(u32 addr) { return RAM_CACHED | (addr & RAM_MASK); }
 
@@ -245,11 +249,50 @@ s32 Km_GetTextureStatus(s32 id)
 }
 
 /* The y edges are in frame buffer lines (a PAL line mode has more than the 480 the scene is drawn in). */
+static void set_clip(const u32 r[4])
+{
+    u32 lines = k2_frame_lines(), half = lines / 2u, x1 = r[2] < 640u ? r[2] : 639u, y1 = r[3] < lines ? r[3] : lines - 1u;
+    pvr_set_clip(r[0], (r[1] * 480u + half) / lines, x1, ((y1 + 1u) * 480u + half) / lines - 1u);
+}
+
 s32 Km_SetClipRect(u32 x0, u32 y0, u32 x1, u32 y1)
 {
-    u32 lines = k2_frame_lines(), half = lines / 2u;
-    pvr_set_clip(x0, (y0 * 480u + half) / lines, x1, ((y1 + 1u) * 480u + half) / lines - 1u);
+    g_pixel_clip[0] = x0;
+    g_pixel_clip[1] = y0;
+    g_pixel_clip[2] = x1;
+    g_pixel_clip[3] = y1;
+    set_clip(g_pixel_clip);
     return K2_OK;
+}
+
+/* The tiles kmRenderRect draws, both edges inclusive. The SDK only stores the four words in its driver state. */
+s32 kmSetRegionClipping(s32 xMin, s32 yMin, s32 xMax, s32 yMax)
+{
+    g_region[0] = xMin;
+    g_region[1] = yMin;
+    g_region[2] = xMax;
+    g_region[3] = yMax;
+    return K2_OK;
+}
+
+/* kmRender over the region's tiles alone: the SDK's two functions differ only in the region array they hand the
+ * renderer. Tiles outside it are never written, as pixels outside the pixel clip are not, so the frame is drawn
+ * with the pixel clip cut to the region. A region with no tile in it draws one pixel at most. */
+s32 kmRenderRect(u32 flip)
+{
+    u32 cut[4];
+    s32 id;
+    for (u32 i = 0; i < 2u; i++) {
+        u32 lo = g_region[i] > 0 ? (u32)g_region[i] * TILE : 0u;
+        u32 hi = g_region[i + 2u] >= 0 ? ((u32)g_region[i + 2u] + 1u) * TILE - 1u : 0u;
+        cut[i] = lo > g_pixel_clip[i] ? lo : g_pixel_clip[i];
+        cut[i + 2u] = hi < g_pixel_clip[i + 2u] ? hi : g_pixel_clip[i + 2u];
+        if (cut[i] > cut[i + 2u]) cut[i] = cut[i + 2u];
+    }
+    set_clip(cut);
+    id = kmRender(flip);
+    set_clip(g_pixel_clip);
+    return id;
 }
 
 /* The SDK's own name for it (the same four stores into the driver state, at another offset in later versions). */

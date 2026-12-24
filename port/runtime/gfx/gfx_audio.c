@@ -74,6 +74,8 @@ static u32 g_underruns, g_missing_us, g_win_ticks;
 static double g_peak_gap, g_mean_gap, g_long_gaps, g_win_gap;
 static int g_ahead = 1; /* --audio-ahead off: the old fixed queue, for comparing underruns */
 
+u32 gfx_audio_gaps(void) { return g_stream ? audio_out_gaps(g_stream, NULL) : 0u; }
+
 int audio_option(const char *arg, const char *value)
 {
     if (!strcmp(arg, "--audio") && value) {

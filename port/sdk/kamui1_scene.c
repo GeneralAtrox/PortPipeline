@@ -34,6 +34,7 @@
 #define P2_BASE 0xa0000000u /* the lists' pointers are uncached (P2) addresses, as Kamui's are */
 #define AREA_MASK 0x1fffffffu
 #define PERCENT 100.0
+#define TOKEN_SHARE 1.0 /* percent: a direct list given less has no buffer it could be drawn from */
 #define SURFACE_FRAME_BUFFER 0u
 #define FRAME_WIDTH 640u
 #define FRAME_HEIGHT 480u
@@ -43,6 +44,7 @@
 
 static K1SysConfig *g_config;
 void (*k1_render_done)(void);
+void (*k1_wait_vsync)(void);
 static u32 *g_head;                         /* the head words (host view of the guest buffer) */
 static u32 g_buffer, g_buffer_size;         /* the vertex buffer (P2) and its bytes */
 static u32 g_wait_vsync = 1u, g_last_flip;
@@ -146,12 +148,14 @@ static s32 make_lists(K1VertexBuffDesc *desc, const u32 wishes[K1_LISTS], u32 di
 
 /* A direct list has no upper bound on the console. Unless given separate storage, keep the other lists'
  * previous budget (one byte per configured word, distributed by their percentages) and give the direct
- * list the remaining three bytes per word. The head and alignment are accounted for before the split. */
+ * list the remaining three bytes per word. The head and alignment are accounted for before the split.
+ * The buffer model makes a list direct, not its share: a game may still give it a token one (96 words). */
 static u32 direct_list_room(const K1SysConfig *c, u32 bytes[K1_LISTS])
 {
     u32 list = c->buffer_model & ~K1_BUFFER_DIRECT;
     if (!(c->flags & K1_CONFIG_BUFFER_MODEL) || !(c->buffer_model & K1_BUFFER_DIRECT) || list >= K1_LISTS) return K1_LISTS;
-    if (bytes[list]) return K1_LISTS;
+    if (c->list_share[list] >= TOKEN_SHARE) return K1_LISTS;
+    bytes[list] = 0;
 #ifndef PORT_KAMUI1_DIRECT_AT
 #ifdef PORT_SQ_QUEUE_ONLY
     if (port_sq_direct(1)) return list;
@@ -252,12 +256,15 @@ KMSTATUS kmRender(void)
     }
     pass.autosort = 1;
     pass.z_clear = 1;
-    /* Games also write these colours directly between SDK calls. Sample both
-     * registers at render start so either path can replace a previous scene's fog. */
+    /* Games and library calls the kit has no module for also write these registers directly. Sample them at render
+     * start so either path can replace a previous scene's fog, palette and stride textures' row width (movies). */
     volatile u32 *regs = guest_hw_regs();
     if (regs) {
         pvr_set_fog_color(regs[K1_FOG_COL_RAM]);
         pvr_set_fog_vertex(regs[K1_FOG_COL_VERT]);
+        pvr_set_stride((regs[K1_TEXT_CTRL] & 31u) * 32u);
+        pvr_set_palette_format(regs[K1_PAL_CTRL]);
+        pvr_set_palette(0, (const u32 *)(uintptr_t)&regs[K1_PAL_RAM], K1_PAL_ENTRIES);
     }
     hw_check_scene(&pass, 1u);
     pvr_render_buffered(&pass, g_late, late);
@@ -277,8 +284,13 @@ KMSTATUS kmFlipFrameBuffer(void)
 {
     u32 target = g_last_flip + g_wait_vsync;
     port_extra_land(); /* a frame held for in-between frames that no wait has landed */
-    while ((s32)(port_vblank_count() - target) < 0)
-        port_wait_vblank();
+    while ((s32)(port_vblank_count() - target) < 0) {
+        /* Kamui calls the wait-vsync callback for as long as it waits: a movie library decodes in it, on its own
+         * thread, and its vertical-blank handler brings this one back (guest_ctx.c) after a blank passed there. */
+        u32 blank = port_vblank_count();
+        if (k1_wait_vsync) k1_wait_vsync();
+        if (port_vblank_count() == blank) port_wait_vblank();
+    }
     g_last_flip = port_vblank_count();
     if (!port_extra_flip(g_wait_vsync)) gfx_present();
     return K1_OK;

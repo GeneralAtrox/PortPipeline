@@ -22,7 +22,8 @@ SDK_MODULES = {
                   "event runs its handlers, host functions or translated guest ones; the others are kept, logged, "
                   "never run"),
                  "only those names (its own plain types)"),
-    "gdfs": (("gdFs over the disc image, synchronous; CD-DA status only. Added without a hand step when the "
+    "gdfs": (("gdFs over the disc image, synchronous (a requested read's end call comes at the next vertical "
+              "blank); CD-DA status only. Added without a hand step when the "
               "registry names one and `gdFsInit` (`port/tools/sdk_auto.py`)"),
              "none (`GDFS`, `GDFS_DIRREC`, `GDD_DRVSTAT_*`, `GDD_SEEK_*`, `SdkProc` from the game's headers, else "
              "`sdk/sdk_types.h` through game.h)"),
@@ -50,8 +51,8 @@ SDK_MODULES = {
                      "`sdk/kamui1.h`"),
     "kamui1_tex": ("Kamui 1's texture surfaces in the emulated texture memory",
                    "`sdk/kamui1.h`"),
-    "kamui1_misc": (("Kamui 1's callbacks (end of render, vertical sync), scanline, fog, palette, border, "
-                     "background, clipping and register calls"),
+    "kamui1_misc": (("Kamui 1's callbacks (end of render, vertical sync, wait for vertical sync), video mode, "
+                     "scanline, cheap shadow, fog, palette, border, background, clipping and register calls"),
                     "`sdk/kamui1.h`"),
     "kamui2_scene": (("Kamui 2 (game-written vertex buffer): `kmSetSystemConfiguration`, scenes and passes, "
                       "`kmRender` (renders `pvr/`, flips at the configured vsync interval), queue/texture status, "
@@ -67,7 +68,9 @@ SDK_MODULES = {
                     "read-back"),
                    "`KMSURFACEDESC`"),
     "kamui2_misc": (("Device, display mode and its callbacks, border, version, fog, background plane, palette "
-                     "(`kmSetPaletteMode`, `kmSetPaletteData` to `pvr/pvr_pal.c`)"),
+                     "(`kmSetPaletteMode`, `kmSetPaletteData` to `pvr/pvr_pal.c`), colour clamp, current scan line; the "
+                     "fatal error callback, scan line interrupt, latency model and display filter are accepted and have "
+                     "no effect"),
                     "`KmCallbackFunc`, `KmVersionInfo`"),
     "adx_mw": (("CRI ADX (`ADXT_*`: streamed music read through gdFs, looping, output volume and fades, state, "
                 "time played, loop count, pause and error code) and Sofdec (`mwPlyCreateSofdec`: a movie player "
@@ -76,7 +79,7 @@ SDK_MODULES = {
     "maple_pad": (("The Maple bus (`pd*`): standard controllers on ports A..D from `base/input.c`, sampled once per "
                    "`pdExecPeripheralServer`; a vibration pack in each socket 2; the VMU LCD (`pdVmsLcd*`) for the "
                    "cards `--vmu` places. A game that starts the bus through an entry the port does not bind (a "
-                   "newer library's `pdInitPeripheral` variant) gets its controllers at the first server pass or "
+                   "newer library's variant of `pdInitPeripheral` and `pdInitPeripheralEx`) gets its controllers at the first server pass or "
                    "read, logged once"),
                   "`LibPadDevice` (the record type `pdGetPeripheral` returns), `PDS_VIBPARAM`"),
     "bu_vmu": (("Shinobi's memory card library (`bu*`) on host files, one 128 KB VMU image per card in the save "

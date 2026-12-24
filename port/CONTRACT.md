@@ -1,12 +1,13 @@
 # The game contract
 
-Contract version: 2.22.0
+Contract version: 2.24.0
 
-2.22.0 adds GameCube Hor+ (`addon.gc_widescreen`, on in play), aspect overrides, internal resolution and 2x MSAA.
-The Display menu stores `aspect`, `internal-res` and `msaa`. Saved add-on switches can disable individual choices.
+2.24.0: library code for hardware no port has (modem, PPP, keyboard, light gun, microphone, serial port, crash dump) answers "no device" through `port_dead_hw` (`runtime/port_stub.h`) instead of ending the run; `tools/dead_hw_signatures.json`, game.json `dead_hw` for a game's own ranges. game.json `sdk_auto` (`false`, or a Function ID table). An SH-4 interrupt vector that holds a word the port has no function for ends the run as any missing dispatch row does. No existing game needs a change.
 
-2.21.0 adds two GameCube Display menu options and saved keys, `addon.gc_hires_efb` and `addon.gc_msaa`.
-Both default to off. Changes take effect at the next frame boundary. The master switch covers both.
+2.23.0: a stub or a guest address with no function ends the run (exit code 3) instead of returning 0; `--allow-stubs`, game.json `allow_stubs` (Dreamcast and `saturn`) and `build.py --strict-stubs`. A game whose play calls a stub must implement or declare it.
+
+2.22.0 adds GameCube Hor+ (`addon.gc_widescreen`, on in play), aspect overrides, internal resolution and 2x MSAA. The Display menu stores `aspect`, `internal-res` and `msaa`. Saved add-on switches can disable individual choices.
+2.21.0 adds two GameCube Display menu options and saved keys, `addon.gc_hires_efb` and `addon.gc_msaa`. Both default to off. Changes take effect at the next frame boundary. The master switch covers both.
 
 2.20.0 adds an optional add-on registry (`base/port_addon.h`), GameCube display and audio hooks, and per-add-on settings and recording marks. Existing games need no new game.json keys.
 
@@ -41,8 +42,6 @@ Both default to off. Changes take effect at the next frame boundary. The master 
 1.21.0: game.json `menu_checks` entries take `"default": true` (on until the player chooses, in play runs only), and a texture pack's index line takes `if=game.NAME` (`pvr/pvr_pack.c`): the line applies while that setting is on, and the pack is read again when it changes. So a game's clearer art is on by default with a Game menu check to turn it off; added, nothing a game used changed.
 
 1.20.0: game.json `present_pace` (default true), a game's default for `--present-pace`, which is now listed under the options; added, nothing a game used changed.
-
-1.19.0: seats, the same change as 2.8.0 above.
 
 1.18.0: this line's game.json `menu_checks` (its 1.17.0) together with master's 1.17.0 set: co-op (game.json `coop`, `base/coop_join.c`, `--coop`), up to 8 controllers (game.json `pads`, `port_pad_player`), play options kept in the recording (`port_play_option`) and a game's own menu entries (game.json `game_menu`).
 
@@ -108,7 +107,10 @@ In the game's port folder; paths are relative to it.
 | `disc` | Optional default disc image (`.cue` or `.gdi`); `--disc` overrides it |
 | `fsca_table` | Optional: the workspace's fsca table, compared with the computed one at start-up |
 | `must_work` | Optional: stubs that end the run at their first call (exit code 3), one name per line, `#` comments |
+| `allow_stubs` | Optional: the stubs this game may call, each returning 0, by function name or 8-digit hex address (an address also covers a call with no dispatch row). Any other stub or missing dispatch row ends the run (exit code 3; `--allow-stubs` for bring-up). `build.py --strict-stubs` fails on every stub not listed |
+| `dead_hw` | Optional: `{family: ["first-end", ...]}`, address ranges (8-digit hex, the end not included) of library code for hardware no port has, read in this game. The unnamed functions there that would be stubs answer "no device" (`port_dead_hw`: logged once, never the end of the run) as the ones `tools/dead_hw_signatures.json` finds by name, string or register do without this key. Families: `modem`, `ppp`, `keyboard`, `lightgun`, `microphone`, `scif`, `debug-serial`, `assert`. A name in `must_work` or `allow_stubs` stays a stub |
 | `sdk` | Kit SDK modules to compile (names of `sdk/*.c`, see SDK modules) |
+| `sdk_auto` | Optional: `true` (default), the build adds the modules that need nothing from the game's headers when the registry names one of their functions (`tools/sdk_auto.py`); a module listed in `sdk` always wins. `false` adds none. `{"fid": "FILE"}` (relative to game.json) also names the functions of the chosen modules from `tools/sdk_classify.py`'s `classify.tsv`, its certain matches only: they then run the module instead of a stub or the game's translated C, so replay the game before it goes live |
 | `sources` | The game's own platform files: game-range hardware functions, SDK replacements bound to its own code |
 | `hardware` | `{addr: name}`: game-range functions the game's sources replace; the build stops if the registry renames one |
 | `wrap` | `{addr: wrapper}`: readable functions whose callers call the game's `wrapper` instead (it calls the original); the readable files that name the function compile with `Name=wrapper`, and its dispatch row points to the wrapper |
@@ -187,6 +189,7 @@ Saturn ports use the `saturn` object in `game.json` (`tools/gen_saturn.py`). Dre
 | `image_files` | Optional: the disc files of the code image, `[["/0", "0x06010000"], ...]` (disc path, load address), as onboarding composed `image`. With `image_sha256`, a run without `--image` makes the image from `--disc` (`sat_image.c`): a release has no image.bin, and setup and verify refuse a disc that makes another (exit code 5). AutoOnboard writes both. Absent: the `image` file |
 | `image_sha256` | The SHA-256 of the image `image_files` makes (64 hex digits); required with it |
 | `fallback` | Optional: `"on"` or `"off"`: `--fallback`'s default in this build (`sat_interp.c`), as the boot proved it: a launcher passes no flags |
+| `allow_stubs` | Optional: guest addresses (8-digit hex) the game may call with no translated function there, each returning 0; any other such call ends the run (exit code 3; `--allow-stubs` for bring-up). `fallback` `on` interprets it instead |
 | `product` | Optional: the disc header's product number; setup and verify refuse a disc with another (exit code 5, `console_sat.c`). Without it, any Saturn disc is accepted |
 | `region_label` | Optional: the disc this build accepts as setup's refusal names it (exit code 5), e.g. `USA (NTSC-U) MK-81070 V1.003`; without it the refusal names the product or the code image's hash |
 | `region` | Optional: `PAL`, `NTSC-U` or `NTSC-J`, copied into `variants.json` by `package_release.py --variant` |
@@ -239,7 +242,7 @@ header comment of each module lists what it needs. A module whose names the game
 | `sy_sys` | Shinobi system services: cable (VGA), config, RTC (host time), TMU timer, general timer (`syTmrGen*`). Added without a hand step when the registry names one and game.json has `console` (`port/tools/sdk_auto.py`) | none (its own cable value and date record); game.json `console` |
 | `sy_g2` | Shinobi's G2 bus FIFO checks (`syG2FifoIsEmpty`, `syG2AicaFifoIsEmpty`) and the waits on them: the port has no FIFO, so it is always empty. Added without a hand step when the registry names one (`port/tools/sdk_auto.py`) | none |
 | `sy_chain` | Shinobi's interrupt chain (`syChainAddHandler`, `syChainDeleteHandler`): the vertical blank event runs its handlers, host functions or translated guest ones; the others are kept, logged, never run | only those names (its own plain types) |
-| `gdfs` | gdFs over the disc image, synchronous; CD-DA status only. Added without a hand step when the registry names one and `gdFsInit` (`port/tools/sdk_auto.py`) | none (`GDFS`, `GDFS_DIRREC`, `GDD_DRVSTAT_*`, `GDD_SEEK_*`, `SdkProc` from the game's headers, else `sdk/sdk_types.h` through game.h) |
+| `gdfs` | gdFs over the disc image, synchronous (a requested read's end call comes at the next vertical blank); CD-DA status only. Added without a hand step when the registry names one and `gdFsInit` (`port/tools/sdk_auto.py`) | none (`GDFS`, `GDFS_DIRREC`, `GDD_DRVSTAT_*`, `GDD_SEEK_*`, `SdkProc` from the game's headers, else `sdk/sdk_types.h` through game.h) |
 | `adxf` | CRI's ADX file system (ADXF) over the `gdfs` module, synchronous reads; AFS partitions (`ADXF_LoadPartition`, `ADXF_OpenAfs`). Added with `gdfs` without a hand step when the registry names one and `gdFsInit` (`port/tools/sdk_auto.py`) | none (`ADXF`, `GDFS` as for `gdfs`) |
 | `am_heap` | `amHeapAlloc`, `amHeapFree` in a host-backed sound RAM | `SdkProc` |
 | `am_sys` | Audio64's AM start-up (1.x): driver choice, file and memory callbacks, `amInit` loading the driver image into sound RAM (nothing runs it) | the registry names in its header |
@@ -250,12 +253,12 @@ header comment of each module lists what it needs. A module whose names the game
 | `kamui1_scene` | Kamui 1's vertex buffer, render, flip and frame buffer calls over `pvr/` | game.json `kamui1`; layouts in `sdk/kamui1.h` |
 | `kamui1_state` | Kamui 1's render state and strip calls | `sdk/kamui1.h` |
 | `kamui1_tex` | Kamui 1's texture surfaces in the emulated texture memory | `sdk/kamui1.h` |
-| `kamui1_misc` | Kamui 1's callbacks (end of render, vertical sync), scanline, fog, palette, border, background, clipping and register calls | `sdk/kamui1.h` |
+| `kamui1_misc` | Kamui 1's callbacks (end of render, vertical sync, wait for vertical sync), video mode, scanline, cheap shadow, fog, palette, border, background, clipping and register calls | `sdk/kamui1.h` |
 | `kamui2_scene` | Kamui 2 (game-written vertex buffer): `kmSetSystemConfiguration`, scenes and passes, `kmRender` (renders `pvr/`, flips at the configured vsync interval), queue/texture status, VSync, clip; a vertex buffer configured past main RAM's end is cut to end there (logged) instead of wrapping onto the game's code; `kmBeginScene` never sets the system up again (as Kamui's does not), so the same config through another address mirror keeps the textures made after set-up; a pass whose direct-transfer list has a 0% share (the game feeds that list itself) takes the other bank (half the bank when there is only one), so the other lists keep the shares the game sized; a list that still runs past its room is logged (`kamui2: list N ran M bytes past its room`) | `KMSYSTEMCONFIGSTRUCT`, `KMVERTEXBUFFDESC`; layouts in `sdk/kamui2.h` |
 | `kamui2_tex` | Texture surfaces in texture memory: create (all Kamui 2 types), load, free, frame-buffer read-back | `KMSURFACEDESC` |
-| `kamui2_misc` | Device, display mode and its callbacks, border, version, fog, background plane, palette (`kmSetPaletteMode`, `kmSetPaletteData` to `pvr/pvr_pal.c`) | `KmCallbackFunc`, `KmVersionInfo` |
+| `kamui2_misc` | Device, display mode and its callbacks, border, version, fog, background plane, palette (`kmSetPaletteMode`, `kmSetPaletteData` to `pvr/pvr_pal.c`), colour clamp, current scan line; the fatal error callback, scan line interrupt, latency model and display filter are accepted and have no effect | `KmCallbackFunc`, `KmVersionInfo` |
 | `adx_mw` | CRI ADX (`ADXT_*`: streamed music read through gdFs, looping, output volume and fades, state, time played, loop count, pause and error code) and Sofdec (`mwPlyCreateSofdec`: a movie player whose methods the game calls through the handle's table), on the Core's `base/media` | `ADXT`, `AdxtErrFunc`, `MWS_PLY_INIT_SFD`; the `gdfs` module in `sdk` |
-| `maple_pad` | The Maple bus (`pd*`): standard controllers on ports A..D from `base/input.c`, sampled once per `pdExecPeripheralServer`; a vibration pack in each socket 2; the VMU LCD (`pdVmsLcd*`) for the cards `--vmu` places. A game that starts the bus through an entry the port does not bind (a newer library's `pdInitPeripheral` variant) gets its controllers at the first server pass or read, logged once | `LibPadDevice` (the record type `pdGetPeripheral` returns), `PDS_VIBPARAM` |
+| `maple_pad` | The Maple bus (`pd*`): standard controllers on ports A..D from `base/input.c`, sampled once per `pdExecPeripheralServer`; a vibration pack in each socket 2; the VMU LCD (`pdVmsLcd*`) for the cards `--vmu` places. A game that starts the bus through an entry the port does not bind (a newer library's variant of `pdInitPeripheral` and `pdInitPeripheralEx`) gets its controllers at the first server pass or read, logged once | `LibPadDevice` (the record type `pdGetPeripheral` returns), `PDS_VIBPARAM` |
 | `bu_vmu` | Shinobi's memory card library (`bu*`) on host files, one 128 KB VMU image per card in the save directory (an emulator's file), and the one game file a card holds (`buSaveExecFile`, `buRewriteExecFile`, `buLoadFileEx`) | the registry names in its header; `BUS_BACKUPFILEHEADER` for file images |
 | `sy_font` | The BIOS font in the boot ROM (`syBtFntGetAddr`, `syBtFntGetInfo`, `Sdk_BiosFontGetAddress`, `Sdk_BiosFontLock`, `Sdk_BiosFontUnlock`): an open 12x24 face, written by `tools/gen_sy_font.py`; Shift-JIS with no glyph is blank and logged | the registry names in its header |
 | `vmu_flash` | The VMU flash file system on a card image (used by `bu_vmu`) | none (`sdk/vmu_flash.h`) |
@@ -327,7 +330,8 @@ README.md "Launcher contract".
 | `--window WxH`, `--vsync on\|off`, `--fps N` | Window size (Display > Resolution), vertical sync, a frame-rate cap (Display > Frame rate) |
 | `--present tick\|interp\|auto`, `--interp-scene on\|only\|off`, `--aspect fit\|4:3\|16:9\|21:9\|W:H`, `--widescreen on\|off`, `--texture-pack NAME\|DIR\|on\|off` | Enhancements (below) |
 | `--settings FILE\|none` | The saved options file |
-| `--must-work FILE` | Stubs that end the run at their first call (exit code 3) |
+| `--must-work FILE` | Stubs that end the run at their first call (exit code 3), also with `--allow-stubs` |
+| `--allow-stubs` | Bring-up only: a stub, or a call to a guest address with no function, is logged, counted and returns 0 instead of ending the run; on Saturn too. `--survey 1` implies it |
 
 ## Exit codes
 
@@ -339,7 +343,7 @@ The same on every console: `base/exit_codes.h`, which both kits include.
 | 0 | A normal close, or setup or verify succeeded, or a run reached `--stop-at` or the end of the frames a check replays (`--lockstep-end exit`, hw_check, `--ram-frames`); also a Dreamcast game's own exit (its entry function returned), and on Saturn `--frames N` reached or an online match ended or moved to a new copy of the game |
 | 1 | A crash or fault, or another failure (a copy that failed); on Saturn also the entry function returning (a Saturn game never returns, so the recording is kept and the launcher pauses), the call depth bound and no memory for online play |
 | 2 | The `--seconds` watchdog (test runs only); also a check-only option it could not read (`--lockstep*`, `--hw-*`) |
-| 3 | A `must_work` stub was called, a checked build's run-time check failed, or a call into overlay RAM found no loaded function; on Saturn the game halted (`tc_halt`) |
+| 3 | A stub was called (`FATAL STUB`), or a guest address with no function there (`FATAL MISSING DISPATCH`), without `--allow-stubs` or game.json `allow_stubs`; a `must_work` stub was called, or a checked build's run-time check failed; on Saturn also the game halted (`tc_halt`) |
 | 4 | The disc image is missing or unreadable (also for a play run); also the display device was lost, the renderer ran out of memory for a scene, or `--verify-assets` was given no `--assets` (KNOWN.md "Exit code 4") |
 | 5 | The image is another game or region (also a play run's image with no boot file) |
 | 6 | Online play (Saturn): the two copies went out of step |

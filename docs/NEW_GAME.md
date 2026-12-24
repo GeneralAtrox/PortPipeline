@@ -357,7 +357,9 @@ The kit holds no game code; your game's repository holds a port folder with:
    (`--engine` adds the `extra_functions` readable C). The onboarding Boot step adds the same presses to every game's
    run (A, then Start, every 2.5 s from 5 s: `tools/AutoOnboard/onboard_dc_bootsplit.py` PRESSES), so a screen that
    waits for a press does not end its gap list; a game whose peripheral library stays translated C gets its controller
-   and memory card at register level (`port/runtime/maple_bus.c`). Each stub is logged at its first call. Put the ones
+   and memory card at register level (`port/runtime/maple_bus.c`). A stub, or a call to an address with no function, ends the run (exit code 3); add `-- --allow-stubs` while bringing the game up, and each is logged at its first call and returns 0. Library code for a modem, keyboard,
+   light gun, microphone or serial port answers "no device" instead (`DEAD HW` in the log, `port/tools/dead_hw.py`); add a game's own ranges with
+   game.json `dead_hw`. Put the ones
    start-up cannot get past in `must_work.txt`: the run stops at the first (exit code 3). Replace them one by one
    with engine readable C, a kit module or your own source, until the main loop runs.
 5. Translator C, the route since 2026-11-24 (readable C only where a function has it; the game.json key is off by default): judge the port form once,

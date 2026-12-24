@@ -332,7 +332,7 @@ class Boot(S.Built):
                 f"--all --memo WS/{TX_DIR}/{MEMO} --keep-pass RESULTS (again when some are not judged or the translator or "
                 "judge files changed: onboard_dc_rejudge.py)",
                 f"tools/jobreg.py run -- tools/bounded.py {BOOT_S} -- port/tools/build.py --game <project>/port "
-                f"--build-dir {BOOT_DIR} --no-build-gc --run --seconds {BOOT_RUN_S} -- --fixed-clock 1 {' '.join(BS.PRESSES)}",
+                f"--build-dir {BOOT_DIR} --no-build-gc --run --seconds {BOOT_RUN_S} -- --fixed-clock 1 --allow-stubs {' '.join(BS.PRESSES)}",
                 f"read port/build/{BOOT_DIR}_run/port.log: EXIT line, vertical blanks, STUB lines (missing functions)"
                 ] + BS.calls()
 
@@ -364,13 +364,13 @@ class Boot(S.Built):
         t_try = BS.before_boot(port)  # DP_BOOT_SPLIT: an earlier gap boot ends first; off, its marker goes
         rc, tail = S.run_tool(ctx, "boot", ["port/tools/build.py", "--game", port, "--build-dir", BOOT_DIR,
                                             "--no-build-gc", "--run", "--seconds", BOOT_RUN_S, "--", "--fixed-clock",
-                                            "1", *BS.PRESSES, *(SV.port_args() or BS.gate_args())], RJ.bound(ctx, BOOT_S), why=f"onboard boot try of {ctx.name}: build and a "
+                                            "1", "--allow-stubs", *BS.PRESSES, *(SV.port_args() or BS.gate_args())], RJ.bound(ctx, BOOT_S), why=f"onboard boot try of {ctx.name}: build and a "
                                                               f"{BOOT_RUN_S} s headless run",
                               changed=f"{ntx} translated; {DC.tx_key(ctx, gj, txd)}")
         bdir = port / "build" / BOOT_DIR
         reused = any(S.REUSED in ln for ln in tail)
         exe = bdir / "port.exe" if (bdir / "port.exe").is_file() and BS.ran_now(port, t_try, reused) else None
-        plog = BS.after_gate(ctx, port, reused, BS.DEEP_S, ["--fixed-clock", "1", *BS.PRESSES]) if exe else pathlib.Path(BS.NO_RUN)
+        plog = BS.after_gate(ctx, port, reused, BS.DEEP_S, ["--fixed-clock", "1", "--allow-stubs", *BS.PRESSES]) if exe else pathlib.Path(BS.NO_RUN)
         f = port_log_facts(plog)
         nums = {"translated (port form)": ntx, "harnesses": harnesses(ws), "entry": g["entry"].get("addr"),
                 "built": bool(exe), "vertical blanks": f["vb"], "ended by": f["exit"] or f"no EXIT line (rc {rc})",

@@ -31,6 +31,7 @@ class Snapshot(unittest.TestCase):
         dirs = ("port/base", "port/runtime", "port/pvr", "targets/dreamcast_sh4/runtime_rd")
         sources = ("tests/qa_snapshot_fixture.c", "port/base/qa_export.c", "port/base/qa_snapshot.c", "port/base/path_utf8.c",
                    "port/base/qa_export_gpu.c", "port/base/scene_host.c", "port/base/frame_capture.c",
+                   "port/base/zip_mem.c", "port/base/zip_deflate.c",
                    "port/runtime/dc_qa_snapshot.c", "port/pvr/pvr_gpu_pack.c")
         cmd = ["cl", "/nologo", "/W4", "/WX", "/std:c11", "/O2", "/Gy", "/utf-8", "/I.",
                *("/I" + str(ROOT / d) for d in dirs), *(ROOT / src for src in sources),

@@ -322,7 +322,7 @@ def merge(files, out, source=None):
 def run(project, seconds=20, build_dir="onboard", off=False, cap=1500):
     """The kit build and one bounded headless run (with --survey 1 unless off); returns (rc, seconds, log)."""
     port = pathlib.Path(project) / "port"
-    args = ["--fixed-clock", "1"] + ([] if off else ["--survey", "1"])
+    args = ["--fixed-clock", "1", "--allow-stubs"] + ([] if off else ["--survey", "1"])
     cmd = [sys.executable, str(TOOL / "tools" / "jobreg.py"), "run", "--changed", f"survey run {time.strftime('%Y-%m-%d %H:%M:%S')}",
            "--why", f"boot survey of {port.parent.name}: build and a {seconds} s headless run"
            + (" without --survey" if off else ""), "--", sys.executable, str(TOOL / "tools" / "bounded.py"), str(cap), "--",

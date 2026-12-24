@@ -65,7 +65,7 @@ script's baseline. The cases, by file:
 show nothing more). Handled: `sdk/kamui1_misc.c`. Shown by: nothing (no visible effect expected).
 
 ### Kamui 1 direct lists
-A list that goes straight to the TA on the console is buffered by the port. Handled: `sdk/kamui1_scene.c` (logged). It shares the vertex buffer with the other lists unless game.json `kamui1.direct_list` gives it RAM of its own; a list that writes past its room is logged ("runs into the next list"). Spawn's stage 1 needs 392 KB of opaque list; the shared 177 KB overran into the translucent and modifier lists and drew black triangles.
+A list that goes straight to the TA on the console is buffered by the port. Handled: `sdk/kamui1_scene.c` (logged). It shares the vertex buffer with the other lists unless game.json `kamui1.direct_list` gives it RAM of its own, also when the game gives it a token share (under 1 percent); a list that writes past its room is logged ("runs into the next list"). Spawn's stage 1 needs 392 KB of opaque list; the shared 177 KB overran into the translucent and modifier lists and drew black triangles.
 Shown by: the log.
 
 ### Texture addresses
@@ -92,6 +92,7 @@ the driver itself sets game.json `aica_arm` instead.
 
 ### Synchronous disc reads
 Every gdFs and ADXF read is done when the call returns; reads never fail asynchronously; CD-DA reports status only.
+A requested read's end call (`gdFsEntryRdEndFunc`) comes at the next vertical blank.
 Handled: `sdk/gdfs.c`, `sdk/adxf.c`. Shown by: nothing (a game's loading screens run shorter).
 
 ### System configuration
@@ -135,9 +136,9 @@ The port runs with no memory card; time words are reported apart; pointer words 
 ## Overlays
 
 ### OVERLAY MISS
-A call into overlay RAM where no loaded unit has a function logs `OVERLAY MISS` once per group and returns 0; a
-checked build stops with exit code 3. The console would run whatever code is there. Handled: `runtime/overlay.c`.
-Shown by: the log; `regress.py` baselines; a checked build.
+A call into overlay RAM where no loaded unit has a function logs `OVERLAY MISS` once per group and ends the
+run (`FATAL MISSING DISPATCH`, exit code 3); with `--allow-stubs` it returns 0. The console would run whatever code is there. Handled: `runtime/overlay.c`.
+Shown by: the log; `regress.py` baselines.
 
 ## Exit codes
 

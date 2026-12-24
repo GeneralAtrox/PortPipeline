@@ -18,7 +18,8 @@ usage: python tools/data_funcs.py --project DIR [--ghidra-project DIR] [--no-ghi
            functions.
   --auto   the boot stage's automatic part (tools/AutoOnboard/onboard_dc_entry.auto_entries): the addresses held in
            data tables of functions (tables(), less those that do not decode as a subroutine: core/ptr_tables.is_code),
-           in tables of code pointers whose targets decode as subroutines (core/ptr_tables.scan) and the ones a boot run called with no host function (--called, from
+           in tables of code pointers or in one literal-pool word whose targets decode as subroutines
+           (core/ptr_tables.scan) and the ones a boot run called with no host function (--called, from
            port.log), less those MEMO (JSON) has checked before, go to TcEntryCheck; each "valid" or "code" one is
            added as --add does; so is a called address inside a body (a run jumped into it: SHC's block move enters its
            unrolled copy through a jump table, Dynamite Cop 8c0ad6de), with the table's other targets in that body
@@ -107,7 +108,7 @@ def auto(paths, ghidra, cfg, memo, called, gp):
     why = {x: "table " + ",".join(at for _, at in u[:2]) for x, u in
            data_funcs.tables(img, lo, rows, funcs, pools).items()
            if int(x, 16) not in funcs and ptr_tables.is_code(img, lo, int(x, 16), funcs, body)}  # strings and models: no
-    why.update({f"{t:08x}": "pointer table " + ",".join(f"{at:08x}" for at in ats[:2]) for t, ats in
+    why.update({f"{t:08x}": "pointer table or pool " + ",".join(f"{at:08x}" for at in ats[:2]) for t, ats in
                 ptr_tables.scan(img, lo, code_end, funcs, body).items() if f"{t:08x}" not in why})
     ends = {hi for _, hi in rows}  # a routine held only in a literal pool that starts where a body ends: a callback
     why.update({x: "pool, at a body's end" for x in data_funcs.candidates(paths.PACKETS, lo, lo + len(img), rows, funcs)

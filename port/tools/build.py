@@ -51,6 +51,7 @@ import build_steps  # noqa: E402
 import game_config  # noqa: E402
 import gen_inputs  # noqa: E402
 import pack_builds  # noqa: E402
+import stub_gate  # noqa: E402
 
 # The 32-bit MSVC environment: $VCVARS32, else vcvars32.bat beside config.local.json's "vcvars" (game_config).
 # NINJA: else the ninja on PATH (e.g. pip install ninja).
@@ -217,6 +218,8 @@ def main():
     ap.add_argument("--seconds", type=int, default=20)
     ap.add_argument("--disc", default=None, help="default: game.json disc")
     ap.add_argument("--must-work", default=None, help="stop at the first listed stub ('' off; default: game.json)")
+    ap.add_argument("--strict-stubs", action="store_true", help="fail before the compile when a function would be a stub "
+                    "that game.json allow_stubs does not declare (stub_gate.py)")
     ap.add_argument("--regress", action="store_true", help="then run the game's tests/*.script (tools/regress.py)")
     ap.add_argument("--build-dir", default=None, help="a build of its own in build/NAME (agents: not build/x86)")
     ap.add_argument("--progress", action="store_true", help="the launcher's view: a live count")
@@ -283,6 +286,8 @@ def main():
         else:
             (gen / "overlays" / "overlays.cmake").unlink(missing_ok=True)
         build_steps.hook_sites(game, gen)  # addons/hook_sites.json: the add-ons' sites and sources, before CMake reads the list
+    if a.strict_stubs and not stub_gate.check(cfg, gen):
+        raise SystemExit("--strict-stubs: undeclared stubs (listed above)")
     if not os.environ.get("DECOMP_PROJECT") and cfg["decomp"] and (cfg["decomp"] / "project.json").is_file():
         # core.paths needs a project when checking the cached environment, as in gen_port.py.
         os.environ["DECOMP_PROJECT"] = str(pathlib.Path(cfg["decomp"]).resolve())

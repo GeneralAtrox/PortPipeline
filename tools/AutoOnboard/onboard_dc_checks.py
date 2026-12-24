@@ -60,7 +60,7 @@ def capture(exe, disc, folder, seconds, inputs=None, frames=None, stop=None, ext
     """One headless fixed-clock run of exe into folder (its log, frames and data directory); its exit code, "timeout" or
     the error. The run's own output goes to folder.name.log two folders up. --input stays the last two arguments."""
     folder.mkdir()
-    cmd = [str(exe), "--disc", str(disc), "--headless", "--fixed-clock", "1", "--present", "tick",
+    cmd = [str(exe), "--disc", str(disc), "--headless", "--fixed-clock", "1", "--allow-stubs", "--present", "tick",
            "--seconds", str(seconds), "--stop-at", str(stop or STOP), *(extra or ["--record", "off"]), "--vmu", "A1",
            "--data-directory", str(folder / "data"), "--log", str(folder / "port.log"),
            "--dump-frames", ",".join(map(str, frames or FRAMES)), "--dump-dir", str(folder)]

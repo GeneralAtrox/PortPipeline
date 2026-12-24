@@ -14,6 +14,8 @@ SATURN_KEYS = {
                     "image.bin, and setup and verify refuse a disc that makes another (exit code 5). AutoOnboard writes both. Absent: the `image` file"),
     "image_sha256": "The SHA-256 of the image `image_files` makes (64 hex digits); required with it",
     "fallback": "Optional: `\"on\"` or `\"off\"`: `--fallback`'s default in this build (`sat_interp.c`), as the boot proved it: a launcher passes no flags",
+    "allow_stubs": ("Optional: guest addresses (8-digit hex) the game may call with no translated function there, each returning 0; any "
+                    "other such call ends the run (exit code 3; `--allow-stubs` for bring-up). `fallback` `on` interprets it instead"),
     "product": ("Optional: the disc header's product number; setup and verify refuse a disc with another (exit code "
                 "5, `console_sat.c`). Without it, any Saturn disc is accepted"),
     "region_label": ("Optional: the disc this build accepts as setup's refusal names it (exit code 5), e.g. `USA (NTSC-U) "

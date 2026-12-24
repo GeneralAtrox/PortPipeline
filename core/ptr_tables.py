@@ -1,10 +1,16 @@
-"""SH-4 functions held only in tables of code pointers (handler, state and dispatch tables), found by decoding: the
-entries no call reaches, so the census never makes them; and the data filter for other rules' candidates (is_code).
+"""SH-4 functions held only in tables of code pointers (handler, state and dispatch tables) or in one literal-pool word,
+found by decoding: the entries no call reaches, so the census never makes them; and the data filter for other rules'
+candidates (is_code).
 
 tables() searches columns in records of 1..64 aligned words. A column can skip three null fields in a row.
 It needs at least three good entries and a majority or tie. With no known function, every pointer must decode
 and stay in the observed code span plus 8 KiB. Only a strided column at least half known admits short stubs.
 Entries inside another candidate's flow are dropped individually, or the entire column for an unrolled sled.
+A target must lie less than REACH after a known body or before one: never deep in the data after the code.
+
+pool_held() finds the callbacks a function loads with mov.l @(disp,PC) and stores, passes or calls (Power Stone 2's
+stage handlers 8c128bc0, 8c136a68). It reads the image, so it works in a workspace with no packets, where
+core/data_funcs.candidates has no listings to read. An address any function reads or writes through is data.
 
 flow(image, base, a, starts, bodies) decodes from a the way the CPU would run it: both ways of each conditional
 branch, on through calls, to an rts, rte, jmp or braf on every path, with each delay slot checked (a branch or an
@@ -13,7 +19,7 @@ code loads, into another function's body or out of the image, a path longer than
 instructions in all: tables of floats, vertices and offsets decode as instructions often enough, but almost never as
 a closed flow of them. entry_sane checks the first block for missing saves and uninitialized jump registers.
 
-  python -m core.ptr_tables IMAGE BASE CODE_END STATE_DIR   counts, then each new target and its table words
+  python -m core.ptr_tables IMAGE BASE CODE_END STATE_DIR   counts, then each new target and its table or pool words
 
 Nearest existing: core/data_funcs.tables requires known starts. This pass can also find all-new tables.
 """
@@ -27,7 +33,7 @@ _TR = pathlib.Path(__file__).resolve().parents[1] / "targets" / "dreamcast_sh4" 
 if str(_TR) not in sys.path:
     sys.path.insert(0, str(_TR))
 from sh4translate.decode import SLOT_ILLEGAL, SYSTEM, decode  # noqa: E402
-from sh4translate.reg_effects import writes  # noqa: E402
+from sh4translate.reg_effects import reads, writes  # noqa: E402
 
 MAX_STRIDE = 64  # words per record
 TABLE_MIN = 3     # code pointers in a run that make a table
@@ -35,7 +41,11 @@ NULL_GAP = 3      # consecutive empty fields in the same column
 MAX_INSNS = 4096  # instructions one subroutine's flow may decode
 MIN_INSNS = 2     # ... and at least (an "rts; nop" stub is code)
 MIN_NEW = 4       # instructions a table target that is no function yet must decode to (two words of data rarely do)
+REACH = 0x1000    # bytes a new target may lie from the nearest known body
+LOOKAHEAD = 16    # instructions a loaded address is followed for (core/data_funcs)
 ENDS = {"rts", "rte", "jmp", "braf"}
+CALLS = {"jsr", "bsr", "bsrf"}
+CACHE_OPS = {"pref", "ocbi", "ocbp", "ocbwb", "tas.b"}  # they address memory, with no @ in the decoder's name
 POOL_LOADS = {"mov.l@pc": 4, "mov.w@pc": 2}
 
 
@@ -70,6 +80,11 @@ class Bodies:
                 return self.rows[k][2]
             k -= 1
         return None
+
+    def beside(self, a):
+        """Is a less than REACH after a known body's end or before another's start?"""
+        k = bisect.bisect_right(self.lows, a)
+        return k > 0 and a - self.ends[k - 1] < REACH or k < len(self.lows) and self.lows[k] - a < REACH
 
 
 def flow(image, base, a, starts=frozenset(), bodies=None, own=None):
@@ -225,7 +240,7 @@ def tables(image, base, code_end, starts, bodies, pools=frozenset()):
             return MAX_INSNS
         if t not in sizes:
             sizes[t] = 0
-            if (t & ~3) not in pools and bodies.owner(t) is None and entry_sane(image, base, t):
+            if (t & ~3) not in pools and bodies.owner(t) is None and bodies.beside(t) and entry_sane(image, base, t):
                 ok, _, n, _ = flow(image, base, t, starts, bodies)
                 if ok:
                     sizes[t] = n
@@ -255,8 +270,51 @@ def tables(image, base, code_end, starts, bodies, pools=frozenset()):
 
 
 def scan(image, base, code_end, starts, bodies):
-    """tables() with the known functions' literal pools left out: {target: [table words]}."""
-    return tables(image, base, code_end, starts, bodies, code_pools(image, base, starts))
+    """tables() with the known functions' literal pools left out, then pool_held(): {target: [table or pool words]}."""
+    pools = code_pools(image, base, starts)
+    return {**pool_held(image, base, code_end, starts, bodies, pools), **tables(image, base, code_end, starts, bodies, pools)}
+
+
+def _use(image, base, pc, hi, reg):
+    """How the code after pc uses the address it loaded there into reg: "data" (memory is reached through it), "value"
+    (stored, passed, compared or called) or None."""
+    r, value = f"r{reg}", None
+    for p in range(pc + 2, min(pc + 2 + 2 * LOOKAHEAD, hi - 1), 2):
+        x = decode(struct.unpack_from("<H", image, p - base)[0], p)
+        used = r in reads(x)
+        if used and ("@" in x.op or x.op in CACHE_OPS) and not (x.op.endswith("_st") and x.m == reg and x.n != reg):
+            return "data"
+        if used or (x.op in CALLS and 4 <= reg <= 7):
+            value = "value"
+        if x.op in ENDS or x.op in ("bra", "illegal") or x.op in CALLS and 4 <= reg <= 7 or r in writes(x) and not used:
+            break
+    return value
+
+
+def pool_held(image, base, code_end, starts, bodies, pools):
+    """{target: [literal-pool words]} of the subroutines outside every body whose address known code only loads and uses
+    as a value. Two whose flows share code are one block of data read twice: neither is kept."""
+    held, data = {}, set()
+    for lo, hi, _ in bodies.rows:
+        for pc in range(max(lo, base), min(hi, base + len(image)) - 1, 2):
+            x = decode(struct.unpack_from("<H", image, pc - base)[0], pc)
+            if x.op != "mov.l@pc" or (pc & ~3) in pools or not base <= x.ea <= base + len(image) - 4:
+                continue
+            t = p1(struct.unpack_from("<I", image, x.ea - base)[0])
+            if t is None or t % 2 or not base <= t < code_end or t in starts or (t & ~3) in pools or not bodies.beside(t):
+                continue
+            use = _use(image, base, pc, hi, x.n)
+            if use == "data":
+                data.add(t)
+            held.setdefault(t, set()).update([x.ea] if use == "value" else [])
+    spans = {}
+    for t in held:
+        if bodies.owner(t) is None and entry_sane(image, base, t):
+            ok, _, n, _ = flow(image, base, t, starts, bodies)
+            if ok and n >= MIN_NEW:
+                spans[t] = flow.span
+    return {t: sorted(held[t]) for t, (lo, hi) in spans.items() if held[t] and t not in data
+            and not any(u != t and lo < b and a < hi for u, (a, b) in spans.items())}
 
 
 def is_code(image, base, a, starts, bodies):
@@ -272,9 +330,9 @@ def main(argv):
     state = pathlib.Path(argv[4])
     starts = {int(f["addr"], 16) for f in json.loads((state / "catalog.json").read_text(encoding="utf-8"))["functions"]}
     new = scan(image, int(argv[2], 16), int(argv[3], 16), starts, Bodies.read(state / "function_bodies.txt"))
-    print(f"new table-held functions: {len(new)}")
+    print(f"new table-held or pool-held functions: {len(new)}")
     for t, ws in sorted(new.items()):
-        print(f"  {t:08x}  in table word(s) {' '.join(f'{w:08x}' for w in ws[:4])}")
+        print(f"  {t:08x}  in table or pool word(s) {' '.join(f'{w:08x}' for w in ws[:4])}")
     return 0
 
 

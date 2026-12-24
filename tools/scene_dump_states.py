@@ -20,18 +20,31 @@ Dreamcast game built in place), <repo>/../play/<repo name>/data/scene_dumps (a D
 Phangrade's own userdata (Base/dist/Games/<id>/userdata/scene_dumps, the id the one whose folder or repository in
 Base/data/catalogue.json is the repo's name, found above the repo) and each --dumps DIR.
 
+A dump is a bundle now (<id>-v<vblank>.zip, port/base/scene_bundle.h): its state is state/capture.state inside, counted at its
+packed size, and --delete writes the bundle again without it. The rest of the bundle stays as the record.
+
 usage: python tools/scene_dump_states.py --repo <game repo> [--dumps DIR ...] [--delete]
-Prints one line per state (closed, open or unnamed, and its size), then a total; exit code 0.
+       python tools/scene_dump_states.py --bundle <bundle.zip or a folder of them> [--exe <port.exe>] [--disc <game media>] [--out DIR]
+The first prints one line per state (closed, open or unnamed, and its size), then a total; exit code 0. The second takes each
+bundle's state and recording out into a folder of their own (--out, else .work/scene_bundles here, which git ignores; the
+caller deletes it) and prints the commands that reach its frame on this PC.
 Nearest existing: tools/build_prune.py - it prunes superseded build folders by age and variant, not dump evidence by a ledger's entries.
 """
 import argparse
 import json
+import os
 import pathlib
 import re
 import sys
+import zipfile
+
+sys.path.insert(0, str(pathlib.Path(__file__).resolve().parents[1] / "port" / "tools"))
+import scene_bundle  # noqa: E402
 
 DUMP_ID = re.compile(r"\b(\d{8}-\d{6}(?:_\d+)?)\b")
 CLOSED = re.compile(r"^(?:Done|Live|Fixed|Closed)\b", re.I)
+WORK = pathlib.Path(__file__).resolve().parents[1] / ".work" / "scene_bundles"
+STATE, RECORDING = "state/capture.state", "input/session.ptrec"
 
 
 def entries(ledger):
@@ -87,14 +100,39 @@ def launcher_dirs(repo):
     return []
 
 
+def state_size(path):
+    """A loose state's bytes, or a bundle's state as packed in it; None: the bundle holds none (or is not one)"""
+    if path.suffix != ".zip":
+        return path.stat().st_size
+    try:
+        with zipfile.ZipFile(path) as z:
+            return z.getinfo(STATE).compress_size
+    except (OSError, KeyError, zipfile.BadZipFile):
+        return None
+
+
+def drop_state(path):
+    """Delete a loose state, or write the bundle again without its own"""
+    if path.suffix != ".zip":
+        path.unlink()
+        return
+    tmp = path.with_suffix(".zip.tmp")
+    with zipfile.ZipFile(path) as old, zipfile.ZipFile(tmp, "w") as new:
+        for i in old.infolist():
+            if i.filename != STATE:
+                new.writestr(i, old.read(i))
+    os.replace(tmp, path)
+
+
 def survey(repo, extra=()):
-    """[(path, verdict, entries)] for every <id>.state: verdict 'closed' (every entry naming it is closed), 'open' or 'unnamed'"""
+    """[(path, verdict, entries)] for every <id>.state and every bundle with a state: verdict 'closed' (every entry naming it is closed), 'open' or 'unnamed'"""
     ledger = repo / "docs" / "USER_FEEDBACK.md"
     es = entries(ledger.read_text(encoding="utf-8")) if ledger.exists() else {}
     rows = []
     for d in state_dirs(repo, extra):
-        for st in sorted(d.glob("*.state")):
-            named = sorted(u for u, (_, ids) in es.items() if st.stem in ids)
+        for st in sorted(d.glob("*.state")) + [z for z in sorted(d.glob("*.zip")) if state_size(z) is not None]:
+            dump = DUMP_ID.search(st.stem)
+            named = sorted(u for u, (_, ids) in es.items() if st.stem in ids or (dump and dump.group(1) in ids))
             if not named:
                 verdict = "unnamed"
             elif all(es[u][0] for u in named):
@@ -105,12 +143,41 @@ def survey(repo, extra=()):
     return rows
 
 
+def reach(bundle, exe, disc, out):
+    """The commands that reach each bundle's frame here; exit code 0 if every one can be reached"""
+    src = pathlib.Path(bundle)
+    bundles = sorted(src.glob("*.zip")) if src.is_dir() else [src]
+    missed = not bundles
+    if missed:
+        print(f"no bundles in {src}")
+    for b in bundles:
+        work = pathlib.Path(out or WORK) / b.stem
+        print(f"{b.name}: unpacked into {work}")
+        try:
+            cmds = scene_bundle.unpack(b, work, exe, disc, only=(STATE, RECORDING, "capture.json"))
+        except scene_bundle.BundleError as e:
+            print(e)
+            cmds = []
+        else:
+            scene_bundle.print_commands(cmds)
+        missed |= not cmds
+    return 1 if missed else 0
+
+
 def main(argv=None):
     ap = argparse.ArgumentParser(description=__doc__.split("\n\n")[0])
-    ap.add_argument("--repo", required=True, help="the game's repository (holds docs/USER_FEEDBACK.md)")
+    ap.add_argument("--bundle", help="a dump's .zip, or a folder of them: print the commands that reach its frame")
+    ap.add_argument("--exe", help="with --bundle: this PC's port.exe")
+    ap.add_argument("--disc", help="with --bundle: this PC's game media")
+    ap.add_argument("--out", help="with --bundle: unpack here")
+    ap.add_argument("--repo", help="the game's repository (holds docs/USER_FEEDBACK.md)")
     ap.add_argument("--dumps", action="append", default=[], help="another folder of scene dumps")
     ap.add_argument("--delete", action="store_true", help="delete the states of closed entries")
     a = ap.parse_args(argv)
+    if a.bundle:
+        return reach(a.bundle, a.exe, a.disc, a.out)
+    if not a.repo:
+        ap.error("--repo or --bundle is needed")
     repo = pathlib.Path(a.repo)
     if not (repo / "docs" / "USER_FEEDBACK.md").exists():
         print(f"no docs/USER_FEEDBACK.md in {repo}")
@@ -118,15 +185,15 @@ def main(argv=None):
     rows = survey(repo, a.dumps)
     gone = freed = 0
     for st, verdict, named in rows:
-        size = st.stat().st_size
+        size = state_size(st)
         act = ""
         if verdict == "closed" and a.delete:
-            st.unlink()
+            drop_state(st)
             gone, freed, act = gone + 1, freed + size, " deleted"
         print(f"{verdict:8} {','.join(named) or '-':12} {size / 1e6:6.2f} MB {st}{act}")
     closed = sum(1 for _, v, _ in rows if v == "closed")
     orphans = sum(1 for _, v, _ in rows if v == "unnamed")
-    total = sum(st.stat().st_size for st, _, _ in rows if st.exists()) + freed
+    total = sum(state_size(st) or 0 for st, _, _ in rows if st.exists()) + freed
     print(f"{len(rows)} state(s), {total / 1e6:.2f} MB: {closed} for closed entries, {orphans} named by no entry (orphans: "
           f"name their dump in an entry, or delete them by hand)" + (f"; {gone} deleted ({freed / 1e6:.2f} MB)" if a.delete else
                                                                      "; run with --delete to remove the closed ones" if closed else ""))

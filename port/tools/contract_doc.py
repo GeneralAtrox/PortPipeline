@@ -31,7 +31,20 @@ GAME_KEYS = {
     "disc": "Optional default disc image (`.cue` or `.gdi`); `--disc` overrides it",
     "fsca_table": "Optional: the workspace's fsca table, compared with the computed one at start-up",
     "must_work": "Optional: stubs that end the run at their first call (exit code 3), one name per line, `#` comments",
+    "allow_stubs": ("Optional: the stubs this game may call, each returning 0, by function name or 8-digit hex address "
+                    "(an address also covers a call with no dispatch row). Any other stub or missing dispatch row ends the run "
+                    "(exit code 3; `--allow-stubs` for bring-up). `build.py --strict-stubs` fails on every stub not listed"),
+    "dead_hw": ('Optional: `{family: ["first-end", ...]}`, address ranges (8-digit hex, the end not included) of library code for '
+                "hardware no port has, read in this game. The unnamed functions there that would be stubs answer \"no device\" "
+                "(`port_dead_hw`: logged once, never the end of the run) as the ones `tools/dead_hw_signatures.json` finds by name, "
+                "string or register do without this key. Families: `modem`, `ppp`, `keyboard`, `lightgun`, `microphone`, `scif`, "
+                "`debug-serial`, `assert`. A name in `must_work` or `allow_stubs` stays a stub"),
     "sdk": "Kit SDK modules to compile (names of `sdk/*.c`, see SDK modules)",
+    "sdk_auto": ("Optional: `true` (default), the build adds the modules that need nothing from the game's headers when the registry "
+                 "names one of their functions (`tools/sdk_auto.py`); a module listed in `sdk` always wins. `false` adds none. "
+                 '`{"fid": "FILE"}` (relative to game.json) also names the functions of the chosen modules from '
+                 "`tools/sdk_classify.py`'s `classify.tsv`, its certain matches only: they then run the module instead of a stub "
+                 "or the game's translated C, so replay the game before it goes live"),
     "sources": "The game's own platform files: game-range hardware functions, SDK replacements bound to its own code",
     "hardware": ("`{addr: name}`: game-range functions the game's sources replace; the build stops if the registry "
                  "renames one"),

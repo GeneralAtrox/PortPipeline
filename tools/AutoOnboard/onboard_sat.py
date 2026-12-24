@@ -1836,7 +1836,7 @@ class Boot(S.Built):
         disc = ctx.verdicts.get("disc", {}).get("paths", {}).get("image")
         plog = exe.parent / "port.log"
         st = {}
-        run_args = (["--image", exe.parent / "image.bin"] + (["--disc", disc] if disc else [])
+        run_args = (["--allow-stubs", "--image", exe.parent / "image.bin"] + (["--disc", disc] if disc else [])
                     + ["--fallback", "on" if fallback else "off"])
 
         def translations():
@@ -1939,7 +1939,7 @@ class Boot(S.Built):
             translations()
             make()
             plog.unlink(missing_ok=True)
-            rc = run_exe(ctx, exe, ["--headless", "--fixed-clock", "1", "--seconds", BOOT_RUN_S, "--image",
+            rc = run_exe(ctx, exe, ["--headless", "--allow-stubs", "--fixed-clock", "1", "--seconds", BOOT_RUN_S, "--image",
                                     exe.parent / "image.bin", "--log", plog, "--fallback", "on" if fallback else "off"]
                          + (["--disc", disc] if disc else []),
                          BOOT_RUN_S + 60, f"onboard boot of {ctx.name}: headless {flag_text(v)}, seed round {n}", watchdog=True)

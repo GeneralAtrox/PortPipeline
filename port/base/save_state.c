@@ -11,6 +11,7 @@
 #include <bcrypt.h>
 #include <compressapi.h>
 #pragma comment(lib, "cabinet.lib")
+#include "play_hitch.h"
 #include "save_state.h"
 #pragma comment(lib, "bcrypt.lib")
 
@@ -159,7 +160,13 @@ static int encode(int slot, u8 **data, u32 *size, int disk)
     return ok;
 }
 
-int save_state_encode(int slot, u8 **data, u32 *size) { return encode(slot, data, size, 1); }
+int save_state_encode(int slot, u8 **data, u32 *size)
+{
+    u64 began = hitch_begin();
+    int ok = encode(slot, data, size, 1);
+    hitch_end(HT_STATE_IO, began);
+    return ok;
+}
 
 /* ---- reading: whole, checked, before anything is applied ---- */
 static int same_field(const u8 *f, const char *want, u32 width)
@@ -258,7 +265,10 @@ int save_state_rewind_capture(SaveStateStage *stage)
         if (!stage->data) return 0;
         stage->capacity = 8u << 20;
     }
-    return write_state(0, stage, 0);
+    u64 began = hitch_begin();
+    int ok = write_state(0, stage, 0);
+    hitch_end(HT_STATE_IO, began);
+    return ok;
 }
 
 SaveStateIn *save_state_rewind_pack(const SaveStateStage *stage, size_t *bytes)

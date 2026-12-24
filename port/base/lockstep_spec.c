@@ -2,23 +2,20 @@
  * describes. Parsed once; the words are read from guest RAM as the check needs them. Flag if=ITEM:VALUE (or
  * if=ITEM[J]:VALUE, word J; VALUE hex): the item is read only while that earlier item's word equals VALUE, and is
  * otherwise "-" (not in guest RAM), as lockstep_emu.lua writes it: state that lives only in some scenes (a level's
- * tables, whose memory a movie reuses) is not read once its scene has gone. */
+ * tables, whose memory a movie reuses) is not read once its scene has gone. Guest memory is the console's (LsMem:
+ * the Dreamcast's runtime/lockstep.c, the Saturn's console_sat.c). */
 #include <stdlib.h>
 #include <string.h>
-#include "port.h"
-#include "platform.h"
-#include "lockstep_parts.h"
+#include "lockstep_spec.h"
 
 #define LINE_CAP 4096u
 #define STEP_DEREF 0x7fffffff
 
-static int guest_word(u32 a, u32 *out)
-{
-    u32 p = a & 0x1fffffffu;
-    if ((a & 3u) || p < 0x0c000000u || p >= 0x0c000000u + GUEST_RAM_SIZE) return 0;
-    *out = *(const volatile u32 *)(uintptr_t)(GUEST_RAM_BASE + (p - 0x0c000000u));
-    return 1;
-}
+static const LsMem *g_mem;
+
+void lockstep_spec_mem(const LsMem *mem) { g_mem = mem; }
+
+static int guest_word(u32 a, u32 *out) { return g_mem && g_mem->word(a, out); }
 
 /* Where an item's words start; 0 if a step leaves guest RAM. */
 static int item_at(const LsItem *it, u32 *at)
@@ -134,7 +131,8 @@ int lockstep_item_word(const LsItem *it, u32 j, u32 *w)
     u32 at;
     if (!gate_open(it)) return 0;
     if (it->rand) {
-        *w = port_rand_state();
+        if (!g_mem || !g_mem->rand_state) return 0;
+        *w = g_mem->rand_state();
         return j == 0;
     }
     return item_at(it, &at) && guest_word(at + 4u * j, w);
@@ -147,9 +145,16 @@ volatile u32 *lockstep_word_host(const LsSpec *spec, u32 n)
         const LsItem *it = &spec->items[i];
         if (n >= it->words) continue;
         if (!gate_open(it)) return NULL;
-        if (it->rand) return port_rand_word(); /* host memory: the watch logs each rand call's stack */
+        if (it->rand) return g_mem->rand_word ? g_mem->rand_word() : NULL; /* host memory: the watch logs each rand call */
         if (!item_at(it, &at) || !guest_word(at += 4u * n, &w)) return NULL;
-        return (volatile u32 *)(uintptr_t)(GUEST_RAM_BASE + ((at & 0x1fffffffu) - 0x0c000000u));
+        return g_mem->host ? g_mem->host(at) : NULL;
     }
     return NULL;
+}
+
+int lockstep_trace_word(const LsSpec *spec, u32 n, u32 *w)
+{
+    for (u32 i = 0; i < spec->nitems; n -= spec->items[i++].words)
+        if (n < spec->items[i].words) return lockstep_item_word(&spec->items[i], n, w);
+    return 0;
 }

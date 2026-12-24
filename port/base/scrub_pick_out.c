@@ -308,7 +308,7 @@ void scrub_pick_poll(u32 vblank)
 int scrub_pick_hold(void)
 {
     static int s_wait;
-    if (g_sp.have || g_scrub_replaying) return 0;
+    if (g_sp.have || g_sp.failed || g_scrub_replaying) return 0;
     if (g_shot_vb && !g_shot_armed) return ++s_wait <= 4000; /* a headless --scrub-at is still ahead: keep the newest frame coming */
     if (!g_sp.ever) return 0;
     if (!g_sp.armed && !g_scrub_arm_next && !g_shot_armed) g_scrub_arm_next = 1;

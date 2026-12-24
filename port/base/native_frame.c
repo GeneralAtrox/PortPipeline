@@ -22,6 +22,7 @@
 #pragma warning(pop)
 #include "game_log.h"
 #include "scene_dump.h"
+#include "frame_capture.h"
 #include "play_stats.h"
 #include "work_count.h"
 #include "host.h"
@@ -29,6 +30,7 @@
 
 #define MAX_SHOTS 16u
 
+void (*pg_native_fcap)(void);
 static int g_fps = -1; /* -1: not given (a check run): no cap */
 static u32 g_ticks, g_max_frames, g_shot_count;
 static u64 g_due;
@@ -111,6 +113,7 @@ int pg_native_frame(PgNativeFrame *f)
 {
     memset(f, 0, sizeof *f);
     if (!g_gfx.frame) return 0;
+    if (pg_native_fcap) fcap_poll_frame(g_ticks);
     play_stats_native(1);
     if (g_draw_split && draw_split_on()) draw_split_frame();
     f->rtv = g_gfx.frame_rtv;
@@ -173,6 +176,7 @@ void pg_native_present(void)
             port_log("native: frame %u (tick %u) %s %s\n", frame, g_ticks,
                      pg_native_capture_bmp(g_shots[i].path) ? "written to" : "NOT written to", g_shots[i].path);
     port_menu_pick_poll(frame);
+    if (g_fcap_on && pg_native_fcap) pg_native_fcap();
     native_state_swap(1); /* the game's device state kept aside while the base draws (an SDL_Renderer caches its own) */
     if (g_draw_split > 0) t = draw_split_now();
     present_show();
@@ -218,13 +222,10 @@ void pg_native_set_fps(unsigned fps)
     port_log("native: frame-rate cap %u%s\n", fps, fps ? " fps" : " (none)");
 }
 
-int pg_native_capture_bmp(const char *path)
+int pg_native_read_frame(void (*use)(const u8 *rgba, u32 w, u32 h, u32 pitch))
 {
     D3D11_TEXTURE2D_DESC d;
     D3D11_MAPPED_SUBRESOURCE m;
-    u8 head[54] = {'B', 'M'}, pad[3] = {0, 0, 0}, *line;
-    FILE *f = NULL;
-    int ok;
     if (!g_gfx.frame) return 0;
     ID3D11Texture2D_GetDesc(g_gfx.frame, &d);
     if (g_stage) {
@@ -241,7 +242,19 @@ int pg_native_capture_bmp(const char *path)
     }
     ID3D11DeviceContext_CopyResource(g_gfx.ctx, (ID3D11Resource *)g_stage, (ID3D11Resource *)g_gfx.frame);
     if (FAILED(ID3D11DeviceContext_Map(g_gfx.ctx, (ID3D11Resource *)g_stage, 0, D3D11_MAP_READ, 0, &m))) return 0;
-    u32 w = d.Width, h = d.Height, row = (w * 3u + 3u) & ~3u, size = 54u + row * h, off = 54u, hdr = 40u;
+    use((const u8 *)m.pData, d.Width, d.Height, m.RowPitch);
+    ID3D11DeviceContext_Unmap(g_gfx.ctx, (ID3D11Resource *)g_stage, 0);
+    return 1;
+}
+
+static const char *g_bmp_path;
+static int g_bmp_ok;
+static void write_bmp(const u8 *rgba, u32 w, u32 h, u32 pitch)
+{
+    u8 head[54] = {'B', 'M'}, pad[3] = {0, 0, 0}, *line;
+    FILE *f = NULL;
+    u32 row = (w * 3u + 3u) & ~3u, size = 54u + row * h, off = 54u, hdr = 40u;
+    int ok;
     memcpy(head + 2, &size, 4);
     memcpy(head + 10, &off, 4);
     memcpy(head + 14, &hdr, 4);
@@ -250,16 +263,21 @@ int pg_native_capture_bmp(const char *path)
     head[26] = 1;
     head[28] = 24;
     line = (u8 *)malloc(w * 3u);
-    ok = line && fopen_s(&f, path, "wb") == 0 && f && fwrite(head, sizeof head, 1, f) == 1;
+    ok = line && fopen_s(&f, g_bmp_path, "wb") == 0 && f && fwrite(head, sizeof head, 1, f) == 1;
     for (u32 y = h; ok && y-- > 0;) {
-        const u8 *src = (const u8 *)m.pData + (size_t)y * m.RowPitch;
+        const u8 *src = rgba + (size_t)y * pitch;
         for (u32 x = 0; x < w; x++) line[x * 3u] = src[x * 4u + 2u], line[x * 3u + 1u] = src[x * 4u + 1u], line[x * 3u + 2u] = src[x * 4u];
         ok = fwrite(line, w * 3u, 1, f) == 1 && (row == w * 3u || fwrite(pad, row - w * 3u, 1, f) == 1);
     }
-    ID3D11DeviceContext_Unmap(g_gfx.ctx, (ID3D11Resource *)g_stage, 0);
     if (f) ok = fclose(f) == 0 && ok;
     free(line);
-    return ok;
+    g_bmp_ok = ok;
+}
+
+int pg_native_capture_bmp(const char *path)
+{
+    g_bmp_path = path, g_bmp_ok = 0;
+    return pg_native_read_frame(write_bmp) && g_bmp_ok;
 }
 
 void pg_native_release(void)

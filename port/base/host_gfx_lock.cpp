@@ -53,7 +53,7 @@ extern "C" void gfx_lock(void)
         while (present_defer_flipping()) answer_sent();
         QueryPerformanceCounter(&b);
         QueryPerformanceFrequency(&f);
-        hitch_add(HT_GPU, (u64)(b.QuadPart - a.QuadPart));
+        hitch_add(HT_GFX_LOCK, (u64)(b.QuadPart - a.QuadPart));
         InterlockedIncrement(&g_gfx_waits);
         InterlockedAdd64(&g_gfx_wait_us, (b.QuadPart - a.QuadPart) * 1000000 / f.QuadPart);
         if ((b.QuadPart - a.QuadPart) * 10 >= f.QuadPart)

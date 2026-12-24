@@ -74,6 +74,10 @@ int scrub_pick_begin_draw(u32 draw_id, ID3D11PixelShader *ps_pick);
 void scrub_pick_end_draw(void);
 void scrub_pick_end_frame(void);                         /* after gfx_resolve: the native snapshot and the per-draw stats */
 void scrub_pick_close(void);                             /* frees everything */
+/* This frame cannot be recorded: frees everything, and the Scrubber opens at once with its thumbnails instead of asking
+ * for another frame. Closing the Scrubber, or a new request, allows one more try. */
+void scrub_pick_fail(const char *why);
+int scrub_pick_failed(void);
 
 /* --- scrubber side --- */
 int scrub_pick_has_frame(void);

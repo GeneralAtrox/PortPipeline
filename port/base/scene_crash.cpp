@@ -77,27 +77,48 @@ void field(Json *j, const char *key, const std::string &value)
     json_f(j, ",\"%s\":", key);
     json_str(j, value.c_str(), 4096);
 }
+
+// The newest crash's recording, dump and stop file, only those of one moment (stopped: and of this run's end); its time,
+// or min for none.
+Time pick(const char *log, bool stopped, Artifact (&files)[3], std::vector<Artifact> &logs, fs::path &current)
+{
+    auto root = host::logs_dir();
+    inspect(root, files, logs);
+    std::error_code ec;
+    current = fs::absolute(fs::path(log ? log : ""), ec);
+    if (!ec && current.has_parent_path() && current.parent_path() != root)
+        inspect(current.parent_path(), files, logs);
+    Time latest = Time::min();
+    for (const auto &a : files) if (!a.file.empty()) latest = std::max(latest, a.time);
+    if (latest == Time::min()) return latest;
+    if (stopped) {
+        Time end = fs::last_write_time(current, ec);
+        if (!ec && end > latest + 20s) for (auto &a : files) a.file.clear();
+    }
+    for (auto &a : files)
+        if (!a.file.empty() && latest - a.time > 15s) a.file.clear();
+    return latest;
+}
+}
+
+extern "C" u32 scene_crash_files(const char *log, char out[3][520])
+{
+    Artifact files[3];
+    std::vector<Artifact> logs;
+    fs::path current;
+    pick(log, true, files, logs, current);
+    for (int i = 0; i < 3; i++) strncpy_s(out[i], 520, files[i].file.empty() ? "" : utf8(files[i].file).c_str(), _TRUNCATE);
+    u32 vb = files[0].file.empty() ? 0 : end_blank(files[0].file);
+    return vb ? vb : ~0u;
 }
 
 extern "C" void scene_last_crash(Json *j, const char *log, const char *kind)
 {
     Artifact files[3];
     std::vector<Artifact> logs;
-    auto root = host::logs_dir();
-    inspect(root, files, logs);
-    std::error_code ec;
-    auto current = fs::absolute(fs::path(log ? log : ""), ec);
-    if (!ec && current.has_parent_path() && current.parent_path() != root)
-        inspect(current.parent_path(), files, logs);
-    Time latest = Time::min();
-    for (const auto &a : files) if (!a.file.empty()) latest = std::max(latest, a.time);
+    fs::path current;
+    Time latest = pick(log, kind != nullptr, files, logs, current);
     if (!kind && latest == Time::min()) return;
-    if (kind && latest != Time::min()) {
-        Time stopped = fs::last_write_time(current, ec);
-        if (!ec && stopped > latest + 20s) for (auto &a : files) a.file.clear();
-    }
-    for (auto &a : files)
-        if (!a.file.empty() && latest - a.time > 15s) a.file.clear();
     auto &rec = files[0].file;
     auto &stop = files[2].file;
     std::string reason = kind ? kind : "fault", command, contents;

@@ -93,6 +93,9 @@ static IDXGIAdapter1 *high_performance_adapter(IDXGIFactory6 *f6)
 
 /* "gfx: drawing on <card>": the DXGI adapter of the device in use, made by the base or by the game (hybrid laptops:
  * the discrete GPU is asked for by host_main.cpp's exports and by high_performance_adapter). */
+static char g_adapter[160];
+const char *gfx_adapter_name(void) { return g_adapter; } /* scene_bundle_info.c; "" before a device is made */
+
 static void log_drawing_on(ID3D11Device *dev)
 {
     IDXGIDevice *xd = NULL;
@@ -100,8 +103,10 @@ static void log_drawing_on(ID3D11Device *dev)
     DXGI_ADAPTER_DESC d;
     if (FAILED(ID3D11Device_QueryInterface(dev, &IID_IDXGIDevice, (void **)&xd))) return;
     if (SUCCEEDED(IDXGIDevice_GetAdapter(xd, &a))) {
-        if (SUCCEEDED(IDXGIAdapter_GetDesc(a, &d)))
+        if (SUCCEEDED(IDXGIAdapter_GetDesc(a, &d))) {
+            port_utf8(d.Description, g_adapter, sizeof g_adapter);
             port_log("gfx: drawing on %ls (%u MB)\n", d.Description, (u32)(d.DedicatedVideoMemory >> 20));
+        }
         IDXGIAdapter_Release(a);
     }
     IDXGIDevice_Release(xd);

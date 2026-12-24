@@ -48,8 +48,13 @@ typedef struct PgNativeGame {
                                                            files (console.h console_install): --setup-only gives image and
                                                            work (the game ends with port_install_record), --verify-assets
                                                            gives assets; the exit code. NULL: the disc copy (install.c) */
+    void (*frame_capture)(void);                        /* a scene dump's frame is being recorded and is drawn: the game adds its own
+                                                           records and pictures (frame_capture.h fcap_rec, fcap_png); may be NULL */
 } PgNativeGame;
 extern const PgNativeGame pg_native_game;
+extern void (*pg_native_fcap)(void); /* port/native's (native_fcap.c): called with a recorded frame drawn, before it is presented */
+void pg_native_fcap_begin(void);
+int pg_native_read_frame(void (*use)(const u8 *rgba, u32 w, u32 h, u32 pitch)); /* the frame target's RGBA rows; 0 on failure */
 
 /* The frame target of this frame: draw into rtv (or tex) at w x h. screen is where the game's original picture shape
  * (port_console.native_w x native_h) sits in it when the frame is wider or taller (x, y, w, h); wide_k and tall_k are the

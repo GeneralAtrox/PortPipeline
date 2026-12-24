@@ -129,20 +129,29 @@ void scrub_pick_close(void)
     g_scrub_arm_next = 0; /* a console that never consumed it (a multisampled target) stops checking once closed */
 }
 
+void scrub_pick_fail(const char *why)
+{
+    scrub_pick_close();
+    g_sp.failed = 1; /* scrub_pick_hold asks for no other frame: it would fail the same way, once a frame for ever */
+    port_log("scrub: %s; the Scrubber keeps its thumbnails\n", why);
+}
+
+int scrub_pick_failed(void) { return g_sp.failed; }
+
 void scrub_pick_begin_frame(u32 w, u32 h)
 {
     g_sp.ever = 1;
     if (!w || !h || !g_scrub_arm_next) return;
     g_scrub_arm_next = 0;
     if (g_sp.have || g_sp.armed) scrub_pick_close();
-    g_sp.ever = 1;
+    g_sp.ever = 1, g_sp.failed = 0;
     g_sp.cw = w, g_sp.ch = h, g_sp.near_high = g_scrub_near_high;
     g_sp.vx = g_sp.vy = 0, g_sp.vw = g_gfx.frame_w, g_sp.vh = g_gfx.frame_h;
     g_sp.info = calloc(SCRUB_MAX_DRAWS, sizeof *g_sp.info);
     gfx_lock();
     if (!g_sp.info || !make_targets() || !make_stats()) {
-        port_log("scrub: pixel picking could not allocate %ux%u; the Scrubber keeps its thumbnails\n", w, h);
-        scrub_pick_close();
+        port_log("scrub: draw ids need a %ux%u canvas and its shaders\n", w, h);
+        scrub_pick_fail("pixel picking could not be set up");
     } else {
         g_sp.armed = g_scrub_pick_active = 1;
         port_log("scrub: recording draw ids for one frame at %ux%u\n", w, h);
@@ -244,8 +253,7 @@ void scrub_pick_end_frame(void)
         }
         port_log("scrub: frame recorded, %u draws, %ux%u (frame %ux%u)\n", g_sp.ndraw, g_sp.cw, g_sp.ch, g_gfx.frame_w, g_gfx.frame_h);
     } else {
-        port_log("scrub: the frame's draw ids could not be read\n");
-        scrub_pick_close();
+        scrub_pick_fail("the frame's draw ids could not be read");
     }
     gfx_unlock();
 }

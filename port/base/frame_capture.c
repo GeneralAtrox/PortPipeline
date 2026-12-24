@@ -5,6 +5,7 @@
 #include <string.h>
 #include "frame_capture.h"
 #include "scene_host.h"
+#include "zip_write.h"
 
 #define FCAP_CAP (64u << 20)   /* the records of one frame at most: a frame of 3,000 draws is about 3 MB */
 
@@ -103,21 +104,6 @@ void fcap_rec(const char *fmt, ...)
     if (!g_truncated) g_seq++;
 }
 
-static u32 crc_table[256];
-
-static u32 crc32_of(u32 c, const u8 *p, size_t n)
-{
-    if (!crc_table[1])
-        for (u32 i = 0; i < 256; i++) {
-            u32 v = i;
-            for (int b = 0; b < 8; b++) v = v & 1 ? 0xEDB88320u ^ (v >> 1) : v >> 1;
-            crc_table[i] = v;
-        }
-    c = ~c;
-    while (n--) c = crc_table[(c ^ *p++) & 255] ^ (c >> 8);
-    return ~c;
-}
-
 static void be32(u8 *p, u32 v) { p[0] = (u8)(v >> 24), p[1] = (u8)(v >> 16), p[2] = (u8)(v >> 8), p[3] = (u8)v; }
 
 static void chunk(FILE *f, const char *type, const u8 *data, u32 n)
@@ -126,42 +112,53 @@ static void chunk(FILE *f, const char *type, const u8 *data, u32 n)
     u32 c;
     be32(h, n);
     memcpy(h + 4, type, 4);
-    c = crc32_of(0, h + 4, 4);
-    c = crc32_of(c, data, n);
+    c = zip_crc32(0, h + 4, 4);
+    c = zip_crc32(c, data, n);
     fwrite(h, 1, 8, f);
     if (n) fwrite(data, 1, n, f);
     be32(h, c);
     fwrite(h, 1, 4, f);
 }
 
+/* One row into out, by whichever of three filters leaves the smallest numbers (none, the pixel before, the row above). */
+static void filter_row(u8 *out, const u8 *row, const u8 *above, size_t n, unsigned px)
+{
+    u32 sum[3] = {0};
+    int best;
+    for (size_t x = 0; x < n; x++) {
+        u8 left = (u8)(row[x] - (x < px ? 0 : row[x - px])), up = (u8)(row[x] - (above ? above[x] : 0));
+        sum[0] += row[x] < 128 ? row[x] : 256u - row[x];
+        sum[1] += left < 128 ? left : 256u - left;
+        sum[2] += up < 128 ? up : 256u - up;
+    }
+    best = sum[1] < sum[0] ? 1 : 0;
+    if (sum[2] < sum[best]) best = 2;
+    *out++ = (u8)best;
+    for (size_t x = 0; x < n; x++)
+        out[x] = (u8)(row[x] - (best == 1 ? (x < px ? 0 : row[x - px]) : best == 2 ? (above ? above[x] : 0) : 0));
+}
+
 /* n: bytes a pixel, 3 (RGB) or 4 (RGBA) */
 static int write_png(const char *path, unsigned w, unsigned h, const u8 *px, unsigned pitch, unsigned n)
 {
     static const u8 sig[8] = {137, 80, 78, 71, 13, 10, 26, 10};
-    size_t at = 0, done = 0;
-    u8 ihdr[13], *z;
-    u32 a = 1, b = 0;
+    u8 ihdr[13], *rows, *z;
     FILE *f = NULL;
     if (!w || !h || !px || w > pitch / n) return 0;
     size_t row = (size_t)w * n + 1;
-    u64 raw = (u64)row * h, blocks = raw / 65535 + (raw % 65535 != 0);
-    if (raw > 0xFFFFFFF0u || raw + blocks * 5 + 6 > 0xFFFFFFF0u) return 0;
-    if ((z = (u8 *)malloc((size_t)(raw + blocks * 5 + 6))) == NULL) return 0;
-    z[at++] = 0x78, z[at++] = 0x01;   /* zlib, stored blocks: sizes in MB is enough for a few pictures a capture */
-    for (unsigned y = 0; y < h; y++)
-        for (size_t x = 0; x < row; x++) {
-            u8 v = x ? px[(size_t)y * pitch + x - 1] : 0;   /* each row: filter 0, then its bytes */
-            if (done % 65535 == 0) {
-                size_t len = raw - done < 65535 ? (size_t)(raw - done) : 65535;
-                z[at++] = (u8)(done + len == raw), z[at++] = (u8)len, z[at++] = (u8)(len >> 8), z[at++] = (u8)~len, z[at++] = (u8)(~len >> 8);
-            }
-            z[at++] = v, done++;
-            a = (a + v) % 65521u, b = (b + a) % 65521u;
-        }
-    be32(z + at, b << 16 | a), at += 4;
+    u64 raw = (u64)row * h;
+    if (raw > 0x3fffffffu) return 0;
+    size_t cap = zip_deflate_bound((size_t)raw) + 6, at = 0;
+    rows = (u8 *)malloc((size_t)raw), z = (u8 *)malloc(cap);
+    if (rows && z) {
+        for (unsigned y = 0; y < h; y++)
+            filter_row(rows + y * row, px + (size_t)y * pitch, y ? px + (size_t)(y - 1) * pitch : NULL, row - 1, n);
+        at = zip_deflate_zlib(rows, (size_t)raw, z, cap);
+    }
+    free(rows);
     be32(ihdr, w), be32(ihdr + 4, h);
     ihdr[8] = 8, ihdr[9] = n == 3 ? 2 : 6, ihdr[10] = ihdr[11] = ihdr[12] = 0;
-    if (fopen_s(&f, path, "wb") || !f) {
+    if (!at || fopen_s(&f, path, "wb") || !f) {
         free(z);
         return 0;
     }

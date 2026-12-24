@@ -112,6 +112,10 @@ void rewind_preview_unarmed(void)
 void rewind_preview_frame(u32 vb)
 {
     if (!g.seeking || g.landed) return;
+    if (scrub_pick_failed()) {
+        rewind_preview_fail("its draw ids could not be recorded");
+        return;
+    }
     if (vb >= g.target && !g_scrub_arm_next && scrub_pick_has_frame()) { /* an arm not taken: the recorded frame is an older one */
         g.landed = 1;
         g.shown = vb;

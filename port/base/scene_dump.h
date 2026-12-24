@@ -2,7 +2,7 @@
  * drawn) and <stamp>.ptrec (the session recording, runtime/session.c) to the data folder's scene_dumps, and puts
  * the JSON on the clipboard as an agent prompt (an instruction line, the JSON, Phangrade's context): what the game is
  * doing, what the user did, and the command that replays the session to that frame. Failures are logged and never
- * stop the game.
+ * stop the game. All of it, with the logs, the last sound and the long ticks, is one <stamp>-v<blank>.zip (scene_bundle.h).
  *   --scene-dump-at N   also dumps at the first frame presented at or after vertical blank N (scripted checks)
  *   --scene-dir DIR     the folder instead of the data folder's scene_dumps
  * The game's part is its scene_dump.json, which tools/gen_port.py turns into the tables below (build/gen/scene_map.c):
@@ -10,9 +10,10 @@
 #ifndef SCENE_DUMP_H
 #define SCENE_DUMP_H
 
-/* capture.json's schema_rev: 3 adds capture_resolution and selected_draws before how_to_reach (scrub_pick.h) */
-#define SCENE_DUMP_SCHEMA_REV 3
-#define SCENE_DUMP_SCHEMA_REV_TEXT "3"
+/* capture.json's schema_rev: 4 adds how_to_reach_bundle, bundle_files, hitch_summary and audio_summary, and keeps the log
+ * lines whatever their length; 3 adds capture_resolution and selected_draws before how_to_reach (scrub_pick.h) */
+#define SCENE_DUMP_SCHEMA_REV 4
+#define SCENE_DUMP_SCHEMA_REV_TEXT "4"
 
 #include "base.h"
 #include "console.h"
@@ -70,6 +71,7 @@ char *scene_replay_command(const char *rec, const char *rdir, u32 frame, u32 sto
 char *scene_state_command(const char *state, const char *rdir, u32 vb); /* malloc'd: loads state, dumps vb again */
 void scene_netplay_json(struct Json *j); /* "netplay":{...} and the document's closing brace */
 void scene_dump_request(void); /* the host's button or key: immediate in a paused window or room */
+void scene_dump_shutdown(int code); /* the run ends: a dump under way is finished first (not after a crash, code 3) */
 int scene_dump_pending(void); /* a dump is armed or being written: its frames are drawn */
 int scene_dump_due(void); /* keep the current render intact until scene_dump_poll reads it */
 void scene_dump_poll(u32 frame); /* the console's frame, after each presented frame */

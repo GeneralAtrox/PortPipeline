@@ -1,5 +1,5 @@
 // The stopped screen's words and its four actions (host_stopped_screen.cpp draws them): what each kind of end says to the
-// player, Copy agent prompt (the reason and the log's tail, as F9's prompt leads), Open the log, and Try again (this
+// player, Copy agent prompt (a bundle with the reason, the log and the crash's files, scene_bundle.h), Open the log, and Try again (this
 // program again on the stopped run's own command line, which waits for that run to end, as File > Restart does).
 // Nearest existing: host_online.cpp's start_again - it restarts the run it is in; this process is not that run.
 #include <cstdio>
@@ -9,7 +9,12 @@
 #include <shellapi.h>
 #include "host.h"
 #include "host_internal.hpp"
+extern "C" {
 #include "scene_json.h"
+#include "scene_host.h"
+#include "scene_bundle.h"
+}
+#include <filesystem>
 #include <cstdlib>
 
 namespace {
@@ -77,10 +82,12 @@ const wchar_t *stopped_says() { return words().says; }
 const wchar_t *stopped_tech() { return g_tech.c_str(); }
 bool stopped_retry_first() { return words().retry; }
 
-bool stopped_copy(void *hwnd)
+// The stop as a bundle to send, <data>\scene_dumps\crash-<stamp>.zip: the crash's dump, recording and stop file, the run's
+// log (and the one before it, for a run that hardly began), the settings and the prompt.
+bool stopped_copy(void *)
 {
     if (host_headless()) return false;
-    Json j{};
+    Json j{}, p{};
     std::string log = utf8(g_log), kind = utf8(g_kind);
     json_put(&j, "{\"format\":\"dcport_scene_dump_v1\",\"schema_rev\":" SCENE_DUMP_SCHEMA_REV_TEXT ",\"task\":");
     json_str(&j, utf8(g_title).c_str(), 256);
@@ -89,28 +96,43 @@ bool stopped_copy(void *hwnd)
     json_put(&j, ",\"capture\":{\"log\":");
     json_str(&j, log.c_str(), 1024);
     json_put(&j, "}");
-    u32 basic = j.n;
     scene_last_crash(&j, log.c_str(), kind.c_str());
-    if (j.n > 5780) j.n = basic;
     json_put(&j, "}");
-    wchar_t *body = port_wide(j.p);
-    free(j.p);
-    if (!body) return false;
-    std::wstring t = L"Investigate this stopped game using the log and crash recording.\r\n\r\n";
-    t += body;
-    free(body);
-    HGLOBAL mem = GlobalAlloc(GMEM_MOVEABLE, (t.size() + 1) * sizeof(wchar_t));
-    if (!mem) return false;
-    void *dst = GlobalLock(mem);
-    if (!dst) { GlobalFree(mem); return false; }
-    std::memcpy(dst, t.c_str(), (t.size() + 1) * sizeof(wchar_t));
-    GlobalUnlock(mem);
+    json_put(&p, "Investigate this stopped game using the log and crash recording.\n\n");
+    json_put(&p, utf8(g_title).c_str());
+    json_put(&p, "\nStopped (");
+    json_put(&p, kind.c_str());
+    json_put(&p, "): ");
+    json_put(&p, utf8(g_tech).substr(0, 600).c_str());
+    json_put(&p, "\n\nInspect it: py -3.12 port/tools/scene_bundle.py inspect <bundle>\nInside: prompt.txt, capture.json, logs/port.log, "
+                 "crash/ (crash.dmp, crash.ptrec: replays to the crash), config/.\n");
+    char dir[640], stamp[32], file[3][520];
+    std::snprintf(dir, sizeof dir, "%s\\scene_dumps", host_data_folder());
+    u32 vb = scene_crash_files(log.c_str(), file);
+    scene_stamp(stamp, sizeof stamp);
+    SceneBundle *b = j.p && p.p && scene_make_dir(dir) ? bundle_begin(BUNDLE_CRASH, dir, stamp, vb, 0) : nullptr;
     bool ok = false;
-    if (OpenClipboard(static_cast<HWND>(hwnd))) {
-        ok = EmptyClipboard() && SetClipboardData(CF_UNICODETEXT, mem) != nullptr;
-        CloseClipboard();
+    if (b) {
+        std::string full = std::string(p.p) + "\ncapture.json:\n" + j.p;
+        bundle_mem(b, "prompt.txt", _strdup(full.c_str()), full.size(), 1);
+        bundle_mem(b, "capture.json", _strdup(j.p), j.n, 1);
+        bundle_common(b, log.c_str(), 0);
+        std::error_code ec;
+        std::filesystem::path run(g_log), before = run.parent_path() / L"port.1.log";
+        if (std::filesystem::file_size(run, ec) < 65536 && !ec && std::filesystem::exists(before, ec))
+            bundle_log(b, "logs/prev_port.log", utf8(before.wstring()).c_str(), 0);
+        if (file[0][0]) bundle_file(b, "crash/crash.ptrec", file[0], SCENE_INPUT_MAX);
+        if (file[1][0]) bundle_file(b, "crash/crash.dmp", file[1], SCENE_CRASH_MAX);
+        if (file[2][0]) bundle_file(b, "crash/port.log.stop", file[2], 1u << 16);
+        bundle_cap(b, CAP_INPUT, file[0][0] ? "captured" : "not_applicable");
+        bundle_cap(b, CAP_DUMP, file[1][0] ? "captured" : "not_applicable");
+        ok = bundle_finish(b, p.p, 0) != 0;
+    } else if (j.p && p.p) { // nowhere to write it: the words alone
+        json_put(&p, j.p);
+        ok = scene_clipboard(p.p) != 0;
     }
-    if (!ok) GlobalFree(mem);
+    free(j.p);
+    free(p.p);
     return ok;
 }
 

@@ -21,6 +21,8 @@
 #include "game_log.h"
 #include "scene_dump.h"
 #include "scene_json.h"
+#include "frame_capture.h"
+#include "save_state.h"
 #include "session.h"
 #include "play_stats.h"
 #include "work_count.h"
@@ -52,7 +54,7 @@
 #endif
 
 const PortConsole port_console = {PG_NATIVE_ID, PG_NATIVE_NAME, PG_NATIVE_GAME, PG_NATIVE_VERSION,
-                                  PG_NATIVE_W, PG_NATIVE_H, PG_NATIVE_HZ, PORT_CONSOLE_FPSCAP};
+                                  PG_NATIVE_W, PG_NATIVE_H, PG_NATIVE_HZ, PORT_CONSOLE_FPSCAP | PORT_CONSOLE_FCAP};
 
 /* No scene map: a native game has no guest memory to read fields from; it names its state through pg_native_game.scene. */
 const SceneField scene_fields[1] = {{0}};
@@ -80,6 +82,11 @@ const u8 *console_guest_ptr(u32 addr, u32 size)
 void console_scene_extra(struct Json *j)
 {
     if (pg_native_game.scene) pg_native_game.scene(j);
+}
+static void telemetry(ConsoleTelemetry *t, struct Json *x)
+{
+    (void)t;
+    json_f(x, ",\"native\":{\"ticks\":%u,\"frame\":[%u,%u],\"cap\":%u}", pg_native_ticks(), g_gfx.frame_w, g_gfx.frame_h, pg_native_fps());
 }
 void console_replay_args(struct Json *j, int after) /* no disc: the base's options (--warp among them) are enough */
 {
@@ -150,9 +157,7 @@ int console_check_image(const char *image)
 /* ---- the presenter's hooks ---- */
 int console_present_option(const char *arg, const char *value)
 {
-    (void)arg;
-    (void)value;
-    return 0;
+    return fcap_option(arg, value);
 }
 void console_present_over(void *back_buffer) { (void)back_buffer; }
 void console_present_release(void) {}
@@ -214,11 +219,14 @@ int port_main(int argc, char **argv)
     const char *log = PG_NATIVE_ID "_port.log";
     int code;
     host_set_args(argc, argv);
+    pg_native_fcap_begin();
+    console_telemetry = telemetry;
     for (int i = 1, used; i < argc; i += used) {
         const char *a = argv[i], *v = i + 1 < argc ? argv[i + 1] : NULL;
         if ((used = input_live_option(a, v)) == 0 && (used = kit_option(a, v, &log)) == 0 &&
             (used = pg_native_game.option ? pg_native_game.option(a, v) : 0) == 0 && (used = input_option(a, v)) == 0 &&
             (used = session_option(a, v)) == 0 && (used = scene_dump_option(a, v)) == 0 &&
+            (used = save_state_test_option(a, v)) == 0 &&
             (used = game_log_option(a, v)) == 0 && (used = play_stats_option(a, v)) == 0 &&
             (used = work_count_option(a, v)) == 0 && (used = pace_option(a, v)) == 0 &&
             (used = pg_native_option(a, v)) == 0)

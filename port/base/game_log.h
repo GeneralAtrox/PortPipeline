@@ -35,6 +35,7 @@ void game_log_previous(const char *note, const char *recording); /* host: how th
  * a recording: save 1 writes crash-<time>.ptrec and prints the replay commands (from the game's own thread, with its
  * memory in a usable state), save 0 leaves the autosave. Only the first call writes. */
 void game_log_end(const char *how, int code, int save);
+void game_log_exit(int code); /* ExitProcess, after game_log_end: no low-priority thread holds the closed game open */
 
 #ifndef __cplusplus
 #include "base.h"

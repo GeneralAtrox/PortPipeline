@@ -87,26 +87,7 @@ int play_stats_option(const char *arg, const char *value)
     return 2;
 }
 
-static void tick_gap(u64 ticks);
 #include "play_timing.h"
-
-/* A tick that took more than two vertical blanks: the game itself ran slow there, which in-between frames hide from the
- * shown rate (the counter shows the game's rate beside it, host_counter.cpp). One line a second at most; the ones in
- * between are counted into the next. */
-static void tick_gap(u64 ticks)
-{
-    u64 us = us_of(ticks);
-    if (us * game_hz() <= 2000000u) return;
-    u64 t = now();
-    if (g_gap_logged && t - g_gap_logged < g_freq) {
-        g_gaps_more++;
-        return;
-    }
-    port_log("tick gap: %.1f ms at vertical blank %u, over 2 blanks (%u more since the last line)\n", (double)us / 1000.0,
-             port_vblank_count(), g_gaps_more);
-    g_gaps_more = 0;
-    g_gap_logged = t;
-}
 
 /* A tick's work: its sample, and the make time of the first frame that shows it (taken by play_stats_shown). */
 static void tick_done(u64 us)
@@ -146,7 +127,9 @@ void play_stats_wait_slow(int begin)
         /* the work since the last wait ended, its sleeps left out; the first has no start */
         if (g_wait_end && !play_stats_capturing()) tick_done(us_of(t - g_wait_end - (g_idle < t - g_wait_end ? g_idle : t - g_wait_end)));
         g_in_wait = 1;
+        g_wait_from = t;
     } else {
+        if (g_wait_from) g_waited = t - g_wait_from, g_wait_from = 0;
         finish_tick(g_wait_end ? t - g_wait_end : 0, t);
         g_wait_end = t;
         g_in_wait = 0;
@@ -185,13 +168,14 @@ static void draw_span(int enter, int native)
     if (enter) {
         if (g_depth++ == 0) {
             g_draw_start = now();
+            hitch_draw_begin();
             g_draw_in_tick = !native && GetCurrentThreadId() == g_game_tid && !g_in_wait;
             g_span_tid = native ? GetCurrentThreadId() : 0;
         }
     } else if (g_depth && --g_depth == 0) {
         u64 d = now() - g_draw_start;
         g_draw_acc += d;
-        if (!native && d > g_freq / 10u && GetCurrentThreadId() == g_game_tid) hitch_draw(d);
+        if (!play_stats_capturing()) hitch_draw(d, g_freq, !native);
         if (!g_draw_in_tick && (native || GetCurrentThreadId() == g_game_tid)) g_xdraw_acc += d;
         g_span_tid = 0;
     }
@@ -219,6 +203,7 @@ void play_stats_load_mark(u32 bytes)
 {
     static u64 hz, start, got;
     u64 t = now();
+    hitch_disc(bytes);
     if (!hz) {
         LARGE_INTEGER f;
         QueryPerformanceFrequency(&f);

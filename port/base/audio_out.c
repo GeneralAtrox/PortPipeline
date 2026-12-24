@@ -4,6 +4,8 @@
  * and --audio-dump are as in a play run; whatever --volume or a setting says, nothing reaches the speakers. */
 #include <SDL3/SDL.h>
 #include "audio_out.h"
+#include "audio_out_priv.h"
+#include "audio_ring.h"
 #include "netplay.h"
 #include "frame_diag.h"
 #include "console.h"
@@ -11,37 +13,12 @@
 #include "perf.h"
 #include "play_hitch.h"
 
-enum { MAX_OUTS = 8, GAP_MS = 100 };
+enum { GAP_MS = 100 };
 #define STEER 0.005 /* audio_out_steer plays this much faster or slower for the queue's distance from its margin */
 #define TRIM 0.01    /* ordinary clock trim, also the maximum speedup */
 #define NET_FLOOR (-0.11) /* 54/60 plus a little headroom to refill */
 
-struct AudioOut {
-    SDL_AudioStream *stream;
-    u32 rate;
-    u32 frame_bytes;       /* one sample frame: 4 for 16-bit stereo */
-    float gain;            /* audio_out_gain's (1 unless the game sets one) */
-    void (*need)(void *user, AudioOut *a, u32 bytes);
-    void *need_user;
-    float ratio;           /* audio_out_ratio's */
-    SDL_AtomicInt put;     /* sample frames put (wrapping) */
-    SDL_AtomicInt put_ms;  /* SDL_GetTicks() of the last put (0: resting, the silence after it is meant) */
-    SDL_AtomicInt ppm;     /* the stream's frequency ratio in millionths, as the device thread reads it */
-    SDL_AtomicInt peak, clipped, queued_ms, trim_ppm, active;
-    SDL_AtomicInt net_lead, padded; /* pushed network audio only, in input frames */
-    SDL_AtomicInt gaps;    /* times the device took more than was put, mid-sound: it played silence */
-    SDL_AtomicInt gap_us;  /* the silence */
-    u32 took;              /* the device thread's own: frames taken by its count, the remainder, and a gap counting once */
-    u64 acc;
-    int starving, suppressed;
-    float fade; /* device thread only, ramp both edges of pause and fast forward */
-    double level;          /* smoothed queue in frames (0: a new sound) */
-    double trim;           /* steady correction, kept across sounds only offline */
-    u64 steer_ns;
-    double net_rate;       /* slew-limited correction during lockstep */
-};
-
-static AudioOut g_outs[MAX_OUTS];
+AudioOut g_outs[MAX_OUTS];
 static int g_volume = 100, g_muted;
 static int g_silent = -1, g_zero; /* host_audio_silent, read once; g_zero: silent on a real driver, every gain 0 */
 static SDL_AtomicInt holds;
@@ -96,6 +73,9 @@ static void SDLCALL on_mix(void *user, const SDL_AudioSpec *spec, float *buf, in
     int scaled = peak < 2000 ? (int)(peak * 1e6f) : 2000000000;
     if (scaled > SDL_GetAtomicInt(&a->peak)) SDL_SetAtomicInt(&a->peak, scaled);
     if (clipped) SDL_AddAtomicInt(&a->clipped, clipped);
+    int slot = (int)(a - g_outs), heard = !g_muted && g_volume > 0 && !g_zero;
+    if (heard && !SDL_GetAtomicInt(&holds) && spec->channels > 0) /* the last seconds, before a hold's fade (audio_ring.h) */
+        audio_ring_mix(slot, buf, bytes / (int)sizeof(float) / spec->channels, spec->channels, spec->freq, 100.0f / (float)g_volume);
     int waiting = bridge_wait(a, pm);
     if (waiting) put = (u32)SDL_GetAtomicInt(&a->put);
     float target = waiting || SDL_GetAtomicInt(&holds) || port_speed_rate() > 1u ? 0.0f : 1.0f;
@@ -110,6 +90,8 @@ static void SDLCALL on_mix(void *user, const SDL_AudioSpec *spec, float *buf, in
         }
     }
     if (!pm || (u32)SDL_GetTicks() - pm > GAP_MS || spec->freq <= 0) {
+        if (pm && spec->freq > 0 && spec->channels > 0) /* the game put nothing for longer: the same gap goes on */
+            audio_ring_gap(slot, (u32)((u64)(u32)bytes / sizeof(float) / (u32)spec->channels * 1000000u / (u32)spec->freq), 0);
         int q = SDL_GetAudioStreamQueued(a->stream);
         a->took = put - (q > 0 ? (u32)q / a->frame_bytes : 0u), a->acc = 0, a->starving = 0;
         return;
@@ -128,6 +110,7 @@ static void SDLCALL on_mix(void *user, const SDL_AudioSpec *spec, float *buf, in
         }
         if ((u32)-left >= a->rate / 1000u) {
             if (!a->starving) SDL_AddAtomicInt(&a->gaps, 1);
+            audio_ring_gap(slot, (u32)((u64)(u32)-left * 1000000u / a->rate), !a->starving);
             a->starving = 1;
             SDL_AddAtomicInt(&a->gap_us, (int)((u64)(u32)-left * 1000000u / a->rate));
         }
@@ -164,6 +147,9 @@ void audio_set_volume(int percent, int muted)
 
 int audio_volume(void) { return g_volume; }
 
+int audio_out_muted(void) { return g_muted || !g_volume || g_zero; }
+int audio_out_holds(void) { return SDL_GetAtomicInt(&holds); }
+
 AudioOut *audio_out_open(u32 rate) { return audio_out_open_format(rate, 2, 0); }
 
 AudioOut *audio_out_open_format(u32 rate, u32 channels, int is_float)
@@ -195,6 +181,8 @@ AudioOut *audio_out_open_format(u32 rate, u32 channels, int is_float)
         return NULL;
     }
     host_audio_name(port_console.game); /* the volume mixer's name for it (host_app_name.cpp) */
+    if (SDL_GetAudioDeviceFormat(SDL_GetAudioStreamDevice(a->stream), &spec, NULL)) audio_ring_open((int)(a - g_outs), (u32)spec.freq);
+    a->channels = channels, a->is_float = is_float;
     a->frame_bytes = channels * (is_float ? 4u : 2u), a->gain = 1.0f, a->need = NULL, a->need_user = NULL;
     a->fade = 1, a->suppressed = 0;
     a->steer_ns = 0;
@@ -228,6 +216,8 @@ void audio_out_put(AudioOut *a, const void *frames, u32 bytes)
         SDL_SetAtomicInt(&a->put_ms, 0); /* resting: the silence is meant */
         return;
     }
+    if ((g_muted || !g_volume || g_zero) && !SDL_GetAtomicInt(&holds)) /* silent at the device: kept as the game made it */
+        audio_ring_put((int)(a - g_outs), frames, bytes / a->frame_bytes, a->channels, a->is_float, a->rate);
     SDL_AddAtomicInt(&a->put, (int)(bytes / a->frame_bytes)); /* counted first: a count ahead of the stream can only miss a gap */
     u64 began = perf_timer_begin(), start = hitch_begin();
     SDL_PutAudioStreamData(a->stream, frames, (int)bytes);
@@ -377,24 +367,4 @@ u32 audio_out_device_us(AudioOut *a)
     int frames = 0;
     if (!SDL_GetAudioDeviceFormat(SDL_GetAudioStreamDevice(a->stream), &spec, &frames) || frames <= 0 || spec.freq <= 0) return 0;
     return (u32)((u64)frames * 1000000u / (u32)spec.freq);
-}
-
-void audio_out_snapshot(SoundSnapshot *p)
-{
-    *p = (SoundSnapshot){0};
-    for (int i = 0; i < MAX_OUTS; i++) {
-        AudioOut *a = &g_outs[i];
-        if (!SDL_GetAtomicInt(&a->active)) continue;
-        double peak = SDL_GetAtomicInt(&a->peak) * 1e-6;
-        if (peak > p->peak) p->peak = peak;
-        p->clipped += (u32)SDL_GetAtomicInt(&a->clipped);
-        p->gaps += (u32)SDL_GetAtomicInt(&a->gaps);
-        p->gap_us += (u32)SDL_GetAtomicInt(&a->gap_us);
-        int ms = SDL_GetAtomicInt(&a->queued_ms);
-        if (ms >= p->queued_ms) {
-            p->queued_ms = ms;
-            p->trim_pct = SDL_GetAtomicInt(&a->trim_ppm) * 0.0001;
-            p->ppm = SDL_GetAtomicInt(&a->ppm);
-        }
-    }
 }

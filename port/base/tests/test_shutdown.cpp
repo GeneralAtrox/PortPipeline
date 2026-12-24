@@ -43,6 +43,7 @@ int port_delete_file(const char *) { CHECK(false); return 0; }
 void *port_find_first_file(const char *, WIN32_FIND_DATAA *) { return INVALID_HANDLE_VALUE; }
 int port_find_next_file(void *, WIN32_FIND_DATAA *) { return 0; }
 void scene_stamp(char *, u32) {}
+void scene_dump_shutdown(int) {}
 int scene_make_dir(const char *) { CHECK(false); return 0; }
 const char *scene_full_path(const char *, char *, u32) { return ""; }
 char *scene_replay_command(const char *, const char *, u32, u32) { return nullptr; }

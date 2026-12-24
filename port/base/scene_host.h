@@ -6,6 +6,9 @@
 #include "console.h"
 
 int scene_clipboard(const char *utf8);                  /* 1 if the text is on the clipboard */
+int scene_clipboard_bundle(const char *utf8, const char *file); /* the text and the file itself: pasted into a folder, a chat
+                                                            or a remote desktop it is the file, into a terminal the text */
+void scene_clipboard_mode(const char *word);            /* --scene-clipboard both|text|file */
 char *scene_read_file(const char *path, u32 max, u32 *size); /* the file's last max bytes, malloc'd; NULL if none */
 void scene_stamp(char *out, u32 cap);                   /* the local time as YYYYMMDD-HHMMSS */
 int scene_make_dir(const char *dir);                    /* with its parents; 1 if it exists after */

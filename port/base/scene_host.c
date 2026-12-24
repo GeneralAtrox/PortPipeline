@@ -3,32 +3,68 @@
 #include <stdlib.h>
 #include <string.h>
 #include <windows.h>
+#include <shlobj.h>
 #include "base.h"
 #include "console.h"
 #include "scene_host.h"
 #include "host.h"
 
-int scene_clipboard(const char *utf8)
+static int g_clip_text = 1, g_clip_file = 1;
+
+void scene_clipboard_mode(const char *word)
 {
-    if (host_headless()) return 0;
-    int n = MultiByteToWideChar(CP_UTF8, 0, utf8, -1, NULL, 0), ok = 0;
-    HGLOBAL mem;
-    if (n <= 0 || (mem = GlobalAlloc(GMEM_MOVEABLE, (size_t)n * sizeof(wchar_t))) == NULL) return 0;
-    wchar_t *w = (wchar_t *)GlobalLock(mem);
-    if (w) {
-        MultiByteToWideChar(CP_UTF8, 0, utf8, -1, w, n);
-        GlobalUnlock(mem);
-        for (int tries = 0; tries < 5 && !ok; tries++) { /* another program may hold the clipboard a moment */
-            if (OpenClipboard(NULL)) {
-                ok = EmptyClipboard() && SetClipboardData(CF_UNICODETEXT, mem) != NULL;
-                CloseClipboard();
-            } else {
-                Sleep(20);
+    g_clip_text = strcmp(word, "file") != 0, g_clip_file = strcmp(word, "text") != 0;
+}
+
+static HGLOBAL global_text(const char *utf8)
+{
+    int n = MultiByteToWideChar(CP_UTF8, 0, utf8, -1, NULL, 0);
+    HGLOBAL mem = n > 0 ? GlobalAlloc(GMEM_MOVEABLE, (size_t)n * sizeof(wchar_t)) : NULL;
+    wchar_t *w = mem ? (wchar_t *)GlobalLock(mem) : NULL;
+    if (w) MultiByteToWideChar(CP_UTF8, 0, utf8, -1, w, n), GlobalUnlock(mem);
+    return mem;
+}
+
+/* A list of one file, as Explorer's Copy makes it. */
+static HGLOBAL global_file(const char *path)
+{
+    int n = MultiByteToWideChar(CP_UTF8, 0, path, -1, NULL, 0);
+    HGLOBAL mem = n > 0 ? GlobalAlloc(GHND, sizeof(DROPFILES) + ((size_t)n + 1u) * sizeof(wchar_t)) : NULL;
+    DROPFILES *d = mem ? (DROPFILES *)GlobalLock(mem) : NULL;
+    if (!d) return mem;
+    d->pFiles = sizeof *d, d->fWide = TRUE;
+    MultiByteToWideChar(CP_UTF8, 0, path, -1, (wchar_t *)(d + 1), n); /* the block is zeroed: the list ends itself */
+    GlobalUnlock(mem);
+    return mem;
+}
+
+static int clipboard(HGLOBAL text, HGLOBAL file)
+{
+    int ok = 0;
+    for (int tries = 0; tries < 5 && !ok && (text || file); tries++) { /* another program may hold the clipboard a moment */
+        if (OpenClipboard(NULL)) {
+            if (EmptyClipboard()) {
+                ok = 1;
+                if (text && SetClipboardData(CF_UNICODETEXT, text)) text = NULL; /* once set, the clipboard owns it */
+                else if (text) ok = 0;
+                if (file && SetClipboardData(CF_HDROP, file)) file = NULL;
+                else if (file) ok = 0;
             }
+            CloseClipboard();
+            break;
         }
+        Sleep(20);
     }
-    if (!ok) GlobalFree(mem); /* once set, the clipboard owns it */
+    if (text) GlobalFree(text);
+    if (file) GlobalFree(file);
     return ok;
+}
+
+int scene_clipboard(const char *utf8) { return !host_headless() && clipboard(global_text(utf8), NULL); }
+
+int scene_clipboard_bundle(const char *utf8, const char *file)
+{
+    return !host_headless() && clipboard(g_clip_text ? global_text(utf8) : NULL, g_clip_file ? global_file(file) : NULL);
 }
 
 char *scene_read_file(const char *path, u32 max, u32 *size)

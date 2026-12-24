@@ -25,6 +25,7 @@
 #include "host.h"
 #include "game_log.h"
 #include "host_internal.hpp"
+#include "play_hitch.h"
 
 namespace {
 
@@ -116,6 +117,18 @@ bool setup()
 
 namespace host {
 
+// The pump fiber's turn. Time held by a menu or a drag is the window's, not the controllers' (play_hitch.h), and the
+// event loop's own clock would count every tick lent to the game under it.
+static void pump_turn()
+{
+    u64 input = hitch_ticks[HT_INPUT], began = hitch_begin();
+    bool modal = g_modal;
+    SwitchToFiber(g_pump);
+    if (!modal && !g_modal) return;
+    hitch_ticks[HT_INPUT] = input;
+    hitch_end(HT_HOST_UI, began);
+}
+
 void modal_pump(void (*poll)())
 {
     if (!g_pump) {
@@ -127,12 +140,12 @@ void modal_pump(void (*poll)())
     }
     if (g_lent) { // a lent tick has reached its gfx_pump: back into the modal loop (the game resumes at the next)
         g_game = GetCurrentFiber();
-        SwitchToFiber(g_pump);
+        pump_turn();
         return;
     }
     g_game = GetCurrentFiber();
     g_poll = poll;
-    SwitchToFiber(g_pump);
+    pump_turn();
 }
 
 } // namespace host

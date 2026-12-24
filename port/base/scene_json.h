@@ -17,6 +17,7 @@ typedef struct Json {
 } Json;
 
 void scene_last_crash(Json *j, const char *log, const char *stop_kind);
+u32 scene_crash_files(const char *log, char out[3][520]); /* .ptrec, .dmp, .stop of this stop ("": none); its vertical blank, ~0 unknown */
 int scene_prompt(const Json *doc, const char *path);
 void json_put(Json *j, const char *s);
 void json_f(Json *j, const char *fmt, ...);

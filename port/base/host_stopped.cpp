@@ -73,7 +73,7 @@ const char *classify(const char *why, int code, int kind)
     if (kind == HOST_STOPPED_ENTRY) return port_vblank_count() == 0 ? "notready" : "ended";
     if (code == 0) return nullptr;
     const char *w = why ? why : "";
-    if (std::strstr(w, "must-work stub")) return "unbuilt";
+    if (std::strstr(w, "must-work stub") || std::strstr(w, "FATAL STUB") || std::strstr(w, "FATAL MISSING DISPATCH")) return "unbuilt";
     switch (code) {
     case 2: return "watchdog";
     case 3: return "halted";

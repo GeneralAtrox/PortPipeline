@@ -18,8 +18,9 @@
 /* The `--seconds` watchdog (test runs only); also a check-only option it could not read (`--lockstep*`, `--hw-*`) */
 #define PORT_EXIT_WATCHDOG 2
 
-/* A `must_work` stub was called, a checked build's run-time check failed, or a call into overlay RAM found no loaded
- * function; on Saturn the game halted (`tc_halt`) */
+/* A stub was called (`FATAL STUB`), or a guest address with no function there (`FATAL MISSING DISPATCH`), without
+ * `--allow-stubs` or game.json `allow_stubs`; a `must_work` stub was called, or a checked build's run-time check failed;
+ * on Saturn also the game halted (`tc_halt`) */
 #define PORT_EXIT_HALTED 3
 
 /* The disc image is missing or unreadable (also for a play run); also the display device was lost, the renderer ran

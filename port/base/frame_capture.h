@@ -38,7 +38,7 @@ int fcap_png(const char *name, unsigned w, unsigned h, const u8 *rgba, unsigned 
 unsigned fcap_next(void);
 /* n raw bytes into dir\name now (a kit's own data for a chosen record: a draw's vertices and constants). Returns 1 if written; at most 200 a frame */
 int fcap_blob(const char *name, const void *data, size_t n);
-/* A PNG of w x h RGBA rows (stored, not compressed) into path; 1 if written. For tests and any kit */
+/* A PNG of w x h RGBA rows (deflated: zip_write.h) into path; 1 if written. For tests and any kit */
 int fcap_write_png(const char *path, unsigned w, unsigned h, const u8 *rgba, unsigned pitch);
 /* The same for w x h RGB rows: an RGB8 PNG */
 int fcap_write_png_rgb(const char *path, unsigned w, unsigned h, const u8 *rgb, unsigned pitch);

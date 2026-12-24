@@ -45,13 +45,33 @@ static int skip_show(u64 t)
     return 1;
 }
 
+static u64 g_wait_from, g_waited; /* the wait for the blank now going on, and the last one's length */
+
+/* A tick that took more than two vertical blanks: the game itself ran slow there, which in-between frames hide from the
+ * shown rate (the counter shows the game's rate beside it, host_counter.cpp). One line a second at most; the ones in
+ * between are counted into the next. */
+static void tick_gap(u64 ticks)
+{
+    u64 us = us_of(ticks);
+    if (us * game_hz() <= 2000000u) return;
+    u64 t = now();
+    if (g_gap_logged && t - g_gap_logged < g_freq) {
+        g_gaps_more++;
+        return;
+    }
+    port_log("tick gap: %.1f ms at vertical blank %u, over 2 blanks (%u more since the last line)\n", (double)us / 1000.0,
+             port_vblank_count(), g_gaps_more);
+    g_gaps_more = 0;
+    g_gap_logged = t;
+}
+
 static void finish_tick(u64 ticks, u64 end)
 {
-    if (!play_stats_capturing()) {
-        if (ticks > g_freq / 10u && (u64)g_loading_until < end - ticks && !play_stats_loading())
-            hitch_report(us_of(ticks), g_freq);
+    if (!play_stats_capturing()) { /* a loading screen's long tick is kept too, marked: it can still be the stall reported */
+        hitch_tick(ticks, g_waited, g_freq, game_hz(), (u64)g_loading_until >= end - ticks || play_stats_loading());
         tick_gap(ticks);
     } else if (!g_capture) InterlockedExchange(&g_skip_tick, 0);
+    g_waited = 0;
     hitch_reset();
 }
 

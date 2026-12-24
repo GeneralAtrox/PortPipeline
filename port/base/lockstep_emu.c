@@ -1,8 +1,7 @@
 /* The lockstep check's emulator frames (the --lockstep file tools/lockstep.py writes) and the RTC they carry. */
 #include <stdlib.h>
 #include <string.h>
-#include "port.h"
-#include "lockstep_parts.h"
+#include "lockstep_spec.h"
 
 #define LINE_CAP 4096u
 

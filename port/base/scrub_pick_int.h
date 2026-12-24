@@ -14,7 +14,7 @@ typedef struct ScrubSel {
 } ScrubSel;
 
 typedef struct ScrubPick {
-    int ever, armed, have, hold, probe_ok, near_high;
+    int ever, armed, have, hold, failed, probe_ok, near_high;
     u32 cw, ch, vx, vy, vw, vh, ndraw, hover, nsel;
     ID3D11Texture2D *tex[SP_TARGETS];
     ID3D11UnorderedAccessView *uav[SP_TARGETS];

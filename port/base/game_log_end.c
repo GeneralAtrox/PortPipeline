@@ -15,6 +15,7 @@
 #include "scene_json.h"
 #include "session.h"
 #include "rewind.h"
+#include <tlhelp32.h>
 
 #define KEEP_CRASH 5 /* crash recordings kept */
 
@@ -101,6 +102,7 @@ void game_log_end(const char *how, int code, int save)
 {
     /* Normal port_exit paths use ExitProcess, bypassing CRT cleanup. A
      * fault or watchdog may interrupt a capture on another thread. */
+    scene_dump_shutdown(code);
     if (code == 0) rewind_shutdown();
     if (!gl_on || InterlockedExchange(&gl_ended, 1)) return;
     char codes[48];
@@ -132,6 +134,24 @@ void game_log_end(const char *how, int code, int save)
         end_line("recording: not saved now; the autosave of vertical blank %u is %s", gl_saved_at, path);
     }
     port_log_flush();
+}
+
+/* A process is gone only when its last thread is, and a killed thread still needs a turn on the processor to die. The display
+ * driver's shader compilers run at idle priority: on a full machine one waited 39 s for that turn, with the run's END long
+ * written. So every thread goes above ordinary work first. */
+void game_log_exit(int code)
+{
+    THREADENTRY32 t = {.dwSize = sizeof t};
+    DWORD pid = GetCurrentProcessId();
+    SetThreadPriority(GetCurrentThread(), THREAD_PRIORITY_HIGHEST);
+    HANDLE all = CreateToolhelp32Snapshot(TH32CS_SNAPTHREAD, 0);
+    for (BOOL more = all != INVALID_HANDLE_VALUE && Thread32First(all, &t); more; more = Thread32Next(all, &t)) {
+        HANDLE h = t.th32OwnerProcessID == pid ? OpenThread(THREAD_SET_INFORMATION, FALSE, t.th32ThreadID) : NULL;
+        if (!h) continue;
+        SetThreadPriority(h, THREAD_PRIORITY_HIGHEST);
+        CloseHandle(h);
+    }
+    ExitProcess((UINT)code);
 }
 
 static void __cdecl on_invalid_parameter(const wchar_t *expr, const wchar_t *fn, const wchar_t *file, unsigned line,

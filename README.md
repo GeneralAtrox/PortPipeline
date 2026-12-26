@@ -11,9 +11,27 @@ Start with the **[Porting Wiki](docs/README.md)** for setup, console playbooks, 
   emulator and the C on the same inputs, and gives one verdict: PASS or FAIL. Locked-down agents only fix what fails.
   No particular agent program is needed: without one, each fix is a job folder any agent or person can take.
 - **Targets:** Dreamcast SH-4, Saturn SH-2, GameCube PowerPC, Original Xbox x86, Xbox 360 PowerPC,
-  [Nintendo 64 VR4300](docs/N64_TARGET.md) and [Mega Drive / Genesis 68000](targets/genesis_m68k/README.md).
+  [Nintendo 64 VR4300](docs/N64_TARGET.md), [Mega Drive / Genesis 68000](targets/genesis_m68k/README.md) and Game Boy Advance ARM7.
 - **Port kit:** `port/` builds a game's C as a native program ([port/README.md](port/README.md)).
 - **No game data here.** Each game is its own workspace folder.
+
+### Supported Console Examples
+
+| Dreamcast (`dreamcast_sh4`) — *Power Stone 2* | Sega Saturn (`saturn_sh2`) — *Blast Chamber* |
+| :---: | :---: |
+| ![Dreamcast — Power Stone 2](docs/screenshots/dreamcast_powerstone2.jpg) | ![Sega Saturn — Blast Chamber](docs/screenshots/saturn_blastchamber.png) |
+
+| GameCube (`gamecube_ppc`) — *Skies of Arcadia Legends* | Original Xbox (`xbox_x86`) — *MechAssault* |
+| :---: | :---: |
+| ![GameCube — Skies of Arcadia Legends](docs/screenshots/gamecube_skies_of_arcadia.jpg) | ![Original Xbox — MechAssault](docs/screenshots/xbox_mechassault.jpg) |
+
+| Xbox 360 (`xbox360_ppc`) — *Soulcalibur IV* | Nintendo 64 (`n64_mips`) — *Super Mario 64* |
+| :---: | :---: |
+| ![Xbox 360 — Soulcalibur IV](docs/screenshots/xbox360_soulcalibur4.jpg) | ![Nintendo 64 — Super Mario 64](docs/screenshots/n64_super_mario_64.jpg) |
+
+| Mega Drive / Genesis (`genesis_m68k`) — *Sonic the Hedgehog 3* | Game Boy Advance (`gba_arm7`) — *Pokémon Pinball: Ruby & Sapphire* |
+| :---: | :---: |
+| ![Mega Drive / Genesis — Sonic the Hedgehog 3](docs/screenshots/megadrive_sonic3.png) | ![Game Boy Advance — Pokémon Pinball: Ruby & Sapphire](docs/screenshots/gba_pokemon_pinball.png) |
 
 ### Extra tooling
 - **Console frontends (`console frontends/`):** standalone Dreamcast and Saturn BIOS/system menu frontends.

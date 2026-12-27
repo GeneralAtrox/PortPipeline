@@ -46,8 +46,8 @@ number can never make a gate green.
 | Dreamcast | `dreamcast_sh4` | DreamCast/ToyCommander, DreamCast/Spawn In the Demon's Hand, DreamCast/PowerStone2 |
 | Saturn | `saturn_sh2` | SegaSaturn/Dragon Force, SegaSaturn/Dragon Force 2, SegaSaturn/SaturnBomberman, SegaSaturn/Robopit (Grandia was only a pilot and is not scored) |
 | GameCube | `gamecube_ppc` | GameCube |
-| Xbox | `xbox_x86` (not built) | Xbox |
-| Xbox 360 | `xbox360_ppc` (not built) | TooHuman |
+| Xbox | `xbox_x86` | Xbox |
+| Xbox 360 | `xbox360_ppc` | TooHuman |
 
 A workspace is any folder under a root holding `project.json` and `state/ledger.json` whose target matches. Pilot
 workspaces of one binary (same `binary_sha256`) count each function once.

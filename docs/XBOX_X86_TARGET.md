@@ -1,4 +1,8 @@
-# Original Xbox (x86-32) target: design and first slice
+# Original Xbox (x86-32) target: design and measurements
+
+**The target is built and in use.** It has a translator, a judge and a Windows port kit that runs games, MechAssault among
+them. Current state: `targets/xbox_x86/README.md` (translator and judge) and `targets/xbox_x86/port/README.md` (port kit).
+The rest of this page is the design record; its status and numbers are from the date given.
 
 Target folder: `targets/xbox_x86`. Status 2026-12-05 (fourth session): integer, string, indirect-call, kernel-import,
 SSE1 and x87 code translates and is judged through the kit's own prepare, check, ledger and summary commands; the

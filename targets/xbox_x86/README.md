@@ -1,7 +1,8 @@
 # Original Xbox (x86-32) target
 
 PortPipeline's original Xbox target. Design, measurements, staged plan and the work order:
-`docs/XBOX_X86_TARGET.md`. The first title is ATV3 Lawless (a prototype with its linker map).
+`docs/XBOX_X86_TARGET.md`. The first title was ATV3 Lawless (a prototype with its linker map). The port kit that builds and
+runs games on Windows is in `port/`: see `port/README.md`.
 
 ## Status
 

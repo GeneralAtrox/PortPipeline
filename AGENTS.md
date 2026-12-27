@@ -36,7 +36,7 @@ rewrite, or one someone must debug or change. It is not a required stage (the us
 
 The tool holds no game data. Each game is a **project workspace** (a folder with `project.json`), and each CPU or
 platform is a **target** under `targets/` with its own README: `dreamcast_sh4`, `saturn_sh2`, `gamecube_ppc`,
-`xbox360_ppc`, `xbox_x86` (original Xbox, first slice: docs/XBOX_X86_TARGET.md). A new CPU is a new target. A new game, from disc to port: docs/NEW_GAME.md.
+`xbox360_ppc`, `xbox_x86` (original Xbox: docs/XBOX_X86_TARGET.md). A new CPU is a new target. A new game, from disc to port: docs/NEW_GAME.md.
 
 ## Where to read next
 

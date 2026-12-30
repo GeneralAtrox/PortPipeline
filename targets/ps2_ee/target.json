@@ -1,0 +1,41 @@
+{
+  "cpu": "R5900 (Emotion Engine)",
+  "platform": "PlayStation 2",
+  "ghidra_language": "r5900:LE:32:default",
+  "ghidra_loader": "ElfLoader",
+  "ghidra_import_args": ["-loader", "ElfLoader"],
+  "load_address": "0x00100000",
+  "calling_convention": "eabi",
+  "abi": {
+    "int_args": ["a0", "a1", "a2", "a3", "t0", "t1", "t2", "t3"],
+    "float_args": ["f12", "f13", "f14", "f15", "f16", "f17", "f18", "f19"],
+    "extra_inputs_allowed": ["gp"],
+    "callee_saved": ["s0", "s1", "s2", "s3", "s4", "s5", "s6", "s7", "gp", "sp", "s8", "ra",
+                     "f20", "f21", "f22", "f23", "f24", "f25", "f26", "f27", "f28", "f29", "f30", "f31"],
+    "returns": {"int": "v0", "int64": "v0", "float": "f0"},
+    "entry_sp": "01f00000",
+    "return_sentinel": "01fffff0"
+  },
+  "endian": "little",
+  "gpr_bits": 128,
+  "address_bits": 32,
+  "memory": {
+    "ram": ["0x00100000", "0x02000000"],
+    "uncached": ["0x20100000", "0x32000000"],
+    "scratchpad": ["0x70000000", "0x70004000"],
+    "stack": ["0x01e00000", "0x01f01000"],
+    "mmio": [["0x10000000", "0x14000000"]],
+    "scratch": ["0x01000000", "0x01e00000"]
+  },
+  "catalog_fixups": false,
+  "vectors_dev": 48,
+  "vectors_hidden": 48,
+  "min_valid_vectors": 48,
+  "locked_scripts": ["TcBase.java", "TcSetup.java", "TcCatalog.java", "TcPcode.java"],
+  "translator": {
+    "name": "ee-translate",
+    "command": ["{python}", "{target}/translate.py", "--repo", "{repo}", "--binary", "{binary}",
+                "--addr", "{addr}", "--meta", "{meta}", "--out", "{out}"],
+    "timeout_s": 120
+  }
+}

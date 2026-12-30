@@ -76,5 +76,5 @@ Two runs of the same input, one wide-culled and one 4:3-culled, give the oracle;
 | Xbox 360 | none | vertices are transformed by the game's own shader on the GPU: no CPU box |
 
 The switch that keeps the 4:3 cull for the oracle is `g_wide_cull_off` (`port/base/present_wide.c`), read by
-`port_wide_cull_begin` (game.json `wide_cull`), the N64's `outside()` (`n64_gbi.c`) and the Saturn's
+`port_wide_cull_begin` (game.json `wide_cull`), `port/runtime/dc_wide_clip.c` (its `sdk` functions), the N64's `outside()` (`n64_gbi.c`) and the Saturn's
 `sat_wide_cull_at`.

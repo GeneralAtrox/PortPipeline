@@ -9,7 +9,7 @@ core/paths.run_bounded (bounded run, tree kill) and core/admit (real available m
 Flags are unchanged apart from /MP, so every object is the same code as before. Units are grouped in chunks of small
 files (one cl process each); a unit of BIG bytes or more compiles alone. The costliest chunks start first, a chunk
 starts only while real available memory stays above the machine's kept buffer plus its reserve, and each chunk is
-bounded by TIMEOUT_S.
+bounded by --unit-timeout seconds (TIMEOUT_S by default).
 """
 import hashlib
 import json
@@ -58,12 +58,12 @@ def tx_flags_digest(common_flags, header_paths, extra_flags=()):
     return h.hexdigest()
 
 
-def check_tx_flags(stamp_path, obj_dir, digest, sources):
-    """Compare digest against stamp_path. Missing stamp migrates gently (no unlink); mismatch unlinks sources' .obj."""
-    if not stamp_path.exists():
+def check_tx_flags(stamp_path, obj_dir, digest, sources, optimized=False):
+    """Migrate unmarked legacy objects only on the default path. Never assume they contain LLVM bitcode."""
+    if not stamp_path.exists() and not (optimized or stamp_path.with_name("xbp_pgo.json").exists()):
         stamp_path.write_text(digest + "\n", encoding="ascii")
         return False
-    if stamp_path.read_text(encoding="utf-8", errors="replace").strip() == digest:
+    if stamp_path.exists() and stamp_path.read_text(encoding="utf-8", errors="replace").strip() == digest:
         return False
     for s in sources:
         (obj_dir / (s.stem + ".obj")).unlink(missing_ok=True)
@@ -71,7 +71,21 @@ def check_tx_flags(stamp_path, obj_dir, digest, sources):
     return True
 
 
-def run(cl, flags, batches, variant, cwd, env, jobs, total, write_response):
+def guest_compiler(mode, env, checked=False):
+    if mode == "msvc" or (mode == "auto" and checked):
+        return None
+    from core import toolcfg
+    clang = toolcfg.guest_clang(env)
+    if not clang and mode == "clang-cl":
+        sys.exit("clang-cl.exe not found for --guest-compiler clang-cl")
+    return clang
+
+
+CLANG_FLAGS = ["/Ob3", "/GS-", "-mavx2", "-mfma", "/clang:-fno-strict-aliasing", "/clang:-ffp-contract=off"]
+
+
+def run(cl, flags, batches, variant, cwd, env, jobs, total, write_response, clang=None, guest=(), native=(),
+        unit_timeout=TIMEOUT_S):
     """Compile batches [(sources, options)]; returns the compiler warnings. Exits on the first failed chunk."""
     from core import admit, paths
     import os
@@ -102,11 +116,13 @@ def run(cl, flags, batches, variant, cwd, env, jobs, total, write_response):
         if not admit_chunk(RESERVE_MB[len(sources) == 1 and sources[0].stat().st_size >= BIG]):
             return
         rsp = rsp_dir / f"{k:05d}.rsp"
-        write_response(rsp, [*flags, *options, *sources])
-        rc, log, reason = paths.run_bounded([cl, f"@{rsp}"], TIMEOUT_S, cwd=cwd, env=env)
+        use_llvm = clang and (sources[0] in guest or sources[0] in native)
+        opts = [*options, *CLANG_FLAGS] if use_llvm else options
+        write_response(rsp, [*flags, *opts, *sources])
+        rc, log, reason = paths.run_bounded([clang if use_llvm else cl, f"@{rsp}"], unit_timeout, cwd=cwd, env=env)
         with lock:
             state["running"] -= 1
-            state["warns"] += [ln for ln in log.splitlines() if re.search(r"warning C\d+", ln)]
+            state["warns"] += [ln for ln in log.splitlines() if re.search(r"warning C\d+|warning: .*profile", ln, re.I)]
             with (variant / "build.log").open("a", encoding="utf-8") as f:
                 f.write(log)
             if rc != 0 or reason:

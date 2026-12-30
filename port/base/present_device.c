@@ -38,7 +38,7 @@ static int parse_size(const char *v, u32 *w, u32 *h)
  * each; under --present-nowait a Present refused that long). */
 static unsigned g_stall_us;
 unsigned gfx_present_stall_us(void) { return g_stall_us; }
-static int g_nowait_off; /* --present-nowait off: the thread of in-between frames' Present waits for the display, holding gfx_lock */
+static int g_nowait_off; /* --present-nowait off: the CPU presenter's Present waits for the display, holding gfx_lock */
 int gfx_present_nowait_wanted(void) { return !g_nowait_off; }
 
 int gfx_option(const char *arg, const char *value)

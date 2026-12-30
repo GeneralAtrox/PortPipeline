@@ -42,6 +42,8 @@ static void resolve_filter(const XbHostTex *dst, ID3D11PixelShader *ps)
     if (keep < 0) { const char *e = getenv("XB_RESOLVE_KEEP"); keep = !(e && e[0] == '0'); }
     if (!keep) s_sf.valid = 0;
     if (!s_sf.valid) return;
+    s_dirty_tex |= 0x1ffffu;
+    s_output_valid = 0;
     s_sf.rs = s_raster, s_sf.ds = s_depth_off, s_sf.sref = 0;
     s_sf.topo = D3D11_PRIMITIVE_TOPOLOGY_TRIANGLELIST, s_sf.il = 0;
     s_sf.vs = s_blit_vs, s_sf.gs = 0, s_sf.ps = ps;

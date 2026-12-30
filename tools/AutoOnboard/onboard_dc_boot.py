@@ -242,7 +242,7 @@ def unjudged(ws, txd):
     rows = set()
     for r in txd.glob("results_translated_sp_*.json") if txd.is_dir() else ():
         try:
-            rows |= {x["addr"] for x in json.loads(r.read_text(encoding="utf-8"))}
+            rows |= {x["addr"] for x in json.loads(r.read_text(encoding="utf-8")) if not RJ.tool_fault.in_row(x)[0]}
         except (ValueError, KeyError, TypeError):
             continue
     return sorted(p.parent.name for p in (ws / "harness").glob("*/meta.json") if p.parent.name not in rows) \

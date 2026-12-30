@@ -28,6 +28,7 @@ import time
 import urllib.request
 from pathlib import Path
 
+import gm_plat
 import gm_update as U
 
 HERE = Path(__file__).resolve().parent
@@ -95,10 +96,7 @@ def healthy(child, head, limit=HEALTH_S):
 
 def kill_tree(pid):
     """This child's PID and its tree only (held: it started nothing), never by name."""
-    if os.name == "nt":
-        subprocess.run(["taskkill", "/PID", str(pid), "/T", "/F"], capture_output=True, timeout=30, creationflags=U.NOWIN)
-    else:
-        os.kill(pid, 9)
+    gm_plat.kill_tree(pid)
 
 
 def selfcheck():

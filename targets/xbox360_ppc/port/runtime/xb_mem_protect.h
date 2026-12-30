@@ -26,8 +26,11 @@ static volatile LONG64 s_wps[6];   /* XB_WW_STATS: answers without a kernel call
 
 static int wp_all_ok(u32 p0, u32 p1)
 {
-    for (u32 p = p0; p <= p1; p++)
-        if (!WP_BIT(s_wp_ok, p)) return 0;
+    for (u32 w = p0 >> 6; w <= p1 >> 6; w++) {
+        u64 mask = w == p0 >> 6 ? ~0ull << (p0 & 63u) : ~0ull;
+        if (w == p1 >> 6) mask &= ~0ull >> (63u - (p1 & 63u));
+        if (((u64)s_wp_ok[w] & mask) != mask) return 0;
+    }
     return 1;
 }
 

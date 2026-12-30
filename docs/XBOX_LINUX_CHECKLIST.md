@@ -66,7 +66,7 @@ xbref and Ghidra, 3 x87 functions by xbref alone. The sample list is the same on
 verdicts must be equal function by function: compare `decomp/state/wave_game_translate.tsv` with the stand-in's copy
 (`.work/xboxx86/w/standin`). If one differs look first at SSE (`runtime/xb_sse.h` uses host floats under strict floating point: a flag
 difference between clang on Linux and on Windows shows here), then at the fault path of the runner.
-A planted fault (G6): `python targets/xbox_x86/tools/xb_plants.py WS P.json` then `python tools/mutation_check.py --project WS --planted
+A planted fault (G6): `python targets/x86_core/tools/xb_plants.py WS P.json` then `python tools/mutation_check.py --project WS --planted
 P.json --report`: at least one plant caught, none reported as a build failure.
 
 ## 4. After each step

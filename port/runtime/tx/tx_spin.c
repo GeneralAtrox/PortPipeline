@@ -8,6 +8,11 @@
 #include "dc_qa_snapshot.h"
 #include "tx_rt.h"
 #include "../aica_arm.h"
+#ifdef __has_include
+#if __has_include("tx_ram_direct.h")
+#include "tx_ram_direct.h" /* gen_port's tools/tx_frame.py: PORT_TX_RAM_DIRECT, the spin words ram_direct knew of */
+#endif
+#endif
 #include "dc_rewind_region.h"
 
 /* A word the game busy-waits on until an interrupt handler changes it (the game's sources name it: port_spin_word),
@@ -77,8 +82,31 @@ static void set_pattern(void)
     port_tx_spin_on = 1;
 }
 
+/* A build with ram_direct reads constant RAM words without asking here, but for the spin words its generator found in
+ * game.json and the game's sources: naming another would leave its waits unanswered, so it stops the game. */
+static void known_word(u32 addr)
+{
+#ifdef PORT_TX_RAM_DIRECT
+    static const u32 known[] = {PORT_TX_RAM_DIRECT};
+    for (u32 i = 0; i < sizeof known / sizeof known[0]; i++)
+        if (known[i] == (addr & AREA_MASK)) return;
+    port_log("tx: spin word %08x is not one this build's ram_direct knew: list it in game.json spin_words\n", addr);
+    port_exit("a spin word this build reads directly", 4);
+#else
+    (void)addr;
+#endif
+}
+
+/* tc_rt_inline.h's TCX_SLOT_CHECK: a stack word whose local and RAM differ, so frame_locals would have changed the game. */
+void port_tx_slot_bad(u32 addr, u32 local, u32 ram)
+{
+    static u32 logged;
+    if (logged++ < 32u) port_log("tx: frame_locals: stack word %08x holds %08x, its local %08x\n", addr, ram, local);
+}
+
 void port_spin_word(u32 addr)
 {
+    known_word(addr);
     for (int i = 0; i < SPIN_WORDS; i++) {
         if (g_spin_word[i] != AREA_MASK && g_spin_word[i] != (addr & AREA_MASK)) continue;
         g_spin_word[i] = addr & AREA_MASK;

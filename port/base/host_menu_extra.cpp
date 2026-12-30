@@ -392,5 +392,4 @@ extern "C" int port_fps_counter(void) { return host::prefs().fps_counter ? 1 : 0
 extern "C" void port_set_fps_counter(int on)
 {
     host::prefs().fps_counter = on != 0;
-    host::settings_set("fps-counter", on_off(on != 0));
 }

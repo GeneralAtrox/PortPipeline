@@ -73,7 +73,7 @@ def check(ws, ci, info):
 
 
 class Census(S.Built):
-    tools = (f"{T}/tools/catalog_inputs.py", f"{T}/tools/census_starts.py", f"{T}/tools/kit_catalog.py",
+    tools = (f"{T}/tools/catalog_inputs.py", f"{T}/tools/census_starts.py", "targets/x86_core/tools/kit_catalog.py",
              f"{T}/translator/xbx86/mapfile.py", "tools/jobreg.py", "tools/bounded.py")
 
     def calls(self, ctx):
@@ -152,7 +152,6 @@ def adapters():
     no = "Xbox: no launcher path for it yet (port/README.md, Not on the base yet), so no Start Game.bat to start a window"
     return {"disc": XB.Disc(), "extract": XB.Extract(), "census": Census(), "symbols": Symbols(),
             "window": S.NotApplicable(no),
-            "boot": S.NotBuilt("the original Xbox port kit (D3D8 and DSOUND replaced at their call sites on Direct3D 11, the "
-                               "kernel behind the import stubs: docs/XBOX_X86_TARGET.md section 5) is designed, not built: "
-                               "there is no kit boundary to build the translated C on yet"),
+            "boot": S.NotBuilt("this automatic boot check is not built for the original Xbox. The port kit it would use is: build and run "
+                               "a game with targets/xbox_x86/port/tools/gen_xbox_x86.py bringup (targets/xbox_x86/port/README.md)"),
             "estimate": __import__("onboard_estimate").Estimate(), "translate": __import__("onboard_translate").Translate()}

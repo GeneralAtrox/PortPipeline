@@ -110,7 +110,8 @@ void op_g4(u32 op)
     switch (op & 0xfff8u) {
     case 0x4e50u: /* LINK */
         v = (u32)(s32)(s16)m_fetch();
-        m_push32(m68k.a[reg]);
+        m68k.a[7] -= 4; /* LINK reads An after decrementing SP, including when An is A7. */
+        m_wr(m68k.a[7], 4, m68k.a[reg]);
         m68k.a[reg] = m68k.a[7];
         m68k.a[7] += v;
         return;

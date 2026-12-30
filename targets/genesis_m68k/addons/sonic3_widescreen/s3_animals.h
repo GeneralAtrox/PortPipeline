@@ -17,6 +17,7 @@ typedef struct {
 
 static Animal animals[ANIMAL_LIMIT];
 static int animal_zone, animal_tick;
+static u8 latched_art[ANIMAL_LIMIT][ANIMAL_TILES*32]; /* what gen_extra_art points to */
 
 static void clear_animals(void)
 {
@@ -167,7 +168,6 @@ static void finish_animals(void)
 
 static void publish_animals(void)
 {
-    static u8 art[ANIMAL_LIMIT][ANIMAL_TILES*32];
     if (!gen_wide.width || gen_view.closing || gen_view.cover || animal_zone != r16(0xfe10)) {
         clear_animals();
         return;
@@ -181,7 +181,9 @@ static void publish_animals(void)
         gen_wide.sat_extra[n] = (GenWideSprite){
             (s16)(a->screen_x + gen_wide.shift_a + p->dx), (u16)(a->screen_y + 128 + p->dy),
             (u16)(p->size << 8), (u16)p->tile};
-        memcpy(art[i], p->art, sizeof art[i]);
-        gen_extra_art[n] = art[i];
+        memcpy(latched_art[i], p->art, sizeof latched_art[i]);
+        gen_extra_art[n] = latched_art[i];
     }
 }
+
+#include "s3_animal_state.h"

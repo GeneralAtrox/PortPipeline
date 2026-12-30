@@ -5,9 +5,12 @@
 #include <stdlib.h>
 #include <string.h>
 #include "xb.h"
+#ifdef XB_NATIVE_C
+#include "xb_native_c_rt.h"
+#endif
 #include "xb_net.h"
 #include "xb_game.h"
-#include "console.h"
+#include "xb_rate.h"
 #include "region_guard.h"
 #include "game_log.h"
 #include "scene_dump.h"
@@ -195,25 +198,7 @@ static void dump_presented_frame(u32 frame)
         port_exit("frame dump failed", 2);
     }
 }
-/* Never block the kernel timestamp timer on pipe IO. Serialize blank loads with Swap
- * (including scene_dump_poll and pad sampling) and never count time waiting for the client. */
-void xb_step_blank(int shown);
-static ULONGLONG step_last;
-static int stepping;
-static DWORD WINAPI step_clock(LPVOID arg)
-{
-    (void)arg;
-    for (;;) {
-        Sleep(16);
-        if (!gfx_try_lock()) continue;
-        if (GetTickCount64() - step_last >= 32) {
-            xb_step_blank(0);
-            qa_step_vblank();
-            xb_pads_poll();
-        }
-        gfx_unlock();
-    }
-}
+#include "xb_step_clock.h"
 static void arm_frame_capture(u32 frame)
 {
     static const char *at = (const char *)1;
@@ -258,14 +243,14 @@ void xb_tick_end(void)
             xb_timer_rate_changed();
         }
         xb_rate_tick();
-        if (!single) pace_next_rate(port_console.tick_hz, xb_present_per(), NULL);
+        if (!single) pace_next_rate(xb_target_hz(), xb_present_per(), NULL);
     }
     if (!single) play_stats_wait(0);
     xb_pads_poll();
     int tag, index;
     while (pg_native_menu_take(&tag, &index)) port_addons_pick(tag, index);
     if (host_fixed_clock()) xb_time_stamp_update();
-    if (stepping) { step_last = GetTickCount64(); gfx_unlock(); }
+    if (stepping) { step_last = host_ticks(1000000u); gfx_unlock(); }
 }
 typedef struct KitRun {
     const char *image, *log;
@@ -298,7 +283,9 @@ int port_main(int argc, char **argv)
     if (!MOD_REGISTER() || !xb_display_register()) return 2;
     for (int i = 1, used; i < argc; i += used) {
         const char *o = argv[i], *v = i + 1 < argc ? argv[i + 1] : NULL;
-        used = mod_arg(o, v);
+        used = port_rate_option(&port_rates, o, v);
+        if (used > 0 && !strcmp(o, "--present-hz")) extra_set_fps(port_rates.present_hz);
+        if (!used) used = mod_arg(o, v);
         if (!used) used = audio_stems_option(o, v);
         if (!used) used = xb_display_option(o, v);
         if (!used && !strcmp(o, "--save-dir")) {
@@ -379,7 +366,7 @@ int port_main(int argc, char **argv)
         gfx_lock_on();
 #endif
         xb_step_blank(0), qa_step_poll(), xb_pads_poll();
-        stepping = 1, step_last = GetTickCount64();
+        stepping = 1, step_last = host_ticks(1000000u);
         HANDLE thread = CreateThread(NULL, 0, step_clock, NULL, 0, NULL);
         if (!thread) xb_stop("step", "cannot start blank clock", GetLastError());
         CloseHandle(thread);
@@ -387,6 +374,9 @@ int port_main(int argc, char **argv)
     memset(&a, 0, sizeof a), a.sp[0] = 0x700FFF00u;
     port_log("start %08x\n", run.entry);
     arm_frame_capture(0);
+#ifdef XB_NATIVE_C
+    xb_native_c_init();
+#endif
     (void)tc_call(run.entry, &a);
     port_exit("the entry point returned", 0);
     return 0;

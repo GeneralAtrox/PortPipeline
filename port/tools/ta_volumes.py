@@ -4,8 +4,8 @@
 
 Reads each pass's opaque (list 1) and translucent (list 3) modifier volume list. A volume is its triangles up to and
 including those of an inclusion or exclusion header. Exit 1 when a list holds a word that is no volume parameter, a vertex
-with 1/w <= 0 or not finite, or a volume that is not closed (an edge not shared by an even number of triangles): the marks
-of another list's data parsed as triangles, which draws as stripes of shadow across the scene. Exit 0 otherwise.
+with 1/w <= 0 or not finite, or a closed mesh with an edge not shared by an even number of triangles. A closing
+instruction with the PCW Volume bit clear explicitly allows open edges (ta_params.c). Exit 0 otherwise.
 Nearest existing: port/tools/hw_check.py compares scenes with an emulator's; this needs no emulator, one dump alone.
 """
 import collections
@@ -17,6 +17,7 @@ SLOT = 8
 TRIANGLE = 16
 PARA_END, PARA_POLY, PARA_VERTEX = 0, 4, 7
 MOD_LISTS = (1, 3)
+PCW_VOLUME = 1 << 6
 
 
 def read_dump(path):
@@ -37,14 +38,21 @@ def floats(words):
 
 def volumes(words):
     """([volume: [triangle: three (x, y, z)]], [offsets of words that are no volume parameter])"""
-    out, cur, odd, i, closing = [], [], [], 0, False
+    groups, odd = _groups(words)
+    return [tris for tris, _ in groups], odd
+
+
+def _groups(words):
+    out, cur, odd, i = [], [], [], 0
+    closing = allow_open = False
     while i + SLOT <= len(words):
         kind = words[i] >> 29
         if kind == PARA_POLY:
             if closing:
-                out.append(cur)
+                out.append((cur, allow_open))
                 cur = []
             closing = words[i + 1] >> 29 != 0
+            allow_open = closing and not (words[i] & PCW_VOLUME)
             i += SLOT
         elif kind == PARA_VERTEX and i + TRIANGLE <= len(words):
             v = floats(words[i + 1:i + 10])
@@ -55,7 +63,7 @@ def volumes(words):
                 odd.append(i * 4)
             i += SLOT
     if cur:
-        out.append(cur)
+        out.append((cur, allow_open))
     return out, odd
 
 
@@ -73,16 +81,17 @@ def check(path, verbose=False):
     for (p, l), words in sorted(read_dump(path).items()):
         if l not in MOD_LISTS or not words:
             continue
-        vols, odd = volumes(words)
+        vols, odd = _groups(words)
         if odd:
             faults.append(f"pass {p} list {l}: {len(odd)} words are no volume parameter, the first at byte {odd[0]:#x}")
-        for n, tris in enumerate(vols):
+        for n, (tris, allow_open) in enumerate(vols):
             bad = sum(not 0.0 < v[2] < 3.0e38 for t in tris for v in t)
             gaps = open_edges(tris)
-            if bad or gaps:
+            if bad or (gaps and not allow_open):
                 faults.append(f"pass {p} list {l} volume {n}: {len(tris)} triangles, {bad} bad 1/w, {gaps} open edges")
             elif verbose:
-                print(f"pass {p} list {l} volume {n}: {len(tris)} triangles, closed")
+                shape = "open" if allow_open else "closed"
+                print(f"pass {p} list {l} volume {n}: {len(tris)} triangles, {shape}")
         print(f"pass {p} list {l}: {len(words) * 4} bytes, {len(vols)} volumes")
     return faults
 

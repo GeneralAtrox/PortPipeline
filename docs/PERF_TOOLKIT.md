@@ -125,8 +125,8 @@ py -3.12 port/tools/perf.py segment --report OUT_DIR [--a BUILD_DIR --exe game.e
 - It keeps the frame rows (`run.frames.csv`: gap, make, tick, draw, present, wait to show), the tick rows
   (`run.ticks.csv`: the kit's parts; Saturn: work, game, the pacing wait, the game polling a flag, VDP2 and compose,
   VDP1, audio, show) and the samples (deleted after the report unless `--keep`).
-- A late frame's cause is what took the game's thread most time in its gap, the pacing wait left out (the kit's
-  in-between frames are on time); with nothing there, the thread that shows frames; with no samples, the tick's largest
+- A late frame's cause is what took the game's thread most time in its gap, excluding the pacing wait.
+  With nothing there, check the presentation thread. With no samples, use the tick's largest
   part. Causes: the game's code (translated or interpreted, the function from `--symbols` or the guest stack), a wait
   (the game polling a flag), a kit part (VDP1, VDP2, audio, the disc), or the system (a blocked call by its caller, busy
   in the kernel, or a thread Windows did not run).
@@ -182,8 +182,7 @@ py -3.12 port/tools/perf.py segment --report OUT_DIR [--a BUILD_DIR --exe game.e
 - **The sound device is opened in timed runs** (`--audio on`): a no-window run left it closed (`gfx_audio.c`
   `audio_start`), so `audio put` had no line. Mixing ahead of the clock is off (`--audio-ahead off`): the replay already
   mixes what the recorded run mixed ahead, and more would change what the game sees.
-- **Timed runs use the launcher's presenting** (`--present auto`, added unless the game arguments set `--present`): a
-  scripted run gets no play defaults, and without it a game with in-between frames is timed at its tick rate.
+- Timed runs use `--present auto` unless the game arguments specify a presentation mode.
 - **One sample stands for about half a millisecond**, so a single frame's list is coarse; the profile runs are pooled
   by tick, which a replay makes line up. Rows with few samples say "low".
 - **Sections exist only where a kit names them** (`perf_sections`): the Dreamcast kit does. A kit without them still

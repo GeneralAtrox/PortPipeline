@@ -11,10 +11,13 @@ import json
 import os
 import pathlib
 import subprocess
+import sys
 import time
 
 from perf_machine import cpu_snapshot, others_since
 import perf_test_sys as ps
+sys.path.append(str(pathlib.Path(__file__).resolve().parents[2] / "tools"))
+import own_stop  # noqa: E402
 
 BELOW_NORMAL, ABOVE_NORMAL, NO_WINDOW = 0x4000, 0x8000, 0x08000000
 QUIET_CPU = 15.0             # whole-machine load (percent) under which a test may start
@@ -169,7 +172,7 @@ def wait_quiet(what, wait_min, say=print):
 
 
 def _kill_tree(pid):
-    subprocess.run(["taskkill", "/PID", str(pid), "/T", "/F"], capture_output=True, timeout=60)
+    own_stop.tree(pid)
 
 
 def run_bounded(cmd, cwd, out_txt, timeout_s, env, sample_s=1.0):

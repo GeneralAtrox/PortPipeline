@@ -4,8 +4,18 @@
 
 #include "sat.h"
 
-extern u8 sat_v1_vram[0x80000], sat_v1_fb[2][0x40000], sat_v2_vram[0x80000], sat_v2_cram[0x1000];
-extern u8 sat_v1_reg[0x20], sat_v2_reg[0x200];
+/* The game thread selects private storage for an extra draw, including
+ * its synchronous renderer bands. Keep array sizes for state serialization. */
+typedef struct {
+    u8 v1[0x80000], fb[2][0x40000], v2[0x80000], cram[0x1000], reg1[0x20], reg2[0x200];
+} SatVdpMemory;
+extern SatVdpMemory *sat_vdp_mem;
+#define sat_v1_vram (sat_vdp_mem->v1)
+#define sat_v1_fb   (sat_vdp_mem->fb)
+#define sat_v2_vram (sat_vdp_mem->v2)
+#define sat_v2_cram (sat_vdp_mem->cram)
+#define sat_v1_reg  (sat_vdp_mem->reg1)
+#define sat_v2_reg  (sat_vdp_mem->reg2)
 
 #define SAT_MAX_W 1024 /* 704 dots of high resolution, or a widened 352 (sat_wide.c) */
 #define SAT_MAX_H 256
@@ -38,21 +48,10 @@ int sat_v1_run(u8 *fb);         /* sat_vdp1_list.c: the same into fb; returns th
 u8 *sat_v1_draw_fb(void);       /* sat_vdp.c: the framebuffer VDP1 draws into / the CPU sees */
 const u8 *sat_v1_display_fb(void); /* the one VDP2 shows */
 void sat_vdp_report(void);      /* sat_vdp.c: the chips' registers and the first VDP1 commands, to the log */
+extern int sat_v2_hist_on;      /* sat_vdp2.c: they are counted: a --shot is still to come (sat_video.c) */
 void sat_v2_hist_report(void);  /* sat_vdp2.c: the colour indexes NBG1 drew, to the log (a test aid) */
 void sat_v2_dump_regs(void);    /* sat_vdp.c: --vwatch 25f80000..: the non-zero VDP2 registers, to the log (a test aid) */
 void sat_compose(void);
-/* sat_inb.c: in-between frames (--in-between on|off) */
-extern int sat_inb_on;
-int sat_inb_live(void);
-int sat_inb_drawing(void);        /* 1 inside one: nothing is recorded or logged there */
-void sat_inb_drawn(const u8 *fb); /* sat_vdp.c: VDP1 drew its list into fb */
-void sat_inb_fb_written(const u8 *fb); /* sat_vdp.c: the CPU wrote into fb, so its list alone no longer makes its picture */
-void sat_inb_vblank(void);        /* sat_video.c: before a picture is composed */
-void sat_inb_post(void);          /* sat_video.c: the picture composed, to be shown one blank later */
-void sat_inb_report(void);
-void sat_inb_shot_option(const char *v); /* --in-between-shot VB,PREFIX */
-void sat_v1_fb_flip(void);        /* sat_vdp.c: the framebuffers trade places (an in-between frame draws into the shown one) */
-void sat_v1_erase_draw(void);     /* sat_vdp.c: the erase over the framebuffer VDP1 draws into */        /* sat_vdp2.c: VDP2's picture into sat_frame */
 int sat_png_write(const char *path, const u32 *rgb, u32 w, u32 h); /* sat_shot.c */
 /* sat_wide.c: the picture wider than the screen (game.json "widescreen"); ox 0 leaves every path as the Saturn's */
 extern int sat_wide_ox, sat_wide_now; /* the blank's dots added each side; the picture being composed's */
@@ -64,8 +63,6 @@ int sat_wide_fb_ox(const u8 *fb);     /* fb is a twin: its x offset, else 0 */
 void sat_wide_back(u8 *guest);        /* the twin's middle back into the guest's framebuffer */
 void sat_wide_erase(const u8 *guest, u32 data, u32 x0, u32 y0, u32 x1, u32 y1);
 void sat_wide_cpu(const u8 *guest, u32 o, u32 size, u32 v);
-void sat_wide_save(const u8 *guest, u8 *save);
-void sat_wide_restore(u8 *guest, const u8 *save);
 u32 sat_wide_width(u32 w);            /* sat_vdp2.c: the picture's width for a screen w wide */
 const u8 *sat_wide_spr(const u8 *guest, u32 *shift, u32 *ox, u32 *mask);
 void sat_wide_post(const u32 *px, u32 w, u32 h, u32 vb); /* to the presenter, with its screen's width */

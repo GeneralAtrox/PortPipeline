@@ -172,7 +172,7 @@ static u32 cb_delta(CbList *l, u32 dev)
         if (l->dnchunk) l->dcur++;
         if (l->dcur == CB_DCHUNKS) xb_stop("d3d_cb", "a command buffer's constant deltas past 1024 chunks (64 MB)", l->cb);
         if (l->dcur == l->dnchunk) {
-            if (!(l->dchunk[l->dnchunk] = (u8 *)malloc(CB_DCHUNK))) xb_stop("d3d_cb", "out of host memory for a command buffer's constants", l->cb);
+            if ((l->dchunk[l->dnchunk] = (u8 *)malloc(CB_DCHUNK)) == 0) xb_stop("d3d_cb", "out of host memory for a command buffer's constants", l->cb);
             l->dnchunk++;
         }
         l->dused = 0;

@@ -6,6 +6,7 @@
 #include <stdlib.h>
 #include <string.h>
 #include "xb.h"
+#include "xb_clip_plane.h"
 #include "qa_trace.h"
 #ifdef PORT_LUA_MODS
 void xb_lua_enter(u32, const u64 *);
@@ -20,8 +21,8 @@ __declspec(thread) u32 tc_r13 = 0x7FFF0000u;   /* the guest thread's processor b
 __declspec(thread) u32 tc_vr[128][4]; __declspec(thread) u64 tc_gr[32]; __declspec(thread) f64 tc_fr[32];   /* the port form's v0..v127, and r / f values a caller hands on (fn_parts.vector_abi, hand_over) */
 __declspec(thread) const u64 *tc_nv;      /* the caller's r14..r31 for a funclet */
 __declspec(thread) u32 tc_r12;      /* the caller r12: a funclet (a __finally block) takes its parent frame from it */
-static __declspec(thread) u64 s_last_r;
-static __declspec(thread) f64 s_last_f;
+__declspec(thread) u64 xb_last_r;
+__declspec(thread) f64 xb_last_f;
 static const union { u64 w; f64 f; } s_f1_unset = { 0x7ff8f1f1f1f1f1f1ull };   /* a quiet NaN no thunk writes: tc_call_inner's "f1 not handed back" */
 static __declspec(thread) u32 s_trace[32];
 static __declspec(thread) unsigned s_trace_n;
@@ -285,7 +286,8 @@ static u64 tc_call_inner(u32 target, const TcArgs *args, unsigned thunks, const 
     fn = known ? known : resolve_fn(target, &i);
     if (g_perf_live) s_calls[i < xb_boundary_count ? CALL_LIB : fn ? CALL_FN : CALL_IMP]++, xb_prof_call(s_depth > 1 ? s_stack[(s_depth - 2) & 255] : 0u, target);
     if (i < xb_boundary_count) {
-        if (!xb_lib_entry(target, args, &r3, &f1)) {
+        int clip = xb_clip_plane_pc && target == xb_clip_plane_pc && xb_clip_plane(args, &r3);
+        if (!clip && !xb_lib_entry(target, args, &r3, &f1)) {
             char d[160];
             sprintf_s(d, sizeof d, "r3=%llx r4=%llx r5=%llx r6=%llx r7=%llx r8=%llx", args->r[0], args->r[1], args->r[2], args->r[3],
                       args->r[4], args->r[5]);
@@ -300,10 +302,10 @@ static u64 tc_call_inner(u32 target, const TcArgs *args, unsigned thunks, const 
         r3 = args->r[0];
         /* f1 after a thunk that never hands it back (a void or integer xg_, no *out_f1): what the register holds at the body's return on
          * the console. With no call in the body that is the caller's f1 (8e1fa900: Full Auto's FOV); after one it is what the body's last
-         * call left in f1 (s_last_f). Too Human's FaceFX link 829f6308 is a '?' function, so its integer thunk drops the float its tail
+         * call left in f1 (xb_last_f). Too Human's FaceFX link 829f6308 is a '?' function, so its integer thunk drops the float its tail
          * call `return linkFn->Transform(...)` returned: with the caller's f1 instead, every face-graph link took a stale value and the
          * morph targets pushed the lids through the eyes */
-        s_last_f = args->f[0];
+        xb_last_f = args->f[0];
         f1 = s_f1_unset.f;
         if (qa_watching) qa_guest_pc = target;
 #ifdef PORT_LUA_MODS
@@ -322,7 +324,7 @@ static u64 tc_call_inner(u32 target, const TcArgs *args, unsigned thunks, const 
         /* Each setjmp belongs to its translated C frame. PQ2's JPEG probes reuse a stack address
          * with different buffers. Retire all of this frame's slots as soon as its host function returns. */
         while (s_jmp_n && s_jmp[s_jmp_n - 1].depth >= s_depth) s_jmp_n--;
-        if (!memcmp(&f1, &s_f1_unset.f, sizeof f1)) f1 = s_last_f;
+        if (!memcmp(&f1, &s_f1_unset.f, sizeof f1)) f1 = xb_last_f;
     } else if ((imp = find_imp(target)) != NULL) {
         if (!xb_import_call(imp, args, &r3, &f1)) {
             char d[160];
@@ -346,8 +348,8 @@ static u64 tc_call_inner(u32 target, const TcArgs *args, unsigned thunks, const 
         xb_stop("missing_function", d, target);
     }
     s_depth--;
-    s_last_r = r3;
-    s_last_f = f1;
+    xb_last_r = r3;
+    xb_last_f = f1;
     tc_sp = saved;
     return r3;
 }
@@ -355,8 +357,8 @@ static u64 tc_call_inner(u32 target, const TcArgs *args, unsigned thunks, const 
 
 #include "xb_call_fast.h"   /* tc_call, tc_callf and the slot entries */
 
-u64 tc_lastr(void) { return s_last_r; }
-f64 tc_lastf(void) { return s_last_f; }
+u64 tc_lastr(void) { return xb_last_r; }
+f64 tc_lastf(void) { return xb_last_f; }
 
 /* The guest function a thread started in (the bottom of its call stack), for XB_WAIT_STATS (xb_wait_stats.h): this thread's, and a host thread
  * id's (a critical section's owner). 0 when the thread has made no guest call or is not listed */
@@ -365,10 +367,12 @@ u32 xb_thread_entry(void)
     return s_depth ? s_stack[0] : 0;
 }
 
-u32 xb_thread_entry_of(unsigned long tid)
+static u32 thread_frame(unsigned long tid, int inner)
 {
     long k, n = s_thread_n < 64 ? s_thread_n : 64;
     for (k = 0; k < n; k++)
-        if (s_threads[k].id == tid && s_threads[k].stack && *s_threads[k].depth) return s_threads[k].stack[0];
+        if (s_threads[k].id == tid && s_threads[k].stack && *s_threads[k].depth) return s_threads[k].stack[inner ? (*s_threads[k].depth - 1) & 255 : 0];
     return 0;
 }
+u32 xb_thread_entry_of(unsigned long tid) { return thread_frame(tid, 0); }
+u32 xb_thread_inner_of(unsigned long tid) { return thread_frame(tid, 1); }   /* the function it is in now (xb_serial_watch.h) */

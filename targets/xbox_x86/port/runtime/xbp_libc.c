@@ -19,13 +19,50 @@ static void copy(u32 dst, u32 src, u32 n)
     u8 *d = xbp_ram(dst, n), *s = xbp_ram(src, n);
     if (!n) return;
     if (d && s) {
-        memmove(d, s, n);
+        xbp_dirty(d, n); memmove(d, s, n);
         return;
     }
     if (dst <= src || dst >= src + n)
         for (u32 i = 0; i < n; i++) wr8(dst + i, (u8)rd8(src + i));
     else
         for (u32 i = n; i-- > 0;) wr8(dst + i, (u8)rd8(src + i));
+}
+
+static u32 fill(u32 dst, u32 value, u32 n)
+{
+    u8 *d = n ? xbp_ram(dst, n) : NULL;
+    if (d) {
+        xbp_dirty(d, n);
+        memset(d, (int)(value & 255u), n);
+    } else for (u32 i = 0; i < n; ++i) wr8(dst + i, (u8)value);
+    return dst;
+}
+
+/* Never borrow through the end of a string's last mapped page. */
+static u32 length(u32 a)
+{
+    for (u32 n = 0;;) {
+        u32 span = 4096u - ((a + n) & 4095u);
+        const u8 *s = xbp_ram(a + n, span);
+        if (!s) {
+            if (!rd8(a + n)) return n;
+            ++n;
+        } else {
+            const u8 *end = memchr(s, 0, span);
+            if (end) return n + (u32)(end - s);
+            n += span;
+        }
+    }
+}
+
+static u32 compare(u32 a, u32 b, u32 count, int string)
+{
+    for (u32 i = 0; i < count; ++i) {
+        u32 x = rd8(a + i), y = rd8(b + i);
+        if (x != y) return x > y ? 1u : ~0u;
+        if (string && !x) break;
+    }
+    return 0;
 }
 
 static u32 find(u32 hay, u32 needle)
@@ -55,6 +92,10 @@ static void divide(XbCpu *c, u32 op, u32 at)
 {
     u64 a = q(c, 0), b = q(c, 2);
     if (!b) xb_divide_fault(c, at);
+    if (a == (1ull << 63) && b == ~0ull && (op == XBP_LIBC_ALLDIV || op == XBP_LIBC_ALLREM)) {
+        out64(c, op == XBP_LIBC_ALLDIV ? a : 0);
+        return;
+    }
     switch (op) {
     case XBP_LIBC_ALLDIV: out64(c, (u64)((s64)a / (s64)b)); break;
     case XBP_LIBC_ALLREM: out64(c, (u64)((s64)a % (s64)b)); break;
@@ -88,7 +129,16 @@ void xbp_libc(const XbpFn *f, XbCpu *c)
     char s[512];
     if (!s_count[op]++) port_log("libc: first %s (host)\n", f->name ? f->name : "?");
     switch (op) {
-    case XBP_LIBC_MEMMOVE: copy(A(0), A(1), A(2)), c->eax = A(0); break;
+    case XBP_LIBC_MEMMOVE: {
+        u32 dst = A(0);
+        copy(dst, A(1), A(2)), c->eax = dst;
+        break;
+    }
+    case XBP_LIBC_MEMSET: c->eax = fill(A(0), A(1), A(2)); break;
+    case XBP_LIBC_STRLEN: c->eax = length(A(0)); break;
+    case XBP_LIBC_MEMCMP: case XBP_LIBC_STRCMP: case XBP_LIBC_STRNCMP:
+        c->eax = compare(A(0), A(1), op == XBP_LIBC_STRCMP ? ~0u : A(2), op != XBP_LIBC_MEMCMP);
+        break;
     case XBP_LIBC_STRCPY: {
         u32 d = A(0), sp = A(1), i = 0;
         for (u8 b; (b = (u8)rd8(sp + i)) != 0; i++) wr8(d + i, b);

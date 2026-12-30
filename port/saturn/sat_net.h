@@ -28,7 +28,6 @@ u32 sat_net_pads_n(u32 *data, unsigned max_seats); /* up to SAT_MAX_SEATS pads *
 u32 sat_net_pads(u32 data[4]);         /* sat_input.c: this frame's pads, as sat_pad_data gives them */
 void sat_net_end(void);                /* port_exit: the summary, then the link closes */
 u32 sat_pad_word(const HostPad *pad);  /* sat_input.c: the Saturn buttons held (1 = pressed) */
-long long sat_net_next(void);         /* when the next vertical blank is due (QueryPerformanceCounter): the last one's + a period */
 
 #ifdef SAT_NET_INTERNAL /* sat_net.c, sat_net_setup.c, sat_online.c and a game's own online screens */
 #include "netplay.h"

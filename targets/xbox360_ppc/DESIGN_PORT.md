@@ -123,7 +123,7 @@ by the kit: the library that touches it is replaced, so a guest access there is 
 
 16.67 ms p99 to make a frame and 1 missed slot of 60 per 1,000 at 2560x1600 (the 60 fps bar; 6.67 ms and slots of 144 the later aim); 4:3, 16:9, 21:9 and Fit window; every controller button assignable; the play summary in the game log
 (reuse `port/runtime/play_stats.c`, `game_log.c`, the overlay, input and launcher path, and the aspect-ratio and
-in-between-frame kit; no parallel copies).
+presentation kit; no parallel copies).
 
 ### Planned, not built: XDK library signatures for a second game
 

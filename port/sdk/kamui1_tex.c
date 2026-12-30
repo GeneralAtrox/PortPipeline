@@ -1,7 +1,7 @@
 /* Platform layer: Kamui 1's texture surfaces in the kit's emulated texture memory (pvr_vram).
  *
- * kmCreateTextureSurface fills the surface as Kamui 1 does from the texture type (kind << 8 | pixel format): the
- * surface type (2, or 3 for a small VQ texture), the TCW pixel format bits, the flags (bit 0 mip-mapped, 2 twiddled,
+ * kmCreateTextureSurface keeps the texture type (kind << 8 | pixel format) in the high word for Ninja's uploads.
+ * It sets the low word to 2 (3 for small VQ), the TCW pixel format bits, the flags (bit 0 mip-mapped, 2 twiddled,
  * 3 VQ, 4 stride, 5 palettized), the size in bytes by Kamui's formulas, and at 0x1c the byte address in texture
  * memory, first fit after the frame buffers. The game builds its TCWs from those, so pvr/ finds the data by address.
  * kmLoadTexture copies the data as stored (the game converts or twiddles it), where Kamui puts it: a 16-bit twiddled
@@ -36,6 +36,7 @@
 #define EDGE_MIN 8u
 #define EDGE_MAX 1024u
 #define EDGE_CODES 11u
+#define SMALL_VQ_CODES 7u /* up to 64x64 */
 
 typedef struct Block {
     u32 at, size;
@@ -47,31 +48,29 @@ static u32 g_block_count;
 
 /* Per edge code (log2 of the larger edge): a small VQ texture's codebook bytes and index bytes, plain and
  * mip-mapped, and a 16-bit twiddled mip chain's bytes (from the 1x1 level up). */
-static const u16 g_small_vq_book[2][7] = {{0, 0, 0, 128, 128, 256, 1024}, {0, 0, 0, 128, 128, 512, 2048}};
-static const u16 g_small_vq_index[2][7] = {{0, 1, 4, 16, 64, 256, 1024}, {1, 2, 6, 22, 86, 342, 1366}};
+static const u16 g_small_vq_book[2][SMALL_VQ_CODES] = {{0, 0, 0, 128, 128, 256, 1024}, {0, 0, 0, 128, 128, 512, 2048}};
+static const u16 g_small_vq_index[2][SMALL_VQ_CODES] = {{0, 1, 4, 16, 64, 256, 1024}, {1, 2, 6, 22, 86, 342, 1366}};
 static const u32 g_mip16_bytes[EDGE_CODES] = {0, 0, 0, 172, 684, 2732, 10924, 43692, 174764, 699052, 2796204};
 
 static void *host(u32 addr) { return (void *)(uintptr_t)guest_fold(addr); }
 
-static void vram_undone(void *p, u32 size) { pvr_vram_written((u32)((u8 *)p - pvr_vram()), size); }
-
-/* The texture area: after the frame buffers, as large as the system configuration's texture memory. */
+/* Ninja and Kamui share all VRAM after the frame buffers. The configured texture size is not a heap limit. */
 static void init(void)
 {
     const K1SysConfig *c = k1_config();
     u32 count = c && c->frame_buffer_count ? c->frame_buffer_count : 2u;
-    u32 base = (count * FRAME_BUFFER_BYTES + 0xffffu) & ~0xffffu, size = c ? k1_texture_bytes(c) : 0u;
-    if (!size || size > PVRX_VRAM_SIZE - base) size = PVRX_VRAM_SIZE - base;
-    port_extra_state(g_blocks, sizeof g_blocks);
-    port_extra_state(&g_block_count, sizeof g_block_count);
+    u32 base = PVRX_VRAM_SIZE;
+    if (count <= PVRX_VRAM_SIZE / FRAME_BUFFER_BYTES)
+        base = (count * FRAME_BUFFER_BYTES + 0xffffu) & ~0xffffu;
     g_blocks[0].at = base;
-    g_blocks[0].size = size;
+    g_blocks[0].size = PVRX_VRAM_SIZE - base;
     g_blocks[0].used = 0;
     g_block_count = 1;
 }
 
 static u32 alloc(u32 size)
 {
+    if (!size || size > PVRX_VRAM_SIZE) return 0;
     if (!g_block_count) init();
     size = (size + TEX_ALIGN - 1u) & ~(TEX_ALIGN - 1u);
     for (u32 i = 0; i < g_block_count; i++) {
@@ -130,10 +129,12 @@ static u32 mip_tail(u32 w, u32 h, u32 last)
     return t + (w == h ? last : w * h);
 }
 
+static int small_vq(const K1Surface *s) { return (s->surface_type & 0xffffu) == SURFACE_SMALL_VQ; }
+
 static u32 surface_bytes(const K1Surface *s)
 {
     u32 w = s->width, h = s->height, mip = s->flags & FLAG_MIPMAP, t;
-    if (s->surface_type == SURFACE_SMALL_VQ) {
+    if (small_vq(s)) {
         t = (w / 2u) * (h / 2u) + (mip ? mip_tail(w / 2u, h / 2u, 2u) + 10u : 0u);
         return t + g_small_vq_book[mip != 0u][edge_code(w, h)];
     }
@@ -169,7 +170,7 @@ KMSTATUS kmCreateTextureSurface(KMSURFACEDESC *surface, s32 width, s32 height, u
     K1Surface *s = (K1Surface *)surface;
     u32 kind = textureType & 0xff00u, fmt = textureType & 0xffu, w = (u32)width, h = (u32)height, bytes, at;
     s32 status = K1_OK;
-    s->surface_type = kind == 0x1000u || kind == 0x1100u ? SURFACE_SMALL_VQ : SURFACE_TEXTURE;
+    s->surface_type = (textureType << 16) | (kind == 0x1000u || kind == 0x1100u ? SURFACE_SMALL_VQ : SURFACE_TEXTURE);
     s->bit_depth = 1u; /* 16-bit texels (Kamui gives palettized ones 3 under an ARGB8888 palette; nothing reads it) */
     if (kind >= 0x0500u && kind <= 0x0800u)
         s->pixel_format = kind <= 0x0600u ? FORMAT_PAL4 : FORMAT_PAL8;
@@ -179,7 +180,7 @@ KMSTATUS kmCreateTextureSurface(KMSURFACEDESC *surface, s32 width, s32 height, u
         status = K1_INVALID;
     s->width = w;
     s->height = h;
-    if (!edge_ok(w) || !edge_ok(h)) status = K1_INVALID;
+    if (!edge_ok(w) || !edge_ok(h) || (small_vq(s) && edge_code(w, h) >= SMALL_VQ_CODES)) status = K1_INVALID;
     if (w != h && kind != 0x0900u && kind != 0x0b00u && kind != 0x0d00u && kind != 0x0500u && kind != 0x0700u)
         status = K1_INVALID; /* only rectangles, stride textures and plain palettized ones may be oblong */
     s->flags = 0;
@@ -193,12 +194,12 @@ KMSTATUS kmCreateTextureSurface(KMSURFACEDESC *surface, s32 width, s32 height, u
     case 0x0b00u: s->flags = FLAG_STRIDE; break;
     default: break; /* 0x0900 rectangle */
     }
-    s->size = surface_bytes(s);
     if (status != K1_OK) {
         pvr_todo("kamui1: kmCreateTextureSurface %ux%u type %04x refused", w, h, textureType);
         return status;
     }
-    if (s->surface_type == SURFACE_SMALL_VQ) {
+    s->size = surface_bytes(s);
+    if (small_vq(s)) {
         u32 mip = (s->flags & FLAG_MIPMAP) != 0u;
         bytes = VQ_CODEBOOK + g_small_vq_index[mip][edge_code(w, h)] + (mip ? 10u : 0u);
     } else {
@@ -214,10 +215,15 @@ KMSTATUS kmCreateTextureSurface(KMSURFACEDESC *surface, s32 width, s32 height, u
     return K1_OK;
 }
 
+/* Ninja uploads directly to the descriptor's VRAM address and releases it through kmFreeTexture. */
+KMSTATUS njCreateTextureSurface(KMSURFACEDESC *surface, s32 width, s32 height, u32 textureType)
+{
+    return kmCreateTextureSurface(surface, width, height, textureType);
+}
+
 static void load(u32 at, const void *data, u32 size)
 {
-    if (at + size > PVRX_VRAM_SIZE) return;
-    port_extra_undo(pvr_vram() + at, size, vram_undone);
+    if (at >= PVRX_VRAM_SIZE || size > PVRX_VRAM_SIZE - at) return;
     memmove(pvr_vram() + at, data, size);
     pvr_vram_written(at, size);
 }
@@ -228,10 +234,11 @@ KMSTATUS kmLoadTexture(KMSURFACEDESC *surface, const u32 *texture, s32 bAutoMipM
     const K1Surface *s = (const K1Surface *)surface;
     const u8 *src = texture ? host((u32)(uintptr_t)texture) : NULL;
     if (bAutoMipMap == 1 || bDither == 1) return K1_INVALID;
-    if (!src || !s->surface) return K1_ERROR;
+    if (!src || !s->surface || s->surface >= PVRX_VRAM_SIZE) return K1_ERROR;
     k1_note_upload(s->surface, s->size, s->pixel_format);
-    if (s->surface_type == SURFACE_SMALL_VQ) {
+    if (small_vq(s)) {
         u32 mip = (s->flags & FLAG_MIPMAP) != 0u, code = edge_code(s->width, s->width);
+        if (code >= SMALL_VQ_CODES) return K1_INVALID;
         u32 book = g_small_vq_book[mip][code];
         load(s->surface, src, book);
         load(s->surface + VQ_CODEBOOK, src + book, g_small_vq_index[mip][code] + (mip ? 10u : 0u));

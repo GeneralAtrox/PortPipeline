@@ -24,7 +24,6 @@ static u32 g_bins[BINS + 1], g_frames, g_hashes;
 static double g_cost_max, g_hash_ms, g_hash_max;
 
 int sat_net_on(void) { return S.on || sat_net_remote(); }
-long long sat_net_next(void) { return g_freq.QuadPart ? g_last + g_freq.QuadPart / sat_sys_hz() : 0; }
 u32 sat_net_get32(const u8 *p) { return (u32)p[0] | (u32)p[1] << 8 | (u32)p[2] << 16 | (u32)p[3] << 24; }
 void sat_net_put32(u8 *p, u32 v) { p[0] = (u8)v, p[1] = (u8)(v >> 8), p[2] = (u8)(v >> 16), p[3] = (u8)(v >> 24); }
 static LONGLONG now(void)
@@ -55,7 +54,7 @@ static u64 ram_hash(void *ctx, u32 f)
     return h;
 }
 
-/* a frame waits for the other copy: the window, then an in-between frame that is due or a slice of the wait */
+/* Service the window and wait briefly for the peer. */
 static void idle(void *ctx, NpWaitFor what, u32 waited_ms)
 {
     (void)ctx;

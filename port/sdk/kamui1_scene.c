@@ -20,7 +20,9 @@
 #include "game.h"
 #include "platform.h"
 #include "port.h"
+#include "dc_rate.h"
 #include "kamui1.h"
+#include "pvr_rtt.h"
 #include "lockstep.h"
 
 #define HEAD_TABLE 0u   /* head words: the write pointer of each list */
@@ -233,7 +235,7 @@ KMSTATUS kmSetUserClipping(KMVERTEXBUFFDESC *bufferDesc, s32 listType, s32 xMin,
 }
 
 /* Draws every list from its start to its write pointer, then rewinds the pointers. */
-KMSTATUS kmRender(void)
+static KMSTATUS submit(const PvrTarget *target)
 {
     PvrPass pass;
     if (!g_head) return K1_ERROR;
@@ -267,23 +269,45 @@ KMSTATUS kmRender(void)
         pvr_set_palette(0, (const u32 *)(uintptr_t)&regs[K1_PAL_RAM], K1_PAL_ENTRIES);
     }
     hw_check_scene(&pass, 1u);
-    pvr_render_buffered(&pass, g_late, late);
+    /* Late uploads only decide whether display scanout may repeat. A texture write
+     * must execute even for identical lists. Both submissions consume the snapshot. */
+    int ok = 1;
+    if (target) ok = pvr_render_texture(&pass, target);
+    else pvr_render_buffered(&pass, g_late, late);
     g_late_count = 0;
     hw_check_rendered(&pass, 1u);
-    if (k1_render_done) k1_render_done();
-    return K1_OK;
+    if (ok && k1_render_done) k1_render_done();
+    return ok ? K1_OK : K1_ERROR;
+}
+
+KMSTATUS kmRender(void) { return submit(NULL); }
+
+/* Kamui 1 accepts a linear 16-bit texture. Its TCW format numbers differ from
+ * FB_W_CTRL: 1555 is write mode 3. A stride texture uses TEXT_CONTROL in 32s. */
+KMSTATUS kmRenderTexture(KMSURFACEDESC *surface)
+{
+    const K1Surface *s = (const K1Surface *)surface;
+    volatile u32 *regs = guest_hw_regs();
+    if (!s || s->bit_depth != 1u || (s->flags & (1u | 4u | 8u | 32u)) ||
+        !s->width || !s->height || s->width > 1024u || s->height > 1024u) return K1_ERROR;
+    u32 fmt = (s->pixel_format >> 27) & 7u;
+    if (fmt > 2u) return K1_ERROR;
+    u32 stride = (s->flags & 16u) && regs ? (regs[K1_TEXT_CTRL] & 31u) * 32u : 0u;
+    u32 ctrl = (regs ? regs[0x8048u / 4u] & ~7u : 0u) | (fmt ? fmt : 3u);
+    PvrTarget t = {PVR_FB_TEXTURE | s->surface, ctrl, (stride ? stride : s->width) * 2u,
+                   0, 0, s->width - 1u, s->height - 1u};
+    pvr_target_clip(&t);
+    if (!pvr_target_valid(&t)) return K1_ERROR;
+    return submit(&t);
 }
 
 /* Shows the frame once the vsync count of vertical blanks has passed since the last flip. A game loop that waits for
  * the vertical blank itself and then renders and flips has already waited that blank, so a count of 1 flips at once
  * and the loop runs at 60 Hz, as on the console (a forced extra blank halved it and dropped one-blank pad edges); a
- * second flip in the same blank still waits for the next one. With --present interp (--interp-scene) the frame is
- * counted at once and held: the wait for the next vertical blank, the game's own, draws in-between frames and then
- * shows it if it drew none (runtime/frame_extra.c, port_extra_flip). */
+ * second flip in the same blank still waits for the next one. */
 KMSTATUS kmFlipFrameBuffer(void)
 {
-    u32 target = g_last_flip + g_wait_vsync;
-    port_extra_land(); /* a frame held for in-between frames that no wait has landed */
+    u32 wait = dc_rate_flip(g_wait_vsync), target = g_last_flip + wait; /* the count, unless a tick rate is set (dc_rate.h) */
     while ((s32)(port_vblank_count() - target) < 0) {
         /* Kamui calls the wait-vsync callback for as long as it waits: a movie library decodes in it, on its own
          * thread, and its vertical-blank handler brings this one back (guest_ctx.c) after a blank passed there. */
@@ -291,14 +315,16 @@ KMSTATUS kmFlipFrameBuffer(void)
         if (k1_wait_vsync) k1_wait_vsync();
         if (port_vblank_count() == blank) port_wait_vblank();
     }
+    dc_rate_space();
     g_last_flip = port_vblank_count();
-    if (!port_extra_flip(g_wait_vsync)) gfx_present();
+    gfx_present();
     return K1_OK;
 }
 
 KMSTATUS kmSetWaitVsyncCount(s32 count)
 {
     g_wait_vsync = count > 0 ? (u32)count : 1u;
+    dc_rate_count(g_wait_vsync);
     return K1_OK;
 }
 

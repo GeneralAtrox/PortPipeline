@@ -138,10 +138,7 @@ static int krnl2_call(const XbImp *imp, const TcArgs *a, u64 *r3)
         kevent_init((u32)a->r[0]);
         return 1;
     case 136: {   /* KeReleaseSemaphore(semaphore, increment, count, wait): the previous count */
-        LONG before = 0;
-        WS_SIGNAL(kevent_of((u32)a->r[0]));
-        ReleaseSemaphore(kevent_of((u32)a->r[0]), (LONG)(u32)a->r[2], &before);
-        *r3 = (u32)before;
+        *r3 = (u32)kevent_signal(kevent_entry((u32)a->r[0]), (LONG)(u32)a->r[2]);
         return 1;
     }
     case 213:     /* NtCreateSemaphore(HANDLE *out, attributes, count, limit) */

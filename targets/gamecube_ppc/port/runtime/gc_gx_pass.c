@@ -21,8 +21,7 @@
 
 static GxPacket s_packet[PACKETS];
 static u32 s_packets, s_set[SETS][GX_TEV_CB_WORDS], s_sets, s_serial, s_count;
-static GxVtx *s_vtx, *s_mid;
-static int s_has_mid;
+static GxVtx *s_vtx;
 static ID3D11Buffer *s_cb;
 static ID3D11DeviceContext1 *s_ctx1; /* set if constants can be bound by offset */
 static u64 s_passes, s_drawn;
@@ -36,26 +35,24 @@ static GxVtx *room(GxVtx **at)
     return *at;
 }
 
-void gx_pass_add(const GxPacket *p, const u32 *words, u32 serial, const GxVtx *v, const GxVtx *between)
+void gx_pass_add(const GxPacket *p, const u32 *words, u32 serial, const GxVtx *v)
 {
     GxPacket *k = &s_packet[s_packets];
-    if (s_packets == PACKETS || s_count + p->count > ROOM) gc_stop("gx_pass", "a display draw was added to a full pass", s_packets);
+    if (s_packets == PACKETS || (v && s_count + p->count > ROOM)) gc_stop("gx_pass", "a display draw was added to a full pass", s_packets);
     if (!s_sets || serial != s_serial) {
         if (s_sets == SETS) gc_stop("gx_pass", "a display draw was added to a full pass", s_sets);
         memcpy(s_set[s_sets++], words, sizeof s_set[0]);
         s_serial = serial;
     }
     *k = *p;
-    k->first = s_count, k->words = s_sets - 1u;
+    k->words = s_sets - 1u;
     for (u32 i = 0; i < 8; i++)
         if (k->state.srv[i]) ID3D11ShaderResourceView_AddRef(k->state.srv[i]);
-    memcpy(room(&s_vtx) + s_count, v, p->count * sizeof *v);
-    if (between) {
-        memcpy(room(&s_mid) + s_count, between, p->count * sizeof *v);
-        s_has_mid = 1;
-    }
-    s_count += p->count;
     s_packets++;
+    if (!v) return;
+    k->first = s_count;
+    memcpy(room(&s_vtx) + s_count, v, p->count * sizeof *v);
+    s_count += p->count;
 }
 
 void gx_pass_drop(void)
@@ -64,7 +61,6 @@ void gx_pass_drop(void)
         for (u32 i = 0; i < 8; i++)
             if (s_packet[p].state.srv[i]) ID3D11ShaderResourceView_Release(s_packet[p].state.srv[i]);
     s_packets = s_sets = s_count = 0;
-    s_has_mid = 0;
 }
 
 static int buffers(void)
@@ -101,25 +97,27 @@ static void bind_set(u32 set)
     } else upload_sets(set, 1);
 }
 
-static void replay(const GxVtx *vertices, int between)
+static void replay(const GxVtx *vertices)
 {
     ID3D11DeviceContext *c = g_gfx.ctx;
     ID3D11RenderTargetView *bound = NULL;
     ID3D11ShaderResourceView *seen[8] = {0}, *views[8];
     const GxPacket *was = NULL;
-    GxVtx *dst = gx_submit_map(s_count);
-    if (!dst) return;
-    memcpy(dst, vertices, s_count * sizeof *dst);
-    gx_submit_unmap();
-    u32 base = gx_submit_take(s_count);
+    u32 base = 0;
+    if (s_count) {
+        GxVtx *dst = gx_submit_map(s_count);
+        if (!dst) return;
+        memcpy(dst, vertices, s_count * sizeof *dst);
+        gx_submit_unmap();
+        base = gx_submit_take(s_count);
+    }
     for (u32 i = 0; i < s_packets; i++) {
         const GxPacket *p = &s_packet[i];
         const GxPipeline *s = &p->state, *w = was ? &was->state : NULL;
         ID3D11DepthStencilView *depth;
-        ID3D11RenderTargetView *target = gx_display_target(p->logic, between, &depth);
+        ID3D11RenderTargetView *target = gx_display_target(p->logic, &depth);
         if (!target) continue;
         memcpy(views, s->srv, sizeof views);
-        if (between && p->mirrors) gx_between_views(p, views);
         if (target != bound) ID3D11DeviceContext_OMSetRenderTargets(c, 1, &target, depth), bound = target;
         if (!w || s->blend != w->blend || memcmp(s->factor, w->factor, sizeof s->factor))
             ID3D11DeviceContext_OMSetBlendState(c, s->blend, s->factor, 0xFFFFFFFFu);
@@ -131,7 +129,9 @@ static void replay(const GxVtx *vertices, int between)
         if (!w || memcmp(&p->view, &was->view, sizeof p->view)) ID3D11DeviceContext_RSSetViewports(c, 1, &p->view);
         if (!w || memcmp(&p->box, &was->box, sizeof p->box)) ID3D11DeviceContext_RSSetScissorRects(c, 1, &p->box);
         if (!w || p->words != was->words) bind_set(p->words);
-        ID3D11DeviceContext_Draw(c, p->count, base + p->first);
+        gx_submit_input(p->xf ? GX_INPUT_XF_DISPLAY : GX_INPUT_CPU);
+        if (p->xf) ID3D11DeviceContext_DrawIndexed(c, p->count, p->first, (INT)p->vertex);
+        else ID3D11DeviceContext_Draw(c, p->count, base + p->first);
         was = p;
         s_drawn++;
     }
@@ -141,11 +141,10 @@ void gx_pass_flush(void)
 {
     if (!s_packets) return;
     if (buffers()) {
-        gx_submit_input();
+        gx_submit_input(GX_INPUT_NONE);
         if (s_ctx1) upload_sets(0, s_sets);
         else ID3D11DeviceContext_PSSetConstantBuffers(g_gfx.ctx, 0, 1, &s_cb);
-        replay(s_vtx, 0);
-        if (s_has_mid) replay(s_mid, 1);
+        replay(s_vtx);
         s_passes++;
     }
     gx_pass_drop();

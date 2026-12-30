@@ -8,6 +8,7 @@ import pathlib
 import sys
 
 import read_first
+import xb_closure
 import xb_join
 import xb_leaf
 import x360_check
@@ -219,6 +220,18 @@ class Translation:
         return written, failed
 
     # ---------------------------------------------------------------------------------------------- tables
+    def dispatch_inputs(self, partial=False):
+        self.open()
+        have = self.have()
+        self.include_kept(have)
+        imports = [i for i in self.ws.imports if i.get("thunk")]
+        # Incremental translation and bringup deliberately grow an incomplete
+        # table. A build or standalone table export must be closed before shaders.
+        if not partial:
+            xb_closure.validate(self.gen, have, {i["thunk"] for i in imports}, self.replaced, self.wsdir,
+                                self.out / "cache/direct_calls.json", getattr(self.ws, "catalog", None))
+        return have, imports
+
     def include_kept(self, have):
         # An incremental build can reopen library ranges without changing the
         # return analysis. Populate those dispatch slots before publishing the table.
@@ -226,7 +239,12 @@ class Translation:
             from bisect import bisect_left
             starts = sorted(self.ws.bodies)
             for lo, hi in self.kept_ranges:
-                for addr in starts[bisect_left(starts, lo):bisect_left(starts, hi)]:
+                selected = starts[bisect_left(starts, lo):bisect_left(starts, hi)]
+                # A one-instruction selection can also name an off-catalog
+                # leaf or mid-entry. translate() verifies the body as for want().
+                if not selected and hi == lo + 4:
+                    selected = [lo]
+                for addr in selected:
                     if addr in have or self.replaced(addr):
                         continue
                     why = self.translate(addr)

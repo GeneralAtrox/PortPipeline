@@ -149,6 +149,9 @@ class Branches:
                         if getattr(fold_p0, "ce", 0) and fold_p0(x & 0x00FFFFFF) == x and x & 0x00FFFFFF != x:
                             # a Windows CE table holds the window form (0x000xxxxx): it is the same code
                             L.append(f"case {h(x & 0x00FFFFFF)}: goto {self.label(x)};")
+                        elif a in self.__dict__.get("p0_tables", ()):
+                            # the table's words are in the P0 mirror (0x0c...): the same code
+                            L.append(f"case {h(x & 0x1FFFFFFF)}: goto {self.label(x)};")
                 L.append("default: break;")
                 L.append("}")
             if o == "jmp":

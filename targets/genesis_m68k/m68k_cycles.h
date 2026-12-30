@@ -57,7 +57,8 @@ static inline int m68k_extra_clocks(unsigned op)
         if (f >= 4 && f != 7 && m < 2) return m ? 2 : sz == 2 ? 4 : 0;
         break;
     case 11:
-        return cost + (sz == 3 || f == 2 || (f == 6 && !m) ? 2 : 0);
+        if (f == 6 && !m) return 4; /* EOR.L Dn,Dn: 8 including fetch (table 8-4) */
+        return cost + (sz == 3 || f == 2 ? 2 : 0);
     case 14:
         return sz == 3 ? cost : sz == 2 ? 4 : 2;
     default: return 0;

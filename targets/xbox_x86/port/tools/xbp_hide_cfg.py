@@ -16,9 +16,13 @@ One row per page method (this in ECX). The first control is at [[this + form] + 
 Follow next until the vtable and id match. Each following child must point back to
 the item at offset parent. Without the key there are no hooks.
 
+With native C on (xbp_native_c.py) nothing is hooked: the row's hook address is 0 and the translated method itself
+calls xbp_menu_hide_now before each of its returns (sources).
+
 Nearest existing: xbp_rate_cfg.py generates a separate table for the tick-rate hooks.
 """
 import json
+import re
 
 
 def _word(item, key):
@@ -32,7 +36,7 @@ def _word(item, key):
     return v
 
 
-def c_lines(gj):
+def c_lines(gj, compiled=False):
     """C definitions for tables.c, including an empty table for unconfigured titles."""
     rows, methods = [], set()
     items = gj.get("hidden_menu_items", [])
@@ -43,6 +47,7 @@ def c_lines(gj):
         if not vals[0] or vals[0] in methods or not vals[4] or not vals[7]:
             raise SystemExit("game.json hidden_menu_items: need a unique method, class and nonzero flags_off")
         methods.add(vals[0])
+        vals[0] = 0 if compiled else vals[0]
         follow = _word(h, "follow") if "follow" in h else 0
         if follow > 16:  # XBP_HIDE_MAX_CHILDREN
             raise SystemExit("game.json hidden_menu_items: at most 16 children")
@@ -51,3 +56,31 @@ def c_lines(gj):
         rows.append("{" + ", ".join(f"0x{v:x}u" for v in vals) + ", " + why + "}")
     return ['#include "xbp_menu_hide.h"', "const XbpHiddenItem xbp_hidden_items[] = {" + ", ".join(rows + ["{0}"]) + "};",
             f"const u32 xbp_hidden_items_n = {len(rows)}u;", ""]
+
+
+def sources(tx_c, gj, variant):
+    """The units with the call compiled into each named method. A unit that no longer needs it goes back to its plain text."""
+    out, items = variant / "hide", gj.get("hidden_menu_items", [])
+    rows = {f"{_word(h, 'fn'):08x}.c": i for i, h in enumerate(items)}
+    if missing := set(rows) - {s.name for s in tx_c}:
+        raise SystemExit(f"game.json hidden_menu_items: not a translated function: {sorted(missing)}")
+    for old in out.glob("*.c") if out.is_dir() else ():
+        if old.name not in rows:
+            old.unlink()
+            (variant / "obj" / f"{old.stem}.obj").unlink(missing_ok=True)
+    result = []
+    for source in tx_c:
+        if source.name in rows:
+            text, call = source.read_text(encoding="utf-8"), f"xbp_menu_hide_now({rows[source.name]}u, xbp_page);"
+            head, body = text.split("    XB_ENTER(c);\n", 1)
+            end = body.rindex("}")
+            falls = not re.search(r"return;[^\n]*\n$", body[:end])
+            body = re.sub(r"\breturn;", call + " return;", body[:end]) + (f"    {call}\n" if falls else "") + body[end:]
+            text = ("#include \"xb_rt.h\"\nvoid xbp_menu_hide_now(u32 row, u32 page);\n" + head +
+                    "    const u32 xbp_page = c->ecx;\n    XB_ENTER(c);\n" + body)
+            out.mkdir(parents=True, exist_ok=True)
+            source = out / source.name
+            if not source.exists() or source.read_text(encoding="utf-8") != text:
+                source.write_text(text, encoding="utf-8")
+        result.append(source)
+    return result

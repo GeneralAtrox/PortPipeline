@@ -32,6 +32,29 @@ static u32 offset_of(const CONTEXT *c)
     return 0xffffffffu;
 }
 
+static void exe_range(void)
+{
+    s_base = (uintptr_t)GetModuleHandleW(NULL);
+    s_size = ((const IMAGE_NT_HEADERS *)(s_base + (uintptr_t)((const IMAGE_DOS_HEADER *)s_base)->e_lfanew))->OptionalHeader.SizeOfImage;
+}
+
+/* Where another host thread is now, as offset_of says it, for the stall report (xb_serial_watch.h) */
+u32 xb_exe_offset(unsigned long tid)
+{
+    HANDLE h = OpenThread(THREAD_SUSPEND_RESUME | THREAD_GET_CONTEXT, FALSE, tid);
+    CONTEXT c;
+    u32 off = 0xffffffffu;
+    if (!h) return off;
+    exe_range();
+    c.ContextFlags = CONTEXT_CONTROL;
+    if (SuspendThread(h) != (DWORD)-1) {
+        if (GetThreadContext(h, &c)) off = offset_of(&c);
+        ResumeThread(h);
+    }
+    CloseHandle(h);
+    return off;
+}
+
 static DWORD WINAPI profiler(LPVOID p)
 {
     DWORD ms = (DWORD)(UINT_PTR)p / 1000u;
@@ -62,11 +85,8 @@ static DWORD WINAPI profiler(LPVOID p)
 void xb_prof_start(void)
 {
     const char *e = getenv("XB_PROF");
-    const IMAGE_DOS_HEADER *dos;
     if (!e || atoi(e) <= 0) return;
-    s_base = (uintptr_t)GetModuleHandleW(NULL);
-    dos = (const IMAGE_DOS_HEADER *)s_base;
-    s_size = ((const IMAGE_NT_HEADERS *)(s_base + (uintptr_t)dos->e_lfanew))->OptionalHeader.SizeOfImage;
+    exe_range();
     s_rec = (ProfRec *)VirtualAlloc(NULL, PROF_MAX * sizeof *s_rec, MEM_RESERVE | MEM_COMMIT, PAGE_READWRITE);
     if (!s_rec) return;
     port_log("prof: every %d us, exe base %llx size %llx, written to %s.prof at the end\n", atoi(e), (unsigned long long)s_base,
@@ -74,8 +94,15 @@ void xb_prof_start(void)
     CreateThread(NULL, 0, profiler, (LPVOID)(UINT_PTR)atoi(e), 0, NULL);
 }
 
+#ifdef XB_PGO_GEN
+extern int __llvm_profile_write_file(void);
+#endif
 void xb_prof_write(void)
 {
+#ifdef XB_PGO_GEN
+    /* port_exit calls ExitProcess, which bypasses the CRT atexit handler. */
+    if (__llvm_profile_write_file()) port_log("PGO: could not write the raw profile\n");
+#endif
     FILE *f = NULL;
     char p[540];
     LONG n = s_n < (LONG)PROF_MAX ? s_n : (LONG)PROF_MAX;

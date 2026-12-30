@@ -159,7 +159,15 @@ typedef struct NpConfig {
     /* Optional in-place reply to a nonce-matched PG2 metadata query.
      * Runs on the UDP worker. Must not call back into netplay. */
     int (*probe_reply)(void *payload, int bytes);
+    /* Zero inherits the host's simulation rate and compiled manifest.
+     * Adapters with their own rate selector may supply the effective rate.
+     * Presentation is local and deliberately absent from room identity. */
+    uint32_t sim_hz;
+    uint8_t native_c_digest[NET_DIGEST];
 } NpConfig;
+
+/* Shared by room discovery and the direct-join identity handshake. */
+int np_code_digest(const NpConfig *cfg, uint8_t out[NET_DIGEST]);
 
 /* A session: hosting on cfg->port, or joining cfg->join. NULL when the network did not start (logged) */
 NpSession *np_start(const NpGame *game, const NpConfig *cfg);

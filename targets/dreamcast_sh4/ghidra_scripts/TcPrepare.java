@@ -1,5 +1,4 @@
 // Prepares one function for decompilation: work packet, test vectors and oracle results.
-//
 // Script args:
 //   0 function address (hex)      1 packet dir       2 harness dir
 //   3 dev vector count            4 hidden vector count

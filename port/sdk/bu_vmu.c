@@ -16,16 +16,16 @@
  * over the whole image taken with its own field 0, the data size), the icon palette at 0x60, the icons (512 bytes
  * each), the eye-catch, then the game's data; the image is a whole number of 512-byte blocks.
  *
- * Needs from the game's headers (game.h): BUS_TIME, BUS_FILEINFO, BUS_DISKINFO and BUS_BACKUPFILEHEADER as the
- * game's names for the SDK's records (written here by the SDK's offsets; the file header's fields as sg_bup.h names
- * them, vmsComment .. saveSize), SdkProc, and the function names below as the game's registry has them. List
- * vmu_flash with this module in game.json "sdk". */
+ * Use types.h for the game's BUS_* records and SdkProc. The guest CRT in game.h conflicts with host save tracing.
+ * List vmu_flash with this module in game.json "sdk". */
+#include <string.h>
+#include "save_trace.h"
 #include "port_config.h"
-#include "game.h"
+#include "types.h"
 #include "dc_vmu.h"
 #include "vmu_flash.h"
 #include "port.h"
-
+#include "dc_rewind_region.h" /* dc_vmu.h normally selects this via GAME_H */
 #define DRIVES 8
 #define ERR_OK 0
 #define ERR_BUSY (-1)
@@ -204,6 +204,8 @@ s32 buSaveFile(s32 drive, const char *fileName, const void *buffer, u32 blocks, 
         int r = vmfs_save(c->image, fileName, (const u8 *)buffer, blocks, (const u8 *)time, (u8)(flag & FLAG_COPY_MASK));
         status = r == VMFS_OK ? ERR_OK : r == VMFS_GAME ? ERR_EXECFILE_EXIST : ERR_DISK_FULL;
     }
+    if (status == ERR_OK) SAVE_TRACE("dreamcast", "write", fileName, 12, (u32)(uintptr_t)buffer,
+        0, blocks * 512u, "\"drive\":%d,\"blocks\":%u", drive, blocks);
     return request(drive, OP_SAVEFILE, fileName, status, status == ERR_OK ? blocks : 0, 1);
 }
 
@@ -219,6 +221,8 @@ s32 buLoadFile(s32 drive, const char *fileName, void *buffer, u32 blocks)
         status = i < 0 ? ERR_FILE_NOT_FOUND : ERR_OK;
         if (i >= 0) moved = vmfs_load(c->image, (u32)i, (u8 *)buffer, blocks);
     }
+    if (status == ERR_OK) SAVE_TRACE("dreamcast", "read", fileName, 12, (u32)(uintptr_t)buffer,
+        0, moved * 512u, "\"drive\":%d,\"blocks\":%u", drive, moved);
     return request(drive, OP_LOADFILE, fileName, status, moved, 0);
 }
 
@@ -261,6 +265,8 @@ s32 buLoadFileEx(s32 drive, const char *fileName, void *buffer, u32 start, u32 b
         status = i < 0 ? ERR_FILE_NOT_FOUND : ERR_OK;
         if (i >= 0) moved = vmfs_load_from(c->image, (u32)i, (u8 *)buffer, start, blocks);
     }
+    if (status == ERR_OK) SAVE_TRACE("dreamcast", "read", fileName, 12, (u32)(uintptr_t)buffer,
+        start * 512u, moved * 512u, "\"drive\":%d,\"blocks\":%u", drive, moved);
     return request(drive, OP_LOADFILEEX, fileName, status, moved, 0);
 }
 

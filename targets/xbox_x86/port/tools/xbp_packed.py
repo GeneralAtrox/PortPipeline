@@ -4,6 +4,7 @@ Accept only exact bodies. Every memory expression used twice must consist
 solely of guest integer locals and immediates, without calls or increments.
 """
 import re
+import xbp_xmm
 
 _ADDRESS = r"(?:e(?:[abcd]x|[sb]p|[sd]i)(?: \+ 0x[0-9a-f]+u)?|0x[0-9a-f]+u)"
 _PACKED = re.compile(r"^(    /\* [0-9a-f]{8} (movaps|movups|mulps|addps|subps|divps) \*/ )\{ (.+) \}$", re.M)
@@ -129,6 +130,7 @@ def rewrite(text):
         if result != text:
             text = result
             text = '#include "xbp_x87_pair.h"\n' + text
+    text = xbp_xmm.rewrite(text)
     if "c->xmm[" in text:
         result = _PACKED.sub(packed, text)
         if result != text:

@@ -54,11 +54,6 @@ void pvr_pack_hint(u32 tcw, u32 w, u32 h, u32 stride);
 void pvr_pack_surface(u32 tcw, u32 w, u32 h);
 void pvr_pack_written(u32 offset, u32 size);
 
-/* pvr_parts.c, from the SDK: where each TA list's write position is kept (uncached addresses, PVRX_LISTS of them),
- * and the start of a scene (the parts of the one before are spent). */
-void pvr_parts_lists(const u32 *ptrs);
-void pvr_parts_scene(void);
-
 /* pvr_draw.c: draws a scene's passes into the frame target. Returns 0 when nothing could be drawn. */
 int pvr_render(const PvrPass *passes, u32 count);
 /* Uploads made with lists already in the SDK's buffers. */

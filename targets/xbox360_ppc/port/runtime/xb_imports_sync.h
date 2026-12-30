@@ -49,6 +49,7 @@ void xb_cs_waits_dump(void)
 #define HANDLE_BASE 0x7FFE2000u
 #define HANDLE_MAX 4096u
 static HANDLE s_handles[HANDLE_MAX];
+static u32 s_thread_pcr[HANDLE_MAX];
 static unsigned char s_handle_live[HANDLE_MAX];
 static SRWLOCK s_handle_lock = SRWLOCK_INIT;
 static volatile LONG s_handle_n;
@@ -96,6 +97,7 @@ static void handle_drop_source(u32 guest)
     if (guest < HANDLE_BASE || (guest & 3u) || n >= (u32)s_handle_n) return;
     AcquireSRWLockExclusive(&s_handle_lock);
     s_timer[n].next = 0;
+    s_thread_pcr[n] = 0;
     s_handles[n] = NULL;
     s_handle_live[n] = 0;
     ReleaseSRWLockExclusive(&s_handle_lock);
@@ -115,6 +117,7 @@ static u32 handle_close(u32 guest)
     live = s_handle_live[n];
     h = s_handles[n];
     s_timer[n].next = 0;
+    s_thread_pcr[n] = 0;
     s_handles[n] = NULL;
     s_handle_live[n] = 0;
     ReleaseSRWLockExclusive(&s_handle_lock);
@@ -340,7 +343,15 @@ static void spin_leave_guest(void)
 }
 
 /* In-place guest KEVENT (type 0 manual, 1 auto) or KSEMAPHORE (type 5). Recreated when re-initialised or recycled as another type. */
-typedef struct { HANDLE h; u32 type; } HostEvent;
+typedef struct FastWait { struct FastWait *next; volatile LONG ready; } FastWait;
+typedef struct {
+    HANDLE h;
+    u32 type;
+    SRWLOCK lock;
+    volatile LONG epoch;
+    FastWait *first, *last;
+} HostEvent;
+/* Tag the key because HostCs can have the same size on x64. */
 static SRWLOCK s_kevent_lock = SRWLOCK_INIT;
 
 static HANDLE kevent_make(u32 guest, u32 type)
@@ -352,7 +363,7 @@ static HANDLE kevent_make(u32 guest, u32 type)
 
 static void kevent_init(u32 guest)
 {
-    HostEvent *e = (HostEvent *)xb_host_object(guest, sizeof *e);
+    HostEvent *e = (HostEvent *)xb_host_object(0x4b45564e00000000ull | guest, sizeof *e);
     u32 type = rd8(guest);
     AcquireSRWLockExclusive(&s_kevent_lock);
     if (e->h) CloseHandle(e->h);
@@ -361,15 +372,15 @@ static void kevent_init(u32 guest)
     ReleaseSRWLockExclusive(&s_kevent_lock);
 }
 
-static HANDLE kevent_of(u32 guest)
+static HostEvent *kevent_entry(u32 guest)
 {
-    HostEvent *e = (HostEvent *)xb_host_object(guest, sizeof *e);
+    HostEvent *e = (HostEvent *)xb_host_object(0x4b45564e00000000ull | guest, sizeof *e);
     u32 type = rd8(guest);
     HANDLE h;
     AcquireSRWLockShared(&s_kevent_lock);
     h = (e->h && e->type == type) ? e->h : NULL;
     ReleaseSRWLockShared(&s_kevent_lock);
-    if (h) return h;
+    if (h) return e;
     AcquireSRWLockExclusive(&s_kevent_lock);
     type = rd8(guest);
     if (!e->h || e->type != type) {
@@ -377,23 +388,8 @@ static HANDLE kevent_of(u32 guest)
         e->type = type;
         e->h = kevent_make(guest, type);
     }
-    h = e->h;
     ReleaseSRWLockExclusive(&s_kevent_lock);
-    return h;
+    return e;
 }
 
-static u32 wait_host(HANDLE h, u32 timeout_p)
-{
-    DWORD ms = INFINITE, r;
-    LONG64 t0;
-    if (timeout_p) {
-        s64 t = (s64)rd64(timeout_p);
-        ms = t >= 0 ? 0 : (DWORD)((-t + 9999) / 10000);
-    }
-    t0 = ws_start();
-    if (ms) xb_wait_enter();
-    r = guest_wait(NULL, 1, &h, FALSE, ms);
-    if (ms) xb_wait_leave();
-    if (r != WAIT_TIMEOUT) ws_waited(t0, h, 0);
-    return r == WAIT_TIMEOUT ? 0x102u : 0u;
-}
+static HANDLE kevent_of(u32 guest) { return kevent_entry(guest)->h; }

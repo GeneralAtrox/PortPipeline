@@ -23,6 +23,19 @@ static u32 light_address(const LightState *state)
 static void sync_light_states(void)
 {
     if (!g_xd.ambient_guest) return;
+#if XBP_TRACK_RAM
+    static const u8 *last;
+    const u32 addr = light_address(light_states);
+    const u32 bytes = (123u - 92u + 1u) * 4u;
+    const u8 *table = xbp_low_ram(addr, bytes) ? xbp_ram(addr, bytes) : NULL;
+    if (table && table == last && !xbp_light_dirty) return;
+    last = table;
+    if (table) {
+        xbp_light_first = addr >> 12;
+        xbp_light_last = (addr + bytes - 1u) >> 12;
+        xbp_light_dirty = 0;
+    }
+#endif
     for (size_t i = 0; i < sizeof light_states / sizeof light_states[0]; i++) {
         const LightState *state = &light_states[i];
         u32 value = rd32(light_address(state));

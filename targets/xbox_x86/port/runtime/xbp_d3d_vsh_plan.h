@@ -16,7 +16,7 @@ typedef struct VpStep {
 } VpStep;
 
 typedef struct VpPlan {
-    u32 n, code[INSN_MAX][4], count, inputs, writes_size;
+    u32 n, code[INSN_MAX][4], count, inputs, writes_size, vc_hi;
     VpRefs out[13];
     VpStep steps[VP_VALUES];
 } VpPlan;
@@ -125,9 +125,19 @@ static void vp_compile(VpPlan *p, const XbpVsh *s)
     p->inputs = 0;
     for (u32 i = 2; i < VP_INPUTS; i++)
         if (live[i]) p->inputs |= 1u << ((i - 2) / 4);
+    /* Only live constant reads reach the generated shader. A relative read can address any register. */
+    p->vc_hi = 0;
     u32 kept = 0;
     for (u32 i = 0; i < p->count; i++)
-        if (live[p->steps[i].dest]) p->steps[kept++] = p->steps[i];
+        if (live[p->steps[i].dest]) {
+            const VpStep *step = &p->steps[i];
+            if (step->op == VP_CONSTANT) {
+                const u32 *ins = p->code[step->b.x[0]];
+                u32 high = F(3, 1, 1) ? 192u : F(1, 13, 8) + 1u;
+                if (high <= 192u && high > p->vc_hi) p->vc_hi = high;
+            }
+            p->steps[kept++] = *step;
+        }
     p->count = kept;
 }
 

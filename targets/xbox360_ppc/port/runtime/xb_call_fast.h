@@ -41,7 +41,7 @@ u64 xb_tc_call_slot(unsigned slot, const TcArgs *args)
 f64 xb_tc_callf_slot(unsigned slot, const TcArgs *args)
 {
     (void)xb_tc_call_slot(slot, args);
-    return s_last_f;
+    return xb_last_f;
 }
 
 /* A call the nativiser's vector_carry pass found cannot reach a vector register: the caller keeps its own copies. XB_VMX_CHECK=1 compares
@@ -60,11 +60,40 @@ u64 xb_tc_call_slot_nv(unsigned slot, const TcArgs *args)
 f64 xb_tc_callf_slot_nv(unsigned slot, const TcArgs *args)
 {
     (void)xb_tc_call_slot_nv(slot, args);
-    return s_last_f;
+    return xb_last_f;
 }
 
 f64 tc_callf(u32 target, const TcArgs *args)
 {
     (void)tc_call(target, args);
-    return s_last_f;
+    return xb_last_f;
+}
+/* First touch stays on the regular route, as do diagnostic and observable
+ * call edges. The translated leaf has no nonlocal exit or guest children. */
+int xb_leaf_ready(unsigned slot, XbThunk expected)
+{
+#ifdef PORT_LUA_MODS
+    (void)slot; (void)expected;
+    return 0;
+#else
+    if (s_call_fast != 1 || xb_padlog > 0 || g_perf_live || qa_watching ||
+        xb_suspends || xb_vmx_mode == 2 || !s_listed || !s_touched || !s_touched[slot]) return 0;
+    /* Startup diagnostics and table-only redirects can replace a thunk
+     * without removing the translated source from the build. */
+    if (xb_fn_table[slot].fn != expected) return 0;
+    u32 target = xb_fn_table[slot].addr;
+#ifdef XB_FLOW_CALLS
+    if (target >= XB_FLOW_LO && target <= XB_FLOW_HI) return 0;
+#endif
+#ifdef XB_XMA_SUBMIT
+    if (target == XB_XMA_SUBMIT) return 0;
+#ifdef XB_XMA_SUBMIT_FMOD
+    if (target == XB_XMA_SUBMIT_FMOD) return 0;
+#endif
+#endif
+    static const u64 empty_nv[18] = {0};
+    tc_nv = empty_nv;
+    s_trace[s_trace_n++ & 31] = target;
+    return 1;
+#endif
 }

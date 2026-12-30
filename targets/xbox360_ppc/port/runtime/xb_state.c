@@ -7,11 +7,9 @@
 #include "xb.h"
 #include "base.h"
 #include "xb_game.h"
-
 #ifndef XB_D3D_FETCH_OFFSET
 #define XB_D3D_FETCH_OFFSET 0x480u
 #endif
-
 #define SS_ROWS XB_SS_ROWS
 #define METHOD(cls, slot) (XB_XACT_BASE + (((u32)(cls) << 8 | (u32)(slot)) << 2))
 /* The render states' get table follows the two set tables (0x1D4 + 20 * 4): Too Human's 829a72a8 reads device[0x224 + state](device) and sets the
@@ -57,26 +55,26 @@ static u32 rs_slot(u32 i) { return i < 57u ? i : i == 57u ? 100u : i - 1u; }   /
 static u32 rs_slot(u32 i) { return i; }
 #endif
 #define GET 0x80u
-
 static u32 s_rs[XB_RS_COUNT], s_ss[XB_SAMPLERS][XB_SS_COUNT];
 static u8 s_rs_seen[XB_RS_COUNT], s_ss_seen[XB_SS_COUNT];
 static u32 s_blend_word;
 static int s_blend_packed;
+u32 xb_rs_epoch;
+volatile long xb_ss_dirty;
 /* What the game's getters see: the device's copy the library keeps, which every setter the game calls changes when it is called, kept or
  * not. A command buffer's setters are made again later on the render thread, where they change only what draws see (s_rs). With one
  * set for both, Too Human's 829a72a8, which sets a state only if the getter says it differs, would read the other buffer's replay */
 static u32 s_rs_cpu[XB_RS_COUNT], s_ss_cpu[XB_SAMPLERS][XB_SS_COUNT];
 static __declspec(thread) int t_replay;
-
 void xb_state_replaying(int on) { t_replay = on; }
-
+#if defined(XB_D3D_STATES_3529) || defined(XB_DEV_DEPTHCONTROL) || defined(XB_DEV_COLORMASK)
 static void dev_dirty(u32 dev, unsigned long long bits)
 {
     unsigned long long d = (unsigned long long)rd32(dev + 0x10) << 32 | rd32(dev + 0x14);
     d |= bits;
     wr32(dev + 0x10, (u32)(d >> 32)), wr32(dev + 0x14, (u32)d);
 }
-
+#endif
 #ifdef XB_D3D_STATES_3529
 static void blend_words_3529(u32 dev, u32 slot, u32 value)
 {
@@ -117,7 +115,6 @@ void xb_depth_surface(u32 dev, u32 surface)
     dev_dirty(dev, XB_DEV_DIRTY_DEPTH | 0x20000u);
 }
 #endif
-
 static void dev_words_set(u32 dev, u32 slot, u32 v)
 {
 #ifdef XB_DEV_DEPTHCONTROL
@@ -169,9 +166,7 @@ static void dev_words_set(u32 dev, u32 slot, u32 v)
     (void)dev, (void)slot, (void)v;
 #endif
 }
-
 static void dev_words(u32 slot, const TcArgs *a) { dev_words_set((u32)a->r[0], slot, (u32)a->r[1]); }
-
 /* The library's blend-enable setter (8274c238, render state 60) keeps the value in the top bit of device + 0x2e4c, and Too Human reads
  * that field itself: its 8299a790 saves it before a material's draw and sets blend enable back to it afterwards. Left at 0, every
  * material draw switched blending off for the next one and the text's glyphs drew as boxes. The kit's method keeps the bit as the
@@ -186,10 +181,10 @@ static void blend_bit(u32 slot, const TcArgs *a)
     if (slot == 15 && dev) wr32(dev + 0x2e4c, (rd32(dev + 0x2e4c) & 0x7fffffffu) | ((u32)a->r[1] & 1u) << 31);
 #endif
 }
-
 void xb_state_init(u32 device)
 {
     unsigned i, k;
+    xb_rs_epoch++, xb_ss_dirty = -1;
     s_blend_packed = 0;
     memset(s_rs, 0, sizeof s_rs), memset(s_rs_cpu, 0, sizeof s_rs_cpu); /* zero states absent from this SDK */
     for (i = 0; i < RS_N; i++) {
@@ -291,6 +286,7 @@ void xb_state_recorded(u32 target, u32 entry, const TcArgs *a)
 
 void xb_blend_packed(u32 value)
 {
+    if (!s_blend_packed || s_blend_word != value) xb_rs_epoch++;
     s_blend_word = value;
     s_blend_packed = 1;
 }
@@ -320,7 +316,10 @@ void xb_ss_set(unsigned sampler, unsigned slot, u32 value)
     if (sampler >= XB_SAMPLERS || slot >= XB_SS_COUNT) xb_stop("d3d_state", "a sampler state past the tables", sampler << 8 | slot);
     if (!s_ss_seen[slot]) port_log("d3d sampler state %u first set to %x\n", slot * 4, value);
     s_ss_seen[slot] = 1;
-    s_ss[sampler][slot] = value;
+    if (s_ss[sampler][slot] != value) {
+        s_ss[sampler][slot] = value;
+        _InterlockedOr(&xb_ss_dirty, (long)(1u << sampler));
+    }
     if (!t_replay) s_ss_cpu[sampler][slot] = value;
 }
 
@@ -388,6 +387,7 @@ int xb_state_call(u32 target, const TcArgs *a, u64 *r3)
         if (slot >= XB_RS_COUNT) xb_stop("d3d_state", "a render state past the table", slot);
         if (!s_rs_seen[slot]) port_log("d3d render state %u first set to %x\n", slot * 4, (u32)a->r[1]);
         s_rs_seen[slot] = 1;
+        if (s_blend_packed || s_rs[slot] != (u32)a->r[1]) xb_rs_epoch++;
         s_rs[slot] = (u32)a->r[1];
         /* A blend enable or separate-alpha setter regenerates the control word.
          * Individual factors and operations do so only while their state is active. */

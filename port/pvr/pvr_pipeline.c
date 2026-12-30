@@ -8,10 +8,44 @@
 #include "pvr_vs.h"
 #include "pvr_ps.h"
 
+/* A dynamic buffer of at least `bytes`, recreated larger when needed (this pipeline's vertex and batch buffers). */
+static int pvr_buffer_ensure(ID3D11Buffer **b, u32 *cap, u32 bytes, UINT bind, u32 stride)
+{
+    D3D11_BUFFER_DESC d;
+    u32 n = *cap ? *cap : 1u << 20;
+    if (*b && bytes <= *cap) return 1;
+    while (n < bytes) n *= 2u;
+    if (*b) ID3D11Buffer_Release(*b);
+    *b = NULL;
+    memset(&d, 0, sizeof d);
+    d.ByteWidth = n;
+    d.Usage = D3D11_USAGE_DYNAMIC;
+    d.BindFlags = bind;
+    d.CPUAccessFlags = D3D11_CPU_ACCESS_WRITE;
+    if (stride) {
+        d.MiscFlags = D3D11_RESOURCE_MISC_BUFFER_STRUCTURED;
+        d.StructureByteStride = stride;
+    }
+    if (FAILED(ID3D11Device_CreateBuffer(g_gfx.dev, &d, NULL, b))) return 0;
+    *cap = n;
+    return 1;
+}
+
+static int pvr_buffer_upload(ID3D11Buffer *b, const void *data, u32 bytes)
+{
+    D3D11_MAPPED_SUBRESOURCE m;
+    if (FAILED(ID3D11DeviceContext_Map(g_gfx.ctx, (ID3D11Resource *)b, 0, D3D11_MAP_WRITE_DISCARD, 0, &m))) return 0;
+    memmove(m.pData, data, bytes);
+    ID3D11DeviceContext_Unmap(g_gfx.ctx, (ID3D11Resource *)b, 0);
+    return 1;
+}
+
+
 #define PUNCH_REF 1.0f /* PT_ALPHA_REF 0xff: only opaque texels pass */
 
 typedef struct GpuBatch {
     u32 isp, tsp, tcw, flags;
+    f32 uv_lim[4]; /* lowest u, v and highest u, v sampled (pvr_uv_clamp.c) */
 } GpuBatch;
 
 typedef struct FrameConsts {
@@ -34,8 +68,9 @@ static u32 g_depth_w, g_depth_h;
 ID3D11ShaderResourceView **g_pvr_batch_srvs;
 static ID3D11ShaderResourceView **g_allocated_srv;
 static GpuBatch *g_gpu;
-static u32 g_srv_cap;
-static int g_vb_own;
+static u32 g_srv_cap, g_gpu_cap;
+static const PvrUvRun *g_runs; /* the scene's records of g_gpu */
+static u32 g_nrun;
 static const char *const k_timers[PVR_T_END - PVR_T_TEX] = {"pvr textures", "pvr batch and constant upload", "pvr vertex upload",
     "pvr clears", "pvr pipeline bind", "pvr batch states", "pvr draw calls", "pvr modifier volumes and autosort",
     "pvr wait for the graphics lock", "pvr ta log once"}; /* the PVR_T_* timers (pvr_int.h) */
@@ -75,6 +110,7 @@ static int init_pipeline(void)
 static int ensure_depth(void)
 {
     D3D11_TEXTURE2D_DESC d;
+    if (g_pvr_rtt) return g_pvr_dsv != NULL; /* private depth surface, display depth stays live */
     if (g_pvr_dsv && g_depth_w == g_gfx.draw_w && g_depth_h == g_gfx.draw_h) return 1;
     if (g_pvr_dsv) ID3D11DepthStencilView_Release(g_pvr_dsv);
     if (g_depth) ID3D11Texture2D_Release(g_depth);
@@ -97,32 +133,42 @@ static int ensure_depth(void)
     return 1;
 }
 
-/* Textures for every batch (decoded on first use), and the batch states the pixel shader reads. */
-static int prepare_batches(PvrScene *s, ID3D11ShaderResourceView **kept)
+/* Textures for every batch (decoded on first use), and the batch states the pixel shader reads: a record for each run of
+ * triangles with the same limits. */
+static int prepare_batches(PvrScene *s)
 {
     u32 n = s->nbatch ? s->nbatch : 1u;
     u64 t = perf_timer_begin();
     int ok;
     if (n > g_srv_cap) {
-        void *a = realloc(g_allocated_srv, n * sizeof *g_pvr_batch_srvs), *b;
+        void *a = realloc(g_allocated_srv, n * sizeof *g_pvr_batch_srvs);
         if (!a) return 0;
         g_allocated_srv = a;
-        b = realloc(g_gpu, n * sizeof *g_gpu);
-        if (!b) return 0;
-        g_gpu = b;
         g_srv_cap = n;
     }
     g_pvr_batch_srvs = g_allocated_srv;
-    memset(g_gpu, 0, sizeof *g_gpu);
     for (u32 i = 0; i < s->nbatch; i++) {
         const PvrBatch *bt = &s->batch[i];
-        g_pvr_batch_srvs[i] = kept ? kept[i] : bt->flags & PVR_BF_TEXTURE ? pvr_tex_get(bt->tcw, bt->tsp) : NULL;
+        g_pvr_batch_srvs[i] = bt->flags & PVR_BF_TEXTURE ? pvr_tex_get(bt->tcw, bt->tsp) : NULL;
+    }
+    if (!g_pvr_rtt) pvr_wide_scene(s);
+    g_runs = pvr_uv_runs(s, g_pvr_batch_srvs, &g_nrun);
+    n = g_nrun ? g_nrun : 1u;
+    if (n > g_gpu_cap) {
+        void *a = realloc(g_gpu, n * sizeof *g_gpu);
+        if (!a) return 0;
+        g_gpu = a;
+        g_gpu_cap = n;
+    }
+    memset(g_gpu, 0, sizeof *g_gpu);
+    for (u32 i = 0; i < g_nrun; i++) {
+        const PvrBatch *bt = &s->batch[g_runs[i].batch];
         g_gpu[i].isp = bt->isp;
         g_gpu[i].tsp = bt->tsp;
         g_gpu[i].tcw = bt->tcw;
-        g_gpu[i].flags = g_pvr_batch_srvs[i] ? bt->flags : bt->flags & ~PVR_BF_TEXTURE;
+        g_gpu[i].flags = g_pvr_batch_srvs[g_runs[i].batch] ? bt->flags : bt->flags & ~PVR_BF_TEXTURE;
+        memcpy(g_gpu[i].uv_lim, g_runs[i].lim, sizeof g_gpu[i].uv_lim);
     }
-    pvr_wide_scene(s);
     perf_timer_end(PVR_T_TEX, t);
     t = perf_timer_begin();
     if (g_bb_srv && n * sizeof(GpuBatch) > g_bb_cap) {
@@ -149,15 +195,15 @@ static f32 frame_consts(const PvrScene *s)
     FrameConsts c;
     u64 t;
     memset(&c, 0, sizeof c);
-    c.depth_scale = pvr_depth_scale(s->max_z, g_pvr_drawn->bg_xyz[0][2]);
-    c.fog_density = pvr_fog_density(g_pvr_drawn->fog_density);
+    c.depth_scale = pvr_depth_scale(s->max_z, g_pvr.bg_xyz[0][2]);
+    c.fog_density = pvr_fog_density(g_pvr.fog_density);
     c.punch_ref = PUNCH_REF - (1.0f / 1048576.0f);
-    c.shadow_alpha = g_pvr_drawn->shadow < 0 ? 0.0f : 1.0f - (f32)g_pvr_drawn->shadow / 256.0f;
-    pvr_argb_float(g_pvr_drawn->fog_color, c.fog_color);
-    pvr_argb_float(g_pvr_drawn->fog_vertex, c.fog_vertex);
-    pvr_argb_float(g_pvr_drawn->clamp_min, c.clamp_min);
-    pvr_argb_float(g_pvr_drawn->clamp_max, c.clamp_max);
-    for (u32 i = 0; i < 128u; i++) c.fog_table[i] = g_pvr_debug & PVR_DBG_NOFOG ? 0u : g_pvr_drawn->fog_table[i];
+    c.shadow_alpha = g_pvr.shadow < 0 ? 0.0f : 1.0f - (f32)g_pvr.shadow / 256.0f;
+    pvr_argb_float(g_pvr.fog_color, c.fog_color);
+    pvr_argb_float(g_pvr.fog_vertex, c.fog_vertex);
+    pvr_argb_float(g_pvr.clamp_min, c.clamp_min);
+    pvr_argb_float(g_pvr.clamp_max, c.clamp_max);
+    for (u32 i = 0; i < 128u; i++) c.fog_table[i] = g_pvr_debug & PVR_DBG_NOFOG ? 0u : g_pvr.fog_table[i];
     c.wide[0] = 1.0f / port_widescreen();
     c.wide[1] = 1.0f / port_tallscreen();
     t = perf_timer_begin();
@@ -167,7 +213,7 @@ static f32 frame_consts(const PvrScene *s)
 }
 
 /* The frame target, depth buffer and batch pipeline (again after an autosort resolve). */
-void pvr_bind_pipeline(int gpu_blend)
+void pvr_bind_pipeline(void)
 {
     ID3D11DeviceContext *cx = g_gfx.ctx;
     D3D11_VIEWPORT vp = {0.0f, 0.0f, (f32)g_gfx.draw_w, (f32)g_gfx.draw_h, 0.0f, 1.0f};
@@ -184,20 +230,37 @@ void pvr_bind_pipeline(int gpu_blend)
     ID3D11DeviceContext_PSSetShader(cx, g_ps, NULL, 0);
     ID3D11DeviceContext_PSSetConstantBuffers(cx, 0, 1, &g_pvr_frame_cb);
     ID3D11DeviceContext_PSSetShaderResources(cx, 1, 1, &g_bb_srv);
-    if (gpu_blend) pvr_blend_gpu_bind(cx, g_vb);
     perf_timer_end(PVR_T_BIND, t);
 }
 
-int pvr_upload_scene(PvrScene *s, int reuse, ID3D11ShaderResourceView **kept, f32 *scale)
+/* The scene's vertices, each with the number of its record. The scene keeps its own numbers (pvr_scanout.c compares
+ * them), so a batch in several records is renumbered on the way out. */
+static int upload_vertices(const PvrScene *s)
+{
+    D3D11_MAPPED_SUBRESOURCE m;
+    PvrVtx *out;
+    if (g_nrun == s->nbatch) return pvr_buffer_upload(g_vb, s->vtx, s->nvtx * (u32)sizeof(PvrVtx));
+    if (FAILED(ID3D11DeviceContext_Map(g_gfx.ctx, (ID3D11Resource *)g_vb, 0, D3D11_MAP_WRITE_DISCARD, 0, &m))) return 0;
+    out = m.pData;
+    for (u32 r = 0; r < g_nrun; r++)
+        for (u32 i = g_runs[r].first, end = i + g_runs[r].count; i < end; i++) {
+            PvrVtx v = s->vtx[i];
+            v.batch = r;
+            out[i] = v;
+        }
+    ID3D11DeviceContext_Unmap(g_gfx.ctx, (ID3D11Resource *)g_vb, 0);
+    return 1;
+}
+
+int pvr_upload_scene(PvrScene *s, f32 *scale)
 {
     u64 t;
-    if (!init_pipeline() || !ensure_depth() || ((!reuse || reuse == 3) && !prepare_batches(s, kept))) return 0;
+    if (!init_pipeline() || !ensure_depth() || !prepare_batches(s)) return 0;
     t = perf_timer_begin();
-    if (s->nvtx && !(reuse == 2 && g_vb_own) && (!pvr_buffer_ensure(&g_vb, &g_vb_cap, s->nvtx * (u32)sizeof(PvrVtx),
-        D3D11_BIND_VERTEX_BUFFER, 0) || !pvr_buffer_upload(g_vb, s->vtx, s->nvtx * (u32)sizeof(PvrVtx))))
+    if (s->nvtx && (!pvr_buffer_ensure(&g_vb, &g_vb_cap, s->nvtx * (u32)sizeof(PvrVtx),
+        D3D11_BIND_VERTEX_BUFFER, 0) || !upload_vertices(s)))
         return 0;
     perf_timer_end(PVR_T_VERTS, t);
-    g_vb_own = !(reuse & 1); /* 2: the scene's own vertices, blended on the GPU; 3: a slot's, blended */
     *scale = frame_consts(s);
     return 1;
 }

@@ -11,7 +11,7 @@ static void wait_slots(u64 slot, u32 blanks)
     static u64 first;
     LARGE_INTEGER now;
     if (!hz.QuadPart) QueryPerformanceFrequency(&hz);
-    s64 rate = port_console.tick_hz;
+    s64 rate = port_sim_hz();
     /* Polling loops and guest sleeps can cross a vblank before the
      * swap. Pace the actual advance, not just the number of swaps. */
     if (slot && last_slot && slot > last_slot && slot - last_slot > blanks)
@@ -49,7 +49,7 @@ static void wait_slots(u64 slot, u32 blanks)
     }
 }
 
-static u64 virtual_slot(void) { return *host_virt_ptr() / (VIRT_HZ / port_console.tick_hz); }
+static u64 virtual_slot(void) { return xbp_slot(*host_virt_ptr(), VIRT_HZ, port_sim_hz()); }
 
 void xbp_net_pace(u32 blanks)
 {

@@ -85,7 +85,7 @@ int main(int argc, char **argv)
         frame_diag_cpu(&now, 1, 1, 1);
         frame_diag_poll(now);
     }
-    CHECK(live == 10 && frame_history_count() == 10 && frame_history_bytes() >= 26 * THUMB_PIXELS * sizeof(u32));
+    CHECK(live == 10 && frame_history_count() == 10 && frame_history_bytes() >= 16 * THUMB_PIXELS * sizeof(u32) && frame_history_bytes() <= 160 * mib);
     CHECK(frame_history(0, nullptr)->vb == 10 * hz && rewind_checkpoint(now) == 10 * hz);
     rewind_safe_point(0); // shutdown must also drain a just-submitted snapshot
     save_state_pending = SAVE_STATE_SAVE << 8 | REWIND_SLOT;

@@ -17,6 +17,7 @@
  *
  * Needs from the game's headers: the two function names. */
 #include "platform.h"
+#include "dc_devices.h"
 #include "port.h"
 #include "sh4_context.h"
 
@@ -38,7 +39,7 @@ static struct {
 } g_chain[HANDLERS];
 static u32 g_seq;
 static int g_vblank_task, g_gd_hooked;
-static int g_maple_hooked, g_maple_started;
+static int g_maple_started;
 static u32 g_maple_handlers;
 
 /* One event: every live handler of it, by priority then registration order. */
@@ -72,10 +73,8 @@ static void raise_event(s32 event)
 #define SB_ISTNRM (0x6900u / 4u)
 #define MAPLE_END (1u << 12)
 
-static void maple_start(u32 target, void *arg)
+void sy_chain_maple_sample(void)
 {
-    (void)target;
-    (void)arg;
     if (!g_maple_handlers || g_maple_started) return;
     volatile u32 *r = guest_hw_regs();
     if (r && (r[SB_MDST] & r[SB_MDEN] & 1u)) g_maple_started = 1;
@@ -132,8 +131,7 @@ u32 syChainAddHandler(s32 event, u32 func, u32 priority, void *arg)
             port_log("sy_chain: event a40 handler %08x raised after each GD-ROM DMA transfer\n", func);
         }
         if (event == EV_MAPLE_DMA) {
-            if (!g_maple_hooked) port_hook_call(0u, NULL, maple_start, NULL);
-            g_maple_hooked = 1;
+            dc_device_start(DC_MAPLE_CHAIN);
             g_maple_handlers |= 1u << i;
             port_log("sy_chain: event a00 handler %08x raised after Maple DMA\n", func);
         } else if ((u32)(event - EV_G2_DMA) < 0x20u * G2_CHANNELS && !((u32)(event - EV_G2_DMA) & 0x1fu)) {

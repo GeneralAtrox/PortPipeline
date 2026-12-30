@@ -98,7 +98,7 @@ static XbHostTex *fetch_volume(unsigned i, u32 f0, u32 f1, u32 f2, u32 f3, u32 f
     if (bytes < 0x10000000u && guest_readable(base, (u32)bytes)) sum = data_hash(base, bytes);
     k = (((u32)key ^ (u32)(key >> 32)) * 2654435761u) >> 24;
     if (sum && seen[k].key == key && seen[k].sum == sum) { s_tex_same++; return t; }
-    if (!(rgba = (u32 *)malloc((size_t)w * h * d * pixel_bytes))) return 0;
+    if ((rgba = (u32 *)malloc((size_t)w * h * d * pixel_bytes)) == 0) return 0;
     seen[k].key = key, seen[k].sum = sum;
     s_tex_decodes++;
     s_tex_texels += (LONG64)w * h * d;

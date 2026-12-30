@@ -14,6 +14,7 @@
  * between Kamui 2 versions: 0x754 / 0x78c in 16,3,0,0, 0x7f4 / 0x82c in 16,3,2,0). */
 #include "game.h"
 #include "platform.h"
+#include "dc_rate.h"
 #include "kamui2.h"
 #include "lockstep.h"
 
@@ -87,7 +88,6 @@ s32 kmBeginScene(KMSYSTEMCONFIGSTRUCT *config)
     if (!g_k2_config && kmSetSystemConfiguration(c) != K2_OK) return K2_ERROR;
     g_bank = (g_bank + 1u) % (c->vertex_banks ? c->vertex_banks : 1u);
     g_pass_count = 0;
-    pvr_parts_scene();
     c->buffer_desc->pass = &c->pass[0];
     lockstep_scene();
     return K2_OK;
@@ -130,7 +130,6 @@ s32 kmBeginPass(KMVERTEXBUFFDESC *vertexBuffer)
     p->autosort = !(info->region_array_flag & 1u); /* KM_PASSINFO_PRESORT */
     p->z_clear = !(info->region_array_flag & 2u);  /* KM_PASSINFO_DISABLE_Z_CLEAR */
     d->current = g_list_ptrs;
-    pvr_parts_lists(g_list_ptrs);
     return K2_OK;
 }
 
@@ -170,54 +169,37 @@ s32 kmSetWaitVsyncCount(s32 count)
         g_kmDriverState.vsync_wait_neg = count + 1;
     }
     g_kmDriverState.vsync_wait = count - 1;
+    dc_rate_count(flip_interval());
     return K2_OK;
 }
 
-/* Flips at the vertical blank: at least one, and vsync_wait + 1 since the last flip. extra: in-between frames are
- * drawn while it waits (runtime/frame_extra.c). */
-static void wait_flip(int extra)
+/* Flips at the vertical blank: at least one, and blanks (vsync_wait + 1, or a set tick rate's) since the last flip; 0
+ * blanks: a second flip within one (dc_rate.h). */
+static void wait_flip(u32 blanks)
 {
-    u32 target = g_last_flip + flip_interval();
-    do {
-        if (extra) port_wait_vblank_extra();
-        else port_wait_vblank();
+    u32 target = g_last_flip + blanks;
+    if (blanks) do {
+        port_wait_vblank();
     } while ((s32)(port_vblank_count() - target) < 0);
+    dc_rate_space();
     g_last_flip = port_vblank_count();
 }
 
-/* Renders the scene's passes and flips; returns the render id the status calls take. With --present interp the
- * frame is counted (and dumped) at once and shown only if no in-between frame was shown while it waited; an
- * in-between frame's own render is shown at once, with no wait. A KM_RENDER_NOFLIP render (one view of a split
+/* Render the passes and return the render id. A KM_RENDER_NOFLIP render (one view of a split
  * screen) only draws into the frame: no wait and nothing shown until a render that flips. */
 s32 kmRender(u32 flip)
 {
-    int extra;
+    u32 blanks;
     hw_check_scene(g_passes, g_pass_count);
-    if (flip == K2_RENDER_NOFLIP) pvr_render_part(); /* a view: its own slot of the frame (pvr_blend_hold.c) */
+    if (flip == K2_RENDER_NOFLIP) pvr_render_part();
     pvr_render(g_passes, g_pass_count);
     hw_check_rendered(g_passes, g_pass_count);
     g_pass_count = 0;
     k2_run_callback(0); /* the end-of-render callback: the scene is drawn */
     if (flip == K2_RENDER_NOFLIP) return ++g_render_id;
-    if (port_extra_drawing()) {
-        gfx_capture_extra();
-        gfx_show();
-        return ++g_render_id;
-    }
-    extra = port_extra_begin(flip_interval());
-    if (extra) {
-        port_extra_state(&g_bank, sizeof g_bank);
-        port_extra_state(&g_render_id, sizeof g_render_id);
-        port_extra_state(g_list_ptrs, sizeof g_list_ptrs);
-        port_extra_state(g_global_param, sizeof g_global_param);
-        port_extra_state(g_list_state, sizeof g_list_state);
-        gfx_frame_done();
-    }
-    wait_flip(extra);
-    if (!extra) gfx_present();
-    /* The early presenter owns this slot even when the wait ended before
-     * its first blend. Match port_extra_land and avoid a duplicate flip. */
-    else if (!port_extra_count() && !(port_extra_thread_on() && port_extra_thread_is_early())) gfx_show();
+    blanks = dc_rate_flip(flip_interval());
+    wait_flip(blanks);
+    gfx_present();
     return ++g_render_id;
 }
 

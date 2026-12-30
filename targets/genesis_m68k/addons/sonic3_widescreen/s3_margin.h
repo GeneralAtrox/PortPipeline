@@ -1,8 +1,5 @@
 /* Read the level layout directly for margin pixels. The VDP name table
    wraps every 512 dots and belongs exclusively to the guest. */
-static int stream_bg;
-static u32 strip_table;
-
 static int layout_block(int plane, int x, int y)
 {
     int row = r16(0x8008 + 2*plane + ((y >> 5) & r16(0xeeae)));

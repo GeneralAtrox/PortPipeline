@@ -24,4 +24,4 @@ Ten more recordings are not run: each one's pad section is a prefix of a longer 
 different path from the recording's own build, so that run still compares old and new, but not the session as it was played.
 
 **What this does not cover:** only one session stays in step, and the play it reaches is the training mission, the attract demos and the
-menus. No recording reaches a later mission or multiplayer. The in-between present path and 2560x1600 are not compared here.
+menus. No recording reaches a later mission or multiplayer. 2560x1600 is not compared here.

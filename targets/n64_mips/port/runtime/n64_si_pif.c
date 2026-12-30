@@ -1,3 +1,4 @@
+#include "save_trace.h"
 #include "n64.h"
 
 static u8 crc(const u8 *p) {
@@ -18,6 +19,7 @@ static int joy(u32 ch,u8 *p,u32 tx,u8 *r,u32 rx) {
         u8 *block=m.eeprom+8*p[1];
         if (*p==4 && rx>=8) memcpy(r,block,8);
         else if (*p==5 && tx>=10 && rx) {
+            SAVE_TRACE("n64", "write", "eeprom", 6, 0, 8u*p[1], 8, "\"guest_pc\":%u", m.cpu.pc);
             memcpy(block,p+2,8);
             m.dirty|=1;
             r[0]=0;
@@ -42,6 +44,8 @@ static int joy(u32 ch,u8 *p,u32 tx,u8 *r,u32 rx) {
              * never returns the Rumble Pak identification pattern. */
             if (*p==2) memset(r,0,32);
         } else if (a<32768) {
+            SAVE_TRACE("n64", *p==2 ? "read" : "write", "mpk", 3, 0, ch*32768+a, 32,
+                       "\"channel\":%u,\"guest_pc\":%u", ch, m.cpu.pc);
             if (*p==2) memcpy(r,m.pak[ch]+a,32);
             else { memcpy(m.pak[ch]+a,data,32); m.dirty|=2; }
         } else return 0;

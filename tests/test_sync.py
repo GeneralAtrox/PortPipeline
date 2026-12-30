@@ -32,7 +32,7 @@ from core import doctor, header_lint, header_snapshot, paths, raw_names, readabl
 from core import readable_verify, refine  # noqa: E402
 from core import readable_check as rcheck  # noqa: E402
 from core import retire as core_retire  # noqa: E402
-from core import sync_run  # noqa: E402
+from core import run_consts, sync_run  # noqa: E402
 from core.readable_lint import raw_name_lint, readable_lint  # noqa: E402
 from core.sync_names import Sync, SyncRefused  # noqa: E402
 
@@ -314,7 +314,8 @@ class SyncAudit(unittest.TestCase):
 class SyncCompile(SyncCase):
     def test_synced_file_builds_at_w4(self):
         try:  # a machine without Visual Studio (build box A): nothing to build game.h with
-            env = rcheck.msvc_env_x86(self.cfg)
+            # Warm the compiler cache before taking the judge stamp for this workspace.
+            env = run_consts.fresh(rcheck.msvc_env_x86, self.cfg)
         except (RuntimeError, OSError) as e:
             self.skipTest(f"no Visual Studio found: the 32-bit environment game.h builds in did not load ({e})")
         if not shutil.which("cl.exe", path=next((v for k, v in env.items() if k.upper() == "PATH"), "")):

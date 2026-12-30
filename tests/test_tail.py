@@ -11,6 +11,7 @@ With a branch into another branch's delay slot (ds-flow, TcTail.slotEntry) the s
 
 usage: python tests/test_tail.py
 """
+import json
 import os
 import pathlib
 import shutil
@@ -53,7 +54,9 @@ class RunOn(unittest.TestCase):
         (TOOL / "tests" / ".work").mkdir(parents=True, exist_ok=True)
         cls.tmp = tempfile.TemporaryDirectory(prefix="tail_", dir=TOOL / "tests" / ".work")
         cls.out = pathlib.Path(cls.tmp.name)
-        src = os.pathsep.join(str(SH4 / d) for d in ("ghidra_scripts", "template"))
+        shared = json.loads((SH4 / "target.json").read_text(encoding="utf-8"))["shared_scripts"]
+        sources = [SH4 / "ghidra_scripts", SH4 / "template", *(TOOL / "core/ghidra_shared" / d for d in shared)]
+        src = os.pathsep.join(map(str, sources))
         r = subprocess.run([jdk("javac"), "-nowarn", "-proc:none", "-d", str(cls.out), "-cp", CP, "-sourcepath", src,
                             str(TOOL / "tests" / "java" / "TcTailStub.java")],
                            capture_output=True, text=True, timeout=300)

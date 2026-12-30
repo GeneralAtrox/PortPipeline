@@ -1,4 +1,5 @@
 #include "n64_gbi_state.h"
+#include "present.h"
 /* Narrower full-screen images (Banjo-Kazooie draws 292x216) fill the screen
  * through the VI scaler. Map their pixels to the 320x240 grid the shaders
  * expect. Smaller targets are offscreen renders (Pokemon Stadium's model
@@ -10,6 +11,29 @@ void image_scale(u32 last) {
     if (last<255 || last>=319) return;
     g.pixel=320.0f/(float)(last+1);
     g.py=lines>=120 && lines<=480 ? 240.0f/(float)lines : g.pixel;
+}
+/* A filtered rectangle's S/T, limited to what the console's own pixels sample.
+ * Drawn finer, the outer pixels fall up to half a console pixel nearer the edge
+ * and blend in what lies beside the art in TMEM. v: the six vertices emitted for
+ * w x h console pixels, S/T already in the tile. A span of the whole texture is
+ * tiled art and stays, as does every picture up to the 640x480 the checks use. */
+static void rect_limit(Vertex *v,float w,float h) {
+    if (!(v->mode&RECT_FILTER) || g_gfx.draw_h<=480 || w<1 || h<1) return;
+    const float size[2]={(float)v->w,(float)v->h};
+    float lim[4];
+    for (int i=0;i<2;i++) {
+        /* The first triangle has the top-left, top-right and bottom-left
+         * corners; S follows one screen axis and T the other. */
+        float a=v[0].uv[i],across=v[1].uv[i]-a,down=v[2].uv[i]-a;
+        float span=across!=0?across:down,step=0.5f*span/(across!=0?w:h);
+        if (fabsf(span)>=size[i]) return;
+        lim[i]=fminf(a+step,a+span-step);
+        lim[i+2]=fmaxf(a+step,a+span-step);
+    }
+    for (int i=0;i<6;i++) {
+        v[i].mode|=RECT_LIMIT;
+        memcpy(v[i].lim,lim,sizeof(lim));
+    }
 }
 void rectangle(u32 a,u32 b,u32 st,u32 delta) {
     int fill=(a>>24)==0xf6;
@@ -47,6 +71,7 @@ void rectangle(u32 a,u32 b,u32 st,u32 delta) {
     }
     int cover=x*g.pixel<=8 && y*g.py<=8 && r*g.pixel>=312 && d*g.py>=232;
     static const int corners[]={0,1,2,1,3,2};
+    u32 first=frame.count;
     for (int i=0;i<6;i++) {
         int j=corners[i];
         float px=j&1?r:x,py=j&2?d:y;
@@ -66,6 +91,7 @@ void rectangle(u32 a,u32 b,u32 st,u32 delta) {
         v.uv[1]=t+(flip?px-x0:py-y0)*dt-sv;
         emit(v,fill?(cycle==3?2:3):1,b>>24&7,0);
     }
+    if (!fill && frame.count==first+6 && !(wide>1 && cover)) rect_limit(frame.v+first,r-x,d-y);
 }
 /* S2DEX2 BG_COPY / BG_1CYC (uObjBg): an RDRAM image drawn into a screen
  * frame, unscaled or stepped by scaleW/scaleH (u5.10 texels per pixel). */

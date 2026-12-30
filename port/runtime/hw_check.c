@@ -315,7 +315,7 @@ void hw_check_scene(const PvrPass *passes, u32 count)
     u32 resent = g_sq ? sq_blocks(passes, count, 0) : 0u;
     if (frame >= 0) g_paired = 1;
     else if (g_paired && g_sq) port_exit("hw check: the emulator frames ended", 0);
-    if (frame < 0 || port_extra_drawing()) return;
+    if (frame < 0) return;
     if (g_bin) dump_textures((u32)frame);
     if (!g_out && !g_finding && !ta_digest_dumping()) return;
     if (g_out) fprintf(g_out, "R %d %u\n", frame, resent);

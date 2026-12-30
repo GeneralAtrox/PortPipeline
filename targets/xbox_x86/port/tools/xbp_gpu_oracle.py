@@ -34,7 +34,7 @@ LIBS = ("d3d11.lib", "dxgi.lib", "dxguid.lib", "d3dcompiler.lib", "bcrypt.lib", 
         "user32.lib")
 
 
-def build(exe=DEFAULT_EXE, source=None, entry=None):
+def build(exe=DEFAULT_EXE, source=None, entry=None, entry_includes=()):
     """Compile the kit's D3D8 and the base into the replay (/W4 /WX). source: another copy of the runtime folder."""
     exe = Path(exe).resolve()
     run = Path(source).resolve() if source else RUNTIME
@@ -44,7 +44,7 @@ def build(exe=DEFAULT_EXE, source=None, entry=None):
     paths = [obj, run, PORT / "runtime", PORT / "base", ROOT / "targets/xbox_x86/runtime"]
     flags = ["/nologo", "/W4", "/WX", "/std:c11", "/O2", "/fp:strict", "/MT", "/Gy", "/utf-8", "/DWIN32_LEAN_AND_MEAN",
              "/D_CRT_SECURE_NO_WARNINGS", "/DXBP_GPU_REPLAY", *("/I" + str(p) for p in paths)]
-    kit = [Path(entry) if entry and n == "xbp_gpu_replay.c" else run / n for n in KIT]
+    kit = [Path(entry) if entry and n == "xbp_gpu_replay.c" else run / n for n in KIT if n not in entry_includes]
     sources = kit + [Path(__file__).resolve().parent / "xbp_gpu_replay_host.c"] + [PORT / "base" / n for n in BASE]
     vc = build_native.vcvars64(64)
     # cl_step quotes spaced arguments. A final backslash would escape the closing quote.

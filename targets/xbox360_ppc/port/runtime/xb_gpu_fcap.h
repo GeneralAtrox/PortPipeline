@@ -274,7 +274,7 @@ static void fcap_tex_guest(unsigned n)
         if (s_tex[i] && s_tex[i]->tex && !s_tex[i]->depth) hp = tex_read(s_tex[i]->tex, 1, &tw, &th, &half, &host_fmt);
         if (!hp) continue;
         hsz = (size_t)tw * th * (half ? 8 : 4);
-        if (!(b = (u32 *)malloc(48 + gsz + hsz))) {
+        if ((b = (u32 *)malloc(48 + gsz + hsz)) == 0) {
             free(hp);
             continue;
         }
@@ -298,7 +298,7 @@ static void fcap_draw_data(unsigned nverts, unsigned nattr, const float *vdata)
     if (!g_fcap_on || !fcap_chosen(n = fcap_next())) return;
     s_fcap_after = n;
     sz = 12 + (size_t)nverts * nattr * 16 + 256 * 16 + 8 * 4 + 256 * 16 + sizeof s_bool_const;
-    if (!(b = (u32 *)malloc(sz))) return;
+    if ((b = (u32 *)malloc(sz)) == 0) return;
     b[0] = 0x56444258u, b[1] = nverts, b[2] = nattr;   /* "XBDV" */
     memcpy(b + 3, vdata, (size_t)nverts * nattr * 16);
     memcpy(b + 3 + (size_t)nverts * nattr * 4, s_const[0], 256 * 16);

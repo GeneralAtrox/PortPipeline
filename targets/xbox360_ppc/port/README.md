@@ -4,6 +4,23 @@ Design and the rules it follows: `../DESIGN_PORT.md`, `../DESIGN_RESOLVE.md` (sc
 The kit has no hardware model and writes nothing without a caller: every import, library function and host call exists because a
 run stopped on it.
 
+## Shared XDK kernels
+
+Use `--xdk-hle on` at build time to specialise matching translated routines. The default is off.
+The pass checks the full PPC span and the generated function separately. External relative branch
+destinations may move. Internal branches, data references and the call ABI must still match. Unknown
+versions keep the translation. Addresses owned by a native manifest, game registration or translation
+edit are excluded, including native functions reserved by a disabled manifest.
+
+The opt-in pass covers CRT and math blocks, XAudio1 and xmedia. It keeps guest calls for packet
+handling, codec refill, callbacks and locks. The 2099/2417 clip-plane setter is recognised separately
+inside a configured host D3D boundary. Remove the old game-specific library case before using it.
+The host path records the equation and device dirty bit. It does not replay guest push-buffer packets.
+
+Run `py -3.12 -m pytest targets/xbox360_ppc/port/tools/test_xb_tier1b.py` in an x64 VS shell.
+Before enabling a new signature, compare both generated paths with the original translation, including
+guest memory, callback arguments and live registers. Check native-rate frame and audio parity separately.
+
 ## The loop
 
 ```
@@ -202,6 +219,8 @@ for Game Monitor. The scripted route and screenshot fingerprints are for the Eng
 | `XB_RING_LARGE` | a 64 MB constant ring and a 32 MB vertex ring; `=0` 4 MB and 16 MB (`runtime/xb_gpu_ring.h`) |
 | `XB_KEY_SHARE`, `XB_BEGIN_BYPASS`, `XB_QUAD_INDEX` | one conversion shared by a mesh's shadow, depth and colour passes; BeginVertices draws not kept; quads and fans drawn by index. `=0` turns one off (`runtime/xb_d3d_vconv_cache.h`, `runtime/xb_d3d_unique.h`) |
 | `XB_CALL_FAST`, `XB_LIB_LUT` | the shorter guest call path and the library entries' lookup table; `=0` turns one off (`runtime/xb_call_fast.h`, `runtime/xb_d3d_entry.h`) |
+| `XB_CHECK_UNITS=1` | for `gen_xbox.py build`, not a run: a check build, in an `--out` folder of its own. Generated files with a wait that makes no call (`tools/xb_check_units.py`) hand the serial turn on. Run it with `XB_SERIAL=1` and `--fixed-clock 1` |
+| `XB_STALL_SECONDS=N` | a fixed-clock run stops, and names the thread and guest function, after N seconds (60) with no guest call. `0`: off |
 | `XB_GEN_HOT=0` | for `gen_xbox.py build`, not a run: a game's `hot.txt` functions at `/O1` like the rest |
 | `XB_CONTAINER_KEPT`, `XB_RESOLVE_KEEP`, `XB_CB_PARTS` | a shader's identity kept while its bytes are unwritten; a resolve notes the states it leaves; a replayed command copies only the argument blocks in use. `=0` turns one off; `XB_CONTAINER_KEPT=check` and `XB_CB_PARTS=check` compare each time, `XB_SET_FILTER_CHECK=1` checks the resolve (`runtime/xb_d3d_container.h`, `runtime/xb_gpu_resolve.h`, `runtime/xb_d3d_cb_record.h`) |
 | `XB_SINGLE_PACER` | a game that waits for the vertical blank itself (`XB_VBLANK_CALLBACK`) is not held a second time in Swap; `=0` both waits (`runtime/xb_pace_single.h`) |

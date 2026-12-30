@@ -21,8 +21,7 @@ session_ahead): checked by game_config.load, written to port_config.h.
 
 Kept out of game_config.py so that file stays under the 400-line cap (tools/merge_check.py size).
 
-Nearest existing: game_config.py - these checks lived there, and with them it is over the 400-line cap; part_draw.py is
-the same kind of split for one key.
+Nearest existing: game_config.py previously held these checks.
 """
 import re
 

@@ -32,7 +32,7 @@ void rewind_scrub_on_window(void); /* separate window pump handles interactive h
 int rewind_scrub_paused(void); /* return true to resume at the selected checkpoint */
 int rewind_evict_oldest(void); /* shared-block provider under budget pressure */
 int rewind_option(const char *arg, const char *value);
-void rewind_frame(void); /* after a non-interpolated frame, at scene_dump_poll */
+void rewind_frame(void); /* after a frame, at scene_dump_poll */
 u32 rewind_checkpoint(u32 vb); /* actual restart position, 0 if unavailable */
 void rewind_ui(void *window, void (*event)(const void *), const char *shot);
 void rewind_modal(const char *shot);

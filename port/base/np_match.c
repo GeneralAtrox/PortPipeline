@@ -30,11 +30,11 @@ void np_match_digest(const NpConfig *c, int with_mods, uint8_t out[NET_DIGEST])
 {
     uint8_t all[3 * NET_DIGEST];
     memcpy(all, c->digest, NET_DIGEST);
-    memcpy(all + NET_DIGEST, c->code_digest, NET_DIGEST);
+    int valid = np_code_digest(c, all + NET_DIGEST);
     memcpy(all + 2 * NET_DIGEST, c->mod_digest, NET_DIGEST);
     ULONG size = with_mods ? sizeof all : 2 * NET_DIGEST;
-    if (!BCRYPT_SUCCESS(BCryptHash(BCRYPT_SHA256_ALG_HANDLE, NULL, 0, all, size, out, NET_DIGEST)))
-        memcpy(out, all, NET_DIGEST);
+    if (!valid || !BCRYPT_SUCCESS(BCryptHash(BCRYPT_SHA256_ALG_HANDLE, NULL, 0, all, size, out, NET_DIGEST)))
+        memset(out, 0, NET_DIGEST); /* np_start refuses a failed simulation hash */
 }
 
 static void code_lan(const char *code, char *out, size_t cap)

@@ -41,7 +41,7 @@ static void take(u32 p, u32 n)
 {
     for (u32 i = 0; i < n; i++) s_used[p + i] = 1, s_owner[p + i] = (u16)p, s_protect[p + i] = 0;
     s_len[p] = n;
-    memset(xbp_mem + ((size_t)p << 12), 0, (size_t)n << 12);
+    xbp_dirty(xbp_mem + ((size_t)p << 12), (size_t)n << 12); memset(xbp_mem + ((size_t)p << 12), 0, (size_t)n << 12);
     s_now += n;
     if (s_now > s_peak) s_peak = s_now;
 }

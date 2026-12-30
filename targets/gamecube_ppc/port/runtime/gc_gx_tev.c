@@ -22,13 +22,6 @@ const char gx_tev_hlsl[] =
     "struct Vertex { float4 pos : POSITION; Varyings v; };\n"
     "struct VO { float4 pos : SV_Position; float2 clipXW : TEXCOORD8; Varyings v; };\n"
     "VO vs_main(Vertex v) { VO o; o.pos = v.pos; o.clipXW = v.pos.xw; o.v = v.v; return o; }\n"
-    "#ifdef TEV_LERP\n" /* gc_gx_blend.c: back.x of the way to where the vertex was a tick before (GxMove) */
-    "cbuffer Back : register(b1) { float4 back; };\n"
-    "struct Move { float4 pos : TEXCOORD10; float3 t0 : TEXCOORD11; float3 t1 : TEXCOORD12; float4 c0 : COLOR2; float4 c1 : COLOR3; };\n"
-    "VO vs_lerp(Vertex v, Move m) { VO o; o.pos = v.pos + m.pos * back.x; o.clipXW = o.pos.xw; o.v = v.v;\n"
-    "  o.v.t0 += m.t0 * back.x; o.v.t1 += m.t1 * back.x;\n"
-    "  o.v.c0 += (m.c0 - v.v.c0) * back.x; o.v.c1 += (m.c1 - v.v.c1) * back.x; return o; }\n"
-    "#endif\n"
     "float2 project(float3 stq) { return stq.z == 0 ? stq.xy : stq.xy / stq.z; }\n"
     "Texture2D t0 : register(t0); Texture2D t1 : register(t1); Texture2D t2 : register(t2); Texture2D t3 : register(t3);\n"
     "Texture2D t4 : register(t4); Texture2D t5 : register(t5); Texture2D t6 : register(t6); Texture2D t7 : register(t7);\n"

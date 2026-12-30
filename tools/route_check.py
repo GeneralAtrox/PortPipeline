@@ -1,6 +1,8 @@
 """Route check: one game's disc through the Game Monitor's own steps, exactly as his buttons start them, on a fresh folder.
 
     py -3.12 tools/route_check.py --disc "<disc .cue/.gdi/...>" [--machine laptop2|MAGNUS] [--minutes 150] [--keep] [--out FILE]
+        it runs on its own, outside the shell or session that starts it, and prints where its log and verdict will be;
+        --attached stays in this shell; --status says what is running; --threads 10-19 keeps the build machine's jobs on those threads
     (also `py -3.12 tools/gm.py route <disc>`, which adds the fixer between tries)
 
 A proof tool, not a test suite (the user's rule: no test cases). It starts a private copy of the Game Monitor from THIS kit
@@ -10,11 +12,11 @@ A proof tool, not a test suite (the user's rule: no test cases). It starts a pri
   3. Boot to menu   POST /api/run/start step 2, unless Raw C's route already tried the boot (the page then shows that result)
 Each step's answer is read back from GET /api/run/<game>?step=N, the same answer his page draws, and said as one of:
   pass | fault (the first error) | edge (the named kit gap from tools/AutoOnboard/support.json, onboard_support.py).
-Nothing is set by hand: the only differences from his app are the data folder (fresh), the games folder (a fresh folder in
-.work/route-check/runs, holding hard links to the disc's files) and the build machine's kit copy (its own, own_dp(): a route
+Nothing is set by hand: the only differences from his app are the data folder (fresh), a private launcher catalogue, the games folder (a fresh folder in
+the main checkout's .work/rr, a short path, holding hard links to the disc's files) and the build machine's kit copy (its own, own_dp(): a route
 never moves his shared copy under a run of his). Everything else in his settings file is used as it is; a kit
 settings file that differs from his app's is a fault. The fresh folders (here and on the build machine) are deleted at the end;
-the verdict stays in .work/route-check/last/<console>.json. The checkout must be committed: the build machine gets the commit.
+the verdict stays in .work/route-check/last/<console>.json. A route that was killed is cleared by the next one (tools/route_left.py). The checkout must be committed: the build machine gets the commit.
 
 Nearest existing: gm_auto.py - the app's own whole-route runner; it walks the same steps inside the app through gm_steps.py; this
 drives the app from outside, as his clicks do, so the HTTP routes, the wizard and the settings are proven too.
@@ -27,10 +29,12 @@ import shutil
 import subprocess
 import sys
 import time
-from pathlib import Path
+from pathlib import Path, PureWindowsPath
 
 sys.path.insert(0, str(Path(__file__).resolve().parent))
 import gm_app  # noqa: E402
+import onboard_paths  # noqa: E402
+import route_left  # noqa: E402
 from gm_app import STEPS, Fault, Spent, Unfinished, judge  # noqa: E402
 
 WORK = gm_app.KIT / ".work" / "route-check"
@@ -56,7 +60,8 @@ class Route:
             raise SystemExit("The disc must be under his games folder (%s), so its console is known." % integ)
         self.con = gm_app.con_key(self.con_folder)
         self.name = a.name or "RouteCheck%s" % re.sub(r"\W", "", self.con_folder)
-        self.run = WORK / "runs" / ("%s-%d" % (self.con_folder, int(self.t0)))
+        self.rec = route_left.Record(self.con_folder, a.keep)
+        self.run = self.rec.run
         self.integ = self.run / "Integrations"
         self.game_dir = self.integ / self.con_folder / self.name
 
@@ -75,6 +80,12 @@ class Route:
 
     def setup(self):
         gm_app.same_settings()
+        # Register runs locally at the end of Raw C. Check its destination before starting any remote work.
+        private = onboard_paths.route_catalogue(self.game_dir)
+        if (self.game_dir.resolve().parent != (self.integ / self.con_folder).resolve()
+                or private != self.run.resolve() / "Base" / "data" / "catalogue.json"):
+            raise Fault("setup", "the route project is outside its private run folder")
+        self.rec.save()
         game = self.game_dir / self.disc.parent.name
         game.mkdir(parents=True)
         for f in self.disc.parent.iterdir():  # the disc's own folder: the image and the tracks it names
@@ -84,6 +95,13 @@ class Route:
                 except OSError:
                     shutil.copyfile(f, game / f.name)
         s = json.loads(json.dumps(self.his))
+        source = Path(s["game_monitor"]["phangrade"]) / "Base" / "data" / "catalogue.json"
+        if not source.is_file():
+            raise Fault("setup", f"cannot copy the Game Monitor catalogue from {source}")
+        private.parent.mkdir(parents=True)
+        shutil.copyfile(source, private)
+        s["phangrade_base"] = str(private.parents[1])
+        s["game_monitor"]["route_catalogue"] = str(private)
         s["game_monitor"]["integrations"] = str(self.integ).replace("\\", "/")
         s["onboard_remote_dp"] = {h: own_dp(v) for h, v in (self.his.get("onboard_remote_dp") or {}).items()}
         (self.run / "settings.json").write_text(json.dumps(s, indent=1), encoding="utf-8")
@@ -98,12 +116,12 @@ class Route:
             raise Fault("setup", "%s is not a build machine in his settings (onboard_remote_dp)" % self.a.machine)
         # Only jobs of THAT kit copy (onboard_remote_dp) share what this route syncs: a job run from another checkout there (his own
         # cards, other clones) neither blocks it nor is touched by it, so it is not counted. A job is of the copy when its own command
-        # line names the copy's folder, or a parent's does (autoonboard's children run with cwd there and may use relative paths).
+        # line names the copy's folder, or a parent's (never one younger than its child: that number was another program's before) does (autoonboard's children run with cwd there and may use relative paths).
         kit = own_dp(self.his["onboard_remote_dp"][self.host]).replace("/", "\\").rstrip("\\").lower() + "\\"
         assert len(kit) > 4, "onboard_remote_dp[%s] is not a folder: %r" % (self.host, kit)
         ps = ("$k='%s'; $all=@(Get-CimInstance Win32_Process); $by=@{}; foreach ($p in $all) { $by[[int]$p.ProcessId]=$p }; "
               "function Test-Kit($p) { for ($i=0; $p -and $i -lt 32; $i++) { if ((\"$($p.CommandLine)\" -replace '/', '\\').ToLower().Contains($k)) { return $true }; "
-              "$p=$by[[int]$p.ParentProcessId] }; return $false }; "
+              "$q=$by[[int]$p.ParentProcessId]; if ($q -and $q.CreationDate -gt $p.CreationDate) { return $false }; $p=$q }; return $false }; "
               "@($all | Where-Object { $_.CommandLine -match 'autoonboard|dp_judge|translate_backlog|build\\.py' -and (Test-Kit $_) }).Count"
               % kit.replace("'", "''"))
         # It waits (bounded) for the jobs there to end, as it says, rather than faulting at once: a busy machine is not a kit fault.
@@ -122,6 +140,20 @@ class Route:
             print("  %s busy (%s kit job process(es)); waiting for a free machine" % (self.a.machine, n), flush=True)
             time.sleep(60)
 
+    def there(self):
+        """The route's folder on the build machine, noted before anything is made there, so a killed route can be cleared; its threads."""
+        sys.path.insert(0, str(gm_app.APP))
+        import gm_hosts
+        fresh = gm_hosts.new_game_dir({"dir": str(self.game_dir)}, self.a.machine)
+        self.remote_run = str(PureWindowsPath(fresh).parents[2]).replace("\\", "/") if fresh else None
+        self.rec.save(host=self.host, machine=self.a.machine, remote=self.remote_run)
+        if self.a.threads:
+            kit = own_dp(self.his["onboard_remote_dp"][self.host])
+            self.rec.save(threads=kit + "/.work/threads.txt")
+            why = route_left.set_threads(self.host, kit, self.a.threads)
+            if why:
+                raise Fault("setup", "could not set the threads on %s: %s" % (self.a.machine, why))
+
     def neighbours(self):
         """Optional (--neighbours), never the gate's run. A new game in his console folder sits beside his other games there, and the Dreamcast symbols stage names library
         functions from those neighbours (onboard_dclib.sources). So the fresh console folder on the build machine gets a junction
@@ -133,7 +165,6 @@ class Route:
         fresh = gm_hosts.new_game_dir({"dir": str(self.game_dir)}, self.a.machine)
         if not there or not fresh:
             raise Fault("setup", "no projects root for %s in his settings" % self.a.machine)
-        self.remote_run = str(Path(fresh).parents[2]).replace("\\", "/")
         ps = ("$r='%s'; $f='%s'; New-Item -ItemType Directory -Force -Path $f | Out-Null; $n=0; "
               "if (Test-Path -LiteralPath $r) { Get-ChildItem -LiteralPath $r -Directory | Where-Object { $_.Name -ne 'play' -and $_.Name -ne '%s' } | "
               "ForEach-Object { New-Item -ItemType Junction -Path (Join-Path $f $_.Name) -Target $_.FullName | Out-Null; $n++ } }; $n"
@@ -161,6 +192,7 @@ class Route:
         if not self.a.machine:  # the wizard's own first offer, as his page preselects it
             self.a.machine = next((p["m"] for p in pv["picks"] if p.get("ok") and p["m"] != "Main laptop"), "")
         self.busy_guard()
+        self.there()
         if self.a.neighbours:
             self.neighbours()
         p = next((p for p in pv["picks"] if p["m"] == self.a.machine), None)
@@ -192,20 +224,9 @@ class Route:
         if self.app:
             self.app.stop()
         if self.a.keep:
+            self.rec.save(ended=True)
             return ["kept %s and %s:%s" % (self.run, self.a.machine, self.remote)]
-        out = []
-        gone = self.remote_run or self.remote
-        if gone and self.host and "/.work/route-check/runs/" in gone.replace("\\", "/"):
-            # junctions first, as links only (cmd rmdir), so nothing deletes through them into his games; then the rest
-            ps = ("$g='%s'; Get-ChildItem -LiteralPath $g -Recurse -Directory -Force -Attributes ReparsePoint -ErrorAction SilentlyContinue | "
-                  "ForEach-Object { cmd /c rmdir \"$($_.FullName)\" }; "
-                  "if (@(Get-ChildItem -LiteralPath $g -Recurse -Force -Attributes ReparsePoint -ErrorAction SilentlyContinue).Count) { 'LINKS LEFT' } "
-                  "else { Remove-Item -LiteralPath $g -Recurse -Force -ErrorAction SilentlyContinue; Test-Path -LiteralPath $g }" % gone)
-            r = subprocess.run(["ssh", self.host, "powershell", "-NoProfile", "-Command", "-"], input=ps, capture_output=True, text=True, timeout=600)
-            out.append("cleared %s:%s (%s)" % (self.a.machine, gone, "gone" if r.stdout.strip().endswith("False") else "NOT gone: " + r.stdout.strip()[-80:]))
-        shutil.rmtree(self.run, ignore_errors=True)
-        out.append("cleared %s (%s)" % (self.run, "gone" if not self.run.exists() else "NOT gone"))
-        return out
+        return self.rec.clear()
 
 
 def walk(step_fn, rows, fixer=None, tries=3, ctx=None):
@@ -263,6 +284,9 @@ def verdict(rows, con_folder, con, disc, machine, t0, cleared, out_path=None):
 def run(a, fixer=None, tries=3):
     if gm_app.git("status", "--porcelain", "--untracked-files=no"):
         print("note: this checkout has uncommitted changes; the build machine gets the last commit only (onboard_remote.sync), and no Route: line can be made")
+    left = route_left.clear_dead()  # what a killed route left, here and on the build machine
+    for ln in left:
+        print("  " + ln, flush=True)
     r, rows, cleared = Route(a), [], []
     try:
         r.setup()
@@ -272,7 +296,7 @@ def run(a, fixer=None, tries=3):
     except Exception as e:  # noqa: BLE001 (the route check itself failed: said as a fault of the check, never a pass)
         rows.append({"step": "route check", "verdict": "fault", "text": "%s: %s" % (type(e).__name__, e), "minutes": 0})
     finally:
-        cleared = r.clean()
+        cleared = left + r.clean()
     return verdict(rows, r.con_folder, r.con, r.disc, a.machine, r.t0, cleared, a.out)
 
 
@@ -288,8 +312,19 @@ def args(argv=None):
     ap.add_argument("--out", default="")
     ap.add_argument("--neighbours", action="store_true", help="link his console folder's games beside the fresh one (faster naming; "
                     "not the gate's run, which proves a lone new game)")
-    return ap.parse_args(argv)
+    ap.add_argument("--threads", default="", help="the build machine's threads this route's jobs may use, e.g. 10-19 (default: all)")
+    ap.add_argument("--attached", action="store_true", help="run in this shell, and end with it")
+    a = ap.parse_args(argv)
+    if a.threads:
+        import onboard_room
+        onboard_room.parse(a.threads)
+    return a
 
 
 if __name__ == "__main__":
-    sys.exit(0 if run(args())["ok"] else 1)
+    if sys.argv[1:] == ["--status"]:
+        sys.exit(route_left.status(WORK))
+    o = args()
+    if o.attached:
+        sys.exit(0 if run(o)["ok"] else 1)
+    sys.exit(route_left.start(sys.argv[1:], Route(o), WORK, (o.total + o.wait) * 60 + 3600))

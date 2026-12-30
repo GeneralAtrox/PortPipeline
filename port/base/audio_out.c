@@ -1,6 +1,6 @@
 /* The sound output (audio_out.h): SDL3 audio streams on the default device, each scaled by the menu's volume. A WAV dump or a
  * check's answer is the console's own and never scaled. A run with no window (--headless, --no-window: a test) is never
- * heard: its streams play on SDL's dummy device, which takes sound at the real device's pace, so the mix, the peak, the gaps
+ * heard: its streams play on SDL's dummy device, whose timer we track with queue feedback, so the mix, the peak, the gaps
  * and --audio-dump are as in a play run; whatever --volume or a setting says, nothing reaches the speakers. */
 #include <SDL3/SDL.h>
 #include "audio_out.h"
@@ -15,7 +15,7 @@
 
 enum { GAP_MS = 100 };
 #define STEER 0.005 /* audio_out_steer plays this much faster or slower for the queue's distance from its margin */
-#define TRIM 0.01    /* ordinary clock trim, also the maximum speedup */
+#define TRIM 0.01    /* ordinary clock trim, physical device speedup limit */
 #define NET_FLOOR (-0.11) /* 54/60 plus a little headroom to refill */
 
 AudioOut g_outs[MAX_OUTS];
@@ -175,6 +175,8 @@ AudioOut *audio_out_open_format(u32 rate, u32 channels, int is_float)
         return NULL;
     }
     silent_open(1);
+    const char *driver = SDL_GetCurrentAudioDriver();
+    a->dummy = driver && !SDL_strcmp(driver, "dummy");
     a->stream = SDL_OpenAudioDeviceStream(SDL_AUDIO_DEVICE_DEFAULT_PLAYBACK, &spec, NULL, NULL);
     if (!a->stream) {
         port_log("audio: no output device (%s)\n", SDL_GetError());
@@ -267,9 +269,11 @@ void audio_out_rest(AudioOut *a) /* what follows is a new sound: at the plain sp
 void audio_out_ratio(AudioOut *a, float ratio) { a->ratio = ratio, set_ratio(a, ratio); }
 
 /* Network ticks can produce less PCM per second than the device consumes.
+ * SDL dummy sleeps whole milliseconds per buffer plus scheduling and mixing
+ * time. Its drain can differ from nominal by more than the audible 1% limit.
  * Filter callback-sized ripples, learn sustained queue error and limit the
  * rate change by elapsed time, independent of how many puts a tick makes. */
-static double net_steer(AudioOut *a, u32 queued, u32 target)
+static double clock_steer(AudioOut *a, u32 queued, u32 target)
 {
     u64 now = SDL_GetTicksNS();
     if (!a->steer_ns) {
@@ -282,6 +286,13 @@ static double net_steer(AudioOut *a, u32 queued, u32 target)
     a->level += (queued - a->level) * dt / (0.07 + dt);
     double error = SDL_clamp((a->level - target) / target, -1.0, 1.0);
     error -= SDL_clamp(error, -0.035, 0.035); /* ignore small changes in callback phase */
+    if (a->dummy) {
+        /* Express error in seconds so the gains are independent of queue
+         * depth. Slew limiting here can cause overshoot after a stall. */
+        double seconds = error * target / a->rate;
+        a->trim = SDL_clamp(a->trim + seconds * dt * 1.5, -0.11, 0.11);
+        return 1.0 + SDL_clamp(a->trim + seconds * 3.0, -0.11, 0.11);
+    }
     a->trim = SDL_clamp(a->trim + error * dt * 0.5, NET_FLOOR, TRIM);
     double want = SDL_clamp(a->trim + error * 0.45, NET_FLOOR, TRIM);
     /* Short queues have less time to absorb a sustained deficit. */
@@ -301,7 +312,7 @@ float audio_out_steer(AudioOut *a, u32 queued, u32 target)
         a->level = target;
         port_log("audio: network wait padded %d frames, queued %u\n", padded, queued);
     }
-    if (online) r = net_steer(a, queued, target);
+    if (online || (a->dummy && target)) r = clock_steer(a, queued, target);
     else {
         if (a->steer_ns) a->steer_ns = 0, a->level = a->trim = 0;
         a->level = a->level > 0 ? a->level + ((double)queued - a->level) / 50.0 : (double)queued + 0.5;
@@ -361,6 +372,9 @@ void audio_out_close(AudioOut *a)
     SDL_DestroyAudioStream(a->stream);
     a->stream = NULL;
 }
+
+int audio_out_dummy(AudioOut *a) { return a->dummy; }
+
 u32 audio_out_device_us(AudioOut *a)
 {
     SDL_AudioSpec spec;

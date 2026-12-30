@@ -9,26 +9,52 @@
     "dreamcast_sh4": [
       "port/runtime/", "port/pvr/", "port/sdk/", "port/base/media/",
       "port/CMakeLists.txt", "port/native.cmake", "port/vcpkg.json",
+      "port/tools/native_c_manifest.py", "port/tools/dc_native_c.py", "port/tools/dc_registrations.py",
+      "port/tools/build.py", "port/tools/build_steps.py", "port/tools/gen_port*.py", "tools/merge_rules/hooks.py",
+      "port/tools/gen_gate.py", "port/tools/gen_hw.py", "port/tools/gen_inputs.py",
+      "port/tools/gen_overlays.py", "port/tools/gen_whole.py", "port/tools/gen_wrap.py",
+      "port/tools/dc_sh4.py", "port/tools/tx_port.py", "port/tools/sdk_auto.py", "port/tools/dc_sdk_*.py",
       "targets/dreamcast_sh4/runtime/", "targets/dreamcast_sh4/runtime_rd/",
       "targets/dreamcast_sh4/port/wince/", "port/tools/lua_kit.py", "port/addons/lua_mods/"
     ],
     "saturn_sh2": [
       "port/saturn/", ":(exclude)port/saturn/tools/", "port/tools/build_saturn.py",
+      "port/tools/native_c_manifest.py", "port/tools/sat_native_c.py", "tools/merge_rules/hooks.py",
+      "port/tools/gen_saturn*.py", "port/tools/sat_sdk_*.py", "targets/saturn_sh2/tools/nativise.py",
       "targets/saturn_sh2/runtime/", "targets/saturn_sh2/port/",
       "port/tools/lua_kit.py", "port/addons/lua_mods/"
     ],
     "gamecube_ppc": [
       "targets/gamecube_ppc/port/runtime/", "targets/gamecube_ppc/runtime/",
       "targets/gamecube_ppc/port/tools/gen_gc.py", "targets/gamecube_ppc/port/tools/gc_build.py",
+      "port/tools/native_c_manifest.py", "targets/gamecube_ppc/port/tools/gc_native_c.py", "tools/merge_rules/hooks.py",
+      "targets/gamecube_ppc/port/tools/gc_nativise.py", "targets/gamecube_ppc/port/tools/gc_port_form.py",
+      "targets/gamecube_ppc/port/tools/gc_sdk.py", "targets/gamecube_ppc/port/tools/gc_musyx_slot.py",
       "targets/gamecube_ppc/port/tools/gc_lua.py", "port/addons/lua_mods/"
     ],
     "xbox_x86": [
       "targets/xbox_x86/port/runtime/", "targets/xbox_x86/runtime/",
       "targets/xbox_x86/port/addons/", "targets/xbox_x86/port/tools/gen_xbox_x86.py",
+      "port/tools/native_c_manifest.py", "targets/xbox_x86/port/tools/xbp_native_c.py", "tools/merge_rules/hooks.py",
+      "targets/xbox_x86/port/tools/xbp_native_lib.py", "targets/xbox_x86/port/tools/xbp_native_math*.py",
+      "targets/xbox_x86/port/tools/xbp_native_x87.py", "targets/xbox_x86/port/tools/xbp_math_profile.py",
+      "targets/xbox_x86/port/tools/xbp_nativise.py", "targets/xbox_x86/port/tools/xbp_x87_block.py",
+      "targets/xbox_x86/port/tools/xbp_hide_cfg.py", "targets/xbox_x86/port/tools/xbp_rate_cfg.py",
+      "targets/xbox_x86/port/tools/xbp_bound*.py", "targets/xbox_x86/port/tools/xbp_overlay.py",
+      "targets/xbox_x86/port/tools/xbp_compile.py", "targets/xbox_x86/port/tools/xbp_tx.py",
       "port/tools/lua_kit.py", "port/addons/lua_mods/"
     ],
     "xbox360_ppc": [
-      "targets/xbox360_ppc/port/runtime/", "targets/xbox360_ppc/runtime/"
+      "targets/xbox360_ppc/port/runtime/", "targets/xbox360_ppc/runtime/",
+      "port/tools/native_c_manifest.py", "targets/xbox360_ppc/port/tools/xb_native_c.py", "tools/merge_rules/hooks.py",
+      "targets/xbox360_ppc/port/tools/gen_xbox.py", "targets/xbox360_ppc/port/tools/xb_registrations.py",
+      "targets/xbox360_ppc/port/tools/xb_build_flags.py", "targets/xbox360_ppc/port/tools/xb_translate.py",
+      "targets/xbox360_ppc/port/tools/handover.py", "targets/xbox360_ppc/port/tools/xb_pool.py",
+      "targets/xbox360_ppc/port/tools/xb_nativise*.py", "targets/xbox360_ppc/port/tools/xb_vlive.py",
+      "targets/xbox360_ppc/port/tools/xb_leaf*.py", "targets/xbox360_ppc/port/tools/xb_xdk*.py",
+      "targets/xbox360_ppc/port/tools/xb_crt_signatures.py", "targets/xbox360_ppc/port/tools/xb_dsp.py",
+      "targets/xbox360_ppc/port/tools/xb_media*.py", "targets/xbox360_ppc/port/tools/shader_cuse.py",
+      "targets/xbox360_ppc/translator/xenontranslate/vmx_unpack.py"
     ],
     "gba_arm7": [
       "targets/gba_arm7/port/runtime/", "targets/gba_arm7/runtime/",
@@ -37,6 +63,8 @@
     "genesis_m68k": [
       "targets/genesis_m68k/build_host.py", "targets/genesis_m68k/build.py",
       "targets/genesis_m68k/block_emit.py", "targets/genesis_m68k/gen_nativise.py",
+      "port/tools/native_c_manifest.py", "targets/genesis_m68k/gen_native_c.py",
+      "targets/genesis_m68k/gen_fcap.c",
       "targets/genesis_m68k/*.h", "targets/genesis_m68k/*.hpp",
       "targets/genesis_m68k/machine.c", "targets/genesis_m68k/gen_host.c",
       "targets/genesis_m68k/gen_hook.c", "targets/genesis_m68k/audio/audio.cpp",

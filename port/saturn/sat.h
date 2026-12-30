@@ -1,4 +1,4 @@
-/* Saturn port kit: the SH-2 side's own declarations (port/saturn/*). A Saturn game's translated C includes only the
+/* Saturn port kit: the SH-2 side's own declarations (port/saturn's files). A Saturn game's translated C includes only the
  * judge's tc_rt.h (rd/wr, tc_call, ...); this header is for the kit's files. No game names or guest code addresses:
  * a game's values come from port_config.h (tools/gen_saturn.py from game.json). */
 #ifndef SAT_H
@@ -45,7 +45,9 @@ typedef struct {
     const u32 *guard; /* code loaded at run time (gen_saturn.py --guard/--overlay): the 4 words it was translated from; NULL: always there */
     const u32 *sig;   /* another file at its address starts it alike (gen_saturn.py tell_apart): {n, addr, word, ...} of its own file; NULL: none */
     unsigned char ovl; /* gen_saturn.py --overlay: a translation of code the port ran in the interpreter before (sat_ovl_call) */
+    unsigned char flags; /* native rows carry the original frame and guard, but no translated prologue */
 } SatFn;
+enum { SAT_FN_NATIVE = 1, SAT_FN_MASTER_ONLY = 2, SAT_FN_RESUMABLE = 4 };
 extern const SatFn sat_fns[];
 extern const int sat_nfns;
 extern u32 sat_entry_sp; /* the sp a translated function takes as its own on entry (the bring-up form's r15) */

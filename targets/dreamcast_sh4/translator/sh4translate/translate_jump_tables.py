@@ -2,7 +2,7 @@
 from __future__ import annotations
 
 from .translate_model import (
-    R, U32, in_const, table_unsigned, writes
+    R, U32, fold_p0, in_const, table_unsigned, writes
 )
 
 
@@ -239,6 +239,7 @@ class JumpTables:
 
     def resolve_table(self, a):
         """Targets of the computed jump at a (braf/jmp through a bounded table), or None."""
+        from .jumptab import table_word
         i = self.insns[a]
         blk = self.block_start(a)
         st = self.symexec(blk, a, True)
@@ -262,7 +263,7 @@ class JumpTables:
             return None
         out, uns = [], table_unsigned(self, blk, a, R(i.m))
         for k in range(n):
-            ea = (base + size * k + scale * off + add) & U32
+            ea = fold_p0((base + size * k + scale * off + add) & U32)
             if any(ea + j in self.written for j in range(size)):
                 return None     # a table the program writes at run time has no targets to read here
             if size == 2:
@@ -274,6 +275,8 @@ class JumpTables:
                 e = self.img.data[ea - self.img.base]
                 e = e - 0x100 if e & 0x80 and not uns else e
             t = (e * emul + extra + (a + 4 if i.op == "braf" else 0)) & U32
+            if size == 4 and i.op == "jmp":
+                t = table_word(self, a, t)
             if t & 1 or not self.img.has(t, 2):
                 return None
             out.append(t)

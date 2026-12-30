@@ -97,7 +97,7 @@ void scene_dump_document(Json *j, const char *base, u32 frame, int bmp, int rec,
     sprintf_s(path, sizeof path, "%s.bmp", base);
     frame_diag_json(j, age, bmp ? path : NULL);
     scene_last_crash(j, port_log_path(), NULL);
-    scrub_pick_write_json(j, 0, !hist || rewind_preview_native(age));
+    scrub_pick_write_json(j, 0, !hist || (rewind_preview_native(age)));
     json_put(j, ",\n  \"how_to_reach\": [\n    ");
     if (st->have) {
         char *cmd = scene_state_command(where(path, base, ".state", "state\\capture.state", st), rdir, vb);
@@ -180,7 +180,7 @@ void scene_dump_document(Json *j, const char *base, u32 frame, int bmp, int rec,
     json_f(j, "],\n    \"output\": \"%ux%u\",\n    \"frame_size\": \"%ux%u\",\n    \"window\": ", v.out_w, v.out_h,
            v.frame_w, v.frame_h);
     json_str(j, v.headless ? "headless" : host_window_state(), 32);
-    json_f(j, ",\n    \"present\": \"%s\",\n    \"frames_a_second\": %.1f,\n", v.interp ? "interp" : "tick",
+    json_f(j, ",\n    \"present\": \"%s\",\n    \"frames_a_second\": %.1f,\n", "tick",
            (double)v.presented_fps);
     if (!hist) {
         u32 before = j->n;

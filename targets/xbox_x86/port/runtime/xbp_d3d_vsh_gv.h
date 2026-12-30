@@ -184,10 +184,11 @@ static int gv_cpu(XbpVertexPath reason)
 }
 
 /* 1 when the GPU drew it (or dropped it as the CPU path would); 0: take the CPU path */
-static int gv_draw(const XbpVsh *s, u32 prim, u32 first, u32 n, const u8 *up, u32 up_stride, const u16 *idx, u32 count)
+static int gv_draw(const XbpVsh *s, XbpIndices ix, u32 first, const u8 *up, u32 up_stride)
 {
     GvRecord *r = &s_gv_rec;
-    u32 lo = 0, hi = n - 1u, pitch = 0;
+    const u16 *idx = ix.data;
+    u32 lo = ix.lo, n = ix.hi, count = ix.count, pitch = 0;
     int viewport = s->std && !(g_xd.constant_mode & 0x10u);
     if (!xbp_gv_on() || !count) return 0;
     if (!xbp_gv_ready()) return gv_cpu(VP_UNAVAILABLE);
@@ -198,11 +199,6 @@ static int gv_draw(const XbpVsh *s, u32 prim, u32 first, u32 n, const u8 *up, u3
     if (s->n && !vp_batchable(s)) return gv_cpu(VP_UNSUPPORTED);
     if (g_xd.point.scale == 1u && (!s->n || !vp_plan(s)->writes_size)) return gv_cpu(VP_POINT_SCALE);
     if (!s->n && !gv_fixed(r, s)) return gv_cpu(VP_SPOT);
-    if (idx) {
-        lo = 0xFFFFu, hi = 0;
-        for (u32 k = 0; k < count; k++) lo = idx[k] < lo ? idx[k] : lo, hi = idx[k] > hi ? idx[k] : hi;
-        if (hi >= n) return gv_cpu(VP_INDICES);
-    }
     for (u32 k = 0; k < 16u; k++) {
         u32 st = s->in[k].stream, vb = g_xd.stream[st], bytes = xbp_vsh_type_bytes(s->in[k].type);
         if (!s->in[k].used) continue;
@@ -229,13 +225,16 @@ static int gv_draw(const XbpVsh *s, u32 prim, u32 first, u32 n, const u8 *up, u3
         s_gv.vs = xbp_gv_vs(shader, &pending);
         if (!s_gv.vs) return gv_cpu(pending ? VP_PENDING : g_xbp_vertex_path);
         s_gv.fixed = !s->n;
+        if (s->n) s_gv.vc_hi = vp_plan(s)->vc_hi;
     }
-    if (xbp_display.horplus && !(s_gv.scene = gv_scene(s, idx, count, n, viewport, r))) return gv_cpu(VP_UI);
-    const u16 *order = idx;
-    u32 nv = hi + 1u, span = hi - lo + 1u;
+    s_gv.scene = 0;
+    if (xbp_display.horplus && !xbp_display.title_view &&
+        (s_gv.scene = gv_scene(s, idx, count, n, viewport, r)) == 0) return gv_cpu(VP_UI);
+    u32 nv = n, span = n - lo;
     if (idx && span > 2u * count + 64u) {
-        if (!(s_gv.gathered = remap_vertices(idx, count, n))) return gv_cpu(VP_INDICES);
-        s_gv.gather = s_input_vertex, order = s_draw_indices, nv = s_gv.gathered, lo = 0, span = nv;
+        if ((s_gv.gathered = remap_vertices(idx, count, n)) == 0) return gv_cpu(VP_INDICES);
+        s_gv.gather = s_input_vertex, nv = s_gv.gathered, span = nv;
+        ix = (XbpIndices){s_draw_indices, ix.prim, count, 0, nv, ~0u};
     } else if (lo)
         for (u32 k = 0; k < 16u; k++)
             if (s_gv.base[k]) s_gv.base[k] += (size_t)lo * s_gv.stride[k];
@@ -248,20 +247,21 @@ static int gv_draw(const XbpVsh *s, u32 prim, u32 first, u32 n, const u8 *up, u3
         xbp_target_size(&bw, &bh);
         r->misc[1] = (f32x)bw, r->misc[2] = (f32x)bh;
     }
-    s_gv.record = r, s_gv.lo = lo, s_gv.span = span;
+    s_gv.record = r, s_gv.span = span;
     g_xbp_vertex_path = s->n ? VP_PROGRAM : s_gv_fvf_ref ? VP_FVF_GPU : VP_FIXED;
     g_xbp_gv = &s_gv;
-    xbp_d3d_submit(prim, NULL, nv, order, count, s->n && !viewport, NULL);
+    g_xd.draws++;
+    xbp_gpu_draw(&ix, NULL, nv, s->n && !viewport, NULL);
     g_xbp_gv = NULL;
     if (s_gv.retry) return gv_cpu(VP_UPLOAD);
     return 1;
 }
 
-int xbp_gv_fvf(const XbpVsh *d, u32 prim, const u8 *src, u32 n, u32 stride, const u16 *idx, u32 count,
+int xbp_gv_fvf(const XbpVsh *d, XbpIndices ix, const u8 *src, u32 stride,
                void (*ref)(const u8 *v, XbpHv *o))
 {
     s_gv_fvf_ref = ref;
-    int drawn = gv_draw(d, prim, 0, n, src, stride, idx, count);
+    int drawn = gv_draw(d, ix, 0, src, stride);
     s_gv_fvf_ref = NULL;
     return drawn;
 }

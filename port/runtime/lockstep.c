@@ -119,7 +119,7 @@ static void snap(void)
  * the frame ends (frame_read). */
 void lockstep_scene(void)
 {
-    if ((!g_drive && !g_trace) || port_extra_drawing()) return;
+    if ((!g_drive && !g_trace)) return;
     g_scenes++;
     hw_check_begin();
 }
@@ -315,7 +315,7 @@ static void next_frame(s32 live)
 
 s32 lockstep_timer(s32 live)
 {
-    if ((!g_drive && !g_trace) || port_extra_drawing() || g_spec.counter) return live;
+    if ((!g_drive && !g_trace) || g_spec.counter) return live;
     if (!frame_read()) return g_drive ? in_frame() : live;
     frame_end((u32)g_value);
     next_frame(live);
@@ -351,7 +351,7 @@ static void counter_vblank(u32 n)
 void lockstep_vblank(void)
 {
     u32 n;
-    if ((!g_drive && !g_trace) || port_extra_drawing()) return;
+    if ((!g_drive && !g_trace)) return;
     if (g_spec.counter && lockstep_item_word(g_spec.counter, 0, &n)) counter_vblank(n);
     snap();
     g_snapped = 1;
@@ -359,7 +359,7 @@ void lockstep_vblank(void)
 
 int lockstep_pad(HostPad *pad)
 {
-    if (!g_drive || port_extra_drawing()) return 0;
+    if (!g_drive) return 0;
     const EmuFrame *e = &g_emu[g_ei];
     pad->buttons = e->on;
     pad->r = e->r;
@@ -374,7 +374,7 @@ int lockstep_pad(HostPad *pad)
  * play) have not been paired yet. */
 int lockstep_time(HostTime *t)
 {
-    if (!g_drive || port_extra_drawing()) return 0;
+    if (!g_drive) return 0;
     u32 key[MAX_KEY], at;
     const EmuFrame *e = &g_emu[g_ei];
     read_key(key, 1);

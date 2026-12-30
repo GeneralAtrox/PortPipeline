@@ -50,7 +50,6 @@ int port_coop_enabled(void)
         int on;
         if (g_max < 2) return enabled = 0;
         on = cli ? strcmp(cli, "off") != 0 : port_setting_get_int("game.coop", 1) != 0;
-        if (port_extra_drawing()) return on;
         enabled = port_play_option("coop", on) != 0;
     }
     return enabled;

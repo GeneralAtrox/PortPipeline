@@ -27,7 +27,7 @@ illustrate a portable layout. Substitute the actual executable or core from the 
 
 Match cartridge revision, region, save state at boot and controller accessories. Compare at
 the same vertical interrupt (VI). Capture after VI processing for a displayed-frame comparison.
-A raw RDP image precedes VI gamma. Disable port interpolation for the comparison and record
+A raw RDP image precedes VI gamma. Record
 whether the reference includes borders or an overscan crop. Cross-check a disputed frame
 with the second reference before attributing the difference to the port.
 

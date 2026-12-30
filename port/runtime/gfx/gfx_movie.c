@@ -35,7 +35,7 @@ static int g_rgba_on; /* the picture drawn is the RGBA one (else the three plane
 /* --movie-check on (a diagnostic; off by default): every frame shown while a movie is on is read back from the frame
  * target and the mean brightness of a 64x48 grid of points inside the 640x480 screen set against the movie picture's
  * own. A shown frame near-black (mean under 8 of 255) where the picture is not (24 or more) is counted, and the first
- * 40 are logged with the thread that showed it; one summary line as each movie is taken down. Each check stalls the
+ * 40 are logged; one summary line as each movie is taken down. Each check stalls the
  * show for a read-back, so it is for proof runs only. */
 #define CHECK_GX 64u
 #define CHECK_GY 48u
@@ -43,7 +43,7 @@ static int g_check = -1;
 static ID3D11Texture2D *g_stage;
 static u32 g_stage_w, g_stage_h;
 static u32 g_pic_mean;                                   /* the last picture handed over, 0..255 */
-static u32 g_ck_shown, g_ck_black, g_ck_thread, g_ck_pics, g_ck_logged, g_ck_movies, g_ck_bars;
+static u32 g_ck_shown, g_ck_black, g_ck_pics, g_ck_logged, g_ck_movies, g_ck_bars;
 
 static int check_on(void)
 {
@@ -78,9 +78,9 @@ static void check_summary(void)
 {
     if (!check_on() || (!g_ck_shown && !g_ck_pics)) return;
     port_log("movie-check: movie %u taken down at vertical blank %u: %u frame(s) shown, %u near-black where the picture "
-             "is not (%u by the in-between thread), %u picture(s), %u with bars not black\n", ++g_ck_movies, port_vblank_count(), g_ck_shown,
-             g_ck_black, g_ck_thread, g_ck_pics, g_ck_bars);
-    g_ck_shown = g_ck_bars = g_ck_black = g_ck_thread = g_ck_pics = g_ck_logged = 0;
+             "is not, %u picture(s), %u with bars not black\n", ++g_ck_movies, port_vblank_count(), g_ck_shown,
+             g_ck_black, g_ck_pics, g_ck_bars);
+    g_ck_shown = g_ck_bars = g_ck_black = g_ck_pics = g_ck_logged = 0;
 }
 
 void gfx_movie_check_shown(void)
@@ -117,12 +117,10 @@ void gfx_movie_check_shown(void)
     g_ck_shown++;
     g_ck_bars += bars != 0u; /* a frame whose bars are not black while the movie is on */
     if (mean < 8u && g_pic_mean >= 24u) {
-        int thread = gfx_on_present_thread();
         g_ck_black++;
-        g_ck_thread += thread != 0;
         if (g_ck_logged++ < 40u)
-            port_log("movie-check: near-black frame shown at vertical blank %u by %s (shown %u, picture %u)\n",
-                     port_vblank_count(), thread ? "the in-between thread" : "the tick", mean, g_pic_mean);
+            port_log("movie-check: near-black frame shown at vertical blank %u (shown %u, picture %u)\n",
+                     port_vblank_count(), mean, g_pic_mean);
     }
 }
 
@@ -274,8 +272,7 @@ void gfx_movie_draw(void)
     gfx_movie_lay();
 }
 
-/* The movie's current picture over the screen, without choosing a newer one: gfx_movie_draw, and the end of a render
- * under --present-thread (gfx_movie_lay_frame), so a frame the in-between thread shows again has the movie on it. */
+/* Blit the current movie picture without advancing the decoder. */
 static void blit(ID3D11VertexShader *vs, ID3D11ShaderResourceView *pic, const u32 scr[4], int rgba)
 {
     ID3D11DeviceContext *cx = g_gfx.ctx;

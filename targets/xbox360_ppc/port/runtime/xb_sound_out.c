@@ -9,6 +9,7 @@
 #include <stdlib.h>
 #include <string.h>
 #include "xb.h"
+#include "xb_rate.h"
 #include "xb_game.h"
 #include "audio_out.h"
 #include "present.h"
@@ -44,7 +45,7 @@ int xb_audio_finish(void)
     return 0;
 }
 
-enum { RATE = XB_SOUND_RATE, TICK_FRAMES = RATE / 60, QUEUE_TICKS = 8 };
+enum { RATE = XB_SOUND_RATE, MAX_FRAMES = RATE / 30, QUEUE_FRAMES = 8 * (RATE / 60) };
 
 static AudioOut *s_out;
 static FILE *s_wav;
@@ -111,22 +112,25 @@ static int submit_mix(const s16 *out, u32 frames, u32 rate, const Downmix *stats
 /* One tick's sound, from the tick's end */
 void xb_sound_tick(void)
 {
-    static s32 mix[TICK_FRAMES * 2];
-    static s16 out[TICK_FRAMES * 2];
+    static s32 mix[MAX_FRAMES * 2];
+    static s16 out[MAX_FRAMES * 2];
+    static unsigned carry, hz;
     if (!xb_sound_up()) return;
-    memset(mix, 0, sizeof mix);
-    xb_sound_mix(mix, TICK_FRAMES);
-    for (unsigned i = 0; i < TICK_FRAMES * 2; i++) {
+    if (hz != xb_target_hz()) hz = xb_target_hz(), carry = 0;
+    unsigned frames = xb_tick_samples(RATE, &carry);
+    memset(mix, 0, frames * 2 * sizeof *mix);
+    xb_sound_mix(mix, frames);
+    for (unsigned i = 0; i < frames * 2; i++) {
         double value = mix[i];
         if (xb_audio.master != 1) value *= xb_audio.master;
         out[i] = (s16)(value > 32767 ? 32767 : value < -32768 ? -32768 : value);
     }
-    if (!submit_mix(out, TICK_FRAMES, RATE, NULL)) return;
-    if (audio_out_queued(s_out) >= QUEUE_TICKS * TICK_FRAMES * 4u) {
-        s_dropped += TICK_FRAMES;   /* the device is behind: this tick's sound is lost */
+    if (!submit_mix(out, frames, RATE, NULL)) return;
+    if (audio_out_queued(s_out) >= QUEUE_FRAMES * 4u) {
+        s_dropped += frames;   /* the device is behind: this tick's sound is lost */
         return;
     }
-    audio_out_put(s_out, out, TICK_FRAMES * 4u);
+    audio_out_put(s_out, out, frames * 4u);
 }
 
 /* A game with its own mixer (Too Human) gives the console's audio driver a frame on the driver's clock instead: 256 samples at 48 kHz for each of six

@@ -16,8 +16,8 @@ static GeometrySpan s_gpal_span;   /* XB_GPU_PAL: the next draw's block, made by
 static int s_gpal_span_on;
 #include "xb_gpu_span.h"   /* XB_SPAN_MEMO: span_find, span_note */
 
-static GeometryRing s_vertex_ring = {0, 16u << 20, 0, D3D11_BIND_VERTEX_BUFFER};
-static GeometryRing s_index_ring = {0, 2u << 20, 0, D3D11_BIND_INDEX_BUFFER};
+static GeometryRing s_vertex_ring = {0, 16u << 20, 0, D3D11_BIND_VERTEX_BUFFER, 0};
+static GeometryRing s_index_ring = {0, 2u << 20, 0, D3D11_BIND_INDEX_BUFFER, 0};
 
 #ifdef XB_VERTEX_UPLOAD
 /* Small repeated transient draws can use an earlier slice of the vertex ring.

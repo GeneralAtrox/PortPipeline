@@ -10,12 +10,15 @@
 #define SAT_NET_INTERNAL
 #include "sat_net.h"
 #include "sat_sys.h"
+#include "sat_game.h"
+#include "sat_native.h"
 #include "sat_cpu.h"
 u32 *sat_mem_reads_at(void);
 #include "sat_scsp.h"
 #include "sat_screen.h"
 #include "save_state.h"
 #include "netplay_ui.h"
+#include "sat_stack_clean.h"
 
 #define S sat_net
 typedef struct Pads { u8 mask, keys[SAT_MAX_SEATS * 2]; } Pads;
@@ -41,6 +44,7 @@ static void put_ram(const u8 *ram, u32 reads)
     memcpy(sat_ram_h(), ram, SAT_WRAM_SIZE);
     memcpy(sat_ram_l(), ram + SAT_WRAM_SIZE, SAT_WRAM_SIZE);
     *sat_mem_reads_at() = reads;
+    sat_native_reset(); /* the journal ran since sat_state_load, now RAM changes again */
 }
 static Anchor *current;
 static Pads last;
@@ -65,6 +69,7 @@ void sat_net_reset(void)
 {
     drop(current);
     current = NULL;
+    sat_native_reset();
     last = (Pads){0};
     sat_net_accept_tick(NULL, 0, &(NpTick){0});
 }
@@ -189,7 +194,8 @@ static int pack(void *ctx, u8 **data, u32 *size)
     (void)ctx;
     if (!a || !a->encoded || a->count > 1000000) return 0;
     *size = 8 + BANKS + a->size + a->count * sizeof(Pads);
-    if (!(*data = malloc(*size))) return 0;
+    *data = malloc(*size);
+    if (!*data) return 0;
     sat_net_put32(*data, a->size);
     sat_net_put32(*data + 4, *sat_mem_reads_at());
     take_ram(*data + 8);
@@ -234,6 +240,7 @@ void sat_net_rollback(NpRollbackOps *ops)
 static VOID WINAPI driver(void *arg)
 {
     (void)arg;
+    sat_stack_clean(1);
     for (;;) {
         if (sat_net_poll()) {
             if (current) sat_net_frame();

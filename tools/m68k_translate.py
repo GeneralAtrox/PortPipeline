@@ -69,6 +69,7 @@ class Insn:
         self.op = self.word(pc)
         self.pos = pc + 2
         self.lines, self.nt = [], 0
+        self.sat_extra = 0  # Genesis accounts for these clocks in its own table.
         self.term = self.writes = self.fb = False
         self.falls = True
         try:
@@ -354,7 +355,8 @@ class Insn:
         k = op & 0xFFF8
         if k == 0x4E50:  # LINK
             w, _ = self.ext()
-            self.push32(f"m68k.a[{reg}]")
+            # LINK samples An after SP decrements. push32 takes its argument by value.
+            self.push32("m68k.a[7] - 4u" if reg == 7 else f"m68k.a[{reg}]")
             self.c(f"m68k.a[{reg}] = m68k.a[7]; m68k.a[7] += {u32(sx16(w))};")
             return
         if k == 0x4E58:  # UNLK
@@ -547,6 +549,10 @@ class Insn:
             d = self.get_t(e2, sz)
             self.c(f"alu_cmp({s}, {d}, {sz});")
         else:  # EOR
+            if mode == 0 and sz == 2:
+                self.sat_extra = 4
+            elif mode in (4, 6):  # predecrement or indexed EA
+                self.sat_extra = 2
             e = self.ea(mode, reg, sz)
             d = self.get_t(e, sz)
             r = self.tmp()
@@ -653,7 +659,7 @@ def emit_block(name, pc, body, ram):
             out.append(f"    if (m68k.cyc - m68k_rs >= m68k_rc) {{ m68k.pc = {u32(ins.pc)}; return 1; }}")
         out.append("    {")
         if not ins.fb:
-            out.append(f"        m68k.cyc += {4 * ins.nwords}u;")
+            out.append(f"        m68k.cyc += {4 * ins.nwords + ins.sat_extra}u;")
         out += ["        " + line for line in ins.lines]
         if ins.falls and ins.fb:
             out.append(f"        if (m68k.pc != {u32(ins.nxt)}) return 1;")

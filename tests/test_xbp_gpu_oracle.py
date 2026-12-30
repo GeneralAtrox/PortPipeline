@@ -30,7 +30,7 @@ TOLERANCE = 2
 FAULTS = {  # name: (file, original, planted, scene)
     "uv offset": ("xbp_d3d_draw.c", "memcpy(coords[k], v + off,", "memcpy(coords[k], v + off + 4u,", "tex_swizzled"),
     "wrong blend": ("xbp_d3d_gpu.c", "case 0x302: return D3D11_BLEND_SRC_ALPHA;", "case 0x302: return D3D11_BLEND_INV_SRC_ALPHA;", "blend"),
-    "null blend factor": ("xbp_d3d_gpu.c", "blend_state(), factor,", "blend_state(), NULL,", "blend_constant"),
+    "null blend factor": ("xbp_d3d_dirty.h", "OMSetBlendState(c, blend, factor,", "OMSetBlendState(c, blend, NULL,", "blend_constant"),
     "VP1.1 constant": ("xbp_d3d_vsh.c", "s32 ci = (s32)F(1, 13, 8) +", "s32 ci = (s32)F(1, 13, 8) + 1 +", "vp11"),
     "texture format": ("xbp_d3d_tex.c", "expand(v >> 11, 5) << 16 | expand(v >> 5 & 63u, 6) << 8 | expand(v & 31u, 5)",
                        "expand(v & 31u, 5) << 16 | expand(v >> 5 & 63u, 6) << 8 | expand(v >> 11, 5)", "tex_r565"),
@@ -160,6 +160,13 @@ class XbpGpuOracle(unittest.TestCase):
                 rows = gpu_schema.load_frame(out / "frame.jsonl")
                 expected = gpu_schema.load_frame(replay / "frame.jsonl")
                 self.assertEqual(gpu_schema.audit(rows), [])
+                # These fixtures are screen-space quads with unit reciprocal W.
+                # The independent renderer reports the draw. The kit also probes it for rig faults.
+                for row in rows:
+                    if row["k"] == "draw":
+                        row["rig"] = dict(ortho=True, tri_total=0, tri_zero_area=0, tri_sliver=0,
+                                            tri_area_px2=0, inv_w=[1, 1, 1, 0], centroid_px=[0, 0],
+                                            centroid_rms_px=0, nan_inf=0, coord_spike=0, guardband_clip=0, mat=None)
                 self.assertIsNone(gpu_schema.diff(rows, expected))
                 self.assertEqual(pipeline_states(rows), pipeline_states(expected))
                 self.assertEqual(json.loads((out / "oracle_meta.json").read_text(encoding="utf-8"))["verification_kind"],

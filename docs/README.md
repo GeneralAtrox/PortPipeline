@@ -20,7 +20,7 @@ in the game's workspace.
 | Generate C and triage failures | [Translator stage](TRANSLATOR_STAGE.md) |
 | Check vectors, mutations and call sites | [Proof gates](PROOF_GATES.md) · [Call coverage](CALL_COVERAGE.md) |
 | Name and type a function selected for work | [Readable stage](READABLE_STAGE.md) · [Saturn and GameCube](READABLE_SATURN_GAMECUBE.md) |
-| Build the shared host | [Port kit](../port/README.md) · [Host contract](../port/CONTRACT.md) |
+| Build the shared host | [Port kit](../port/README.md) · [Host contract](../port/CONTRACT.md) · [Compiled native C](../port/NATIVE_C.md) |
 
 ## Automated QA & Oracles
 

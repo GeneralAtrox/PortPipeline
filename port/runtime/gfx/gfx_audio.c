@@ -15,6 +15,7 @@
 #include <string.h>
 #include <windows.h>
 #include "audio_out.h"
+#include "dc_host.h"
 #include "qa_export.h"
 #include "dc_qa_snapshot.h"
 #include "aica.h"
@@ -132,7 +133,7 @@ static void dump_header(void)
 static void open_device(void)
 {
     u32 initial = !host_fixed_clock() && g_ahead ? headroom() : BASE_HEADROOM;
-    g_stream = audio_out_open(AICA_RATE);
+    g_stream = (dc_host.audio_open ? dc_host.audio_open : audio_out_open)(AICA_RATE);
     if (!g_stream) return;
     audio_out_put(g_stream, silence, initial * 4u);
     g_t0 = g_win_t0 = audio_out_now_ns();
@@ -210,7 +211,7 @@ static void tick_realtime(s16 *frames, u32 n)
     look = look < lead ? lead : look > LOOKAHEAD_MAX ? LOOKAHEAD_MAX : look;
     u32 queued = audio_out_queued(g_stream);
     double backlog = queued / 4u;
-    if (g_ahead) audio_out_steer(g_stream, queued / 4u, (u32)look);
+    if (g_ahead) (dc_host.audio_steer ? dc_host.audio_steer : audio_out_steer)(g_stream, queued / 4u, (u32)look);
     if (g_ahead ? backlog <= look + 3.0 * AICA_VBLANK_MAX_FRAMES && queued < (u32)QUEUE_HARD : queued < QUEUE_MAX) {
         put_chunk(frames, n);
         backlog += n;
@@ -277,7 +278,7 @@ static void tick(void *arg)
                 queued += lead * 4u;
                 g_t0 = audio_out_now_ns();
             }
-            audio_out_steer(g_stream, queued / 4u, lead);
+            (dc_host.audio_steer ? dc_host.audio_steer : audio_out_steer)(g_stream, queued / 4u, lead);
         }
         if (queued < QUEUE_MAX) put_chunk(frames, n);
         return;
@@ -308,12 +309,12 @@ static void key_log(u32 v, u64 frame, int on, u32 level, u32 pan, u32 step, u32 
 void audio_start(void)
 {
     if (g_started) {
-        /* A restore to boot (a room opening or a join) brings back a task table without the mix, but keeps the
-         * host device: put the task back, or this copy stops mixing and its sound state leaves the others'. */
+        /* Rolling back across the first sound also restores the task table
+         * without the mix. The device stays open, so only reattach the task. */
         if (!g_tick_task) g_tick_task = 1, port_add_vblank_task(tick, NULL);
         return;
     }
-    dc_rewind_barrier();
+    if (!np_current()) dc_rewind_barrier();
     g_started = 1;
     if (g_device < 0) g_device = !g_gfx.headless && (!host_fixed_clock() || host_fast_until());
     /* Prime playback at the first live tick, after any silent pre-roll. Otherwise the

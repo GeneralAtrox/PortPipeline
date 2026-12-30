@@ -32,7 +32,8 @@ class FixedFunctionTests(unittest.TestCase):
         return read_png(out / "final.png")
 
     def test_display_and_visibility(self):
-        exe = oracle.build(self.root / "display.exe", entry=Path(__file__).with_name("test_display.c"))
+        exe = oracle.build(self.root / "display.exe", entry=Path(__file__).with_name("test_display.c"),
+                           entry_includes=("xbp_d3d_gpu.c",))
         for samples in (1, 4):
             with self.subTest(samples=samples):
                 subprocess.run([exe, str(samples)], cwd=self.root, check=True, timeout=30,

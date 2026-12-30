@@ -28,6 +28,8 @@ class Block:
         self.depth = self.ops = 0
         self.c1 = "0u"
         self.test = None
+        self.cc = None
+        self.last_compare = False
 
     def temp(self, kind, expression):
         name = f"v{len(self.code)}"
@@ -35,6 +37,9 @@ class Block:
         return name
 
     def address(self, text):
+        if re.fullmatch(r"0x[0-9a-f]+u", text):
+            self.ranges.setdefault(text, []).append(0)
+            return text, 0
         m = ADDRESS.fullmatch(text)
         if not m or m[1] in self.regs:
             raise ValueError
@@ -89,7 +94,7 @@ class Block:
         # magnitude. No binary64 underflow or overflow, even on cancellation.
         if lo < -1022 or hi > 1023:
             raise ValueError
-        self.st[self.depth - dst] = self.temp("double", f"{x} {symbol} {y}"), lo, hi
+        self.st[self.depth - dst] = self.temp("double", f"pc24 ? xbp_block_round({x}, {y}, {x} {symbol} {y}, &bad) : {x} {symbol} {y}"), lo, hi
         self.ops += 1
         self.c1 = None
         if symbol in ("+", "-"):
@@ -113,6 +118,11 @@ class Block:
         if m := re.fullmatch(rf"wr32\((.+), ({REG})\);", body):
             self.store(m[1], self.regs.get(m[2], m[2]))
             return
+        if "eax" in self.regs and re.fullmatch(
+                r"\{ u32 a = \(\(eax >> 8\) & 0xffu\), b = 0x[0-9a-f]{1,2}u; u32 r = a & b; cf = 0; of = 0; "
+                r"zf = \(u32\)\(r == 0\); sf = \(r >> 7\) & 1u; pf = xb_par\(r\); \}", body):
+            self.test = body.replace("eax", self.regs["eax"])
+            return
         pop = body.endswith(" xb_fpop(c);")
         body = body.removesuffix(" xb_fpop(c);")
         self.c1 = "0u"
@@ -127,6 +137,29 @@ class Block:
         elif m := re.fullmatch(r"xb_fstst\(c, ([0-7])u\);", body):
             self.read(int(m[1]))
             self.st[self.depth - int(m[1])] = self.read(0)
+        elif m := re.fullmatch(r"xb_fldc\(c, ([06])u\);", body):
+            self.depth += 1
+            self.st[self.depth] = ("1.0" if m[1] == "0" else "0.0", 0, 1)
+        elif m := re.fullmatch(r"xb_fxch\(c, ([0-7])u\);", body):
+            i = int(m[1])
+            self.st[self.depth], self.st[self.depth - i] = self.read(i), self.read(0)
+        elif m := re.fullmatch(r"xb_fild\(c, \(s32\)rd32\((.+)\)\);", body):
+            self.depth += 1
+            self.st[self.depth] = self.temp("double", f"(s32){self.load(m[1])}"), 0, 32
+        elif m := re.fullmatch(r"xb_fcom_(?:st\(c, ([0-7])u, [01]u|m32\(c, rd32\((.+)\))\);", body):
+            a = self.read(0)[0]
+            b = (self.read(int(m[1])) if m[1] else self.operand(m[2]))[0]
+            self.cc = self.temp("u32", f"{a} == {b} ? XF_C3 : {a} < {b} ? XF_C0 : 0u")
+            self.ops += 1
+        elif body == "eax = (eax & 0xffff0000u) | (xb_fnstsw(c));" and self.cc:
+            if not self.last_compare:
+                raise ValueError
+            prev = self.regs.get("eax", "eax")
+            self.regs["eax"] = self.temp("u32", f"({prev} & 0xffff0000u) | ((c->fsw & ~XF_CC) | {self.cc} | "
+                                        f"(((c->ftop - {self.depth}u) & 7u) << 11))")
+        elif body == "xb_fabs(c);":
+            x, lo, hi = self.read(0)
+            self.st[self.depth] = self.temp("double", f"fabs({x})"), lo, hi
         elif body == "xb_fchs(c);":
             x, lo, hi = self.read(0)
             self.st[self.depth] = self.temp("double", f"-{x}"), lo, hi
@@ -140,6 +173,7 @@ class Block:
             self.arithmetic(m[1], 0, self.operand(m[2]))
         else:
             raise ValueError
+        self.last_compare = body.startswith("xb_fcom_")
         if self.depth > 8:
             raise ValueError
         self.depth -= pop
@@ -147,7 +181,10 @@ class Block:
     def render(self, original):
         # Read-only intervals may overlap. Within one interval all offsets
         # differ by whole words, so a store forwards to exactly one key.
-        checks = ["c->fempty == 255u", "(c->fcw & 0xf00u) == 0x200u", "(c->fsw & XF_PE)"]
+        checks = [f"xbp_block_free(c, {max(self.st)}u)", "((c->fcw & 0xf3fu) == 0x23fu || pc24)",
+                  "(c->fsw & XF_PE)", "(_mm_getcsr() & 0xffc0u) == 0x1f80u"]
+        if self.c1.startswith("xbp_block_c1"):
+            checks.append("!pc24")
         spans = []
         written = {reg for reg, _ in self.writes}
         for reg, offsets in self.ranges.items():
@@ -158,13 +195,13 @@ class Block:
                 if reg in written or other in written:
                     checks.append(f"({start} + {size}u <= {prev} || {prev} + {n}u <= {start})")
             spans.append((start, size, reg))
-        lines = ["    {", "        int committed = 0;", "        if (" + " &&\n            ".join(checks) + ") {",
+        lines = ["    {", "        int committed = 0, pc24 = (c->fcw & 0xf3fu) == 0x3fu;", "        if (" + " &&\n            ".join(checks) + ") {",
                  "            u32 bad = 0;"]
         lines.extend("            " + line for line in self.code)
         # A later store to the same word can supersede a temporary before
         # commit. Keep the conversion and its exceptional-input guard.
         outputs = [word for _, word in self.writes.values()] + list(self.regs.values())
-        outputs += [x for x, _, _ in self.st.values()] + [self.test or "", self.c1]
+        outputs += [x for x, _, _ in self.st.values()] + [self.test or "", self.c1, self.cc or ""]
         uses = set(re.findall(r"\bv\d+\b", " ".join(outputs + [s.split(" = ", 1)[-1] for s in self.code])))
         for name in re.findall(r"^(?:u32|double) (v\d+) =", "\n".join(self.code), re.M):
             if name not in uses:
@@ -180,6 +217,8 @@ class Block:
             lines.append(f"                c->st[(c->ftop - {i}u) & 7u] = xbp_block_ext({x});")
         for i in range(1, self.depth + 1):
             lines.append(f"                c->fempty &= ~(1u << ((c->ftop - {i}u) & 7u));")
+        if self.cc:
+            lines.append(f"                c->fsw = (c->fsw & ~XF_CC) | {self.cc};")
         # Avoid expanding hundreds of inline arithmetic helpers in the cold
         # branch. This also bounds MSVC's optimizer working set on large units.
         macros = sorted(set(re.findall(r"\bxb_f\w+(?=\()", "\n".join(original))))
@@ -192,13 +231,13 @@ class Block:
 
 
 def rewrite(text):
-    if text.count("xb_fop_") < MIN_OPS:
+    if text.count("xb_fop_") + text.count("xb_fcom_") < MIN_OPS:
         return text
     lines = text.splitlines()
     result = []
     i = 0
     while i < len(lines):
-        if "xb_fld32(" not in lines[i]:
+        if not re.search(r"xb_f(?:ld32|ild|ldc)\(", lines[i]):
             result.append(lines[i])
             i += 1
             continue
@@ -227,6 +266,18 @@ def rewrite(text):
     return '#include "xbp_x87_block.h"\n' + "\n".join(result) + "\n"
 
 
+INLINE_LIMIT = 1024 * 1024
+
+
+def optimize(text):
+    text = xbp_packed.rewrite(poll_loops(rewrite(text)))
+    # Only adjacent instructions in the same basic block. No status read,
+    # call, label or exceptional side exit may intervene.
+    return re.sub(r"(?m)^(    /\* [0-9a-f]{8} \w+ \*/ )xb_fop_(st|m32)(?=\(c, [^\n]+\n"
+                  r"    /\* [0-9a-f]{8} \w+ \*/ xb_f(?:op_st|op_m32|chs|abs|ldst|ldc|xch|com_st)\(c\b)",
+                  r"\1xb_fop_noc1_\2", text)
+
+
 def sources(inputs, eligible, out):
     """Specialize straight-line kernels. Keep the raw C reusable."""
     out.mkdir(parents=True, exist_ok=True)
@@ -237,7 +288,7 @@ def sources(inputs, eligible, out):
         path = out / source.name
         if source.name in eligible:
             text = source.read_text(encoding="utf-8")
-            optimized = xbp_packed.rewrite(poll_loops(rewrite(text)))
+            optimized = optimize(text)
             if text != optimized:
                 if (not path.exists() or path.read_text(encoding="utf-8") != optimized
                         or any(h in optimized and path.stat().st_mtime < stamp for h, stamp in headers.items())):

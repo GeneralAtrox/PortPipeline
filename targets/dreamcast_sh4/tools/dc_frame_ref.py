@@ -4,6 +4,7 @@ Nearest existing: port/pvr/pvr_fcap.c - captures the renderer under test, while 
 """
 
 from hashlib import sha256
+import math
 import struct
 
 import numpy as np
@@ -60,7 +61,44 @@ def _texture(pack, tsp, tcw):
             for axis in (1, 0)]
     return dict(slot=0, fmt=FORMATS[fmt], addr=f"0x{0x05000000 + addr:08x}", tcw=f"{tcw:08x}",
                 w=w, h=h, mips=level + 1 if mip else 1, wrap=wrap, filter=FILTERS[(tsp >> 13) & 3],
-                sha256=sha256(data).hexdigest())
+                sha256=sha256(data).hexdigest()), size <= len(pack.vram) and not any(data[:size])
+
+
+def _rig(points):
+    """Mirror rig_probe.h's triangle measurements on the oracle's decoded vertices."""
+    vertices = points[:, :3].astype(np.float32).astype(float)
+    valid = np.isfinite(vertices).all(axis=1)
+    xyz = vertices[valid]
+    off = (abs(xyz[:, 0] - WIDTH / 2) > 4 * WIDTH) | (abs(xyz[:, 1] - HEIGHT / 2) > 4 * HEIGHT)
+    z = xyz[:, 2]
+    spikes = off & (z >= 1e-3) & (z <= 1e2)
+    zero = sliver = 0
+    area = 0.
+    centres = []
+    for a, b, c in vertices.reshape(-1, 3, 3):
+        if not (np.isfinite([a, b, c]).all() and min(a[2], b[2], c[2]) > 0):
+            continue
+        ab, ac = b - a, c - a
+        tri = .5 * abs(ab[0] * ac[1] - ab[1] * ac[0])
+        perimeter = math.hypot(*ab[:2]) + math.hypot(*(c-b)[:2]) + math.hypot(*ac[:2])
+        if tri < .25:
+            zero += 1
+        elif 6.928203230275509 * tri < .015 * perimeter ** 2:
+            sliver += 1
+        area += tri
+        centres.append((a[:2] + b[:2] + c[:2]) / 3)
+    centre = np.mean(centres, axis=0) if centres else np.zeros(2)
+    rms = math.sqrt(np.var(centres, axis=0).sum()) if centres else 0.
+    depth = [z.min(), z.mean(), z.max(), z.std()] if len(z) else [0.] * 4
+
+    def rounded(value):
+        return float(f"{value:.8g}")
+
+    return dict(ortho=bool(len(z) and depth[3] < 1e-5), tri_total=len(vertices) // 3,
+                tri_zero_area=zero, tri_sliver=sliver, tri_area_px2=rounded(area),
+                inv_w=list(map(rounded, depth)), centroid_px=list(map(rounded, centre)),
+                centroid_rms_px=rounded(rms), nan_inf=int((~valid).sum()), coord_spike=int(spikes.sum()),
+                guardband_clip=int(off.sum() - spikes.sum()), mat=None)
 
 
 class FrameCapture:
@@ -117,13 +155,19 @@ class FrameCapture:
         finite = xy[np.isfinite(xy).all(axis=1)]
         box = [*finite.min(axis=0), *finite.max(axis=0)] if len(finite) else [0] * 4
         scissor = [clip[0], clip[1], clip[2] + 1, clip[3] + 1]
-        textures = [_texture(self.pack, tsp, tcw)] if pcw & PCW_TEXTURE else []
+        textures, extra = [], {}
+        if pcw & PCW_TEXTURE:
+            texture, extra["tex_zero"] = _texture(self.pack, tsp, tcw)
+            textures.append(texture)
+        pos_bad = ~np.isfinite(points[:, :3]).all(axis=1)
+        uv_bad = ~np.isfinite(points[:, 3:]).all(axis=1)
         self.record("draw", list_id, scene_pass=scene_pass, draw=self.attempts, prim="triangle_list",
                     vtx_count=len(points), target=dict(w=WIDTH, h=HEIGHT, fmt="RGBA8"),
                     viewport=[0, 0, WIDTH, HEIGHT, 0, 1], scissor=scissor, blend=blend, depth=depth,
                     alpha_test=dict(enable=list_id == 4, func="greater_equal", ref=1),
                     cull=CULL[(isp >> 27) & 3], prog_hash=_mode_hash(state), textures=textures,
-                    bbox_px=[float(v) for v in box], nan_inf=int((~np.isfinite(points).all(axis=1)).sum()))
+                    bbox_px=[float(v) for v in box], nan_inf=int((pos_bad | uv_bad).sum()),
+                    pos_nan_inf=int(pos_bad.sum()), uv_nan_inf=int(uv_bad.sum()), rig=_rig(points), **extra)
         return True
 
     def present(self, pixels):

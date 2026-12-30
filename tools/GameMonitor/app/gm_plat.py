@@ -12,7 +12,10 @@ planning a job, not the facts of running processes).
 """
 import ctypes
 import os
-import subprocess
+import sys
+
+sys.path.append(os.path.join(os.path.dirname(os.path.abspath(__file__)), "..", ".."))
+import own_stop  # noqa: E402  (tools/)
 
 WINDOWS = os.name == "nt"
 
@@ -54,9 +57,11 @@ def _proc_cmdline(pid):
 def _proc_kill_tree(pid):
     """Linux: pid and every process under it, by parent links (never by name): all stopped first, so none starts a child after the list
     was taken, then all killed. The number of processes signalled."""
-    kids, todo, tree = {}, [int(pid)], []
-    for x in _proc_rows():
-        kids.setdefault(x["ParentProcessId"], []).append(x["ProcessId"])
+    kids, todo, tree, rows = {}, [int(pid)], [], _proc_rows()
+    born = {x["ProcessId"]: x["_start"] for x in rows}
+    for x in rows:  # a child older than its parent is another program's: a parent's number is used again once it has ended
+        if x["_start"] >= born.get(x["ParentProcessId"], x["_start"] + 1):
+            kids.setdefault(x["ParentProcessId"], []).append(x["ProcessId"])
     while todo:
         p = todo.pop()
         if p not in tree:
@@ -70,6 +75,9 @@ def _proc_kill_tree(pid):
                 pass
     return len(tree)
 '''
+# own_stop for a script pasted over ssh: OWN["tree"](pid, names=...) there is the same code as here
+with open(own_stop.__file__, encoding="utf-8") as _f:
+    OWN = "OWN = {'__name__': 'own_stop'}\nexec(%s, OWN)\n" % ascii(_f.read())
 exec(PROC, globals())  # noqa: S102 - our own text, the same one the server scripts paste
 
 
@@ -132,7 +140,11 @@ def descendants(root):
     kids = _links()
     out, todo = [], [root]
     while todo:
-        for pid, exe in kids.get(todo.pop(), []):
+        parent = todo.pop()
+        since = created(parent)
+        for pid, exe in kids.get(parent, []):
+            if since is None or (created(pid) or 0) < since:  # older than its parent: its real parent had that number before
+                continue
             if pid not in (p for p, _ in out) and pid != root:
                 out.append((pid, exe))
                 todo.append(pid)
@@ -165,10 +177,11 @@ def memory():
     return 100.0 * m.avail / m.total, 100.0 * (m.ptotal - m.pavail) / m.ptotal
 
 
-def kill_tree(pid):
-    """pid and its tree, by PID, never by name."""
+def kill_tree(pid, since=None, log=None):
+    """pid and its tree, by PID, never by name (tools/own_stop.py). since: its created(), when it is not this process's own child.
+    log: where what is stopped is said first."""
     if WINDOWS:
-        subprocess.run(["taskkill", "/PID", str(pid), "/T", "/F"], capture_output=True, timeout=60)
+        own_stop.tree(pid, None if since is None else since / 1e7 - 11644473600, log=log or own_stop.say)  # FILETIME to seconds since 1970
     else:
         _proc_kill_tree(pid)
 

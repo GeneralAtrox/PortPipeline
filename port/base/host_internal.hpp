@@ -42,7 +42,7 @@ SDL_Window *window();
 void window_set_size(const std::string &value);
 std::string window_size_setting();
 struct Prefs {
-    bool fps_counter = false, pause_unfocused = false, mute_unfocused = false;
+    bool fps_counter = true, pause_unfocused = false, mute_unfocused = false;
 };
 Prefs &prefs();
 
@@ -104,7 +104,7 @@ constexpr unsigned kCopyAgentPrompt = 0x7207;
 void copy_button_attach(void *hwnd, void *bar);
 bool copy_button_message(void *hwnd, unsigned msg, uintptr_t wp, intptr_t lp, intptr_t *result);
 
-// host_counter.cpp: the bar's frame-rate counter (Settings > Rendering): frames shown a second and the game's
+// host_counter.cpp: the bar's global frame-rate counter: frames shown a second and the game's
 // own rate against its target, the game's figure red under 98% of it. counter_show may be called from any thread
 // (host_window.cpp's frame_counter, once a second); on false the counter is hidden.
 constexpr unsigned kFrameCounter = 0x7208;

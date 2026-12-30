@@ -2,12 +2,27 @@
  * calls the replay never makes (no title code, threads or clock) answered as nothing.
  *
  * Nearest existing: port/pvr/tools/replay_host.c - the same stand-ins for the Dreamcast's replay, with its own console. */
+#include "xbp_d3d.h"
 #ifdef XBP_GPU_REPLAY
 #include <stdio.h>
 #include <stdlib.h>
-#include "xbp_d3d.h"
 #include "host.h"
 #include "present.h"
+#include "xbp_late.h"
+#include "rewind.h"
+#include "wide_check.h"
+
+/* A pack has no live command line, rewind, timing session or widescreen analysis. */
+int xbp_late_on, g_wide_check, g_play_stats = -1;
+u64 xbp_late_acc[XL_N];
+char *const *host_args(int *argc) { *argc = 0; return NULL; }
+void play_stats_shown_slow(void) {}
+int gfx_lock_wanted(void) { return 0; }
+void rewind_live_present(void) {}
+void rewind_live_close(void) {}
+int wide_check_option(const char *arg, const char *value) { (void)arg; (void)value; return 0; }
+void wide_check_present(void) {}
+void xbp_wide_check(const XbpHv *v, u32 n, f32 edge) { (void)v; (void)n; (void)edge; }
 
 int xbp_gpu_replay(int argc, char **argv);
 int host_headless(void) { return 1; }

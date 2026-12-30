@@ -29,7 +29,7 @@ class PackTests(unittest.TestCase):
             (root / pack).parent.mkdir(parents=True)
             (root / pack).write_bytes(b"one")
             with (patch.object(sync, "DIST", root / "dist"), patch.dict(sync.LIB, arcadia=game),
-                  patch.object(sync, "revisions", return_value={game["target"]: rev}),
+                  patch.object(sync, "revisions", return_value={"arcadia": rev}),
                   patch.object(sync, "build", side_effect=AssertionError("unexpected rebuild")),
                   patch.object(sys, "argv", ["sync", "--sync", "--game", "arcadia"])):
                 self.assertFalse(sync.sync_addons("arcadia", game, deploy=False))

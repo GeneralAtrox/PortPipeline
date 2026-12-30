@@ -24,7 +24,7 @@ struct AudioOut {
     SDL_AtomicInt gap_us;  /* the silence */
     u32 took;              /* the device thread's own: frames taken by its count, the remainder, and a gap counting once */
     u64 acc;
-    int starving, suppressed;
+    int starving, suppressed, dummy;
     float fade; /* device thread only, ramp both edges of pause and fast forward */
     double level;          /* smoothed queue in frames (0: a new sound) */
     double trim;           /* steady correction, kept across sounds only offline */

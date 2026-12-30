@@ -4,7 +4,7 @@
  * ever again: the picture stops while the game runs on.
  *
  * That happened (2026-11-12, a 16-vehicle battle in one game, on a loaded laptop). The counts were one flag in
- * present.c, read and written by two threads with no lock: the game's thread (gfx_can_show from port_extra_idle) and
+ * present.c, read and written by two threads with no lock: the game's thread (gfx_can_show) and
  * the thread that shows frames (gfx_show_wait, which holds no lock on purpose). Two ways to lose one:
  *   - both threads saw the flag clear and each took a count: two taken, one flag, one Present;
  *   - one thread's look found nothing and wrote 0 over the 1 the other had just written for the count it took.

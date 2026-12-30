@@ -10,7 +10,7 @@ import subprocess
 
 ROOT = Path(__file__).resolve().parents[2]
 INPUTS = ["port/base", "targets/genesis_m68k", "port/saturn/sat_m68k*",
-          "port/tools/nativiser_timing.py"]
+          "port/tools/nativiser_timing.py", "port/tools/native_c_manifest.py"]
 
 
 def sha(path):

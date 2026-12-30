@@ -3,6 +3,7 @@
 #include <windows.h>
 #include "sat.h"
 #include "sat_sys.h"
+#include "sat_rate.h"
 #include "work_count.h"
 #include "sat_cd.h"
 #include "sat_scsp.h"
@@ -14,10 +15,13 @@
 #include "qa_step.h"
 
 enum { VIRTUAL_STEP_US = 1000, READ_STEP_US = 5 }; /* the virtual clock's step at each safe point (a poll for an interrupt) */
-enum { MIN_GAME_US = 5000 }; /* the real clock: the game's least time between one vertical blank's work and the next */
+#include "sat_game.h"
+#ifndef SAT_NATIVE_HZ
+#define SAT_NATIVE_HZ SAT_FRAME_HZ
+#endif
 enum { IDLE_ASKS = 32, IDLE_TURNS = 8 };
 static LARGE_INTEGER g_freq, g_next;
-static u32 g_vblanks, g_period_us = 20000u, g_hz = 50u;
+static u32 g_vblanks, g_phase, g_hz = SAT_NATIVE_HZ;
 static int g_fast, g_det;
 static u32 g_det_polls, g_det_reads;
 enum { DET_POLLS = 48 }; /* --det: safe points (4096 calls each) from one vertical blank to the next when the game never waits */
@@ -29,7 +33,7 @@ static LONGLONG g_ff_at;
 static LONGLONG g_hold_until, g_hold_t0; /* a loading picture held until then (sat_sys_hold) */
 static void hold(void);
 u32 sat_vblank_count(void) { return g_vblanks; }
-static void next_deadline(void) { g_next.QuadPart += (LONGLONG)g_period_us * g_freq.QuadPart / 1000000; }
+static void next_deadline(void) { g_next.QuadPart += sat_rate_step(g_freq.QuadPart, g_hz, &g_phase); }
 
 /* the machine's time: the virtual clock's, else the computer's (fast forward's: port_speed_clock) */
 static LONGLONG clock_now(void)
@@ -53,9 +57,14 @@ static LONGLONG clock_now(void)
 long long sat_sys_now(void) { return clock_now(); }
 u32 sat_sys_speed(void) { return g_speed; }
 u32 sat_sys_hz(void) { return g_hz; }
+unsigned sat_sim_hz(void) { return g_hz; }
+unsigned sat_native_hz(void) { return SAT_NATIVE_HZ; }
+/* sat_sys_state serializes g_vblanks, including the exact subtick phase. */
+unsigned sat_sim_subtick(void) { return port_sim_subtick(g_vblanks, SAT_NATIVE_HZ, g_hz); }
 
 void sat_sys_init(void)
 {
+    g_phase = 0;
     g_virtual = host_fixed_clock();
     QueryPerformanceFrequency(&g_freq);
     QueryPerformanceCounter(&g_next);
@@ -96,13 +105,13 @@ u32 sat_det_frt(u32 shift)
 {
     u32 per = (3579545u >> shift) / g_hz, in = g_det_polls * (per / DET_POLLS) + g_det_reads++ * 8u;
     if (in >= per) in = per - 1u; /* never past the next blank's count: a timer read as going back is a wrap (Robo Pit's movie clock) */
-    return (g_vblanks * per + in) & 0xffffu;
+    return (u32)(((u64)g_vblanks * (3579545u >> shift) / g_hz + in) & 0xffffu);
 }
 
 int sat_sys_virtual(void) { return g_virtual; }
 
 /* A real-clock run's recording keeps what the machine took from the clock (base/session_events.c, CLOCK): where each vertical
- * blank came, as the safe points (sat_irq_poll calls, not an in-between frame's) since the last one (kind 1), the
+ * blank came, as the safe points (sat_irq_poll calls) since the last one (kind 1), the
  * free-running timer's reads (2) and the raster's (3), each against the stream's last value. A replay of such a recording
  * delivers each blank at its count instead of by its own clock, and gives the reads the recorded values, so a frame that
  * did not wait for its blank (boot, a loading screen) gets it at the same place. Nothing is kept on the fixed clock or
@@ -135,18 +144,15 @@ u64 sat_clock_ticks(u32 rate)
 
 void sat_sys_set(u32 hz, int fast)
 {
-    g_hz = hz ? hz : 50u;
-    g_period_us = 1000000u / g_hz;
+    g_hz = hz ? hz : SAT_NATIVE_HZ;
     g_fast = fast;
 }
 
 /* A real-clock replay delivers each blank at its recorded count (sat_irq_poll), which a faster run reaches early: without a
  * wait it ran ahead of real time, and its sound (the recorded samples a blank, sat_scsp.c) filled the device's queue and was
- * dropped (Dragon Force, 2026-11-22: replays at about 1.4 times real time lost 17-20 % of their sound and crackled; an
- * in-between frame due and never drawn left sat_spin nothing to wait for). So the blank waits here, at the same safe point,
+ * dropped. Wait at the same safe point
  * until its time: the period after the last blank (g_next), and the sound queued past its margin played out
- * (sat_audio_ahead: a recorded late frame's longer sound is the time it took), at most a second. In-between frames are drawn
- * in the wait. The machine sees none of it: the count, the timer and raster reads and the sound are the recording's. A black
+ * (sat_audio_ahead), at most a second. A black
  * screen running fast, --fast and as fast as it goes came without waiting and still do; the fixed clock never comes here. */
 static LONGLONG replay_pace(LONGLONG now)
 {
@@ -159,10 +165,8 @@ static LONGLONG replay_pace(LONGLONG now)
     if (now >= until) return now;
     sat_perf_wait_begin();
     while (now < until) {
-        LONGLONG due = sat_inb_due(), to = due && due < until ? due : until;
-        if (now < to) pace_wait_us((u64)((to - now) * 1000000 / g_freq.QuadPart / (g_speed ? g_speed : 1u)));
+        pace_wait_us((u64)((until - now) * 1000000 / g_freq.QuadPart / (g_speed ? g_speed : 1u)));
         now = clock_now();
-        if (now < until) sat_inb_poll(now, until); /* an in-between frame that is due */
     }
     sat_perf_wait_end();
     return now;
@@ -181,18 +185,14 @@ void sat_irq_poll(void)
             g_det_reads = 0;
             sat_vblank_in();
             sat_blank_in(0, 0); /* --det: VBlank-out with it */
-        } else if (!sat_net_silent() && sat_inb_live()) { /* online play, a play run on this timeline: an in-between frame that is due (sat_inb.c) */
-            LARGE_INTEGER t;
-            QueryPerformanceCounter(&t);
-            sat_inb_poll(t.QuadPart, sat_net_next());
         }
     } else {
         int due, counted = session_clock_replay(CK_BLANK);
-        LONGLONG at, period = (LONGLONG)g_period_us * g_freq.QuadPart / 1000000;
+        LONGLONG at, period = g_freq.QuadPart / g_hz;
         u32 want = 0;
         if (g_virtual) g_vnow += (LONGLONG)VIRTUAL_STEP_US * g_freq.QuadPart / 1000000;
         now = clock_now();
-        if (!port_extra_drawing()) g_polls++;
+        g_polls++;
         sat_blank_poll(now, g_polls); /* the last blank's VBlank-out, when its time came */
         due = counted ? session_clock_peek(CK_BLANK, 0, 0, &want) && g_polls >= want : now >= g_next.QuadPart;
         sat_blank_timer0(due ? period : now - (g_next.QuadPart - period), period, g_polls);
@@ -210,12 +210,10 @@ void sat_irq_poll(void)
             sat_vblank_in();
             sat_blank_in(at, period);
             if (!g_virtual) { /* a picture that took the whole frame must not leave the game without time: the frame runs late instead */
-                LONGLONG least = (LONGLONG)MIN_GAME_US * g_freq.QuadPart / 1000000;
+                LONGLONG least = (LONGLONG)sat_min_game_us(g_hz) * g_freq.QuadPart / 1000000;
                 now = clock_now();
                 if (g_next.QuadPart < now + least) g_next.QuadPart = now + least;
             }
-        } else if (!g_virtual && !counted) {
-            sat_inb_poll(now, g_next.QuadPart); /* an in-between frame that is due (sat_inb.c) */
         }
     }
     sat_irq_deliver();
@@ -224,7 +222,7 @@ void sat_irq_poll(void)
 /* The raster position from the real clock: the line the beam is on (0..total-1) and how far along that line (0..255) */
 u32 sat_scanline(u32 total, u32 *along)
 {
-    LONGLONG start, len = (LONGLONG)g_period_us * g_freq.QuadPart / 1000000, into;
+    LONGLONG start, len = g_freq.QuadPart / g_hz, into;
     if (g_det) {
         u32 at = g_det_polls * 256u / DET_POLLS * total + (g_det_reads & 255u);
         if (along) *along = at & 255u;
@@ -281,10 +279,9 @@ void sat_spin(void)
         LONGLONG to = sat_blank_until(g_next.QuadPart);
         if (g_vnow < to) g_vnow = to; /* no waiting: the time is simply later */
     } else if (!g_fast && !g_black_fast) {
-        LONGLONG until, due;
+        LONGLONG until;
         if (g_hold_until) hold(); /* a loading picture's second (sat_sys_hold) */
-        until = sat_blank_until(g_next.QuadPart), due = sat_inb_due(); /* wakes for an in-between frame that is due first */
-        if (due && due < until) until = due;
+        until = sat_blank_until(g_next.QuadPart);
         sat_perf_wait_begin();
         now.QuadPart = clock_now(); /* the machine's: fast forward waits a speed's part of it on the real clock */
         if (now.QuadPart < until && g_speed == PORT_SPEED_FREE) g_clk.ahead += until - now.QuadPart; /* as fast as it goes: no wait */
@@ -362,6 +359,8 @@ void sat_sys_state(SatSt *io)
     }
     if (g_virtual) g_vnow = vnow;
     now = clock_now();
+    /* Keep the stock state layout. Virtual time starts one deadline ahead. */
+    g_phase = (u32)(((u64)g_vblanks + (unsigned)g_virtual) * (g_freq.QuadPart % g_hz) % g_hz);
     g_next.QuadPart = now + next_in;
     t0 = t0_ago ? now - t0_ago : 0;
 }

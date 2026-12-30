@@ -8,10 +8,9 @@
  *   - the RTC (host_local_time) and the save files read (host_save_read), whole; the sound chip's blanks mixed ahead of
  *     the clock in real-clock play (session_mix_ahead), with the saves as notes; what the machine takes from the real clock;
  *   - a game's play options as it reads them (port_play_option), with the saves as notes too.
- * In-between frames (--present interp) are undone afterwards, so what they read is not kept.
  *   --replay FILE   the game gets the recording's values instead, then live ones once it runs out (--live-input on)
  *   --replay-until V  the recording runs out at vertical blank V: resuming a crashed run a little before its end
- *   --record off    keeps nothing
+ *   --record off    disables file export; Gameplay Rewind still needs the streams in memory
  * Replay with --fixed-clock 1 (as fast as the host allows); each pad change must come at its vertical blank: the first that does not is logged.
  * File: "PORTREC1", u32 header length and header text (the version and the arguments), then four sections (pad,
  * timer, RTC, saves), each u32 length and bytes, then u32 pad reads and u32 vertical blanks, then, only when it is not
@@ -19,6 +18,7 @@
  * its own mouse or menu picks, a sixth, EVENTS (session_events.c: the fifth is then always written, the header has
  * mark=events1); then, only when the machine took values from the real clock, a seventh, CLOCK (session_events.c, mark=clock1).
  * A file without them replays as before: players 2..8 and the right sticks keep what the run gives them. */
+#include "save_trace.h"
 #include <stdlib.h>
 #include <string.h>
 #include "base.h"
@@ -44,17 +44,22 @@ typedef struct PadEntry {
 
 Buf session_rec[ALL], session_play[ALL]; /* session_priv.h */
 int g_session_replay; /* session_priv.h */
-static int g_record = 1, g_full, g_out_of_step, g_ended;
-static u32 g_reads, g_bytes, g_until;
+int session_disk = 1;
 u32 session_play_reads; /* session_priv.h */
+static int g_full, g_out_of_step, g_ended;
+static u32 g_reads, g_bytes, g_until;
 static HostPad g_last, g_play_pad;
 static s32 g_timer_last, g_play_timer, g_timer_shift, g_timer_live; /* g_timer_live: the live timer at the replay's last read */
 static int g_timer_shifted;
 
 int session_option(const char *arg, const char *value)
 {
+    if (!strcmp(arg, "--trace-save-io")) {
+        if (!save_trace_open(value)) port_log("cannot open --trace-save-io output\n");
+        return value ? 2 : 1;
+    }
     if (!strcmp(arg, "--record") && value) {
-        g_record = strcmp(value, "off") != 0;
+        session_disk = strcmp(value, "off") != 0;
         return 2;
     }
     if (!strcmp(arg, "--replay-until") && value) {
@@ -80,7 +85,7 @@ static int playing(void)
 
 void session_put(Buf *b, const void *p, u32 n)
 {
-    if (!g_record || g_full || (np_silent() && !session_inputs_deferred()) || port_extra_drawing()) return;
+    if (!session_recording() || g_full || (np_silent() && !session_inputs_deferred())) return;
     if (g_bytes + n > MAX_BYTES) {
         g_full = 1;
         port_log("session: recording stopped at %u MB (vertical blank %u)\n", MAX_BYTES >> 20, port_vblank_count());
@@ -106,7 +111,7 @@ void session_put(Buf *b, const void *p, u32 n)
 const u8 *session_take(int s, u32 n)
 {
     Buf *b = &session_play[s];
-    if (!playing() || port_extra_drawing() || b->at + n > b->n) return NULL;
+    if (!playing() || b->at + n > b->n) return NULL;
     b->at += n;
     return b->p + b->at - n;
 }
@@ -166,7 +171,7 @@ void session_pad(HostPad *pad)
 s32 session_timer(s32 live)
 {
     s32 v = console_lockstep_timer(live);
-    if (playing() && !port_extra_drawing() && session_play[TIMER].at < session_play[TIMER].n) {
+    if (playing() && session_play[TIMER].at < session_play[TIMER].n) {
         u32 z = 0, shift = 0;
         const u8 *c;
         while ((c = session_take(TIMER, 1)) != NULL) {
@@ -180,7 +185,7 @@ s32 session_timer(s32 live)
         if (!g_timer_shifted) g_timer_shifted = 1, g_timer_shift = g_play_timer - g_timer_live;
         v += g_timer_shift;
     }
-    if ((!np_silent() || session_inputs_deferred()) && !port_extra_drawing()) {
+    if ((!np_silent() || session_inputs_deferred())) {
         u32 d = (u32)(v - g_timer_last), z = (d << 1) ^ (0u - (d >> 31));
         u8 bytes[5];
         u32 n = 0;
@@ -217,7 +222,7 @@ void session_mix_ahead(u32 blanks)
 static int ahead_next(u32 e[2])
 {
     const Buf *b = &session_play[SAVES];
-    if (!playing() || port_extra_drawing() || b->at + SAVE_NAME + 16u > b->n ||
+    if (!playing() || b->at + SAVE_NAME + 16u > b->n ||
         strncmp((const char *)b->p + b->at, AHEAD_NAME, SAVE_NAME))
         return 0;
     memcpy(e, b->p + b->at + SAVE_NAME + 8u, 8);
@@ -313,7 +318,7 @@ int session_note_replayed(const char *name, void *buf, u32 size)
 {
     Buf *b = &session_play[SAVES];
     u32 n, q = ahead_past(); /* the note may follow notes of sound mixed ahead: those stay for their blank */
-    if (!playing() || port_extra_drawing() || q + SAVE_NAME + 8u > b->n || strncmp((const char *)b->p + q, name, SAVE_NAME)) return 0;
+    if (!playing() || q + SAVE_NAME + 8u > b->n || strncmp((const char *)b->p + q, name, SAVE_NAME)) return 0;
     memcpy(&n, b->p + q + SAVE_NAME + 4, 4);
     if (n != size || q + SAVE_NAME + 8u + n > b->n) return 0;
     memcpy(buf, b->p + q + SAVE_NAME + 8u, size);
@@ -338,8 +343,7 @@ u32 session_reads(void) { return g_reads; }
 int session_replaying(void) { return g_session_replay; }
 
 /* Words a recording keeps at its header's end, for what a game's play had on that its old recordings did not. */
-char session_marks[MARKS];
-char session_header[SESSION_HEADER];
+char session_marks[MARKS], session_header[SESSION_HEADER];
 
 void session_mark(const char *word)
 {
@@ -367,7 +371,7 @@ void session_play_seek(const SessionCursor *c) { g_reads = c->reads, g_play_time
 void session_cursor(SessionCursor *c)
 {
     for (int i = 0; i < ALL; i++) c->len[i] = session_rec[i].n;
-    c->bytes = g_bytes, c->reads = g_reads, c->full = g_full || !g_record;
+    c->bytes = g_bytes, c->reads = g_reads, c->full = g_full || !session_recording();
     c->marks = (u32)strlen(session_marks), c->timer = g_timer_last, c->last = g_last;
     session_other_cursor(c, NULL);
     session_events_cursor(c, NULL);

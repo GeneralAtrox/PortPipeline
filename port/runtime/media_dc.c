@@ -8,47 +8,29 @@
 #include "media/media.h"
 #include "media/video.h"
 #include "dc_rewind.h"
-#include <malloc.h>
 
-/* ADXT keeps eight reusable decoder objects for the process lifetime.
- * During playback only the decoder changes. The encoded buffer is constant
- * until load, which may replace it. Stop removes the Core mix callback. */
-static MediaTalk *talks[DC_TALKS];
+/* The SDK's handle table rewinds with the guest. Keep its decoder addresses
+ * stable, even across the first ADXT_Create or a return to the boot state. */
+static MediaTalk *talks[8];
 static u32 count, movie;
 
 MediaTalk *dc_talk_new(void)
 {
-    dc_rewind_barrier();
-    if (count < DC_TALKS && talks[count]) return talks[count++];
-    MediaTalk *t = media_talk_new();
-    if (t && count < DC_TALKS) talks[count++] = t;
-    return t;
+    if (count == sizeof talks / sizeof *talks) return NULL;
+    if (!talks[count]) talks[count] = media_talk_new();
+    if (!talks[count]) return NULL;
+    return talks[count++];
 }
 
-/* A replay from the first blank reuses decoder allocations. Stop each
- * registered source before the SDK recreates its handles. */
-void dc_net_reset_talks(void)
+int dc_talk_save(MediaTalkBank **bank)
 {
-    while (count) media_talk_stop(talks[--count]);
+    *bank = media_talk_save(talks, count);
+    return !count || *bank != NULL;
 }
 
-u8 *dc_talk_region(u32 i, u32 *bytes)
+void dc_talk_restore(const MediaTalkBank *bank)
 {
-    if (i >= count) return NULL;
-    *bytes = _msize(talks[i]);
-    return (u8 *)talks[i];
-}
-
-u8 *dc_talk_load(MediaTalk *t, u32 size)
-{
-    dc_rewind_barrier();
-    return media_talk_load(t, size);
-}
-
-void dc_talk_stop(MediaTalk *t)
-{
-    if (t && media_talk_state(t) != MEDIA_TALK_STOP) dc_rewind_barrier();
-    media_talk_stop(t);
+    count = media_talk_restore(talks, count, bank);
 }
 
 u32 dc_video_play(const char *file, float rate)

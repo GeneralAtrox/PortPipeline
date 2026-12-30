@@ -4,7 +4,7 @@
  *   play verdict: pass at 60 fps make_ms p99 5.10 (bar 16.67) late 1 of 8600 shown (0.12 per 1000 of 60 slots, bar 1); 144 aim met: make_ms p99 (aim 6.67) late 4 (0.47 per 1000 of 144 slots, aim 1); loading 40 shown 9 late machine LAPTOP-NAME
  * shown_fps: shown frames over the time from the first to the last. tick: the host's work between two vertical blanks,
  * the wait for the blank left out, and so is a sleep the game's thread takes inside the tick while the game waits on a
- * clock (play_stats_idle: a clock nap, runtime/host.c port_clock_nap). draw: the renderer and in-between draws behind one shown frame. frame: the time from
+ * clock (play_stats_idle: a clock nap, runtime/host.c port_clock_nap). draw: the renderer work behind one shown frame. frame: the time from
  * one shown frame to the next. make: the time to make one shown frame until it is ready to show: its draws outside a
  * tick on the game thread, plus the tick it is first to show. Parallel draws stay in draw_ms. The times are
  * median / 99th percentile / worst, in milliseconds (the median and the percentile to 0.01 ms).

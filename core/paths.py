@@ -304,11 +304,14 @@ def read_json(path, default=None):
     return json.loads(filelock.read_text(path))  # an open refused during another process's replace is retried
 
 def kill_tree(proc):
-    """Kill a process and all of its children."""
+    """Stop our child and its descendants, checking each Windows parent link by start time."""
     if proc.poll() is not None:
         return
     if os.name == "nt":
-        subprocess.run(["taskkill", "/PID", str(proc.pid), "/T", "/F"], capture_output=True, timeout=30)
+        from tools import own_stop
+        own_stop.tree(proc.pid)
+        if proc.poll() is None:
+            proc.kill()  # the original Popen handle even if the process table was unreadable
     else:
         os.killpg(os.getpgid(proc.pid), 9)
     try:  # reap it (batch 24: an unreaped killed runner raised ResourceWarning under -W error)
@@ -326,22 +329,18 @@ def resolve_exe(name):
 
 _FN = threading.local()  # the judge's per-function limit of the calling thread (dp_judge --fn-timeout)
 
-
 def fn_limit(secs):
     """Starts the calling thread's wall limit of secs seconds (0 or None: none) for every run_bounded it makes."""
     _FN.deadline = time.monotonic() + secs if secs else None
-
 
 def fn_expired():
     d = getattr(_FN, "deadline", None)
     return d is not None and time.monotonic() > d
 
-
 def fn_left(timeout):
     """timeout, cut to what is left of the calling thread's function limit (unchanged when it has none)."""
     d = getattr(_FN, "deadline", None)
     return timeout if d is None else max(0.0, min(timeout, d - time.monotonic()))
-
 
 def run_bounded(cmd, timeout, cwd=None, env=None, stdin_text=None, on_line=None, stop_flag=None, cpu_limit=False):
     """Run a command with a hard timeout; the whole process tree is killed when it expires. cpu_limit (one
@@ -376,10 +375,9 @@ def run_bounded(cmd, timeout, cwd=None, env=None, stdin_text=None, on_line=None,
     while proc.poll() is None:
         if time.monotonic() > deadline and (lim is None or lim.spent()):
             reason = "timeout"
-            kill_tree(proc)
-            break
-        if stop_flag is not None and stop_flag.is_set():
+        elif stop_flag is not None and stop_flag.is_set():
             reason = "stopped"
+        if reason:
             kill_tree(proc)
             break
         try:  # the same 0.2 s checks, but back as soon as the process ends (a sleep cost 0.1 s per command)

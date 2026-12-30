@@ -9,6 +9,8 @@
 #include "dc_net.h"
 #include "netplay.h"
 #include "dc_rewind_memory.h"
+#include "dc_native_c.h"
+#include "dc_host.h"
 #include "sh4_context.h"
 #include "platform.h"
 #include "session.h"
@@ -45,7 +47,7 @@ static const char *second_test;
  * enter the checkpoint manager outside the interrupt. */
 static int history_valid(void)
 {
-    return !dc_maple_writing() && !port_extra_drawing() && !gfx_movie_on() &&
+    return !dc_maple_writing() && !gfx_movie_on() &&
            !pg_video_game_open() && !dc_video_busy();
 }
 
@@ -106,8 +108,9 @@ static Snapshot *capture_now(u32 vb)
     s->framed = g_pvr_framed;
     int ok = picture(s);
     gfx_unlock();
-    if (!ok || !(s->stacks = dc_coro_capture(&stack)) ||
-        !(s->memory = dc_memory_capture(latest ? latest->memory : NULL, &bytes))) {
+    if (ok) s->stacks = dc_coro_capture(&stack);
+    if (s->stacks) s->memory = dc_memory_capture(latest ? latest->memory : NULL, &bytes);
+    if (!s->memory) {
         release(s);
         return NULL;
     }
@@ -163,7 +166,8 @@ static int restore(void *token)
     return 1;
 }
 
-static const ConsoleRewindOps ops = {.safe = history_valid, .capture = capture, .restore = restore, .release = release};
+static const ConsoleRewindOps ops = {.safe = history_valid, .capture = capture, .restore = restore, .release = release,
+                                     .discard = dc_clock_discard};
 
 static void load(Snapshot *s)
 {
@@ -192,6 +196,7 @@ static void load(Snapshot *s)
         *host_virt_ptr() = s->vb == 1 || !s->clock.ticks ? 0 : s->clock.ticks - 1;
         host_virt_to_tick();
     } else dc_clock_restore(&s->clock);
+    dc_native_c_reset();
     latest = s;
     port_log("dc rewind: %s vb=%u frame=%u\n", g_scrub_replaying ? "preview from" : "resumed", port_vblank_count(), s->frame);
 }
@@ -320,7 +325,7 @@ void dc_rewind_poll(void)
     parked = 1;
     if (g_scrub_replaying) dc_rewind_preview_park();
     if (!pending && rewind_preview_work()) { parked = 0; return; }
-    if (!pending && dc_net_poll()) { parked = 0; return; }
+    if (!pending && dc_host_poll(dc_net_poll)) { parked = 0; return; }
     if (!pending) dc_state_requests();
     if (!pending) rewind_tick(port_vblank_count());
     if (pending) apply();
@@ -348,7 +353,6 @@ int dc_net_restore(void *ctx, void *token)
     Snapshot *s = token;
     (void)ctx;
     if (!parked || !s || (s->vb != 1 && s->generation != generation) || !restore(s)) return 0;
-    if (s->vb == 1) dc_net_reset_talks();
     apply();
     return 1;
 }

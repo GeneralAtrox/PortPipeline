@@ -40,6 +40,8 @@ import perf_template as pt  # noqa: E402
 from perf_machine import clock_mhz, cpu_snapshot, machine_state, others_since, quiet  # noqa: E402
 from perf_map import Map  # noqa: E402
 from perf_text import render  # noqa: E402
+sys.path.append(str(pathlib.Path(__file__).resolve().parents[2] / "tools"))
+import own_stop  # noqa: E402
 
 BELOW_NORMAL, ABOVE_NORMAL, NO_WINDOW = 0x4000, 0x8000, 0x08000000
 
@@ -53,7 +55,7 @@ def run_exe(cmd, cwd, out, timeout, priority=BELOW_NORMAL):
         try:
             return p.wait(timeout=timeout)
         except subprocess.TimeoutExpired:
-            subprocess.run(["taskkill", "/PID", str(p.pid), "/T", "/F"], capture_output=True, timeout=60)
+            own_stop.tree(p.pid)
             p.wait(timeout=60)
             return "timeout"
 
@@ -69,8 +71,6 @@ def play_args(a, tag, out, size=None, cost=True):
                                 "--play-summary", "on", "--log", str(out / f"{tag}.log"),
                                 "--play-frames", str(out / f"{tag}.frames.csv"), "--perf-from", str(a.fast_until)]
     args += ["--tick-cost", "on"] if cost else []  # the kit's section timer and its --prof cannot both be on
-    if "--present" not in args:  # the launcher's play path gives a play run this; a scripted run gets no defaults,
-        args += ["--present", "auto"]  # and without it a game with in-between frames is timed at its tick rate
     if a.fast_until and not a.from_boot:  # a fixed-clock run is scripted: no play defaults (base/host_main.cpp)
         args += ["--fixed-clock", "1", "--fast-until", str(a.fast_until)]
     return args

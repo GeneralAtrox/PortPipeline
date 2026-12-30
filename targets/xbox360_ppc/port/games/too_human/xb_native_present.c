@@ -9,7 +9,7 @@
  * frame that has finished. One still being drawn has sent no message and is in flight as before. The step, the clock and the game's results are the
  * same: the step is made 60 times a second either way, and takes its time from the clock.
  * XB_TH_PRESENT=0: the original order.
- * Nearest existing: xb_native_th.c, the other native function; that one replaces a loop's arithmetic, this one adds a read. */
+ */
 #include <stdlib.h>
 #include "tc_rt.h"
 #include "base.h"   /* port_log */

@@ -17,6 +17,7 @@ from pathlib import Path
 
 import gm_jobs
 import gm_onboard
+import gm_plat
 import gm_play
 import gm_queue
 import gm_recs
@@ -159,13 +160,14 @@ def _overlapped(cps, lc, w):
     """The compare (cps) in this shell while the launcher check (pwsh lc) runs hidden beside it, its output kept in w and printed after.
     A failed compare stops the check (its own PID and tree) and removes the check's log, so the page shows the same as when the check
     never started; otherwise the run's exit code is the check's, so the push still needs both to pass."""
+    own = "& " + psq(sys.executable) + " " + psq(gm_plat.own_stop.__file__) + " $lp.Id $lp.StartTime.ToFileTimeUtc()"
     lo, le, lg = w / "lcheck_out.txt", w / "lcheck_err.txt", w / "lcheck" / "port.log"
     return ("New-Item -ItemType Directory -Force " + psq(w) + " | Out-Null; Remove-Item -LiteralPath " + psq(lo) + ", " + psq(le) + " -ErrorAction SilentlyContinue; "
             "$lp = Start-Process -FilePath pwsh -ArgumentList @(" + ", ".join(psq('"%s"' % a if " " in a else a) for a in lc) + ") -WindowStyle Hidden -PassThru"
             " -RedirectStandardOutput " + psq(lo) + " -RedirectStandardError " + psq(le) + "; $null = $lp.Handle; 'launcher check: started beside the compare, pid ' + $lp.Id; " +
-            cps + "; $cx = $LASTEXITCODE; if ($cx -ne 0) { taskkill /PID $lp.Id /T /F | Out-Null; $null = $lp.WaitForExit(15000); "
+            cps + "; $cx = $LASTEXITCODE; if ($cx -ne 0) { " + own + " | Out-Null; $null = $lp.WaitForExit(15000); "
             "Remove-Item -LiteralPath " + psq(lg) + " -ErrorAction SilentlyContinue; 'launcher check: stopped, the compare failed'; exit $cx }; "
-            "if (-not $lp.WaitForExit(240000)) { 'launcher check: timeout'; taskkill /PID $lp.Id /T /F | Out-Null; exit 1 }; "
+            "if (-not $lp.WaitForExit(240000)) { 'launcher check: timeout'; " + own + " | Out-Null; exit 1 }; "
             "Get-Content -LiteralPath " + psq(lo) + ", " + psq(le) + " -ErrorAction SilentlyContinue; exit $lp.ExitCode")
 
 

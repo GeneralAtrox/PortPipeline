@@ -141,6 +141,10 @@ void op_gb(u32 op)
         d = ea_get(&e2, sz);
         alu_cmp(s, d, sz);
     } else { /* EOR Dn,<ea> */
+#ifndef M68K_EXTERNAL_EOR_TIMING /* Genesis includes these clocks in m68k_extra_clocks. */
+        if (mode == 0 && sz == 2) m68k.cyc += 4;
+        if (mode == 4 || mode == 6) m68k.cyc += 2; /* predecrement or indexed EA */
+#endif
         ea_decode(&e, mode, reg, sz);
         d = ea_get(&e, sz);
         ea_put(&e, sz, alu_logic(d ^ getd(dn, sz), sz));

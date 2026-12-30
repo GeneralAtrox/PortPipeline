@@ -32,5 +32,5 @@ static void kamui_background(const volatile u32 *r)
             color[i] = bg_word(vertex + 12u);
         }
     }
-    pvr_set_background(xyz, color);
+    (dc_host.background ? dc_host.background : pvr_set_background)(xyz, color);
 }

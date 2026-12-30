@@ -47,6 +47,8 @@ import time
 
 TOOL = pathlib.Path(__file__).resolve().parents[1]
 sys.path.insert(0, str(TOOL))
+sys.path.append(str(TOOL / "tools"))
+import own_stop  # noqa: E402
 from core import wave_ctl  # noqa: E402  (no core.paths: safe before a child sets DECOMP_PROJECT)
 STATE_DIR = wave_ctl.STATE_DIR  # LOCALAPPDATA/DecompPipeline/wave; core/doctor.py reads its STOP too
 STATE, LOG, STOP_FILE = STATE_DIR / "state.json", STATE_DIR / "wave.log", STATE_DIR / "STOP"
@@ -108,24 +110,11 @@ def ram():
 
 
 def kill_tree(pid):
-    """pid and its tree, by PID. Linux: psutil's children (the child shares this process's group, so no killpg). Linux server,
+    """pid and its tree, by PID (tools/own_stop.py; the child shares this process's group, so no killpg on Linux). Linux server,
     2026-12-06: taskkill there raised FileNotFoundError at the RAM guard, wave.py ended and its prepare child's 16 Ghidra JVMs
     ran on with no game around them for 15 minutes, holding the memory the next pass waited for (no pass ran, so no results
     were streamed home from 02:52 to 03:07)."""
-    if os.name == "nt":
-        subprocess.run(["taskkill", "/PID", str(pid), "/T", "/F"], capture_output=True, timeout=60)
-        return
-    import psutil
-    try:
-        root = psutil.Process(pid)
-        procs = root.children(recursive=True) + [root]
-    except psutil.Error:
-        return
-    for p in procs:
-        try:
-            p.kill()
-        except psutil.Error:
-            pass
+    own_stop.tree(pid, log=log)
 
 
 def guarded(cmd, limit, st, cwd=None):

@@ -18,6 +18,7 @@
 #include <stdlib.h>
 #include <string.h>
 #include "gc.h"
+#include "gc_dsp_simd.h"
 #include "base.h"
 #include "audio_stems.h"
 
@@ -241,22 +242,25 @@ static void ax_voice_ms(u32 at)
 {
     u32 ratio = pb32(PB_RATIO), frac = s_pb[PB_FRAC], ramp = s_pb[PB_MIXCTL] & 8u;
     float gain = ax_gain();
-    for (u32 i = at; i < at + AX_MS; i++) {
-        s32 s0 = (s16)s_pb[PB_LAST + 2], s1 = (s16)s_pb[PB_LAST + 3], x, vol = s_pb[PB_VOL];
-        x = s_pb[PB_SRC] == 2u ? s1 : s0 + (s32)(((s64)(s1 - s0) * (s32)frac) >> 16);
+    s32 base[AX_MS], diff[AX_MS], phase[AX_MS], envelope[AX_MS], samples[AX_MS];
+    for (u32 i = 0; i < AX_MS; i++) {
+        s32 s0 = (s16)s_pb[PB_LAST + 2], s1 = (s16)s_pb[PB_LAST + 3], vol = s_pb[PB_VOL];
+        base[i] = s_pb[PB_SRC] == 2u ? s1 : s0;
+        diff[i] = s1 - base[i], phase[i] = (s32)frac, envelope[i] = vol;
         for (frac += ratio; frac >= 0x10000u && s_pb[PB_RUN]; frac -= 0x10000u) {
             memmove(&s_pb[PB_LAST], &s_pb[PB_LAST + 1], 3 * sizeof s_pb[0]);
             s_pb[PB_LAST + 3] = (u16)ax_fetch();
             s_ax_samples++;
         }
         if (frac >= 0x10000u) frac = 0; /* ended: the rest is silence */
-        x = x * vol >> 15;
         s_pb[PB_VOL] = (u16)clamp16(vol + (s16)s_pb[PB_VOLD] < 0 ? 0 : vol + (s16)s_pb[PB_VOLD]);
-        s32 l = x * s_pb[PB_L] >> 15, r = x * s_pb[PB_R] >> 15;
-        s_mix[0][i] += gain == 1 ? l : (s32)((float)l * gain);
-        s_mix[1][i] += gain == 1 ? r : (s32)((float)r * gain);
-        if (ramp) s_pb[PB_L] = (u16)(s_pb[PB_L] + s_pb[PB_LD]), s_pb[PB_R] = (u16)(s_pb[PB_R] + s_pb[PB_RD]);
     }
+    for (u32 i = 0; i < AX_MS; i += 4) {
+        __m128i interp = dsp_scale(dsp_load(diff + i), dsp_load(phase + i), 16);
+        dsp_store(samples + i, dsp_ax_scale(_mm_add_epi32(dsp_load(base + i), interp), dsp_load(envelope + i)));
+    }
+    dsp_send(s_mix[0] + at, samples, &s_pb[PB_L], ramp ? s_pb[PB_LD] : 0, gain, 1);
+    dsp_send(s_mix[1] + at, samples, &s_pb[PB_R], ramp ? s_pb[PB_RD] : 0, gain, 1);
     s_pb[PB_FRAC] = (u16)frac;
 }
 

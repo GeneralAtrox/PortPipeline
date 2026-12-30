@@ -16,12 +16,6 @@
 #include "base.h"
 #include "host.h"
 #include "gc_gx_display.h"
-#include "gc_gx_interp.h"
-
-#ifndef GC_GPU_REPLAY
-void gx_shot_between(u32 frame);
-extern void (*gc_vi_present_pending)(void);
-#endif
 static u32 s_xfb, s_tex_copies, s_clears;
 static ID3D11BlendState *s_clear_blend[4];
 static ID3D11DepthStencilState *s_clear_depth[2];
@@ -33,7 +27,6 @@ void gx_efb_clear(int all)
     if (!g_gxd.ready) return;
     gfx_lock();
     gx_submit_sync();
-    gx_interp_break("a clear of the whole EFB");
     if (all || (g_gx.bp[0x41] >> 3 & 1u) || (g_gx.bp[0x41] >> 4 & 1u)) ID3D11DeviceContext_ClearRenderTargetView(g_gfx.ctx, g_gxd.efb_rtv, col);
     if (all || (g_gx.bp[0x40] >> 4 & 1u))
         ID3D11DeviceContext_ClearDepthStencilView(g_gfx.ctx, g_gxd.dsv, D3D11_CLEAR_DEPTH, (f32)(g_gx.bp[0x51] & 0xFFFFFFu) / 16777215.0f, 0);
@@ -110,12 +103,6 @@ static void clear_rect(u32 x, u32 y, u32 w, u32 h)
         ID3D11DeviceContext_OMSetRenderTargets(c, 1, &gx_display_rt, gx_display_depth);
         ID3D11DeviceContext_RSSetViewports(c, 1, &vp);
         ID3D11DeviceContext_Draw(c, 3, 0);
-        const u32 area[4] = {x, y, w, h};
-        gx_interp_clear(&vp, s_clear_blend[mask], s_clear_depth[z], col, (mask & 1u) && z, area);
-        if (gx_between_active()) {
-            ID3D11DeviceContext_OMSetRenderTargets(c, 1, &gx_between_rt, gx_between_depth);
-            ID3D11DeviceContext_Draw(c, 3, 0);
-        }
     }
     ID3D11DeviceContext_PSSetShaderResources(c, 0, 1, &none);
     gfx_unlock();
@@ -293,7 +280,6 @@ void gx_efb_copy(u32 ctl)
         s_tex_copies++;
         if (ready) {
             gfx_lock();
-            gx_submit_sync(); /* a pending display draw may sample the copy this one replaces */
             gx_tex_efb_copy(dst, ctl, g_gxd.efb, x, y, w, h);
             gfx_unlock();
         }
@@ -307,57 +293,24 @@ void gx_efb_copy(u32 ctl)
     s_xfb++;
     if (ready) {
         u32 rect[4];
-#ifndef GC_GPU_REPLAY
-        int blend = gx_interp_finish(x, y, w, h);
-        gx_present_hold(); /* after the pairing: the thread shows the scene before until here */
-#endif
         gfx_screen_rect(g_gfx.draw_w, g_gfx.draw_h, gx_display_rt && gx_proj_hook ? 1.0f : g_gfx.wide_k, g_gfx.tall_k, rect);
-#ifndef GC_GPU_REPLAY
-        gc_vi_present_pending = NULL;
-        if (!gc_state_busy() && gx_between_active()) {
-            gx_submit_boundary();
-            if (gx_between_show(1)) {
-                gx_efb_blit_target(x, y, w, h, g_gfx.draw_rtv, rect);
-                gx_shot_between(s_xfb);
-                gx_present_show();
-                gx_between_show(0);
-                /* The ordinary sample is ready for the next VI. No extra
-                 * input, audio, tick, capture hash or overlay callbacks. */
-                gc_vi_present_pending = gx_present_show;
-            }
-        }
-#endif
         gx_efb_blit_target(x, y, w, h, g_gfx.draw_rtv, rect);
-        int drew = gx_overlay_count && gx_overlay_draw();
+        if (gx_overlay_count) gx_overlay_draw();
         gx_shot_frame(s_xfb);
-#ifndef GC_GPU_REPLAY
-        /* The overlays' work is in the finished frame only, and they run once a tick */
-        if (blend && drew) blend = gx_interp_refuse("an add-on drew over it");
-        if (blend && !gx_present_hand() && gx_interp_mid()) {
-            gx_shot_between(s_xfb);
-            gx_present_show();
-            gx_efb_blit_target(x, y, w, h, g_gfx.draw_rtv, rect);
-            gc_vi_present_pending = gx_present_show;
-        }
-#else
-        (void)drew;
-#endif
     }
     if (gfx_window_pending() && !gfx_open_window()) gc_stop("d3d_host", "the base's window did not open", 0);
     if (g_fcap_on) gx_fcap_xfb(x, y, w, h);
 #ifndef GC_GPU_REPLAY
-    if (gc_state_busy() || gc_vi_present_pending || gx_present_handed()) gfx_pump_mine();
+    if (gc_state_busy()) gfx_pump_mine();
     else
 #endif
-    if (g_gfx.dev) gx_present_show();
-    gx_interp_begin(); /* before the clear: the next scene starts with it */
+    if (g_gfx.dev) present_show();
     if (ctl >> 11 & 1u) clear_rect(x, y, w, h);
     frame_draws = gx_frame_draws(1);
     if (s_xfb <= 3u || s_xfb % 600u == 0 || verbose) port_log("gx frame %u: %u draws, EFB %ux%u at %u,%u\n", s_xfb, frame_draws, w, h, x, y);
     gx_tex_new_frame();
     gc_tick_end();
     if (ready && gx_display_pending()) { gfx_lock(); gx_display_begin(); gfx_unlock(); }
-    gx_present_go(); /* nothing more reads the frame target in this tick */
 }
 
 u32 gc_gx_frames(void) { return s_xfb; }

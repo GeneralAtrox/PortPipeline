@@ -114,7 +114,7 @@ static const XbVpalInfo *vpal_begin(const XbShader *vs, const XbDecl *d, unsigne
     for (k = 0; k < vs->n_inputs && k < 32 && !s_from_index[k]; k++) {}
     if (k >= vs->n_inputs || k >= 32) return 0;
     vpal_counts();
-    if (!(f = vpal_find(vs->addr)) || f->n_in != vs->n_inputs || f->n_in > d->n) { s_vpc.novar++, vpal_novar(vs->addr); return 0; }
+    if ((f = vpal_find(vs->addr)) == 0 || f->n_in != vs->n_inputs || f->n_in > d->n) { s_vpc.novar++, vpal_novar(vs->addr); return 0; }
     for (k = 0; k < f->n_in; k++) {   /* the lanes each fetch writes, as the variant's text writes them */
         u32 m = 0;
         for (l = 0; l < 4; l++) m |= (((s_from_w1[k] >> (3 * l)) & 7u) != 7u) << l;
@@ -133,7 +133,7 @@ static const XbVpalInfo *vpal_begin(const XbShader *vs, const XbDecl *d, unsigne
         if (!reach) { s_vpc.fmt++; return 0; }   /* a 16-bit index reaches 65,536 rows, one more than a descriptor counts */
         sz = (s_from_w2[k] & 255u) * 4u, off = d->el[k].offset;
         if (!base || (unsigned long long)(reach - 1u) * sz + off + 16u > 0x1000000u || (unsigned long long)(reach - 1u) * sz + sz > 0x1000000u
-            || !(s_vp_comm[p] = vpal_comm_rows(base, off, reach, sz))) { s_vpc.mem++; return 0; }
+            || (s_vp_comm[p] = vpal_comm_rows(base, off, reach, sz)) == 0) { s_vpc.mem++; return 0; }
         s_vp_draw.s[p].base = base | 0x20000000u, s_vp_draw.s[p].sz = sz, s_vp_draw.s[p].off = off, s_vp_draw.s[p].lim = 0;
         s_vp_draw.s[p].sel = (w1 & 0xfffu) | ((w1 >> 15) & 1u) << 12;
         for (j = 0; j < f->n_prim && f->prim_k[j] != f->src_m[p]; j++) {}
@@ -202,7 +202,7 @@ static void vpal_check(unsigned n, u32 p, u32 stride, const float *v)
     float *ref;
     if (!xb_gpu_skin_check() || s_frame % 60u) return;
     if (frame != s_frame) frame = s_frame, done = 0;
-    if (done++ >= 8 || !(ref = (float *)calloc((size_t)n * f->n_in * 4u, sizeof(float)))) return;
+    if (done++ >= 8 || (ref = (float *)calloc((size_t)n * f->n_in * 4u, sizeof(float))) == 0) return;
     vpal_restore();
     if (s_lazy.n) lazy_gather();
     vtx_convert_old(&s_from_fetch, n, f->n_in, p, stride, ref);

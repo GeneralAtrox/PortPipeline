@@ -67,6 +67,23 @@ def key(env, ver, *extra):
     return h.hexdigest()[:20]
 
 
+def reusable(tree):
+    """The toolset key does not cover paths CMake recorded inside a previous build."""
+    try:
+        for name in (*KEPT, "preload.cmake"):
+            text = (tree / name).read_text(encoding="utf-8")
+            # A set() or include() argument can be quoted, bare or a CMake list.
+            for value in re.findall(r'"[^"\n]*"|[^\s()"]+', text):
+                value = value.strip('"')
+                for item in value.split(";"):
+                    path = pathlib.Path(item)
+                    if path.is_absolute() and not path.exists():
+                        return False
+    except (OSError, UnicodeError):
+        return False
+    return True
+
+
 def seed(kit, bdir, env, *extra):
     """Returns (cmake arguments, the state: 'seeded', 'detect' or 'off', a function to call after a configure that
     succeeded). A key with a kept set: -DCMAKE_PROJECT_INCLUDE_BEFORE=<set>/preload.cmake, which includes the kept
@@ -79,6 +96,9 @@ def seed(kit, bdir, env, *extra):
     root = build_steps.work_root(kit) / "compiler_detect"
     tree, made = root / k, pathlib.Path(bdir) / "CMakeFiles" / ver
     if (tree / ".complete").is_file():
+        if not reusable(tree):
+            # Reconfigure can inherit the previous preload from CMakeCache.txt.
+            return ["-UCMAKE_PROJECT_INCLUDE_BEFORE"], "detect", lambda: None
         own = pathlib.Path(bdir) / "CMakeFiles" / "compiler_seed"  # a copy in the folder: a re-run never needs the store
         shutil.copytree(tree, own, dirs_exist_ok=True)
         return [f"-DCMAKE_PROJECT_INCLUDE_BEFORE={(own / 'preload.cmake').as_posix()}"], "seeded", lambda: None

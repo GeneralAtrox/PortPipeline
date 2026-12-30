@@ -4,6 +4,7 @@
 #include "port_addon.h"
 #include "save_state.h"
 #include "rewind.h"
+#include "xb_rate.h"
 
 static SRWLOCK control = SRWLOCK_INIT;
 static NpSession *active, *retired;
@@ -111,6 +112,9 @@ int xb_rooms_init(void)
     config.pred_max = -1;
     u32 identity[] = {xb_title,save_state_this_build(),port_addons_net_mask()};
     memcpy(config.digest,identity,sizeof identity);
+    config.sim_hz = xb_target_hz();
+    if (port_console.native_c_digest)
+        memcpy(config.native_c_digest, port_console.native_c_digest, NET_DIGEST);
     np_match_digest(&config,1,digest);
     return reserve();
 }

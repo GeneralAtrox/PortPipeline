@@ -13,6 +13,8 @@ static void make_host_objects(HostShader *h, const XbShader *s, int *compiled)
     h->registers = 256;
     if (s->cgrp_ok)
         while (h->registers > 16 && !(s->cgrp >> ((h->registers - 16) / 4))) h->registers -= 16;
+    if (!s->is_ps && s->vs_prefix && s->vs_prefix <= 256 && !(s->vs_prefix & 15u))
+        h->registers = s->vs_prefix;
     h->vertex_texture = s->vertex_texture;
     if (s->is_ps) {
         const char *decl = s->hlsl;

@@ -9,6 +9,7 @@
 #include "xbp.h"
 #include "xbp_hook.h"
 #include "xbp_menu_hide.h"
+#include "xbp_native_c.h"
 #include "base.h"
 
 #define HIDE_OWNER 0x48494445u
@@ -57,10 +58,22 @@ static void hide_around(XbCpu *c, u32 addr, XbpOrigFn orig, void *ctx)
     if (!hide(h, page)) port_log("xbox: menu item %u not found at %08x (%s)\n", h->id, page, h->why);
 }
 
+#ifdef XBP_NATIVE_C /* no hook: the call is compiled into the method itself (tools/xbp_hide_cfg.py) */
+void xbp_menu_hide_now(u32 row, u32 page);
+void xbp_menu_hide_now(u32 row, u32 page)
+{
+    const XbpHiddenItem *h = &xbp_hidden_items[row];
+    if (!hide(h, page)) port_log("xbox: menu item %u not found at %08x (%s)\n", h->id, page, h->why);
+}
+#endif
+
 void xbp_menu_hide_start(void)
 {
     for (u32 i = 0; i < xbp_hidden_items_n; i++) {
         const XbpHiddenItem *h = &xbp_hidden_items[i];
+#ifdef XBP_NATIVE_C
+        if (!h->fn) continue;
+#endif
         if (!xbp_hook_add(HIDE_OWNER, h->fn, NULL, NULL, hide_around, (void *)h))
             port_log("xbox: cannot hook %08x to hide menu item %u (%s)\n", h->fn, h->id, h->why);
     }

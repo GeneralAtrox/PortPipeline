@@ -7,6 +7,7 @@
  * Nearest existing: targets/xbox360_ppc/port/runtime/xb_sound_out.c (the Xbox 360's mixed sound into the same output,
  * XB_WAV); here the console's own DMA is the clock. */
 #include "gc_rewind_internal.h"
+#include "audio_rate.h"
 #include "qa_export.h"
 #include <stdio.h>
 #include <stdlib.h>
@@ -118,7 +119,11 @@ static void block_start(void)
     s_reloaded = 0;
     s_need = gc_dsp_frames() + 1u;
     s_blocks = bytes / 32u; /* the guest can already be programming a different length for the next group */
-    s_len_tb = bytes ? (u64)bytes / 4u * GC_TB_HZ / s_rate : GC_TB_HZ / 200u;
+    /* DMA, not XFB, drives audio. Each 32-byte block holds eight stereo
+     * frames. Both hardware rates divide 8 * GC_TB_HZ exactly. */
+    unsigned carry = 0;
+    u32 block_ticks = port_tick_samples(8u * GC_TB_HZ, s_rate, &carry);
+    s_len_tb = bytes ? (u64)s_blocks * block_ticks : GC_TB_HZ / 200u;
     play(addr, bytes);
     gc_reg_set(0x500Au, gc_reg(0x500Au, 2) | 0x08u, 2);
     if (gc_reg(0x500Au, 2) & 0x10u) gc_irq_raise(GC_PI_DSP);

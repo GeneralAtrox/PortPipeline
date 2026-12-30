@@ -244,8 +244,7 @@ NpSession *np_start(const NpGame *game, const NpConfig *cfg)
     for (int i = 0; i < MAX_PEERS; i++) net_inputs_init(&s->peer[i].out), net_inputs_init(&s->peer[i].in);
     s->first = 1, s->timeout = cfg->drop_ms ? cfg->drop_ms : NET_TIMEOUT_MS;
     np_setup_ops(s, cfg->pred_max);
-    np_identity(s, cfg);
-    if (!np_channels_init(s)) { free(s); return NULL; }
+    if (!np_identity(s, cfg) || !np_channels_init(s)) { free(s); return NULL; }
     rec(s, 1);
     np_digest(cfg->digest, dg);
     if ((cfg->open ? cfg->open : np_udp_transport)(&s->t, cfg, dg, on_msg, on_peer, s, log_thunk, s)) {

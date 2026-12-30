@@ -3,7 +3,7 @@ time-bounded and a step that times out is killed with its whole process tree.
 
     python port/tools/build.py [--game DIR] [--engine | --no-gen] [--jobs N] [--checked | --asan] [--run [--seconds N]]
                                [--regress] [--build-dir NAME] [--progress] [--tx DIR [--tx-mode mix|only]]
-                               [--tx-ovl ROOT]
+                               [--tx-ovl ROOT] [--guest-compiler auto|msvc|clang-cl]
                                [-- PORT ARGS...]   (passed to port.exe, e.g. -- --fixed-clock 1)
 
 --game: the folder with game.json (default: the current folder). Writes into <game>/build: gen (gen_port.py),
@@ -44,11 +44,12 @@ import time
 TOOLS = pathlib.Path(__file__).resolve().parent
 KIT = TOOLS.parent
 sys.path.insert(0, str(TOOLS))
+sys.path.append(str(KIT.parent / "tools"))
+import own_stop  # noqa: E402
 import build_gc  # noqa: E402
-import compiler_cache  # noqa: E402
-import compiler_seed  # noqa: E402
-import build_steps  # noqa: E402
-import game_config  # noqa: E402
+import compiler_cache, compiler_seed  # noqa: E402,E401
+import dc_native_c  # noqa: E402
+import build_steps, game_config  # noqa: E402,E401
 import gen_inputs  # noqa: E402
 import pack_builds  # noqa: E402
 import stub_gate  # noqa: E402
@@ -65,7 +66,7 @@ def run(cmd, timeout, env=None, cwd=None, log=None):
     try:
         out, _ = p.communicate(timeout=timeout)
     except subprocess.TimeoutExpired:
-        subprocess.run(["taskkill", "/PID", str(p.pid), "/T", "/F"], capture_output=True, timeout=60)
+        own_stop.tree(p.pid)
         out, _ = p.communicate(timeout=60)
         out += f"\nTIMEOUT after {timeout} s: process tree killed\n"
         p.returncode = -1
@@ -81,7 +82,7 @@ def run_live(cmd, timeout, env=None, on_line=print):
 
     def kill():
         expired.append(1)
-        subprocess.run(["taskkill", "/PID", str(p.pid), "/T", "/F"], capture_output=True, timeout=60)
+        own_stop.tree(p.pid)
 
     timer = threading.Timer(timeout, kill)
     timer.start()
@@ -206,6 +207,7 @@ def configured_from_kit(bdir):
 def main():
     ap = argparse.ArgumentParser()
     ap.add_argument("--game", default=None, help="the folder with game.json (default: the current folder)")
+    ap.add_argument("--guest-compiler", choices=("auto", "msvc", "clang-cl"), default=os.getenv("PORT_GUEST_COMPILER") or "auto")
     ap.add_argument("--no-gen", action="store_true")
     ap.add_argument("--gen-stamp", action="store_true", help="skip gen_port.py when nothing it read last time changed "
                     "(port/tools/gen_inputs.py; the default; DP_GEN_STAMP=1 or 0 overrides)")
@@ -223,8 +225,8 @@ def main():
     ap.add_argument("--regress", action="store_true", help="then run the game's tests/*.script (tools/regress.py)")
     ap.add_argument("--build-dir", default=None, help="a build of its own in build/NAME (agents: not build/x86)")
     ap.add_argument("--progress", action="store_true", help="the launcher's view: a live count")
-    ap.add_argument("--game-o2", action="store_true", help="the game's readable and translator C at /O2, not the judge's /O1 "
-                    "(game.json game_o2 does the same; a build folder set up the other way is set up again)")
+    ap.add_argument("--game-o2", action=argparse.BooleanOptionalAction, default=None, help="the game's readable and translator C at "
+                    "/O2 (the default), --no-game-o2: at the judge's /O1, to compare (game.json game_o2 does the same)")
     ap.add_argument("--sq-fast", action="store_true", help="the store-queue helpers a block at a time (game.json sq_fast, tx_sqfast.py)")
     ap.add_argument("--tx-objects", action="store_true", help="translator objects linked straight into port.exe, no "
                     "txc.lib (CMakeLists.txt PORT_TX_OBJECTS; a build folder set up the other way is set up again)")
@@ -236,8 +238,10 @@ def main():
     ap.add_argument("--tx-mode", default=None, choices=("mix", "only"))
     ap.add_argument("--tx-ovl", default=None, help="the overlays' translator C: a folder of judged folders by "
                     "workspace name (gen_overlays.py --tx; default: overlays.json translator_c)")
+    dc_native_c.options(ap)
     ap.add_argument("port_args", nargs=argparse.REMAINDER, help="after --: arguments for port.exe")
     a = ap.parse_args()
+    native_c = dc_native_c.forward(a)
     if a.asan and a.checked:
         raise SystemExit("--asan and --checked: /fsanitize=address does not combine with /RTC1")
     cfg = game_config.load(game_config.find_game(a.game))
@@ -254,7 +258,7 @@ def main():
     gen_out, view = "", Progress() if a.progress else None
     if not a.no_gen:
         gen_args = (["--game", str(game), "--out", str(gen)] + (["--engine"] if a.engine else []) + (["--tx", a.tx] if a.tx else [])
-                    + (["--tx-mode", a.tx_mode] if a.tx_mode else []) + (["--sq-fast"] if a.sq_fast else []))
+                    + native_c + (["--tx-mode", a.tx_mode] if a.tx_mode else []) + (["--sq-fast"] if a.sq_fast else []))
         stamp = os.environ.get("DP_GEN_STAMP", "0" if a.no_gen_stamp else "1") == "1"
         same, why = gen_inputs.unchanged(gen, gen_args) if stamp else (False, "")
         check = same and gen_inputs.due(gen, a.run)  # the stamp's built-in check: gen_port.py runs anyway
@@ -278,7 +282,7 @@ def main():
         if (game / "overlays.json").is_file():  # the overlays, compiled side by side (gen_overlays.py)
             rc, out = run([sys.executable, str(TOOLS / "gen_overlays.py"), "--game", str(game), "--out",
                            str(gen / "overlays")] + (["--tx", a.tx_ovl] if a.tx_ovl else [])
-                          + (["--tx-mode", a.tx_mode] if a.tx_mode else []), 1200)
+                          + dc_native_c.forward_overlays(a) + (["--tx-mode", a.tx_mode] if a.tx_mode else []), 1200)
             if not view or rc:
                 print(out, end="")
             if rc:
@@ -299,15 +303,17 @@ def main():
     if not vcpkg:
         raise SystemExit("no vcpkg for the kit's host libraries (vcpkg.json): set VCPKG_ROOT, or \"vcpkg\" in "
                          "PortPipeline/config.local.json (a vcpkg checkout)")
-    game_o2 = a.game_o2 or cfg["game_o2"]
+    game_o2 = cfg["game_o2"] if a.game_o2 is None else a.game_o2
     slow = build / "tx_slow_first.txt"  # txc objects over 30 s in the last build here, slowest first (--tx-slow-first)
     build_steps.write_slow(bdir / ".ninja_log", slow)  # a folder built before has the latest seconds: kept for a fresh one
     switched = [build_steps.cached_on(bdir, n) != v for n, v in (("PORT_GAME_O2", game_o2), ("PORT_ASAN", a.asan),
                 ("PORT_TX_OBJECTS", a.tx_objects), ("PORT_TX_SLOW_FIRST", a.tx_slow_first))]
+    switched.append(build_steps.cache_value(bdir, "PORT_GUEST_COMPILER") != a.guest_compiler)
     cc = compiler_cache.Cache(KIT, bdir, (gen, bdir, game, KIT, cfg["decomp"]), env)  # DP_COMPILER_CACHE (sccache)
     switched.extend((cc.switched, build_steps.lua_overrides(bdir, cc)))
     share = os.environ.get("DP_VCPKG_SHARE", "0" if a.no_vcpkg_share else "1") == "1"
     vargs, shared = build_steps.vcpkg_share(KIT, vcpkg, "x86-windows", bdir, env, share, a.progress)
+    cflags = dc_native_c.build_counts(cfg, gen, bdir, switched)
     if not configured_from_kit(bdir) or any(switched):
         if a.progress:
             print("Setting up the build folder (the first time takes a few minutes)...", flush=True)
@@ -318,7 +324,7 @@ def main():
         rc, out = run(["cmake", "-G", "Ninja",
                        f"-DCMAKE_TOOLCHAIN_FILE={(vcpkg / 'scripts' / 'buildsystems' / 'vcpkg.cmake').as_posix()}",
                        "-DVCPKG_TARGET_TRIPLET=x86-windows", f"-DVCPKG_MANIFEST_DIR={KIT.as_posix()}", f"-DCMAKE_MAKE_PROGRAM={NINJA}", "-DCMAKE_BUILD_TYPE=Release",
-                       "-DCMAKE_C_FLAGS_RELEASE=/DNDEBUG",
+                       f"-DCMAKE_C_FLAGS_RELEASE={cflags}", f"-DPORT_GUEST_COMPILER={a.guest_compiler}",
                        f"-DPORT_CHECKED={'ON' if a.checked else 'OFF'}", f"-DPORT_GEN={gen.as_posix()}",
                        f"-DPORT_GAME_O2={'ON' if game_o2 else 'OFF'}", f"-DPORT_ASAN={'ON' if a.asan else 'OFF'}",
                        f"-DPORT_TX_OBJECTS={'ON' if a.tx_objects else 'OFF'}", f"-DPORT_TX_SLOW_LIST={slow.as_posix()}",

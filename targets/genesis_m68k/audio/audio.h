@@ -28,7 +28,7 @@ uint8_t gen_audio_read(GenAudio *audio, uint32_t addr);
 void gen_audio_write(GenAudio *audio, uint32_t addr, uint8_t value);
 /* Returns 68000 clocks stolen by Z80 cartridge fetches. */
 uint32_t gen_audio_advance(GenAudio *audio, uint32_t master_clocks);
-void gen_audio_vblank(GenAudio *audio);
+void gen_audio_vblank(GenAudio *audio, int accelerated);
 uint32_t gen_audio_irq_ticks(const GenAudio *audio);
 void gen_audio_mute(GenAudio *audio, int muted);
 void gen_audio_mix_state(GenAudio *audio, int64_t state[4], int load);

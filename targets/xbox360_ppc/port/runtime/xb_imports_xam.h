@@ -209,10 +209,18 @@ static int xam_call(const XbImp *imp, const TcArgs *a, u64 *r3, f64 *f1)
                    * error for not being in a party */
         *r3 = XB_STATUS(0x807D0003u);
         return 1;
-    case 614:     /* XamContentGetLicenseMask (out pointer, 0): first stop 8209ba08 (via the wrapper 821b8330) passes a stack word it zeroed, takes a
-                   * non-zero result as failure, then reads bit 0 of the word and caches both in two bytes of a static (+74 asked,
-                   * +76 answer). Bit 0 off is the game's "TRIAL VERSION" title and cut menu; a port is the full game: licensed */
-        wr32((u32)a->r[0], 1);
+    case 614:     /* XamContentGetLicenseMask (out pointer, overlapped): sync callers (r4 == 0, e.g. 8209ba08 via 821b8330)
+                   * expect 0 (ERROR_SUCCESS) and read bit 0; async callers (r4 != 0, e.g. Puzzle Quest 2 82259f68) require
+                   * 0x3e5 (ERROR_IO_PENDING) with the overlapped block marked done (first word 0) before reading bit 0.
+                   * Bit 0 off is the game's "TRIAL VERSION" / "Unlock Full Game" mode; a port is the full game: licensed */
+        if (a->r[0]) wr32((u32)a->r[0], 1);
+        if (a->r[1]) {
+            wr32((u32)a->r[1], 0);
+            wr32((u32)a->r[1] + 4, 0);
+            port_log("import xam#614 answered licensed async (out word 1, ov %08x)\n", (u32)a->r[1]);
+            *r3 = 0x3E5u;
+            return 1;
+        }
         port_log("import xam#614 answered licensed (out word 1)\n");
         *r3 = 0;
         return 1;

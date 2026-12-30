@@ -16,7 +16,6 @@
  * next 1/60 s boundary, without sleeping), so a run is the same every time and as fast as the host allows.
  * --fast-until N: the fixed clock until vertical blank N, then real time from the virtual time reached (the RTC keeps
  * the fixed date), to watch a scripted run from a late point without waiting through what comes before. */
-#define VIRT_PER_TICK (VIRT_HZ / port_console.tick_hz) /* 60 Hz and 50 Hz both divide VIRT_HZ */
 #define VIRT_PER_LOOK (VIRT_HZ / 1000000u)
 static int g_fixed_clock;
 static int qa_midnight;
@@ -127,14 +126,24 @@ void host_local_time(HostTime *t)
 void host_sleep_ms(u32 ms) { Sleep(ms); }
 
 /* The pacing loop (the console's wait for its next tick) moves the virtual clock through these. */
-u64 *host_virt_ptr(void) { return &g_virt; } /* port_extra_state saves it around an in-between frame */
-void host_virt_to_tick(void) { g_virt = g_vblank_virt = (g_virt / VIRT_PER_TICK + 1u) * VIRT_PER_TICK; }
+u64 *host_virt_ptr(void) { return &g_virt; }
+/* Boundary k is floor(k * VIRT_HZ / hz). Its inverse must include the
+ * rounded-down boundary itself. Split off seconds to bound both products. */
+static u64 boundary(u64 virt, unsigned next)
+{
+    u32 hz = port_sim_hz();
+    u64 fraction = virt % VIRT_HZ;
+    u64 k = ((fraction + 1u) * hz - 1u) / VIRT_HZ;
+    return virt - fraction + (k + next) * VIRT_HZ / hz;
+}
+
+void host_virt_to_tick(void) { g_virt = g_vblank_virt = boundary(g_virt, 1); }
 void host_tick_real(void) { g_vblank_virt = port_guest_ticks(VIRT_HZ); }
 /* A --fixed-clock rollback: the time and its last vertical blank together, so host_tick_phase stays right. */
 void host_virt_restore(u64 virt)
 {
     g_virt = virt;
-    g_vblank_virt = virt / VIRT_PER_TICK * VIRT_PER_TICK;
+    g_vblank_virt = boundary(virt, 0);
 }
 void host_clear_fixed(void) { g_fixed_clock = 0; }
 
@@ -142,7 +151,8 @@ u32 host_tick_phase(int look)
 {
     u64 now = look || !g_fixed_clock ? port_guest_ticks(VIRT_HZ) : g_virt;
     u64 d = now > g_vblank_virt ? now - g_vblank_virt : 0u;
-    return d >= VIRT_PER_TICK ? 65536u : (u32)(d * 65536u / VIRT_PER_TICK);
+    u64 period = boundary(g_vblank_virt, 1) - boundary(g_vblank_virt, 0);
+    return d >= period ? 65536u : (u32)(d * 65536u / period);
 }
 
 
@@ -252,4 +262,3 @@ int host_save_write(const char *name, const void *buf, u32 size)
     hitch_end(HT_FILE, start);
     return ok;
 }
-

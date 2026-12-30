@@ -1,5 +1,5 @@
 /* The host's side of GX draws, on the base's Direct3D 11 device (port/base/present.h owns the device, the swap chain
- * and the window). Each draw's vertices are read (gc_gx_vtx.c) and put through XF on the CPU (gc_gx_xf.c), its
+ * and the window). Each draw's vertices are read (gc_gx_vtx.c) and put through CPU or vertex-shader XF, its
  * primitives turned into a triangle list in a ring vertex buffer, and drawn into the EFB (gc_gx_dev.h) with:
  *   - the viewport from XF 0x101a..0x101f less the scissor offset (BP 0x59), the scissor box (BP 0x20/0x21),
  *     face culling from GEN_MODE (BP 0x00);
@@ -18,7 +18,8 @@
 #include "gc_gx_fcap.h"
 #include "base.h"
 #include "gc_gx_display.h"
-#include "gc_gx_interp.h"
+#include "gc_gx_pass.h"
+#include "gc_gx_xf_gpu.h"
 
 #define MAX_VTX 65536u
 
@@ -47,7 +48,8 @@ static int make_targets(void)
 {
     D3D11_TEXTURE2D_DESC d = {0};
     D3D11_RENDER_TARGET_VIEW_DESC r = {DXGI_FORMAT_R8G8B8A8_UNORM, D3D11_RTV_DIMENSION_TEXTURE2D, {{0}}};
-    D3D11_SHADER_RESOURCE_VIEW_DESC s = {DXGI_FORMAT_R8G8B8A8_UNORM, D3D11_SRV_DIMENSION_TEXTURE2D, {{0, 1}}};
+    D3D11_SHADER_RESOURCE_VIEW_DESC s = {0};
+    s.Format = DXGI_FORMAT_R8G8B8A8_UNORM, s.ViewDimension = D3D11_SRV_DIMENSION_TEXTURE2D, s.Texture2D.MipLevels = 1;
     d.Width = GX_EFB_W, d.Height = GX_EFB_H, d.MipLevels = 1, d.ArraySize = 1, d.SampleDesc.Count = 1, d.Usage = D3D11_USAGE_DEFAULT;
     d.Format = DXGI_FORMAT_R8G8B8A8_TYPELESS, d.BindFlags = D3D11_BIND_RENDER_TARGET | D3D11_BIND_SHADER_RESOURCE;
     if (FAILED(ID3D11Device_CreateTexture2D(g_gfx.dev, &d, NULL, &g_gxd.efb)) ||
@@ -139,7 +141,7 @@ static u32 triangles(u32 prim, u32 n, u32 *idx)
     if (prim == GX_DRAW_QUADS || prim == GX_DRAW_QUADS2)
         for (u32 i = 0; i + 3 < n; i += 4) idx[k++] = i, idx[k++] = i + 1, idx[k++] = i + 2, idx[k++] = i, idx[k++] = i + 2, idx[k++] = i + 3;
     else if (prim == GX_DRAW_TRIANGLES)
-        for (u32 i = 0; i + 2 < n; i += 3) idx[k++] = i, idx[k++] = i + 1, idx[k++] = i + 2;
+        return n - n % 3u;
     else if (prim == GX_DRAW_TRISTRIP)
         for (u32 i = 0; i + 2 < n; i++) idx[k++] = i & 1u ? i + 1 : i, idx[k++] = i & 1u ? i : i + 1, idx[k++] = i + 2;
     else if (prim == GX_DRAW_TRIFAN)
@@ -147,50 +149,55 @@ static u32 triangles(u32 prim, u32 n, u32 *idx)
     return k;
 }
 
-/* 1 if the draw is to be drawn; 0 if it is outside the picture (clipped) and no add-on moves it */
-static int bind(u32 cull, u32 count, int clipped)
+/* Resolve texture views once, so filters and CPU selectors see the same key. */
+static u64 bind_textures(GxPipeline *state)
 {
-    GxPipeline state;
     u64 key = 0;
-    u32 serial;
-    state.rt = gx_logic_rtv && gx_logic_on(g_gx.bp[0x41]) ? gx_logic_rtv : g_gxd.efb_rtv;
+    state->rt = gx_logic_rtv && gx_logic_on(g_gx.bp[0x41]) ? gx_logic_rtv : g_gxd.efb_rtv;
     u32 stages = (g_gx.bp[0x00] >> 10 & 15u) + 1u, done = 0;
-    for (u32 i = 0; i < 8; i++) state.srv[i] = s_white, state.smp[i] = s_white_samp;
+    for (u32 i = 0; i < 8; i++) state->srv[i] = s_white, state->smp[i] = s_white_samp;
     gx_tex_views = gx_tex_prec = gx_tex_solid = 0;
     if (gx_display_rt) memset(gx_display_maps, 0, sizeof gx_display_maps);
     for (u32 s = 0; s < stages; s++) {
         u32 tr = g_gx.bp[0x28u + s / 2u] >> (s & 1u ? 12 : 0), map = tr & 7u;
         ID3D11ShaderResourceView *v;
         if (!(tr >> 6 & 1u) || (done >> map & 1u)) continue;
-        v = gx_tex_bind(map, &state.smp[map], !done && (gx_draw_skip_hook || gx_scene_hook) ? &key : NULL);
+        v = gx_tex_bind(map, &state->smp[map], !done && (gx_draw_skip_hook || gx_scene_hook) ? &key : NULL);
         done |= 1u << map;
-        if (v) state.srv[map] = v;
-        if (!state.smp[map]) state.smp[map] = s_white_samp;
+        if (v) state->srv[map] = v;
+        if (!state->smp[map]) state->smp[map] = s_white_samp;
     }
+    return key;
+}
+
+/* 1 if the draw is to be drawn; 0 if it is outside the picture (clipped) and no add-on moves it */
+static int bind(GxPipeline *state, u64 key, u32 cull, const GxVtx *vertices, u32 count, int clipped)
+{
+    u32 serial;
     /* Even a fully clipped draw can reinterpret a pending EFB texture.
      * Finish all texture lookups before eliding host pipeline work. */
     int hooked = gx_draw_skip_hook || gx_scene_hook;
     if (clipped && !hooked) return 0;
-    if (gx_display_rt || hooked) gx_display_prepare(s_out, count, key);
+    if (gx_display_rt || hooked) gx_display_prepare(vertices, count, key);
     if (clipped && !gx_scene_edit) return 0; /* the add-ons have seen it */
     const u32 *words = gx_tev_words(&serial);
-    state.blend = gx_blend_state(state.factor);
-    state.depth = gx_depth_state();
+    state->blend = gx_blend_state(state->factor);
+    state->depth = gx_depth_state();
 #ifdef GC_REPLAY_TESTS
     if (gx_replay_plant == 2) cull = 0;
 #endif
-    state.raster = s_rs[cull];
-    state.ps = gx_shader_pick(state.rt == gx_logic_rtv);
-    gx_submit_bind(&state, words, serial);
+    state->raster = s_rs[cull];
+    state->ps = gx_shader_pick(state->rt == gx_logic_rtv);
+    gx_submit_bind(state, words, serial);
     return 1;
 }
 
 #ifndef GC_GPU_REPLAY
-/* Whether a draw outside the picture may be left out: not while a recording or an add-on's in-between wants every
+/* Keep every draw during recording,
  * draw, and with a display picture only when its projection is the EFB's or Hor+, which gx_outside knows */
 static int may_cull(void)
 {
-    if (gx_recording() || gx_between_wanted()) return 0;
+    if (gx_recording()) return 0;
     if (!gx_display_rt && !gx_draw_skip_hook && !gx_scene_hook) return 1;
     return !scene_radar_active && (!gx_proj_hook || gx_proj_hook == gx_hor_plus);
 }
@@ -230,15 +237,20 @@ static void expand(GxVtx *out, const u32 *idx, u32 n, const D3D11_VIEWPORT *vp, 
         return;
     }
     if (!g_fcap_on) {
-        for (u32 i = 0; i < n; i++) out[i] = s_out[idx[i]];
+        if (prim == GX_DRAW_TRIANGLES) memcpy(out, s_out, n * sizeof *out);
+        else for (u32 i = 0; i < n; i++) out[i] = s_out[idx[i]];
         return;
     }
     for (u32 i = 0; i < n; i++) {
-        GxVtx v = s_out[idx[i]]; /* capture retains XF's unsnapped positions */
+        GxVtx v = s_out[prim == GX_DRAW_TRIANGLES ? i : idx[i]]; /* capture retains XF's unsnapped positions */
         gx_xf_snap(&v, vp->TopLeftX, vp->TopLeftY, vp->Width, vp->Height);
         out[i] = v;
     }
 }
+
+#ifdef GC_XF_TEST
+u64 gx_xf_test_draws;
+#endif
 
 void gx_draw(u32 prim, u32 vat, u32 count, const u8 *data, u32 bytes)
 {
@@ -246,7 +258,9 @@ void gx_draw(u32 prim, u32 vat, u32 count, const u8 *data, u32 bytes)
     D3D11_VIEWPORT vp;
     D3D11_RECT sc;
     u32 n, cull = g_gx.bp[0x00] >> 14 & 3u;
-    int fx, fy;
+    GxPipeline state;
+    u64 key = 0;
+    int fx, fy, prepared = 0;
     s_draws[(prim >> 3) & 7u]++;
     s_vertices += count;
     s_vertex_bytes += bytes;
@@ -275,6 +289,33 @@ void gx_draw(u32 prim, u32 vat, u32 count, const u8 *data, u32 bytes)
     if (prim == GX_DRAW_LINES || prim == GX_DRAW_LINESTRIP) cull = 0;
     gx_vtx_decode(vat, count, data, s_in);
     view(&vp, &sc, &fx, &fy);
+#if !defined(GC_GPU_REPLAY) || defined(GC_XF_TEST)
+    if (gx_xf_gpu && prim <= GX_DRAW_TRIFAN && !gx_display_needs_vertices(count, n) &&
+        !g_fcap_on && !fcap_draw_sink && !scene_radar_active && !gx_trace_on() && !gx_recording() && gx_xf_supported()) {
+        const u32 *indices = prim == GX_DRAW_TRIANGLES ? NULL : idx;
+        gfx_lock();
+        prepared = gx_draw_skip_hook || gx_scene_hook;
+        if (prepared) key = bind_textures(&state);
+        if (!prepared || !gx_hooks_need_cpu(prim, count, key)) {
+            if (!prepared) key = bind_textures(&state); /* even for a draw outside the picture, as bind() says */
+            if (gx_submit_batch_enabled && gx_xf_outside(s_in, count, &vp, &sc)) { s_clipped++; gfx_unlock(); return; }
+            if (!gx_xf_pending) gx_submit_flush(); /* CPU draws with the same state come first */
+            gx_xf_reserve(count, n);
+            bind(&state, key, cull, NULL, count, 0);
+            gx_submit_view(&vp, &sc);
+            if (gx_xf_upload(s_in, count, indices, n, &vp, fx, fy)) {
+                gx_xf_commit(&sc);
+#ifdef GC_XF_TEST
+                gx_xf_test_draws++;
+#endif
+                s_triangles += n / 3u;
+                gfx_unlock();
+                return;
+            }
+            prepared = 1; /* retain the resolved texture views for the CPU retry */
+        }
+    }
+#endif
     for (u32 i = 0; i < count; i++) {
         gx_xf_vertex(&s_in[i], &s_out[i]);
         if (fx) s_out[i].pos[0] = -s_out[i].pos[0];
@@ -285,13 +326,16 @@ void gx_draw(u32 prim, u32 vat, u32 count, const u8 *data, u32 bytes)
     if (!g_fcap_on)
         for (u32 i = 0; i < count; i++) gx_xf_snap(&s_out[i], vp.TopLeftX, vp.TopLeftY, vp.Width, vp.Height);
     if (g_wide_check && gx_display_rt) gc_wide_check(s_out, count, vat); /* gc_wide_check.c */
-    gfx_lock();
+    if (!prepared) {
+        gfx_lock();
+        key = bind_textures(&state);
+    }
     if (gx_submit_batch_enabled && !g_fcap_on && !fcap_draw_sink && n <= GX_BATCH_VERTICES) {
         int clipped = 0;
 #ifndef GC_GPU_REPLAY
         if (prim <= GX_DRAW_TRIFAN && may_cull()) clipped = gx_outside(s_out, count, &vp, &sc);
 #endif
-        if (!bind(cull, count, clipped)) { s_clipped++; gfx_unlock(); return; }
+        if (!bind(&state, key, cull, s_out, count, clipped)) { s_clipped++; gfx_unlock(); return; }
         if (scene_radar_active) gx_radar(s_frame_draws, s_out, count, &vp, &sc);
         gx_submit_view(&vp, &sc);
         expand(gx_submit_batch(n), idx, n, &vp, prim);
@@ -299,7 +343,7 @@ void gx_draw(u32 prim, u32 vat, u32 count, const u8 *data, u32 bytes)
         s_triangles += n / 3u;
     } else {
         gx_submit_flush();
-        bind(cull, count, 0); /* first: it can draw the pending display pass, which takes the ring too */
+        bind(&state, key, cull, s_out, count, 0); /* first: it can draw the pending display pass, which takes the ring too */
         GxVtx *mapped = gx_submit_map(n);
         if (mapped) {
             expand(mapped, idx, n, &vp, prim);
@@ -309,12 +353,14 @@ void gx_draw(u32 prim, u32 vat, u32 count, const u8 *data, u32 bytes)
             gx_submit_draw(n);
             if (g_fcap_on || fcap_draw_sink) gx_fcap_draw(prim, count, s_out, &vp, &sc);
             if (gx_display_rt) {
-                GxVtx *copy = (GxVtx *)malloc(n * sizeof *copy);
+                GxVtx *copy = NULL, *heap = NULL;
+                if (prim == GX_DRAW_TRIANGLES && !g_fcap_on && !fcap_draw_sink) copy = s_out;
+                if (!copy) copy = heap = (GxVtx *)malloc(n * sizeof *copy);
                 if (copy) {
-                    expand(copy, idx, n, &vp, prim);
+                    if (copy != s_out) expand(copy, idx, n, &vp, prim);
                     gx_xf_display(copy, copy, n);
                     gx_submit_display(copy, n, &vp, &sc);
-                    free(copy);
+                    free(heap);
                 }
             }
             s_triangles += n / 3u;
@@ -344,7 +390,6 @@ void gx_d3d_report(void)
     if (s_clipped) port_log("gx: %llu fully clipped draws omitted\n", (unsigned long long)s_clipped);
     gx_submit_report();
     gx_pass_report();
-    gx_interp_report();
     gx_shader_report();
     gx_efb_report();
     gx_tex_report();

@@ -122,6 +122,7 @@ void scrub_pick_close(void)
     if (g_sp.snap.tex) ID3D11Texture2D_Release(g_sp.snap.tex);
     for (u32 i = 0; i < g_dss_n; i++) SP_RELEASE(g_dss[i].state);
     g_dss_n = 0;
+    free(g_sp.sel);
     free(g_sp.info);
     memset(&g_sp, 0, sizeof g_sp);
     g_sp.ever = 1;

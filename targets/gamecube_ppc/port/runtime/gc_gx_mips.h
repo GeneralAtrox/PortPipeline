@@ -38,6 +38,26 @@ static u32 mip_chain(u32 fmt, u32 w, u32 h, u32 mode0, u32 mode1, u32 *bytes)
     return levels;
 }
 
+/* Only the layout arithmetic is reusable. Revisit RAM, TLUT, EFB copies,
+ * samplers and the texture store on every bind, including captures. */
+static u32 mip_layout(u32 image, u32 mode, u32 lod, u32 *base, u32 *bytes)
+{
+    static struct Layout { u32 image, last, base, bytes, levels; } cache[64];
+    u32 last = (mode & 0x60u) ? (lod >> 8) & 255u : 0u;
+    u32 slot = ((image ^ (last << 24)) * 2654435761u) >> 26;
+    struct Layout *p = &cache[slot];
+    if (!p->levels || p->image != image || p->last != last) {
+        u32 w = (image & 1023u) + 1u, h = (image >> 10 & 1023u) + 1u, fmt = image >> 20 & 15u;
+        p->image = image;
+        p->last = last;
+        p->bytes = p->base = gx_tex_bytes(fmt, w, h);
+        p->levels = mip_chain(fmt, w, h, mode, lod, &p->bytes);
+    }
+    *base = p->base;
+    *bytes = p->bytes;
+    return p->levels;
+}
+
 /* MODE0 bits 5..6 select the mip filter. LOD bias is signed with five
  * fractional bits. MODE1's min and max have four fractional bits. */
 static ID3D11SamplerState *mip_sampler(u32 mode0, u32 mode1)

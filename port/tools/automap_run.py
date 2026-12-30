@@ -20,11 +20,15 @@ import os
 import re
 import shutil
 import subprocess
+import sys
 import threading
 import time
 from pathlib import Path
 
 from PIL import Image, ImageChops
+
+sys.path.append(str(Path(__file__).resolve().parents[2] / "tools"))
+import own_stop  # noqa: E402
 
 DUMPED = re.compile(r"gfx: frame (\d+) dumped \(vblank (\d+)\)")
 W, H = 80, 60
@@ -71,7 +75,7 @@ class Game:
         try:
             rc = p.wait(self.timeout)
         except subprocess.TimeoutExpired:
-            subprocess.run(["taskkill", "/PID", str(p.pid), "/T", "/F"], capture_output=True, timeout=60)  # this run's tree, by its PID
+            own_stop.tree(p.pid)  # this run's own
             p.wait(60)
             rc = "timeout"
         out = {"rc": rc, "seconds": round(time.time() - t0, 1), "dir": r, "png": {}}

@@ -111,28 +111,12 @@ static const char depth_shader[] = COPY_VERTEX
     "float ps_main(float4 p:SV_Position):SV_Target{return tex.Load(int2(p.xy),0);}";
 #undef COPY_VERTEX
 
+#include "xbp_d3d_blit.h"
+
 static void blit_view(ID3D11RenderTargetView *target, ID3D11ShaderResourceView *source, D3D11_VIEWPORT vp,
                       ID3D11VertexShader *vs, ID3D11PixelShader *ps, ID3D11BlendState *blend)
 {
-    ID3D11DeviceContext *c = g_gfx.ctx;
-    ID3D11ShaderResourceView *none[8] = {NULL};
-    ID3D11DeviceContext_PSSetShaderResources(c, 0, 8, none);
-    ID3D11DeviceContext_OMSetRenderTargets(c, 1, &target, NULL);
-    ID3D11DeviceContext_OMSetBlendState(c, blend, NULL, ~0u);
-    ID3D11DeviceContext_OMSetDepthStencilState(c, NULL, 0);
-    ID3D11DeviceContext_RSSetState(c, NULL);
-    ID3D11DeviceContext_RSSetViewports(c, 1, &vp);
-    ID3D11DeviceContext_IASetInputLayout(c, NULL);
-    ID3D11DeviceContext_IASetPrimitiveTopology(c, D3D11_PRIMITIVE_TOPOLOGY_TRIANGLELIST);
-    ID3D11DeviceContext_VSSetShader(c, vs, NULL, 0);
-    ID3D11DeviceContext_PSSetShader(c, ps, NULL, 0);
-    ID3D11DeviceContext_PSSetShaderResources(c, 0, 1, &source);
-    ID3D11DeviceContext_PSSetSamplers(c, 0, 1, &s_samp[2][2][0]);
-    ID3D11DeviceContext_Draw(c, 3, 0);
-    ID3D11DeviceContext_PSSetShaderResources(c, 0, 1, none);
-    ID3D11DeviceContext_OMSetRenderTargets(c, 0, NULL, NULL);
-    memset(s_bound_srv, 0, sizeof s_bound_srv);
-    s_bound_rtv = NULL, s_bound_dsv = NULL, s_draw_pipeline_bound = 0;
+    blit_factor(target, source, vp, vs, ps, blend, NULL);
 }
 
 static void blit(ID3D11RenderTargetView *target, ID3D11ShaderResourceView *source, u32 w, u32 h,
@@ -218,6 +202,7 @@ void xbp_gpu_readback(u32 surface, u32 address, u32 pitch)
                 for (u32 y = 0; y < s_h; y++) {
                     const u8 *row = (const u8 *)map.pData + y * map.RowPitch;
                     u8 *out = data + y * pitch;
+                    xbp_dirty(out, s_w * 4u);
                     for (u32 x = 0; x < s_w * 4; x += 4) {
                         out[x] = row[x+2], out[x+1] = row[x+1], out[x+2] = row[x], out[x+3] = 255;
                     }

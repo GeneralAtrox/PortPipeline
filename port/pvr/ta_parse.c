@@ -31,7 +31,7 @@ __attribute__((weak)) void pvr_game_wide(PvrScene *scene, f32 width) { (void)sce
 #endif
 
 /* Optional per-title blend adjustment. Never mutate the command buffer:
- * it can be parsed again for capture or interpolation. */
+ * it can be parsed again for capture. */
 typedef u32 (*TspFilter)(const u32 *words, u32 available);
 extern TspFilter const dc_filter_tsp;
 TspFilter const dc_no_filter = NULL;
@@ -91,7 +91,7 @@ static void parse_list(Parse *p, u32 start, u32 end)
             else if (p->poly.vtype >= SPRITE_TYPE)
                 ta_sprite(p, w);
             else
-                pvr_parts_vertex(p->list, (u32)(uintptr_t)w), ta_polygon_vertex(p, w);
+                ta_polygon_vertex(p, w);
             break;
         default:
             p->odd = 1;
@@ -118,7 +118,6 @@ int pvr_option(const char *arg, const char *value)
         return 2;
     }
     if (value && !strcmp(arg, "--pvr-yuv")) return pvr_yuv_option(value);
-    if (value && !strncmp(arg, "--interp-", 9) && pvr_blend_option(arg, value)) return 2; /* pvr_blend_opt.c */
     if (value && !strcmp(arg, "--dump-vram")) {
         g_vram_scene = (u32)strtoul(value, NULL, 10);
         return 2;
@@ -187,7 +186,6 @@ void ta_parse(PvrScene *s, const PvrPass *passes, u32 count)
     f32 width = port_widescreen();
     tb_letterbox(s);
     if (width > 1.0f) pvr_game_wide(s, width);
-    pvr_parts_from(s);
     if (scenes++ % STATS_EVERY == 0)
         port_log("ta: scene %u (vblank %u): %u pass(es), %u headers, %u vertices, %u batches, %u triangles\n",
                  scenes - 1u, port_vblank_count(), s->passes, p.headers, p.vertices, s->nbatch, s->nvtx / 3u);

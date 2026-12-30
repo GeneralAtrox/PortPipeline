@@ -1,3 +1,4 @@
+#include "save_trace.h"
 #include "gba.h"
 #include "base.h"
 
@@ -83,11 +84,13 @@ static void save_write(Gba *g, unsigned a, uint8_t v)
     unsigned offset = (g->flash_bank << 16) | a;
     if (g->save_type == GBA_SAVE_NONE || g->save_type == GBA_EEPROM) return;
     if (g->save_type == GBA_SRAM) {
+        SAVE_BYTE("gba", "sram", a & 0x7fff, g->save[a & 0x7fff], v, 0);
         g->save[a & 0x7fff] = v;
         g->save_dirty = 1;
         return;
     }
     if (g->flash_command == 0xa0) {
+        SAVE_BYTE("gba", "flash", offset, g->save[offset], g->save[offset] & v, 0);
         g->save[offset] &= v;
         g->save_dirty = 1;
         g->flash_command = 0;
@@ -106,9 +109,11 @@ static void save_write(Gba *g, unsigned a, uint8_t v)
         g->flash_stage = 0;
         if (g->flash_command == 0x80) {
             if (a == 0x5555 && v == 0x10) {
+                SAVE_TRACE("gba", "erase", "flash", 5, 0, 0, g->save_type == GBA_FLASH128 ? 131072 : 65536, "");
                 memset(g->save, 0xff, sizeof g->save);
                 g->save_dirty = 1;
             } else if (v == 0x30) {
+                SAVE_TRACE("gba", "erase", "flash", 5, 0, offset & ~0xfffu, 4096, "");
                 memset(g->save + (offset & ~0xfffu), 0xff, 0x1000);
                 g->save_dirty = 1;
             }

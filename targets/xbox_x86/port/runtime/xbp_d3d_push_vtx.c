@@ -57,7 +57,7 @@ static int fetch_vertex(u32 index, f32x inputs[16][4])
         const u8 *data;
         memcpy(inputs[entry], entry == 3u ? default_color : default_value, sizeof inputs[entry]);
         if (!(format >> 4) || !size) continue;
-        if (offset >= XBP_RAM_SIZE || !(data = xbp_ram(XBP_KSEG | (u32)offset, size))) return 0;
+        if (offset >= XBP_RAM_SIZE || (data = xbp_ram(XBP_KSEG | (u32)offset, size)) == NULL) return 0;
         xbp_vsh_fetch(format, data, inputs[entry]);
     }
     return 1;

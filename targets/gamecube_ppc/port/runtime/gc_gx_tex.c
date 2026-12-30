@@ -38,7 +38,9 @@ u32 gx_tex_bytes(u32 fmt, u32 w, u32 h)
 {
     u32 bw = k_fmt[fmt & 15u].bw, bh = k_fmt[fmt & 15u].bh;
     if (!bw) return 0;
-    return ((w + bw - 1u) / bw) * ((h + bh - 1u) / bh) * (fmt == 6u ? 64u : 32u);
+    /* All supported tiles are four or eight texels on each axis. */
+    return ((w + bw - 1u) >> (bw == 4u ? 2 : 3)) * ((h + bh - 1u) >> (bh == 4u ? 2 : 3)) *
+           (fmt == 6u ? 64u : 32u);
 }
 
 static void put(u8 *o, u32 r, u32 g, u32 b, u32 a) { o[0] = (u8)r, o[1] = (u8)g, o[2] = (u8)b, o[3] = (u8)a; }

@@ -34,7 +34,7 @@ static void shadow_fetch(void)
         if (!s_tex[i] || !xb_slot_fetch_w05[i][2] || (fetch[0] & 63u) != 24 ||
             (fetch[0] & 0x1ffff000u) != s_shadow_base ||
             (fetch[1] & 0x3ffffffu) != ((1023u << 13) | 1023u)) continue;
-        s_tex[i] = s_shadow_depth;
+        xb_gpu_bind_texture(i, s_shadow_depth, s_tex_guest[i]);
         if (!said++) port_log("d3d packed shadow at %08x: slot %u uses %ux%u resolved depth\n",
                               s_shadow_base, i, s_shadow_depth->w, s_shadow_depth->h);
     }

@@ -11,7 +11,7 @@
 
 /* The TA parser takes 32-bit address ranges, as in the ordinary Dreamcast port build. */
 _Static_assert(sizeof(void *) == sizeof(u32), "build replay with the x86 toolchain");
-int pvr_replay_device(int warp);
+int pvr_replay_device(int warp, unsigned w, unsigned h);
 
 static int join(char *path, size_t cap, const char *dir, const char *leaf)
 {
@@ -164,7 +164,7 @@ static int write_results(const char *out, double render_ms)
     return fclose(f) == 0 && ok;
 }
 
-static int draw_pack(const char *pack, const char *out, int warp)
+static int draw_pack(const char *pack, const char *out, int warp, const unsigned size[2])
 {
     const f32 initial[4] = {0};
     PvrPackHeader header;
@@ -177,7 +177,7 @@ static int draw_pack(const char *pack, const char *out, int warp)
         free(stream);
         return 1;
     }
-    if (strlen(out) >= 520u || !pvr_replay_device(warp) ||
+    if (strlen(out) >= 520u || !pvr_replay_device(warp, size[0], size[1]) ||
         (!port_create_directory(out, NULL) && !(port_file_attributes(out) != INVALID_FILE_ATTRIBUTES &&
                                                 (port_file_attributes(out) & FILE_ATTRIBUTE_DIRECTORY)))) {
         fputs("pvr_gpu_replay: device or output directory initialization failed\n", stderr);
@@ -207,12 +207,17 @@ int pvr_gpu_replay(int argc, char **argv)
 {
     const char *pack = NULL, *out = NULL;
     int warp = 0;
+    unsigned size[2] = {640u, 480u};
     setlocale(LC_CTYPE, ".UTF-8");
     for (int i = 1; i < argc; i++) {
         if (!strcmp(argv[i], "--warp")) warp = 1;
         else if (!strcmp(argv[i], "--pack") && i + 1 < argc) pack = argv[++i];
         else if (!strcmp(argv[i], "--out") && i + 1 < argc) out = argv[++i];
-        else if (!strcmp(argv[i], "--max-draw") && i + 1 < argc) {
+        else if (!strcmp(argv[i], "--size") && i + 1 < argc) {
+            char rest;
+            if (sscanf_s(argv[++i], "%ux%u%c", &size[0], &size[1], &rest, 1u) != 2 || !size[0] || !size[1] ||
+                size[0] > D3D11_REQ_TEXTURE2D_U_OR_V_DIMENSION || size[1] > D3D11_REQ_TEXTURE2D_U_OR_V_DIMENSION) goto usage;
+        } else if (!strcmp(argv[i], "--max-draw") && i + 1 < argc) {
             const char *arg = argv[++i];
             char *end;
             unsigned long n;
@@ -224,9 +229,9 @@ int pvr_gpu_replay(int argc, char **argv)
             pvr_chan_force(), i++;
         } else goto usage;
     }
-    if (pack && *pack && out && *out) return draw_pack(pack, out, warp);
+    if (pack && *pack && out && *out) return draw_pack(pack, out, warp, size);
 usage:
-    fputs("usage: pvr_gpu_replay.exe --pack DIR --out DIR [--max-draw N] [--warp]\n"
+    fputs("usage: pvr_gpu_replay.exe --pack DIR --out DIR [--max-draw N] [--size WxH] [--warp]\n"
           "       [--qa-channel-dump LISTS --qa-channel-dir DIR]\n", stderr);
     return 2;
 }

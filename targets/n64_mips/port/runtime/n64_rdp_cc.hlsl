@@ -5,6 +5,7 @@ struct Vertex {
     uint4 tile;
     uint fog;
     float visibility;
+    float4 lim;
 };
 StructuredBuffer<Vertex> vertices : register(t0);
 StructuredBuffer<uint> texels : register(t1);
@@ -17,6 +18,7 @@ struct Varying {
     nointerpolation uint mode : TEXCOORD3;
     nointerpolation uint fog : TEXCOORD4;
     noperspective float visibility : TEXCOORD5;
+    nointerpolation float4 lim : TEXCOORD6;
 };
 float4 rgba(uint c) { return float4(c>>24,c>>16&255,c>>8&255,c&255)/255.0; }
 Varying vs_main(uint i : SV_VertexID) {
@@ -30,6 +32,7 @@ Varying vs_main(uint i : SV_VertexID) {
     o.mode=v.mode;
     o.fog=v.fog;
     o.visibility=v.visibility;
+    o.lim=v.lim;
     return o;
 }
 int coord(int x,int size,uint mode,int extent) {
@@ -86,7 +89,9 @@ float4 ps_main(Varying i) : SV_TARGET {
     if (i.mode&64) return i.shade;
     float4 t;
     // Rectangles (1024) carry corner S/T; triangles sample at texel centers.
-    [branch] if (i.mode&1280) t=filtered(i.tile,(i.mode&1024)?i.uv:i.uv-0.5,(i.mode&2048)!=0);
+    // RECT_LIMIT (8192): no further out than the console samples.
+    [branch] if (i.mode&8192) t=filtered(i.tile,clamp(i.uv,i.lim.xy,i.lim.zw),(i.mode&2048)!=0);
+    else if (i.mode&1280) t=filtered(i.tile,(i.mode&1024)?i.uv:i.uv-0.5,(i.mode&2048)!=0);
     else t=fetch(i.tile,int2(floor(i.uv)));
     float4 s=i.shade,p=rgba(i.params.x),e=rgba(i.params.y);
     uint x=i.params.z,y=i.params.w;

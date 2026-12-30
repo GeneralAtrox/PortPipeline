@@ -291,7 +291,8 @@ const char *pvr_pack_status(u64 key, u32 *wide, u32 *rim, u32 *over)
     const PackEntry *e;
     *wide = *rim = *over = 0;
     if (!enabled()) return "off";
-    if (!(e = find_entry(key))) return "miss";
+    e = find_entry(key);
+    if (!e) return "miss";
     *wide = e->wide, *rim = e->rim, *over = e->over;
     return e->failed ? "failed" : "hit";
 }

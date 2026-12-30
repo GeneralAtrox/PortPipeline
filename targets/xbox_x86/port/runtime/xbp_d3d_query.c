@@ -222,18 +222,18 @@ int xbp_query_method(u32 method, u32 value)
     }
 }
 
-int xbp_query_call(const char *name, XbCpu *c, u32 *ret)
+int xbp_query_call(XbpOp op, XbCpu *c, u32 *ret)
 {
     u32 index;
-    if (!strcmp(name, "D3DDevice_BeginVisibilityTest")) {
+    if (op == OP_D3DDevice_BeginVisibilityTest) {
         clear_count();
         *ret = enable_count() ? 0 : OUT_OF_MEMORY;
-    } else if (!strcmp(name, "D3DDevice_EndVisibilityTest")) {
+    } else if (op == OP_D3DDevice_EndVisibilityTest) {
         index = D3A(0);
         if (index >= REPORT_SLOTS) return *ret = INVALID_CALL, 1;
         issue(&s_api[index]);
         *ret = 0;
-    } else if (!strcmp(name, "D3DDevice_GetVisibilityTestResult")) {
+    } else if (op == OP_D3DDevice_GetVisibilityTestResult) {
         index = D3A(0);
         if (index >= REPORT_SLOTS) return *ret = INVALID_CALL, 1;
         if (!settle(&s_api[index], 1)) return *ret = QUERY_PENDING, 1;

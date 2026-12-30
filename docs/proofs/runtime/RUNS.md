@@ -56,7 +56,7 @@ Spawn 28 frames and Toy Commander 16 frames identical.
 
 The gate by mean gap alone failed Toy Commander's movies on a real window: catch-up lifts them over 40 blanks a second, the mean gap falls
 under 25 ms, the look-ahead turns off and gaps of 50-130 ms underrun. It now also counts long gaps (`LONG_GAP`, over 2 slots): two inside
-about a second are a slow scene too; one is a spike. MAGNUS, window 1280x960, `--present interp`, opening movies, 100 s, two runs each:
+about a second are a slow scene too; one is a spike. the RTX 2080 laptop, window 1280x960, retired presentation mode, opening movies, 100 s, two runs each:
 
 | Build | Blanks/s in the movies | Underruns | Silent |
 |---|---|---|---|
@@ -115,7 +115,7 @@ Main laptop, headless, thread-CPU time, 2560x1464, the fight (blanks 3000-5855 o
 
 ### Toy Commander against 6.94 ms: in-between frames
 
-MAGNUS, real window, real clock, `--present interp`, scripted route of logos, menus, loading and flying in the training mission, 195 s, candidate
+The RTX 2080 laptop, real window, real clock, retired presentation mode, scripted route of logos, menus, loading and flying in the training mission, 195 s, candidate
 game 3e1b209, kit 9f2f72ce. Draw function against scene blending, two rounds each (round one / round two):
 
 | 1280x960 | Draw function | Scene blending |
@@ -135,7 +135,7 @@ game 3e1b209, kit 9f2f72ce. Draw function against scene blending, two rounds eac
 
 #### In-between frames on their own thread (2026-11-02, `tc-present-thread`)
 
-`--present-thread on` (game.json `present_thread`, `runtime/frame_thread.c`) draws and shows a blended scene's in-between frames on their own thread, so a long tick no longer takes time from them. It is off by default.
+These historical measurements used a retired scene renderer on a separate thread.
 
 Live Toy Commander on the user's laptop, launcher path, no window, 2560x1600, 195 s flying route, `--present tick`: mission work p99 3.79 ms, game 2.65, one blank over 6.94 ms. Before the mission work p99 21.24 ms: 896 of 4799 blanks are over, nearly all game code at 16-18 ms in the opening movie ticks. **The shown-frame p99 on that laptop is not measured:** a run with no window has no `play summary`.
 
@@ -148,7 +148,7 @@ MAGNUS, real window, flying route, frame p99 from `play summary`:
 
 Proof: flying route to blank 14000 on a fixed clock, `--present-thread fixed`, twice on each of three builds, 29240 to 56475 in-between frames a run: 300 frames at 2560x1600 and the 41162944-byte WAV byte-identical to `--present tick`.
 
-Not settled: 3 of 11 thread-on runs and 2 of 7 thread-off runs stalled for seconds, one of them for about 100 s, on a MAGNUS where other jobs were using about 6 cores. The rates are alike, which points away from the thread but does not clear it, and the cause was not found. Stalled runs are left out of the table. The four thread-on runs with lock waits logged did not stall, so they say nothing about it; a stall now leaves `gfx: the game's thread waited` or `frame_extra: an in-between frame took` in the log if the lock or the draw is the cause. Movies stayed shown by the tick at 30 fps with this mode, now `--present-thread hold`; these figures are that mode's.
+The retired presenter showed movies at 30 fps in this measurement.
 
 ## Robo Pit
 

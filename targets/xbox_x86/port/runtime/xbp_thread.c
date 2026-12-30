@@ -11,10 +11,7 @@
 #include "xbp.h"
 #include "base.h"
 #include "play_stats.h"
-#if defined(__SANITIZE_ADDRESS__)
-#include <sanitizer/common_interface_defs.h>
-#endif
-
+#include "asan_enabled.h"
 #define THREADS 64u
 #define KTHREAD_BYTES 0x1000u
 #define FIBER_RESERVE (128u << 20)
@@ -22,7 +19,7 @@ enum { T_FREE, T_READY, T_WAIT, T_DELAY, T_SUSPENDED, T_DONE };
 
 typedef struct XbpThread {
     void *fiber;
-#if defined(__SANITIZE_ADDRESS__)
+#if PG_ASAN_ENABLED
     ULONG_PTR low, high;
     void *fake;
 #endif
@@ -36,39 +33,16 @@ typedef struct XbpThread {
 } XbpThread;
 
 static XbpThread s_t[THREADS];
-static u32 s_n, s_cur, s_switches, s_made, s_ended;
+u32 xbp_thread_slot;
+#define s_cur xbp_thread_slot
+static u32 s_n, s_switches, s_made, s_ended;
 u32 xbp_threads_live(void) { u32 n = 0; for (u32 i = 0; i < s_n; i++) n += s_t[i].state != T_FREE && s_t[i].state != T_DONE; return n; }
 static u64 s_idle_ms;
 static u32 s_boosts;
 static void *s_sched;
 static int s_progress;
 
-#if defined(__SANITIZE_ADDRESS__)
-/* Win32 exposes a fiber's stack bounds only on that fiber. Its first visit
- * reports them to the scheduler before running any guest code. */
-static const void *sched_bottom;
-static size_t sched_size;
-static void *sched_fake;
-
-static void resume_guest(XbpThread *t)
-{
-    if (!t->high) SwitchToFiber(t->fiber);
-    __sanitizer_start_switch_fiber(&sched_fake, (void *)t->low, t->high - t->low);
-    SwitchToFiber(t->fiber);
-    __sanitizer_finish_switch_fiber(sched_fake, NULL, NULL);
-}
-
-static void resume_scheduler(XbpThread *t)
-{
-    __sanitizer_start_switch_fiber(t->state == T_DONE ? NULL : &t->fake, sched_bottom, sched_size);
-    SwitchToFiber(s_sched);
-    __sanitizer_finish_switch_fiber(t->fake, &sched_bottom, &sched_size);
-}
-#else
-#define resume_guest(t) SwitchToFiber((t)->fiber)
-#define resume_scheduler(t) SwitchToFiber(s_sched)
-#endif
-
+#include "xbp_thread_asan.h"
 #include "xbp_rewind_fibers.h"
 
 XbCpu *xbp_cur_cpu(void) { return s_n ? &s_t[s_cur].cpu : &xbp_cpu; }
@@ -99,11 +73,8 @@ __declspec(noreturn) void xbp_thread_exit(void)
 static void WINAPI fiber_main(void *p)
 {
     XbpThread *t = (XbpThread *)p;
-#if defined(__SANITIZE_ADDRESS__)
-    GetCurrentThreadStackLimits(&t->low, &t->high);
-    SwitchToFiber(s_sched);
-    __sanitizer_finish_switch_fiber(NULL, &sched_bottom, &sched_size);
-#endif
+    stack_clean(1);
+    fiber_begin(t);
     XbCpu *c = &t->cpu;
     if (t->id == 0) {
         if (xbp_state_active) xbp_state_begin();
@@ -157,7 +128,7 @@ u32 xbp_thread_new(u32 sysr, u32 start, u32 ctx, u32 stack_size, u32 tls_size, i
      * already reserved for these objects so it cannot fragment title RAM. */
     h = xbp_obj_new(XBP_OBJ_THREAD, 6);
     kt = XBP_KBLK + XBP_K_THREADS + slot * KTHREAD_BYTES;
-    memset(xbp_ram(kt, KTHREAD_BYTES), 0, KTHREAD_BYTES);
+    memset(xbp_ram_write(kt, KTHREAD_BYTES), 0, KTHREAD_BYTES);
     size = ((stack_size < 0x10000u ? 0x10000u : stack_size) + 0xFFFFu) & ~0xFFFFu;
     stk = xbp_alloc_stack(size);
     if (stk == 0xFFFFFFFFu) xbp_stop("memory", "no room for a thread's stack", size);
@@ -326,6 +297,7 @@ void xbp_threads_run(u32 entry)
         for (u32 i = 0; i < s_n; i++) {
             XbpThread *t = &s_t[i];
             if (t->state == T_DONE && t->fiber) { /* its stack (and TLS) back, as the kernel frees them; the KTHREAD stays */
+                fiber_unmark(t);
                 retire(t->fiber), t->fiber = NULL;
                 if (t->stack_block) xbp_free(t->stack_block), t->stack_block = 0;
             }

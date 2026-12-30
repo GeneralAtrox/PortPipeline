@@ -52,7 +52,7 @@ static __inline void ml_mat4_mul_pc53(MlMat4 *m, const unsigned *abits, const un
     unsigned bad = 0, pe = 0;
     for (int n = 0; n < 16; n++) {
         float fa, fs;
-        bad |= !ml_f32_plain(abits[n]) | !ml_f32_plain(sbits[n]);
+        bad |= !ml_f32_plain(abits[n]) || !ml_f32_plain(sbits[n]);
         memcpy(&fa, &abits[n], 4), memcpy(&fs, &sbits[n], 4);
         m->a[n] = fa, m->s[n] = fs;
     }

@@ -49,12 +49,19 @@ static void *grow(void *p, u32 *cap, u32 need, u32 size)
     return q;
 }
 
+/* A header that ends a closed modifier volume: the next one starts another volume, even with the same state. */
+static int ends_volume(const PvrBatch *b)
+{
+    return (b->list == PVRX_LIST_OPAQUE_MOD || b->list == PVRX_LIST_TRANS_MOD) && b->isp >> ISP_VOLUME_SHIFT &&
+           !(b->flags & PVR_BF_OPENVOL);
+}
+
 void tb_poly(PvrScene *s, u32 list, u32 isp, u32 tsp, u32 tcw, u32 flags, const u16 clip[4])
 {
     PvrBatch *b = s->nbatch ? &s->batch[s->nbatch - 1u] : NULL;
     s->strip_n = 0;
     if (s->open && b && b->list == list && b->isp == isp && b->tsp == tsp && b->tcw == tcw && b->flags == flags &&
-        !memcmp(b->clip, clip, sizeof b->clip))
+        !memcmp(b->clip, clip, sizeof b->clip) && !ends_volume(b))
         return;
     s->batch = grow(s->batch, &s->bcap, s->nbatch + 1u, sizeof *s->batch);
     b = &s->batch[s->nbatch++];
@@ -178,11 +185,6 @@ PvrVtx *tb_extend(PvrScene *s, u32 b, u32 more)
     s->vtx = grow(s->vtx, &s->vcap, s->nvtx + more, sizeof *s->vtx);
     memmove(s->vtx + end + more, s->vtx + end, (size_t)after * sizeof *s->vtx);
     memset(s->vtx + end, 0, (size_t)more * sizeof *s->vtx);
-    if (s->seq) {
-        s->seq = grow(s->seq, &s->seq_cap, s->nvtx + more, sizeof *s->seq);
-        memmove(s->seq + end + more, s->seq + end, (size_t)after * sizeof *s->seq);
-        memset(s->seq + end, 0, (size_t)more * sizeof *s->seq); /* no guest vertex: still between ticks */
-    }
     for (u32 i = 0; i < s->nbatch; i++)
         if (i != b && s->batch[i].first >= end) s->batch[i].first += more;
     for (u32 i = 0; i < more; i++) s->vtx[end + i].batch = b;
@@ -204,7 +206,7 @@ static f32 sample_edge(f32 x)
 
 static void snap_tile(PvrVtx *o, u32 flags)
 {
-    if (!dc_snap_ui || g_gfx.draw_h <= 480u || !(flags & PVR_BF_TEXTURE)) return;
+    if (g_pvr_rtt || !dc_snap_ui || g_gfx.draw_h <= 480u || !(flags & PVR_BF_TEXTURE)) return;
     if (o[0].z != o[1].z || o[0].z != o[2].z) return;
     if (o[0].x != o[1].x && o[0].x != o[2].x && o[1].x != o[2].x) return;
     if (o[0].y != o[1].y && o[0].y != o[2].y && o[1].y != o[2].y) return;
@@ -240,10 +242,6 @@ static void emit(PvrScene *s, const PvrVtx *a, const PvrVtx *b, const PvrVtx *c)
     o[0] = *a;
     o[1] = *b;
     o[2] = *c;
-    if (g_parts_blend) { /* --interp-parts: the polygon vertex each came from (ta_parse.c vertex), 0 for sprites */
-        s->seq = grow(s->seq, &s->seq_cap, s->nvtx + 3u, sizeof *s->seq);
-        for (u32 i = 0; i < 3u; i++) s->seq[s->nvtx + i] = o[i].batch;
-    }
     if (!(bt->isp & ISP_GOURAUD)) {
         o[0].base = o[1].base = c->base;
         o[0].offset = o[1].offset = c->offset;

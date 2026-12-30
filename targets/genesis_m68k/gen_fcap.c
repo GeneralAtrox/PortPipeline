@@ -67,7 +67,7 @@ static void layer(u32 kind, u32 screen_w, u32 screen_h)
     if (kind == 2) cols = screen_w >= 320 ? 64 : 32, rows = 32;
     base = kind == 0 ? (regs[4] & 7u) * 8192u : kind == 1 ? (regs[2] & 56u) * 1024u : (regs[3] & (screen_w >= 320 ? 60u : 62u)) * 1024u;
     w = kind == 3 ? screen_w : cols * 8, h = kind == 3 ? screen_h : rows * tall;
-    if (!w || !h || !(to = (u32 *)calloc((size_t)w * h, 4))) return;
+    if (!w || !h || (to = (u32 *)calloc((size_t)w * h, 4)) == NULL) return;
     if (kind == 3) sprites(to, w, h, tall);
     else
         for (u32 r = 0; r < rows; r++)
@@ -88,7 +88,7 @@ void gen_fcap_frame(const u32 *picture, u32 width, u32 height)
     fcap_blob("vdp_regs.bin", regs, 32);
     for (u32 i = 0; i < 4; i++) layer(i, width > 320 ? 320 : width, height);
     fcap_rec("\"k\":\"present\",\"size\":[%u,%u]", width, height);
-    if (!width || !height || !(rgba = (u32 *)malloc((size_t)width * height * 4))) return;
+    if (!width || !height || (rgba = (u32 *)malloc((size_t)width * height * 4)) == NULL) return;
     for (u32 i = 0; i < width * height; i++) {
         u32 c = picture[i];
         rgba[i] = (c >> 16 & 255) | (c & 0xff00) | (c & 255) << 16 | 0xff000000u;

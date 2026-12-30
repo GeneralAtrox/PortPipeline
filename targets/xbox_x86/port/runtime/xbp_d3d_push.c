@@ -81,6 +81,8 @@ void xbp_push_flush(void)
     put = rd32(g_xd.device + PB_CURRENT);
     if ((put & 3u) || put < s_read || put > s_end)
         xbp_stop("d3d pushbuffer", "invalid write cursor", put);
+    int work = s_read < put;
+    if (work) XBP_DRAW_TIME(1);
     while (s_read < put) {
         u32 header = rd32(s_read);
         u32 method = header & 0x1FFCu, channel = (header >> 13) & 7u, count = (header >> 18) & 0x7FFu;
@@ -93,6 +95,7 @@ void xbp_push_flush(void)
         for (u32 i = 0; i < count; i++, s_read += 4u, method += step)
             push_method(channel, method, rd32(s_read));
     }
+    if (work) XBP_DRAW_TIME(0);
     wr32(g_xd.device + PB_PUT, put);
 }
 
@@ -113,15 +116,15 @@ static u32 make_space(u32 bytes, u32 window)
     return current;
 }
 
-int xbp_push_call(const char *name, XbCpu *c, u32 *ret)
+int xbp_push_call(XbpOp op, XbCpu *c, u32 *ret)
 {
-    int default_space = !strcmp(name, "D3DDevice_MakeSpace");
-    if (default_space || !strcmp(name, "D3D_MakeRequestedSpace") || !strcmp(name, "D3D::MakeRequestedSpace")) {
+    int default_space = op == OP_D3DDevice_MakeSpace;
+    if (default_space || op == OP_D3D_MakeRequestedSpace || op == OP_D3D_NS_MakeRequestedSpace) {
         if (!g_xd.device) xbp_stop("d3d pushbuffer", "reservation before device creation", 0);
         *ret = default_space ? make_space(PB_HEADROOM, PB_HEADROOM) : make_space(D3A(0), D3A(1));
         return 1;
     }
-    if (!strcmp(name, "Direct3D_SetPushBufferSize")) {
+    if (op == OP_Direct3D_SetPushBufferSize) {
         u32 size = D3A(0);
         if (s_base || size < 0x1000u || size > XBP_KRES - 0xFFFu) return *ret = 0x8876086Cu, 1;
         s_size = (size + 0xFFFu) & ~0xFFFu;
@@ -129,16 +132,16 @@ int xbp_push_call(const char *name, XbCpu *c, u32 *ret)
     }
     /* All earlier ring commands have reached the ordered immediate context.
      * Tokens describe guest work, whose source data has already been copied. */
-    if (!strcmp(name, "D3DDevice_InsertFence")) {
+    if (op == OP_D3DDevice_InsertFence) {
         if (!++s_fence) ++s_fence;
         *ret = s_fence;
         return 1;
     }
-    if (!strcmp(name, "D3DDevice_KickPushBuffer") || !strcmp(name, "D3DDevice_IsFencePending") ||
-        !strcmp(name, "D3DDevice_BlockOnFence") || !strcmp(name, "CDevice_KickOff") || !strcmp(name, "D3D::CDevice::KickOff") ||
-        !strcmp(name, "D3DDevice_KickOff") || !strcmp(name, "D3DDevice_BlockUntilIdle") ||
-        !strcmp(name, "D3DDevice_IsBusy") || !strcmp(name, "D3DResource_IsBusy") ||
-        !strcmp(name, "D3D::BlockOnResource") || !strcmp(name, "D3D_BlockOnResource")) {
+    if (op == OP_D3DDevice_KickPushBuffer || op == OP_D3DDevice_IsFencePending ||
+        op == OP_D3DDevice_BlockOnFence || op == OP_CDevice_KickOff || op == OP_D3D_NS_CDevice_NS_KickOff ||
+        op == OP_D3DDevice_KickOff || op == OP_D3DDevice_BlockUntilIdle ||
+        op == OP_D3DDevice_IsBusy || op == OP_D3DResource_IsBusy ||
+        op == OP_D3D_NS_BlockOnResource || op == OP_D3D_BlockOnResource) {
         /* Dispatch has drained the guest ring. Draws use the same ordered host context. */
         return *ret = 0, 1;
     }

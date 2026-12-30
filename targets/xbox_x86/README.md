@@ -2,7 +2,8 @@
 
 PortPipeline's original Xbox target. Design, measurements, staged plan and the work order:
 `docs/XBOX_X86_TARGET.md`. The first title was ATV3 Lawless (a prototype with its linker map). The port kit that builds and
-runs games on Windows is in `port/`: see `port/README.md`.
+runs games on Windows is in `port/`: see `port/README.md`. The decoder, lifter, reference interpreter, x87/SSE/MMX runtime and
+the judge are shared with the Win32 target and live in `targets/x86_core`: paths below that are not in this folder are there.
 
 ## Status
 
@@ -24,20 +25,20 @@ runs games on Windows is in `port/`: see `port/README.md`.
 
 ```
 python targets/xbox_x86/tools/catalog_inputs.py Default.xbe WS --map Default.map
-python targets/xbox_x86/tools/slice_translate.py WS OUT           # C per function, job.txt, mem.bin, the blocker ranking
-python targets/xbox_x86/tools/slice_judge.py run OUT WS           # build (/W4 /WX) and run -> OUT/got.txt
-python targets/xbox_x86/tools/slice_judge.py ref OUT WS           # our own reference -> OUT/ref.txt
-python targets/xbox_x86/tools/slice_judge.py compare OUT          # OUT/expected.txt is the Ghidra answer key
-python targets/xbox_x86/tools/slice_judge.py plant OUT WS lea-scale
-python targets/xbox_x86/tools/slice_judge.py selfcheck 3000       # xbref's x87 against its second oracle
-python targets/xbox_x86/tools/x87_precision.py WS                 # which functions write the x87 control word
+python targets/x86_core/tools/slice_translate.py WS OUT           # C per function, job.txt, mem.bin, the blocker ranking
+python targets/x86_core/tools/slice_judge.py run OUT WS           # build (/W4 /WX) and run -> OUT/got.txt
+python targets/x86_core/tools/slice_judge.py ref OUT WS           # our own reference -> OUT/ref.txt
+python targets/x86_core/tools/slice_judge.py compare OUT          # OUT/expected.txt is the Ghidra answer key
+python targets/x86_core/tools/slice_judge.py plant OUT WS lea-scale
+python targets/x86_core/tools/slice_judge.py selfcheck 3000       # xbref's x87 against its second oracle
+python targets/x86_core/tools/x87_precision.py WS                 # which functions write the x87 control word
 python decomp.py --project WS prepare ADDR                         # packet and harness, no Ghidra
 python decomp.py --project WS check ADDR --work C_FILE [--json]    # DP_JUDGE_CC=clang for clang
 python tools/wave.py run --game WS --stop-after translate --tx-chunk 100 --fn-seconds 60 --fn-seconds-late 300 [--only @LIST]
 python tools/batch_summary.py --text WS
-python targets/xbox_x86/tools/xb_plants.py WS plants.json [@LIST]  # then:
+python targets/x86_core/tools/xb_plants.py WS plants.json [@LIST]  # then:
 python tools/mutation_check.py --project WS --planted plants.json --report
-python targets/xbox_x86/tools/check_decoder.py WS                 # optional developer cross-check
+python targets/x86_core/tools/check_decoder.py WS                 # optional developer cross-check
 ```
 
 The answer key is a Ghidra job. On the kit path a prepare batch runs it by itself on a machine whose config has

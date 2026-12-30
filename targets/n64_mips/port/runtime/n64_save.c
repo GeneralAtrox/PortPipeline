@@ -1,3 +1,4 @@
+#include "save_trace.h"
 #include "n64.h"
 #include <windows.h>
 #include "path_utf8.h"
@@ -38,6 +39,7 @@ static int persist(const char *path,const char *suffix,void *data,u32 size,int l
         if (ok) ok=fread(data,1,size,f)==size;
     } else ok=fwrite(data,1,size,f)==size;
     if (fclose(f) || !ok) return 0;
+    SAVE_TRACE("n64", load ? "load" : "flush", suffix, 4, 0, 0, size, "");
     return load || port_move_file(tmp,file,MOVEFILE_REPLACE_EXISTING|MOVEFILE_WRITE_THROUGH);
 }
 void save_load(const char *path) {

@@ -46,6 +46,8 @@ import sys
 HERE = pathlib.Path(__file__).resolve().parent
 sys.path.insert(0, str(HERE))
 import game_config  # noqa: E402
+import dc_native_c  # noqa: E402
+import overlay_same  # noqa: E402
 import overlay_slots as slots  # noqa: E402
 from overlay_cmake import cmake  # noqa: E402
 
@@ -104,31 +106,16 @@ def load_units(game_dir):
     return units
 
 
-def groups(units):
-    """Group number per unit: units whose extents overlap (directly or through others) share one."""
-    parent = list(range(len(units)))
-
-    def root(i):
-        while parent[i] != i:
-            i = parent[i]
-        return i
-    for i, a in enumerate(units):
-        for j in range(i):
-            if any(lo < h and l2 < hi for lo, hi in slots.extent(a) for l2, h in slots.extent(units[j])):
-                parent[root(i)] = root(j)
-    order = {}
-    return [order.setdefault(root(i), len(order)) for i in range(len(units))]
-
-
 def inside(ranges, a, n=WINDOW):
     return any(lo <= a and a + n <= hi for lo, hi in ranges)
 
 
-def pick_windows(uid, own, ranges, blocks, rivals, last=False):
+def pick_windows(uid, own, ranges, blocks, rivals, same=(), data=None, last=False):
     """[(addr, bytes)] for one unit. own(a, n) and each rival's read(a, n) give image bytes; blocks: [(start, end)]
-    of the unit's code; rivals: [(id, rival ranges, read)]. last: no window inside one function tells a rival apart
-    (two files that differ only in a 4-byte function), so windows over a function's edge count too, and one is enough:
-    it is all the difference there is."""
+    of the unit's code; rivals: [(id, rival ranges, read, ..)]; same: the ids of those that need no telling apart
+    (overlay_same.same); data: overlay_same.folded. last: no window inside one function tells a rival apart (two files
+    that differ only in a 4-byte function, or in a constant), so windows over a function's edge and over constants count
+    too, and one is enough: it is all the difference there is."""
     for stride in (2,) if last else (WINDOW, 2):  # a unit of a few small functions: overlapping windows over what code it has
         cands = []
         for s, e in sorted(blocks):
@@ -140,12 +127,14 @@ def pick_windows(uid, own, ranges, blocks, rivals, last=False):
             break
     inner = len(cands)
     if last:
-        cands += slots.edge_windows(own, ranges, blocks, WINDOW)
-    # a rival whose ranges hold none of the unit's code windows cannot overwrite them: nothing to tell apart
-    # and one with the same code there runs right as the unit does
-    want = {rid: 0 if slots.same_code(own, read, blocks, rr) else min(NEED, sum(1 for a, _ in cands if inside(rr, a)))
-            for rid, rr, read in rivals}
-    tells = [{rid for rid, rr, read in rivals if inside(rr, a) and read(a, WINDOW) != b} for a, b in cands]
+        cands += overlay_same.data_windows(own, ranges, blocks, data, WINDOW) if data else []
+        cands += [w for w in slots.edge_windows(own, ranges, blocks, WINDOW) if w not in cands]
+    # a rival that changes none of the unit's code or constants (same) needs no telling apart; any other needs a window,
+    # one it only writes a part of if its ranges end inside the first
+    held = {rid: sum(1 for a, _ in cands if inside(rr, a)) for rid, rr, *_ in rivals}
+    want = {rid: 0 if rid in same else max(1, min(NEED, n)) for rid, n in held.items()}
+    tells = [{rid for rid, rr, read, *_ in rivals
+              if (inside(rr, a) or not held[rid]) and overlay_same.tells(a, b, rr, read)} for a, b in cands]
     if last:
         want = {r: min(n, max(1, sum(r in t for t in tells))) for r, n in want.items()}
     need, chosen = dict(want), []
@@ -160,10 +149,12 @@ def pick_windows(uid, own, ranges, blocks, rivals, last=False):
         tells[i] = set()
     short = [(r, want[r] - n) for r, n in need.items() if n]
     if short and not last:
-        return pick_windows(uid, own, ranges, blocks, rivals, True)
+        return pick_windows(uid, own, ranges, blocks, rivals, same, data, True)
     if short:
         r, have = short[0]
-        raise OverlayError(f"overlays {uid} and {r}: only {have} code window(s) tell them apart (need {want[r]})")
+        raise OverlayError(f"overlays {uid} and {r}: only {have} code window(s) tell them apart (need {want[r]}): "
+                           "their code or the constants in it differ, so one's C is wrong for the other, and no 16 "
+                           "bytes without a RAM address show which is loaded")
     rest = [i for i in range(inner) if i not in chosen]
     step = max(1, len(rest) // max(1, MIN_WINDOWS))
     for i in rest[::step]:
@@ -216,10 +207,10 @@ def table_c(units, grp, windows, rows, glue=None):
     return "\n".join(out) + "\n"
 
 
-def worker(ws, ranges, prefix, out, tx_dir=None, tx_mode="mix", rebase=(), native=None, wrap=None):
+def worker(ws, ranges, prefix, out, tx_dir=None, tx_mode="mix", rebase=(), native=None, wrap=None, package=None):
     """One workspace (its own process: the pipeline's core reads DECOMP_PROJECT once). Writes <out>/<prefix>/ and
-    prints {rows, blocks, image, load, files, include, counts, tx_files, glue, tc_rt} as JSON (files None: no readable
-    pass yet). tx_dir: the workspace's judged translator C (overlay_tx.py), or None. native: {addr: C name} of the
+    prints {rows, bodies, written, image, load, files, include, counts, tx_files, glue, tc_rt} as JSON (files None: no
+    readable pass yet). tx_dir: the workspace's judged translator C (overlay_tx.py), or None. native: {addr: C name} of the
     game's own C that replaces those functions: neither their readable file nor their translator C is compiled, and
     their stub calls the game's function instead (so their dispatch row and tc_call glue reach it). wrap: as native,
     but the function stays compiled as <C name>_Original, for that C to call (overlay_tx.wrap)."""
@@ -228,14 +219,15 @@ def worker(ws, ranges, prefix, out, tx_dir=None, tx_mode="mix", rebase=(), nativ
     import overlay_tx
     library, paths, readable = gen_port.load_core(ws, game_config.PIPELINE)
     inr = lambda x: any(lo <= int(x, 16) < hi for lo, hi in ranges)  # noqa: E731
-    blocks = []
+    bodies = {}
     for ln in paths.FUNCTION_BODIES.read_text(encoding="utf-8").splitlines():
         p = ln.split()
         if len(p) == 3 and inr(p[1]):
-            blocks.append((int(p[1], 16), int(p[2], 16)))
+            bodies.setdefault(p[0], []).append((int(p[1], 16), int(p[2], 16)))
     cfg = paths.config()
-    info = {"blocks": blocks, "image": str(cfg["binary_path"]), "load": int(str(cfg["load_address"]), 16),
-            "tx_files": [], "glue": [], "tc_rt": str(paths.TARGET / "runtime")}
+    info = {"bodies": bodies, "written": sorted(overlay_same.written(cfg)), "image": str(cfg["binary_path"]),
+            "load": int(str(cfg["load_address"]), 16), "tx_files": [], "glue": [],
+            "tc_rt": str(paths.TARGET / "runtime")}
     # no readable pass yet: nothing to compile, unless translator C covers it (its raw signatures need no types of
     # the workspace's own; game.h's types.h is main's then, cmake())
     if not (readable.INCLUDE / "types.h").is_file() and tx_dir is None:
@@ -248,6 +240,7 @@ def worker(ws, ranges, prefix, out, tx_dir=None, tx_mode="mix", rebase=(), nativ
         files, txs, texts, tx_why = overlay_tx.pick(reg, readable, paths, tx_dir, tx_mode, files, inr, prefix,
                                                     rebase, out / prefix / "txsrc")
     files, txs = [f for f in files if f not in native], [x for x in txs if x not in native]
+    gen_port.dc_table_check.verify(paths, txs)
     sigs, _ = library.raw_declarations(reg, files)
     metas = {x: paths.read_json(paths.HARNESS / x / "meta.json") for x in (*txs, *files, *native)}
     for x in (*txs, *native):  # a function no readable file names: its raw signature (gen_port.py's rule)
@@ -259,6 +252,7 @@ def worker(ws, ranges, prefix, out, tx_dir=None, tx_mode="mix", rebase=(), nativ
     names = {x: readable.parse_proto(p)[1] for x, p in protos.items()}
     if lost := sorted({*native, *wrap} - {x for x in names if inr(x)}):
         raise OverlayError(f"native or wrap {lost}: not a declared function in {prefix}'s ranges")
+    dc_native_c.NativeC.check(package or {}, readable, protos, dc_native_c.overlay_fail)  # native_c/manifest.json's
     used = set()
     for f in files:
         used |= set(IDENT.findall((readable.SRC / f"{f}.c").read_text(encoding="utf-8")))
@@ -298,22 +292,23 @@ def image_reader(path, load):
     return lambda a, n: data[a - load:a - load + n] if a >= load else b""
 
 
-def run_worker(ws, ranges, prefix, out, timeout, tx=None, tx_mode="mix", rebase=(), native=None, wrap=None):
+def run_worker(ws, ranges, prefix, out, timeout, tx=None, tx_mode="mix", rebase=(), native=None, wrap=None, package=None):
     cmd = [sys.executable, str(pathlib.Path(__file__).resolve()), "--worker", str(ws), "--ranges",
            json.dumps([[f"{lo:08x}", f"{hi:08x}"] for lo, hi in ranges]), "--prefix", prefix, "--out", str(out)]
     cmd += ["--tx", str(tx), "--tx-mode", tx_mode] if tx else []
     cmd += ["--rebase", slots.dump(rebase)] if rebase else []
-    cmd += ["--native", json.dumps([native, wrap])] if native or wrap else []
+    cmd += ["--native", json.dumps([native, wrap, package])] if native or wrap else []
     r = subprocess.run(cmd, capture_output=True, text=True, timeout=timeout)
     if r.returncode:
         raise OverlayError(f"workspace {ws}: {r.stderr[-2000:]}")
     return json.loads(r.stdout.strip().splitlines()[-1])
 
 
-def generate(game_dir, out, timeout=600, tx_root=None, tx_mode=None):
+def generate(game_dir, out, timeout=600, tx_root=None, tx_mode=None, native_c=(None, None)):
     """Everything for the game's overlays.json; returns the report lines ([] and no overlays.cmake if it has none).
     tx_root, tx_mode: --tx, --tx-mode (over overlays.json translator_c)."""
     units = load_units(game_dir)
+    dc_native_c.give_units(game_config.load(game_dir), native_c, units)
     for u in units:
         if tx_root:
             u["tx"] = pathlib.Path(tx_root).resolve() / u["ws"].name
@@ -331,17 +326,22 @@ def generate(game_dir, out, timeout=600, tx_root=None, tx_mode=None):
             raise OverlayError(f"workspace {prefix}: its units name different translator C")
         info = infos[prefix] = run_worker(mine[0]["ws"], [r for u in mine for r in u["ranges"]], prefix, out, timeout,
                                           mine[0]["tx"], mine[0]["tx_mode"], slots.canon_ranges(mine),
-                                          *({a: n for u in mine for a, n in u[k].items()} for k in ("native", "wrap")))
+                                          *({a: n for u in mine for a, n in u[k].items()} for k in ("native", "wrap", "package")))
         if info["files"] is not None:
             libs.append({"prefix": prefix, "dir": out / prefix, "files": info["files"], "include": info["include"],
                          "tx_files": info["tx_files"], "tc_rt": info["tc_rt"]})
-    grp = groups(units)
+    grp = slots.groups(units)
     reads = [image_reader(infos[u["prefix"]]["image"], infos[u["prefix"]]["load"]) for u in units]
-    windows, rows = [], []
+    windows, rows, alike = [], [], []
     for i, u in enumerate(units):
         info, inu = infos[u["prefix"]], lambda a, u=u: any(lo <= a < hi for lo, hi in u["ranges"])
-        rivals, blocks = slots.rivals_of(units, grp, reads, i), [b for b in info["blocks"] if inu(b[0])]
-        windows.append(slots.off_header(u, pick_windows(u["id"], reads[i], u["ranges"], blocks, rivals)))
+        rivals = slots.rivals_of(units, grp, reads, i)
+        blocks, data, same = overlay_same.compare(u, info, reads[i], rivals, slots.home(u))
+        windows.append(slots.off_header(u, pick_windows(u["id"], reads[i], u["ranges"], blocks, rivals, same, data)))
+        if lost := overlay_same.untold(windows[i], rivals, same):
+            raise OverlayError(f"overlay {u['id']}: no identity window tells it apart from {', '.join(lost)}")
+        alike.append([rid for rid, rr, *_ in rivals
+                      if rid in same and any(max(s, lo) < min(e, hi) for s, e in blocks for lo, hi in rr)])
         rows.append([(int(a, 16), s, n) for a, s, n in info["rows"] if inu(int(a, 16))])
     table = out / "overlay_table.c"
     glue = [(f"{u['prefix']}__txglue", len(infos[u["prefix"]]["glue"])) if infos[u["prefix"]]["glue"] else None
@@ -353,11 +353,8 @@ def generate(game_dir, out, timeout=600, tx_root=None, tx_mode=None):
     report = [f"overlay units: {len(units)} in {max(grp) + 1} group(s), {len(libs)} of {len(infos)} workspace(s) "
               "compiled"]
     for i, u in enumerate(units):
-        inu = [b for b in infos[u["prefix"]]["blocks"] if any(lo <= b[0] < hi for lo, hi in u["ranges"])]
-        same = [rid for rid, rr, rd in slots.rivals_of(units, grp, reads, i)
-                if slots.same_code(reads[i], rd, inu, rr) and any(max(s, lo) < min(e, hi) for s, e in inu for lo, hi in rr)]
         report.append(f"  {u['id']}: group {grp[i]}, {len(rows[i])} functions, {len(windows[i])} identity windows"
-                      + (f"; same code as {', '.join(same)}" if same else ""))
+                      + (f"; same code as {', '.join(alike[i])}" if alike[i] else ""))
     report += [f"  {p}: " + (", ".join(f"{k} {v}" for k, v in i["counts"].items()) if i["files"] is not None else
                              f"no readable C yet ({i['include']} has no types.h): its calls find no function")
                for p, i in infos.items()]
@@ -368,7 +365,7 @@ def generate(game_dir, out, timeout=600, tx_root=None, tx_mode=None):
 
 
 def main():
-    ap = argparse.ArgumentParser()
+    ap = dc_native_c.package_options(argparse.ArgumentParser())
     ap.add_argument("--game", default=None, help="the folder with game.json (default: the current folder)")
     ap.add_argument("--out", default=None, help="default: <game>/build/gen/overlays")
     ap.add_argument("--tx", default=None, help="translator C: a folder of judged folders by workspace name")
@@ -387,7 +384,7 @@ def main():
     game_dir = game_config.find_game(a.game)
     out = pathlib.Path(a.out) if a.out else game_dir / "build" / "gen" / "overlays"
     try:
-        report = generate(game_dir, out, tx_root=a.tx, tx_mode=a.tx_mode)
+        report = generate(game_dir, out, tx_root=a.tx, tx_mode=a.tx_mode, native_c=(a.native_c, a.native_c_manifest))
     except OverlayError as e:
         raise SystemExit(f"gen_overlays: {e}")
     print("\n".join(report) or "gen_overlays: no overlays.json")

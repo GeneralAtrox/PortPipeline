@@ -230,12 +230,12 @@ int port_main(int argc, char **argv)
     gba_telemetry_begin();
     for (int i = 1, used; i < argc; i += used) {
         const char *a = argv[i], *v = i + 1 < argc ? argv[i + 1] : NULL;
-        if (!(used = input_live_option(a, v)) && !(used = own_option(a, v, &rom, &log)) &&
-            !(used = input_option(a, v)) && !(used = session_option(a, v)) &&
-            !(used = game_log_option(a, v)) && !(used = scene_dump_option(a, v)) &&
-            !(used = cpu_present_option(a, v)) && !(used = fcap_option(a, v)) &&
-            !(used = save_state_test_option(a, v)) && !(used = port_speed_option(a, v)) && !(used = pace_option(a, v)) &&
-            !(used = play_stats_option(a, v)))
+        if ((used = input_live_option(a, v)) == 0 && (used = own_option(a, v, &rom, &log)) == 0 &&
+            (used = input_option(a, v)) == 0 && (used = session_option(a, v)) == 0 &&
+            (used = game_log_option(a, v)) == 0 && (used = scene_dump_option(a, v)) == 0 &&
+            (used = cpu_present_option(a, v)) == 0 && (used = fcap_option(a, v)) == 0 &&
+            (used = save_state_test_option(a, v)) == 0 && (used = port_speed_option(a, v)) == 0 && (used = pace_option(a, v)) == 0 &&
+            (used = play_stats_option(a, v)) == 0)
             used = 1;
     }
     port_log_open(log);
@@ -263,7 +263,7 @@ int port_main(int argc, char **argv)
         if (!gba_wav_open(s_wav_path)) port_exit("GBA WAV open failed", PORT_EXIT_DISC);
         gba_machine.audio = audio_sample;
     }
-    if (s_frames_path && !(s_frames = port_fopen(s_frames_path, "wb")))
+    if (s_frames_path && (s_frames = port_fopen(s_frames_path, "wb")) == NULL)
         port_exit("GBA frame dump open failed", PORT_EXIT_DISC);
     if (play) {
         s_audio = audio_out_open(GBA_AUDIO_RATE);

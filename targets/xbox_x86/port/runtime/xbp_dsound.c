@@ -32,6 +32,7 @@ typedef struct XdsQueue {
 static XdsQueue queues[STREAM_SLOTS];
 static u32 rejected;
 static u32 block(u32 bytes);
+#include "xbp_dsound_bind.h"
 #include "xbp_dsound_spatial.h"
 static u32 s_buffers, s_streams, s_packets, s_unknown, s_calls;
 
@@ -104,41 +105,32 @@ static void lock(XbCpu *c, XdsVoice *v)
 }
 
 /* The method of a class's function: "IDirectSoundBuffer_Play" or "DirectSound::CDirectSoundBuffer::Play" -> "Play" */
-static const char *method(const char *name, const char *cls)
-{
-    const char *p = strstr(name, cls);
-    size_t n = strlen(cls);
-    if (!p || (p[n] != '_' && p[n] != ':')) return NULL;
-    for (p += n; *p == '_' || *p == ':'; p++) {}
-    return p;
-}
-
-static int buffer_call(const char *m, XbCpu *c, u32 *ret)
+static int buffer_call(XdsOp m, XbCpu *c, u32 *ret)
 {
     XdsVoice *v = xds_voice(A(0));
-    if (!strcmp(m, "Lock")) lock(c, v);
+    if (m == DS_Lock) lock(c, v);
     else if (!v) return 0;
-    else if (!strcmp(m, "SetBufferData")) v->data = A(1), v->size = A(2), v->pos = 0, v->blk_at = v->partial = 0;
-    else if (!strcmp(m, "Play") || !strcmp(m, "PlayEx")) xds_play(v, (A(3) & 1u) != 0); /* (r1, r2 | timestamp, flags) */
-    else if (!strcmp(m, "Stop") || !strcmp(m, "StopEx")) v->playing = 0;
-    else if (!strcmp(m, "GetStatus")) put(A(1), v->playing ? 1u | (v->looping ? 4u : 0) : 0); /* PLAYING, LOOPING */
-    else if (!strcmp(m, "GetCurrentPosition")) xds_pump(), put(A(1), xds_cursor(v)), put(A(2), xds_write_cursor(v));
-    else if (!strcmp(m, "SetCurrentPosition")) xds_set_cursor(v, A(1));
-    else if (!strcmp(m, "SetLoopRegion")) v->loop_start = A(1), v->loop_len = A(2);
-    else if (!strcmp(m, "SetFrequency")) v->freq = A(1);
-    else if (!strcmp(m, "SetPitch")) {
+    else if (m == DS_SetBufferData) v->data = A(1), v->size = A(2), v->pos = 0, v->blk_at = v->partial = 0;
+    else if (m == DS_Play || m == DS_PlayEx) xds_play(v, (A(3) & 1u) != 0); /* (r1, r2 | timestamp, flags) */
+    else if (m == DS_Stop || m == DS_StopEx) v->playing = 0;
+    else if (m == DS_GetStatus) put(A(1), v->playing ? 1u | (v->looping ? 4u : 0) : 0); /* PLAYING, LOOPING */
+    else if (m == DS_GetCurrentPosition) xds_pump(), put(A(1), xds_cursor(v)), put(A(2), xds_write_cursor(v));
+    else if (m == DS_SetCurrentPosition) xds_set_cursor(v, A(1));
+    else if (m == DS_SetLoopRegion) v->loop_start = A(1), v->loop_len = A(2);
+    else if (m == DS_SetFrequency) v->freq = A(1);
+    else if (m == DS_SetPitch) {
         /* Xbox pitch is absolute, in 4096ths of an octave from the APU clock. */
         s32 pitch = (s32)A(1);
         if (pitch < -8192 || pitch > 8191) *ret = 0x80070057u;
         else v->freq = (u32)(48000.0f * exp2f((f32)pitch / 4096.0f) + 0.5f);
     }
-    else if (!strcmp(m, "SetHeadroom")) v->headroom = powf(10.0f, -(f32)A(1) / 2000.0f);
-    else if (!strcmp(m, "SetMixBins") || !strcmp(m, "SetMixBinVolumes")) mix_bins(v, A(1));
-    else if (source_call(v, m, c, ret)) return 1;
-    else if (!strcmp(m, "SetVolume")) v->gain = volume(A(1));
-    else if (!strcmp(m, "SetFormat")) xds_format(v, A(1));
-    else if (!strcmp(m, "AddRef")) *ret = ++v->ref;
-    else if (!strcmp(m, "Release")) {
+    else if (m == DS_SetHeadroom) v->headroom = powf(10.0f, -(f32)A(1) / 2000.0f);
+    else if (m == DS_SetMixBins || m == DS_SetMixBinVolumes) mix_bins(v, A(1));
+    else if (source_op(v, m, c, ret)) return 1;
+    else if (m == DS_SetVolume) v->gain = volume(A(1));
+    else if (m == DS_SetFormat) xds_format(v, A(1));
+    else if (m == DS_AddRef) *ret = ++v->ref;
+    else if (m == DS_Release) {
         *ret = v->ref ? --v->ref : 0;
         if (!*ret) {
             u32 o = v->obj, data = rd32(o + 0x88u);
@@ -213,37 +205,37 @@ static void process(XbCpu *c, XdsVoice *v, u32 *ret)
 
 void rw_streams(RwState *s) { RW(queues); }
 
-static int stream_call(const char *m, XbCpu *c, u32 *ret)
+static int stream_call(XdsOp m, XbCpu *c, u32 *ret)
 {
     u32 o = A(0);
     XdsVoice *v = xds_voice(o);
     if (!v && o >= 4) v = xds_voice(o - 4);
     if (!v || !v->stream) return 0;
     XdsQueue *q = queues + v->stream - 1;
-    if (!strcmp(m, "Process")) process(c, v, ret);
-    else if (!strcmp(m, "SetHeadroom")) v->headroom = powf(10.0f, -(f32)A(1) / 2000.0f);
-    else if (source_call(v, m, c, ret)) return 1;
-    else if (!strcmp(m, "SetFormat")) xds_format(v, A(1));
-    else if (!strcmp(m, "SetMixBins") || !strcmp(m, "SetMixBinVolumes")) mix_bins(v, A(1));
-    else if (!strcmp(m, "Pause")) {
+    if (m == DS_Process) process(c, v, ret);
+    else if (m == DS_SetHeadroom) v->headroom = powf(10.0f, -(f32)A(1) / 2000.0f);
+    else if (source_op(v, m, c, ret)) return 1;
+    else if (m == DS_SetFormat) xds_format(v, A(1));
+    else if (m == DS_SetMixBins || m == DS_SetMixBinVolumes) mix_bins(v, A(1));
+    else if (m == DS_Pause) {
         /* Pause freezes both the PCM cursor and packet completion. A title
          * can also prefill a paused stream before starting a movie. */
         q->paused = A(1) != 0;
         if (q->paused) v->playing = 0;
         else if (q->count) xds_play(v, 0);
     }
-    else if (!strcmp(m, "Discontinuity")) {
+    else if (m == DS_Discontinuity) {
         /* Drain the last packet in order. Do not carry a fractional
          * resampling position into the next independent stream segment. */
         if (q->count) q->packet[(q->head + q->count - 1) % MAX_PACKETS].discontinuity = 1;
         else v->pos = 0;
     }
-    else if (!strcmp(m, "SetVolume")) v->gain = volume(A(1));
-    else if (!strcmp(m, "GetStatus")) put(A(1), (q->count < q->limit ? 1u : 0u) |
+    else if (m == DS_SetVolume) v->gain = volume(A(1));
+    else if (m == DS_GetStatus) put(A(1), (q->count < q->limit ? 1u : 0u) |
                                          (q->paused ? 0x20000u : v->playing ? 0x10000u : 0u));
-    else if (!strcmp(m, "FlushEx") || !strcmp(m, "Flush")) xds_complete(v, 1);
-    else if (!strcmp(m, "AddRef")) *ret = ++v->ref;
-    else if (!strcmp(m, "Release")) {
+    else if (m == DS_FlushEx || m == DS_Flush) xds_complete(v, 1);
+    else if (m == DS_AddRef) *ret = ++v->ref;
+    else if (m == DS_Release) {
         *ret = --v->ref;
         if (!*ret) {
             o = v->obj;
@@ -254,12 +246,6 @@ static int stream_call(const char *m, XbCpu *c, u32 *ret)
         }
     } else return 0;
     return 1;
-}
-
-static int is(const char *name, const char *tail)
-{
-    size_t n = strlen(name), t = strlen(tail);
-    return n >= t && !strcmp(name + n - t, tail);
 }
 
 /* The DSOUND section also contains compiler-generated static initializers
@@ -298,34 +284,32 @@ static int sdk_globals(const XbpFn *f)
 
 int xbp_dsound_role(const XbpFn *f, XbCpu *c, u32 *ret)
 {
-    const char *n = f->name, *m;
+    const XdsBinding *b = &s_methods[f - xbp_fn_table];
+    const char *n = b->name;
     *ret = 0;
     if (!n) return 0;
-    if (!strcmp(n, "DirectSoundCreate")) {
-        device_refs++;
-        return 0; /* xbp_hle.c owns the singleton object */
-    }
+    if (b->api == DS_DirectSoundCreate) { device_refs++; return 0; }
     s_calls++;
-    if (!strncmp(n, "DSOUND@", 7) && sdk_globals(f)) return 1;
-    if ((m = method(n, "DirectSoundStream")) != NULL && stream_call(m, c, ret)) return 1;
-    if ((m = method(n, "DirectSoundBuffer")) != NULL && buffer_call(m, c, ret)) return 1;
-    if ((m = method(n, "DirectSound")) != NULL && listener_call(m, c, ret)) return 1;
-    if (is(n, "CreateSoundBuffer")) new_buffer(A(1), A(2)); /* IDirectSound_ and CDirectSound:: (this, desc, pp) */
-    else if (is(n, "CreateSoundStream")) new_stream(A(1), A(2), ret);
-    else if (!strcmp(n, "DirectSoundCreateBuffer")) new_buffer(A(0), A(1));
-    else if (!strcmp(n, "DirectSoundCreateStream")) new_stream(A(0), A(1), ret);
-    else if (!strcmp(n, "XFileCreateMediaObjectAsync")) {
+    if (b->stub && sdk_globals(f)) return 1;
+    if (b->stream && stream_call(b->stream, c, ret)) return 1;
+    if (b->buffer && buffer_call(b->buffer, c, ret)) return 1;
+    if (b->listener && listener_op(b->listener, c, ret)) return 1;
+    if (b->api == DS_CreateSoundBuffer) new_buffer(A(1), A(2)); /* IDirectSound_ and CDirectSound:: (this, desc, pp) */
+    else if (b->api == DS_CreateSoundStream) new_stream(A(1), A(2), ret);
+    else if (b->api == DS_DirectSoundCreateBuffer) new_buffer(A(0), A(1));
+    else if (b->api == DS_DirectSoundCreateStream) new_stream(A(0), A(1), ret);
+    else if (b->api == DS_XFileCreateMediaObjectAsync) {
         put(A(2), 0);
         *ret = 0x80004001u; /* E_NOTIMPL: no file media object was created */
     }
-    else if (!strcmp(n, "WmaCreateDecoder") || !strcmp(n, "WmaCreateDecoderEx")) {
+    else if (b->api == DS_WmaCreateDecoder || b->api == DS_WmaCreateDecoderEx) {
         /* sound_helper runs the translated factory. An old SDK cut
          * without a body cannot construct a usable XMO. */
         port_log("dsound: missing translated %s at %08x\n", n, f->addr);
         put(A(7), 0);
         *ret = 0x80004005u;
     }
-    else if (!strcmp(n, "IDirectSound_GetTime")) {
+    else if (b->api == DS_IDirectSound_GetTime) {
         if (!A(1)) *ret = 0x80070057u;
         else {
             /* Movies time their frames from this device clock. Keep the clock
@@ -342,10 +326,10 @@ int xbp_dsound_role(const XbpFn *f, XbCpu *c, u32 *ret)
             wr32(out + 4u, (u32)(t >> 32));
         }
     }
-    else if (is(n, "GetStatus")) put(A(1), 0);
-    else if (is(n, "DoWork")) xds_pump();
-    else if (is(n, "GetCurrentPosition")) put(A(1), 0), put(A(2), 0);
-    else if (is(n, "GetInfo")) {
+    else if (b->api == DS_GetStatus) put(A(1), 0);
+    else if (b->api == DS_DoWork) xds_pump();
+    else if (b->api == DS_GetCurrentPosition) put(A(1), 0), put(A(2), 0);
+    else if (b->api == DS_GetInfo) {
         for (u32 k = 0; k < 16u; k += 4u) wr32(A(1) + k, 0);
     } else {
         if (s_unknown++ < 32u) port_log("dsound: %s answered 0 (not modelled)\n", n);

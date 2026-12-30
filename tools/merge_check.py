@@ -2,6 +2,7 @@
 
 The user (2026-11-25): "Shouldnt a fault be a assert instead of a test case, then its always guarded, not tested for?"
 These are the rules nothing else enforces, each a scan of the tracked files:
+  hooks   refuse new runtime hooks, code patches and native_c collisions (merge_rules/hooks.py)
   size    no file of the kinds read whole (.py .java .c .h .html .md) over 800 lines (soft target 400; tools/sizes.py)
   game    the port kit (port/) holds no game material: a guest code address (P1 8c..., P0 0c...; the bases allowed),
           a game's name or entry, or a runtime file including game.h
@@ -48,8 +49,13 @@ TOOL = pathlib.Path(__file__).resolve().parents[1]
 sys.path.insert(0, str(TOOL / "tools"))
 sys.path.insert(0, str(TOOL / "port" / "tools"))
 import sizes  # noqa: E402
+from merge_rules import hooks  # noqa: E402
 
 ALLOW = "tools/merge_allow.txt"
+# This master revision already contained 11 findings missing from its counts. Pin the audited
+# merge_allow.txt blob for that revision only. Later bases supply their own (possibly smaller) limits.
+STALE_MASTER = "f9e873c4659f180ffe4f2d7ddc1e73683b08e28d"
+AUDITED_ALLOW = "08db47fb93d068377d3ee76f68fb10be7221820c"
 SELF = "tools/merge_check.py"  # holds the patterns themselves
 INDEX_BASE = "a1b7372cc8e92e129e6a952fd712c5c86a9e3d8e"  # master when the index rule landed: its files are exempt
 NEAREST = "Nearest existing:"
@@ -331,6 +337,7 @@ def main(argv=None):
     ap = argparse.ArgumentParser(description=__doc__.split("\n")[0])
     ap.add_argument("--root", default=str(TOOL))
     ap.add_argument("--base", default="", help="the ref whose allow-list this one may not exceed (default master)")
+    ap.add_argument("--hooks-only", action="store_true", help="audit a standalone game repository with --root DIR")
     ap.add_argument("--write-index", action="store_true")
     ap.add_argument("--ratchet", action="store_true")
     ap.add_argument("--fast", action="store_true", help="skip the landing (ASan:/Route: trailer) rule, for the gate's fast tier")
@@ -340,15 +347,27 @@ def main(argv=None):
         write_index(root)
         return 0
     t0 = time.time()
+    if a.hooks_only:
+        files = sizes.tracked(root)
+        ref = a.base or ("master" if git(root, "rev-parse", "--verify", "-q", "master") else "HEAD")
+        bad = hooks.check(root, files, ref) if files is not None else ["hooks: git is needed"]
+        for b in bad:
+            print("REFUSED", b)
+        print(f"merge_check hooks: {len(bad)} finding(s)")
+        return int(bool(bad))
     counts = hits(root)
     allow_file = root / ALLOW
     allow = parse_allow(read(allow_file) if allow_file.exists() else "")
     base_text, base_ref = None, None
     for ref in ([a.base] if a.base else ["master", "private/master"]):
-        if git(root, "rev-parse", "--verify", "-q", ref) is not None:
+        revision = git(root, "rev-parse", "--verify", "-q", ref)
+        if revision is not None:
             base_ref, base_text = ref, git(root, "show", f"{ref}:{ALLOW}")
+            if revision.strip() == STALE_MASTER:
+                base_text = git(root, "cat-file", "blob", AUDITED_ALLOW) or base_text
             break
     bad = refusals(counts, allow, parse_allow(base_text) if base_text is not None else None)
+    bad += hooks.check(root, sizes.tracked(root) or [], a.base or base_ref)
     bad += landing(root, base_ref) if base_ref and not a.fast else []
     for b in bad[:40]:
         print("REFUSED", b)

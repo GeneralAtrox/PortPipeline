@@ -13,7 +13,7 @@ Before: 405 files, 3059 test functions, 76125 lines. After: 17 files, 155 test f
 | readable stage | 49 | 573 | 0 | 47 | 2 |
 | **all** | 405 | 3059 | 19 | 369 | 17 |
 
-Support files deleted with them: `tests/autoload_test.c`, `tests/data/gc_fixture_zstd.rvz`, `tests/data/gc_zstd_frames.zst`, `tests/data/x360_vmx_p1_plants.json`, `tests/dc_gdi_test.c`, `tests/dc_state_test.c`, `tests/fails_before_waived.txt`, `tests/fixtures/native_game/five_section_1469f100e.json`, `tests/fixtures/native_game/five_section_1469f100e.ptrec`, `tests/fixtures/native_game/native_dummy.c`, `tests/fixtures/native_game/port_config.h`, `tests/fixtures/pvr_twiddle_reference.c`, `tests/gc_ppc_ref.py`, `tests/java/SaturnStub.java`, `tests/java/TcAlignDropStub.java`, `tests/java/TcAlignStub.java`, `tests/java/TcBankStub.java`, `tests/java/TcBoundStub.java`, `tests/java/TcBudgetStub.java`, `tests/java/TcCatalogStub.java`, `tests/java/TcDirsStub.java`, `tests/java/TcFpscrStub.java`, `tests/java/TcFrameStub.java`, `tests/java/TcGcCallsStub.java`, `tests/java/TcGcFrameSnapStub.java`, `tests/java/TcGcHintRetStub.java`, `tests/java/TcGcRepairStub.java`, `tests/java/TcGcRetPtrStub.java`, `tests/java/TcGcSwitchBodyStub.java`, `tests/java/TcGcSwitchHitsStub.java`, `tests/java/TcGcSwitchPassStub.java`, `tests/java/TcHwStub.java`, `tests/java/TcOutStub.java`, `tests/java/TcP4Stub.java`, `tests/java/TcRegHintStub.java`, `tests/java/TcRetFnStub.java`, `tests/java/TcSatGbrStub.java`, `tests/java/TcSeedxStub.java`, `tests/java/TcSrStub.java`, `tests/java/TcStrictStub.java`, `tests/java/TcTextStub.java`, `tests/java/TcTflagStub.java`, `tests/java/TcVmxGateStub.java`, `tests/java/TcVmxP1Stub.java`, `tests/java/TcVmxP2Stub.java`, `tests/java/X360ExitStub.java`, `tests/java/X360OracleStub.java`, `tests/java/X360PtrSeedStub.java`, `tests/java/X360Stub.java`, `tests/java/X360TrackStub.java`, `tests/kbm_game_test.c`, `tests/kbm_test.c`, `tests/netplay_check.c`, `tests/pvr_parts_driver.py`, `tests/sat_bios_test.c`, `tests/sat_bup_test.c`, `tests/sat_cd_play_test.c`, `tests/sat_dmac_test.c`, `tests/sat_ground_shadows_test.c`, `tests/sat_image_test.c`, `tests/sat_inb_test.c`, `tests/sat_input_test.c`, `tests/sat_interp_test.c`, `tests/sat_m68k_test.c`, `tests/sat_part_test.c`, `tests/sat_save_dir_test.c`, `tests/sat_scsp_mix_test.c`, `tests/sat_scsp_thread_test.c`, `tests/sat_scsp_timer_test.c`, `tests/sat_smpc_test.c`, `tests/sat_task_test.c`, `tests/sat_text_test.c`, `tests/sat_text_v2_test.c`, `tests/sat_vdp2_rot_test.c`, `tests/sat_vdp_fb_test.c`, `tests/save_state_test.c`, `tests/show_count_test.c`, `tests/sizes_over_400.txt`.
+Support files deleted with them: `tests/autoload_test.c`, `tests/data/gc_fixture_zstd.rvz`, `tests/data/gc_zstd_frames.zst`, `tests/data/x360_vmx_p1_plants.json`, `tests/dc_gdi_test.c`, `tests/dc_state_test.c`, `tests/fails_before_waived.txt`, `tests/fixtures/native_game/five_section_1469f100e.json`, `tests/fixtures/native_game/five_section_1469f100e.ptrec`, `tests/fixtures/native_game/native_dummy.c`, `tests/fixtures/native_game/port_config.h`, `tests/fixtures/pvr_twiddle_reference.c`, `tests/gc_ppc_ref.py`, `tests/java/SaturnStub.java`, `tests/java/TcAlignDropStub.java`, `tests/java/TcAlignStub.java`, `tests/java/TcBankStub.java`, `tests/java/TcBoundStub.java`, `tests/java/TcBudgetStub.java`, `tests/java/TcCatalogStub.java`, `tests/java/TcDirsStub.java`, `tests/java/TcFpscrStub.java`, `tests/java/TcFrameStub.java`, `tests/java/TcGcCallsStub.java`, `tests/java/TcGcFrameSnapStub.java`, `tests/java/TcGcHintRetStub.java`, `tests/java/TcGcRepairStub.java`, `tests/java/TcGcRetPtrStub.java`, `tests/java/TcGcSwitchBodyStub.java`, `tests/java/TcGcSwitchHitsStub.java`, `tests/java/TcGcSwitchPassStub.java`, `tests/java/TcHwStub.java`, `tests/java/TcOutStub.java`, `tests/java/TcP4Stub.java`, `tests/java/TcRegHintStub.java`, `tests/java/TcRetFnStub.java`, `tests/java/TcSatGbrStub.java`, `tests/java/TcSeedxStub.java`, `tests/java/TcSrStub.java`, `tests/java/TcStrictStub.java`, `tests/java/TcTextStub.java`, `tests/java/TcTflagStub.java`, `tests/java/TcVmxGateStub.java`, `tests/java/TcVmxP1Stub.java`, `tests/java/TcVmxP2Stub.java`, `tests/java/X360ExitStub.java`, `tests/java/X360OracleStub.java`, `tests/java/X360PtrSeedStub.java`, `tests/java/X360Stub.java`, `tests/java/X360TrackStub.java`, `tests/kbm_game_test.c`, `tests/kbm_test.c`, `tests/netplay_check.c`, retired frame test, `tests/sat_bios_test.c`, `tests/sat_bup_test.c`, `tests/sat_cd_play_test.c`, `tests/sat_dmac_test.c`, `tests/sat_ground_shadows_test.c`, `tests/sat_image_test.c`, retired frame test, `tests/sat_input_test.c`, `tests/sat_interp_test.c`, `tests/sat_m68k_test.c`, `tests/sat_part_test.c`, `tests/sat_save_dir_test.c`, `tests/sat_scsp_mix_test.c`, `tests/sat_scsp_thread_test.c`, `tests/sat_scsp_timer_test.c`, `tests/sat_smpc_test.c`, `tests/sat_task_test.c`, `tests/sat_text_test.c`, `tests/sat_text_v2_test.c`, `tests/sat_vdp2_rot_test.c`, `tests/sat_vdp_fb_test.c`, `tests/save_state_test.c`, `tests/show_count_test.c`, `tests/sizes_over_400.txt`.
 
 Support files kept: `tests/goldens_provenance.json`, `tests/java/TcEstimateStub.java`, `tests/java/TcFiprStub.java`, `tests/java/TcFixupsStub.java`, `tests/java/TcFmacStub.java`, `tests/java/TcFscaStub.java`, `tests/java/TcNaNStub.java`, `tests/java/TcPairedStub.java`, `tests/java/TcShiftStub.java`, `tests/java/TcTailStub.java`, `tests/java/TcTrackBitsStub.java`, `tests/java/TcTrackPathStub.java`, `tests/java/TcTrackPpcBankStub.java`, `tests/java/TcTrackPpcBitsStub.java`, `tests/java/TcTrackSh2Stub.java`, `tests/java/TcTrackStub.java`, `tests/patterns.json`.
 
@@ -130,108 +130,11 @@ Support files kept: `tests/goldens_provenance.json`, `tests/java/TcEstimateStub.
 | `tests/test_run_suite.py` | policy and lint | 2 | COVERED | about the suite or repo hygiene; a fault shows the first time the tool runs |
 | `tests/test_test_rules.py` | policy and lint | 23 | CHECK | merge_check `landing` (a fix without a Fails-before: trailer, via tools/fails_before.problems) |
 | `tests/test_type_sizes_cache.py` | policy and lint | 4 | COVERED | a hygiene check whose fault shows the first time a tool runs |
-| `tests/test_aica_bank.py` | port kit and runtime | 13 | COVERED | port behaviour: a replay of a game compared with the live build shows it |
-| `tests/test_arm7_native.py` | port kit and runtime | 1 | COVERED | port behaviour: a replay of a game compared with the live build shows it |
-| `tests/test_arm7_scan.py` | port kit and runtime | 2 | COVERED | port behaviour: a replay of a game compared with the live build shows it |
-| `tests/test_asan_landing.py` | port kit and runtime | 16 | CHECK | merge_check `landing` (a kit host-C change without an ASan: line, via tools/asan_landing.problems) |
-| `tests/test_autoload.py` | port kit and runtime | 0 | COVERED | port behaviour: a replay of a game compared with the live build shows it |
-| `tests/test_build_gc.py` | port kit and runtime | 19 | COVERED | port behaviour: a replay of a game compared with the live build shows it |
-| `tests/test_dc_gdi_tracks.py` | port kit and runtime | 1 | COVERED | port behaviour: a replay of a game compared with the live build shows it |
-| `tests/test_dc_state.py` | port kit and runtime | 0 | COVERED | port behaviour: a replay of a game compared with the live build shows it |
-| `tests/test_dpimg.py` | port kit and runtime | 3 | COVERED | port behaviour: a replay of a game compared with the live build shows it |
-| `tests/test_export_copy.py` | port kit and runtime | 2 | COVERED | port behaviour: a replay of a game compared with the live build shows it |
-| `tests/test_fault_plant.py` | port kit and runtime | 1 | COVERED | port behaviour: a replay of a game compared with the live build shows it |
-| `tests/test_file_menu.py` | port kit and runtime | 5 | COVERED | port behaviour: a replay of a game compared with the live build shows it |
-| `tests/test_fn_values.py` | port kit and runtime | 8 | COVERED | port behaviour: a replay of a game compared with the live build shows it |
-| `tests/test_game_log.py` | port kit and runtime | 4 | COVERED | port behaviour: a replay of a game compared with the live build shows it |
-| `tests/test_game_o2.py` | port kit and runtime | 3 | COVERED | port behaviour: a replay of a game compared with the live build shows it |
-| `tests/test_game_options.py` | port kit and runtime | 10 | COVERED | port behaviour: a replay of a game compared with the live build shows it |
-| `tests/test_game_speed.py` | port kit and runtime | 13 | COVERED | port behaviour: a replay of a game compared with the live build shows it |
-| `tests/test_gen_hw_alias.py` | port kit and runtime | 4 | COVERED | port behaviour: a replay of a game compared with the live build shows it |
-| `tests/test_gen_port_fresh.py` | port kit and runtime | 2 | COVERED | port behaviour: a replay of a game compared with the live build shows it |
-| `tests/test_gfx_aspect.py` | port kit and runtime | 7 | COVERED | port behaviour: a replay of a game compared with the live build shows it |
-| `tests/test_host_libm.py` | port kit and runtime | 3 | COVERED | port behaviour: a replay of a game compared with the live build shows it |
-| `tests/test_host_pace.py` | port kit and runtime | 6 | COVERED | port behaviour: a replay of a game compared with the live build shows it |
-| `tests/test_kbm.py` | port kit and runtime | 0 | COVERED | port behaviour: a replay of a game compared with the live build shows it |
-| `tests/test_kit_bu_game.py` | port kit and runtime | 5 | COVERED | port behaviour: a replay of a game compared with the live build shows it |
-| `tests/test_kit_buimage.py` | port kit and runtime | 4 | COVERED | port behaviour: a replay of a game compared with the live build shows it |
-| `tests/test_kit_diag.py` | port kit and runtime | 3 | COVERED | port behaviour: a replay of a game compared with the live build shows it |
-| `tests/test_kit_gdfs.py` | port kit and runtime | 3 | COVERED | port behaviour: a replay of a game compared with the live build shows it |
-| `tests/test_kit_guest_mirrors.py` | port kit and runtime | 3 | COVERED | port behaviour: a replay of a game compared with the live build shows it |
-| `tests/test_kit_kamui1_flip.py` | port kit and runtime | 2 | COVERED | port behaviour: a replay of a game compared with the live build shows it |
-| `tests/test_kit_kamui2.py` | port kit and runtime | 3 | COVERED | port behaviour: a replay of a game compared with the live build shows it |
-| `tests/test_kit_media.py` | port kit and runtime | 6 | COVERED | port behaviour: a replay of a game compared with the live build shows it |
-| `tests/test_kit_pad.py` | port kit and runtime | 7 | COVERED | port behaviour: a replay of a game compared with the live build shows it |
-| `tests/test_kit_small.py` | port kit and runtime | 2 | COVERED | port behaviour: a replay of a game compared with the live build shows it |
-| `tests/test_kit_vmulcd.py` | port kit and runtime | 6 | COVERED | port behaviour: a replay of a game compared with the live build shows it |
-| `tests/test_live_input.py` | port kit and runtime | 6 | COVERED | port behaviour: a replay of a game compared with the live build shows it |
-| `tests/test_lockstep.py` | port kit and runtime | 20 | COVERED | port behaviour: a replay of a game compared with the live build shows it |
-| `tests/test_lockstep_emu.py` | port kit and runtime | 6 | COVERED | port behaviour: a replay of a game compared with the live build shows it |
-| `tests/test_motion_check.py` | port kit and runtime | 4 | COVERED | port behaviour: a replay of a game compared with the live build shows it |
-| `tests/test_move_tables.py` | port kit and runtime | 8 | COVERED | port behaviour: a replay of a game compared with the live build shows it |
-| `tests/test_net_inputs.py` | port kit and runtime | 2 | COVERED | port behaviour: a replay of a game compared with the live build shows it |
-| `tests/test_net_link.py` | port kit and runtime | 2 | COVERED | port behaviour: a replay of a game compared with the live build shows it |
-| `tests/test_netplay.py` | port kit and runtime | 1 | COVERED | port behaviour: a replay of a game compared with the live build shows it |
-| `tests/test_overlay_native.py` | port kit and runtime | 4 | COVERED | port behaviour: a replay of a game compared with the live build shows it |
-| `tests/test_overlay_slots.py` | port kit and runtime | 12 | COVERED | port behaviour: a replay of a game compared with the live build shows it |
-| `tests/test_overlays.py` | port kit and runtime | 11 | COVERED | port behaviour: a replay of a game compared with the live build shows it |
-| `tests/test_pack_builds.py` | port kit and runtime | 10 | COVERED | port behaviour: a replay of a game compared with the live build shows it |
-| `tests/test_part_draw.py` | port kit and runtime | 5 | COVERED | port behaviour: a replay of a game compared with the live build shows it |
-| `tests/test_perf_late.py` | port kit and runtime | 5 | COVERED | port behaviour: a replay of a game compared with the live build shows it |
-| `tests/test_perf_report.py` | port kit and runtime | 12 | COVERED | port behaviour: a replay of a game compared with the live build shows it |
-| `tests/test_play_stats.py` | port kit and runtime | 8 | COVERED | port behaviour: a replay of a game compared with the live build shows it |
-| `tests/test_port_arm7.py` | port kit and runtime | 6 | COVERED | port behaviour: a replay of a game compared with the live build shows it |
-| `tests/test_port_audio.py` | port kit and runtime | 7 | COVERED | port behaviour: a replay of a game compared with the live build shows it |
-| `tests/test_port_buttons.py` | port kit and runtime | 6 | COVERED | port behaviour: a replay of a game compared with the live build shows it |
-| `tests/test_port_c.py` | port kit and runtime | 5 | COVERED | port behaviour: a replay of a game compared with the live build shows it |
-| `tests/test_port_commit_stamp.py` | port kit and runtime | 4 | COVERED | port behaviour: a replay of a game compared with the live build shows it |
-| `tests/test_port_coop.py` | port kit and runtime | 5 | COVERED | port behaviour: a replay of a game compared with the live build shows it |
-| `tests/test_port_map.py` | port kit and runtime | 31 | COVERED | port behaviour: a replay of a game compared with the live build shows it |
-| `tests/test_port_pad_assign.py` | port kit and runtime | 3 | COVERED | port behaviour: a replay of a game compared with the live build shows it |
-| `tests/test_port_regress_filled.py` | port kit and runtime | 4 | COVERED | port behaviour: a replay of a game compared with the live build shows it |
-| `tests/test_present_nowait.py` | port kit and runtime | 0 | COVERED | port behaviour: a replay of a game compared with the live build shows it |
-| `tests/test_pvr_blend.py` | port kit and runtime | 12 | COVERED | port behaviour: a replay of a game compared with the live build shows it |
-| `tests/test_pvr_decode_same.py` | port kit and runtime | 1 | COVERED | port behaviour: a replay of a game compared with the live build shows it |
-| `tests/test_pvr_depth.py` | port kit and runtime | 1 | COVERED | port behaviour: a replay of a game compared with the live build shows it |
-| `tests/test_pvr_modvol.py` | port kit and runtime | 1 | COVERED | port behaviour: a replay of a game compared with the live build shows it |
-| `tests/test_pvr_pack.py` | port kit and runtime | 8 | COVERED | port behaviour: a replay of a game compared with the live build shows it |
-| `tests/test_pvr_pack_bundled.py` | port kit and runtime | 9 | COVERED | port behaviour: a replay of a game compared with the live build shows it |
-| `tests/test_pvr_pack_mips.py` | port kit and runtime | 7 | COVERED | port behaviour: a replay of a game compared with the live build shows it |
-| `tests/test_pvr_palette.py` | port kit and runtime | 6 | COVERED | port behaviour: a replay of a game compared with the live build shows it |
-| `tests/test_pvr_parts.py` | port kit and runtime | 15 | COVERED | port behaviour: a replay of a game compared with the live build shows it |
-| `tests/test_pvr_shading.py` | port kit and runtime | 5 | COVERED | port behaviour: a replay of a game compared with the live build shows it |
-| `tests/test_pvr_vram_dump.py` | port kit and runtime | 2 | COVERED | port behaviour: a replay of a game compared with the live build shows it |
-| `tests/test_sat_perf.py` | port kit and runtime | 4 | COVERED | port behaviour: a replay of a game compared with the live build shows it |
-| `tests/test_save_state.py` | port kit and runtime | 0 | COVERED | port behaviour: a replay of a game compared with the live build shows it |
-| `tests/test_scene_dump_console.py` | port kit and runtime | 4 | COVERED | port behaviour: a replay of a game compared with the live build shows it |
-| `tests/test_scene_dump_states.py` | port kit and runtime | 4 | COVERED | port behaviour: a replay of a game compared with the live build shows it |
-| `tests/test_session_resume.py` | port kit and runtime | 2 | COVERED | port behaviour: a replay of a game compared with the live build shows it |
-| `tests/test_show_count.py` | port kit and runtime | 0 | COVERED | port behaviour: a replay of a game compared with the live build shows it |
-| `tests/test_sq_queue_only.py` | port kit and runtime | 2 | COVERED | port behaviour: a replay of a game compared with the live build shows it |
-| `tests/test_ta_digest.py` | port kit and runtime | 10 | COVERED | port behaviour: a replay of a game compared with the live build shows it |
-| `tests/test_tx_port.py` | port kit and runtime | 22 | COVERED | port behaviour: a replay of a game compared with the live build shows it |
-| `tests/test_tx_stack.py` | port kit and runtime | 1 | COVERED | port behaviour: a replay of a game compared with the live build shows it |
-| `tests/test_vram_init.py` | port kit and runtime | 2 | COVERED | port behaviour: a replay of a game compared with the live build shows it |
-| `tests/test_vramread.py` | port kit and runtime | 10 | COVERED | port behaviour: a replay of a game compared with the live build shows it |
-| `tests/test_window_place.py` | port kit and runtime | 9 | COVERED | port behaviour: a replay of a game compared with the live build shows it |
-| `tests/test_work_counts.py` | port kit and runtime | 7 | COVERED | port behaviour: a replay of a game compared with the live build shows it |
-| `tests/test_x360_call_perf_hook.py` | port kit and runtime | 2 | COVERED | port behaviour: a replay of a game compared with the live build shows it |
-| `tests/test_x360_cb_delta.py` | port kit and runtime | 6 | COVERED | port behaviour: a replay of a game compared with the live build shows it |
-| `tests/test_x360_eh.py` | port kit and runtime | 6 | COVERED | port behaviour: a replay of a game compared with the live build shows it |
-| `tests/test_x360_hash_kept.py` | port kit and runtime | 3 | COVERED | port behaviour: a replay of a game compared with the live build shows it |
-| `tests/test_x360_kit_pool.py` | port kit and runtime | 4 | COVERED | port behaviour: a replay of a game compared with the live build shows it |
-| `tests/test_x360_mem_readable.py` | port kit and runtime | 4 | COVERED | port behaviour: a replay of a game compared with the live build shows it |
-| `tests/test_x360_native_82a03608.py` | port kit and runtime | 2 | COVERED | port behaviour: a replay of a game compared with the live build shows it |
-| `tests/test_x360_replay_race.py` | port kit and runtime | 6 | COVERED | port behaviour: a replay of a game compared with the live build shows it |
-| `tests/test_x360_replay_stream.py` | port kit and runtime | 3 | COVERED | port behaviour: a replay of a game compared with the live build shows it |
-| `tests/test_x360_setjmp.py` | port kit and runtime | 5 | COVERED | port behaviour: a replay of a game compared with the live build shows it |
-| `tests/test_x360_shader_bytecode.py` | port kit and runtime | 6 | COVERED | port behaviour: a replay of a game compared with the live build shows it |
-| `tests/test_x360_stencil.py` | port kit and runtime | 2 | COVERED | port behaviour: a replay of a game compared with the live build shows it |
-| `tests/test_x360_tex_fast.py` | port kit and runtime | 2 | COVERED | port behaviour: a replay of a game compared with the live build shows it |
-| `tests/test_x360_tex_gamma.py` | port kit and runtime | 4 | COVERED | port behaviour: a replay of a game compared with the live build shows it |
-| `tests/test_x360_thread_list.py` | port kit and runtime | 1 | COVERED | port behaviour: a replay of a game compared with the live build shows it |
-| `tests/test_x360_vconv.py` | port kit and runtime | 2 | COVERED | port behaviour: a replay of a game compared with the live build shows it |
-| `tests/test_x360_vtx_rows.py` | port kit and runtime | 3 | COVERED | port behaviour: a replay of a game compared with the live build shows it |
+
+[Port kit and runtime test decisions](triage-runtime.md)
+
+| File | Group | Tests | Decision | Why |
+|---|---|---|---|---|
 | `tests/test_asm_module.py` | readable stage | 20 | COVERED | readable C: the readable judge decides every attempt on real harnesses |
 | `tests/test_batch18.py` | readable stage | 11 | COVERED | readable C: the readable judge decides every attempt on real harnesses |
 | `tests/test_batch19.py` | readable stage | 8 | COVERED | readable C: the readable judge decides every attempt on real harnesses |
@@ -344,7 +247,7 @@ Support files kept: `tests/goldens_provenance.json`, `tests/java/TcEstimateStub.
 | `tests/test_sat_frame_bound.py` | translator, oracle and judge | 2 | COVERED | translator/oracle behaviour: the judge decides every function on real harnesses, and a wrong translation is a FAIL there |
 | `tests/test_sat_gbr.py` | translator, oracle and judge | 6 | COVERED | translator/oracle behaviour: the judge decides every function on real harnesses, and a wrong translation is a FAIL there |
 | `tests/test_sat_ground_shadows.py` | translator, oracle and judge | 0 | COVERED | translator/oracle behaviour: the judge decides every function on real harnesses, and a wrong translation is a FAIL there |
-| `tests/test_sat_inb.py` | translator, oracle and judge | 0 | COVERED | translator/oracle behaviour: the judge decides every function on real harnesses, and a wrong translation is a FAIL there |
+| retired frame test | translator, oracle and judge | 0 | COVERED | translator/oracle behaviour: the judge decides every function on real harnesses, and a wrong translation is a FAIL there |
 | `tests/test_sat_input.py` | translator, oracle and judge | 0 | COVERED | translator/oracle behaviour: the judge decides every function on real harnesses, and a wrong translation is a FAIL there |
 | `tests/test_sat_interp.py` | translator, oracle and judge | 0 | COVERED | translator/oracle behaviour: the judge decides every function on real harnesses, and a wrong translation is a FAIL there |
 | `tests/test_sat_launcher.py` | translator, oracle and judge | 8 | COVERED | translator/oracle behaviour: the judge decides every function on real harnesses, and a wrong translation is a FAIL there |

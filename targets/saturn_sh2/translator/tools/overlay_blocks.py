@@ -63,25 +63,91 @@ def instruction(ft, i):
     return text
 
 
-def discover(spec, facts, code, edges, starts):
-    image, base, bodies = spec
-    origin = int(base, 16)
-    img = Image(Path(image).read_bytes(), origin)
-    if origin & 1 or origin >> 20 not in (2, 96) or (origin & 0xfffff) + len(img.data) > 0x100000:
-        raise ValueError('image must fit in one work RAM bank')
-    entries = {int(s.split()[0], 16) for s in Path(bodies).read_text().splitlines() if s.strip()}
-    live = writable_slots(img)
-    visited = set()
-    if not entries or any(e & 1 or not img.has(e, 2) for e in entries):
-        raise ValueError("empty entry list or invalid code address")
-    for entry in sorted(entries):
-        ft = PortTranslator(img, entry, Signature.generic(entry), facts, entries=entries)
+class Overlay:
+    """One code file and what is known of it: its entries, the instructions they reach and its literal pool words."""
+
+    def __init__(self, spec, facts):
+        image, base, bodies = spec
+        self.name, self.origin, self.facts = Path(image).name, int(base, 16), facts
+        self.img = Image(Path(image).read_bytes(), self.origin)
+        self.end = self.origin + len(self.img.data)
+        if self.origin & 1 or self.origin >> 20 not in (2, 96) or (self.origin & 0xfffff) + len(self.img.data) > 0x100000:
+            raise ValueError('image must fit in one work RAM bank')
+        self.entries = {int(s.split()[0], 16) for s in Path(bodies).read_text().splitlines() if s.strip()}
+        if not self.entries or any(e & 1 or not self.img.has(e, 2) for e in self.entries):
+            raise ValueError("empty entry list or invalid code address")
+        self.live = writable_slots(self.img)
+        self.visited, self.pool, self.starts, self.tried = set(), set(), set(self.entries), set()
+
+    def trace(self, entry, entries, found=False):
+        """Adds what entry reaches. found: a guess, dropped when it does not decode as a whole function."""
+        ft = PortTranslator(self.img, entry, Signature.generic(entry), self.facts, entries=entries)
         ft.call_sites = ft.hw_push = True
-        ft.live_slots = live
-        ft.discover()
-        visited.update(ft.primary | ft.slots)
-        starts.update(ft.leaders | ft.slots | {a + 2 for a in ft.slots})
-    starts.update(entries)
+        ft.live_slots = self.live
+        try:
+            ft.discover()
+        except TranslateError:
+            if found:
+                return False
+            raise
+        reached = ft.primary | ft.slots
+        if found and (ft.fall_out or reached & self.pool):
+            return False
+        self.visited |= reached
+        for i in map(self.img.insn, reached):
+            if i.op == 'mov.l@pc':
+                self.pool.update((i.ea, i.ea + 2))
+        self.starts.update(ft.leaders | ft.slots | {a + 2 for a in ft.slots})
+        return True
+
+    def words(self):
+        """The even longwords its code loads from its literal pools."""
+        return {self.img.u32(a) for a in self.pool if a % 4 == 0 and self.img.has(a, 4)}
+
+
+ROW = re.compile(r'^\s*\{0x([0-9a-f]{8})u, (.+)\},$', re.M)  # a function in gen_saturn.py's table
+
+
+def translated_rows(gen):
+    """The image's functions, which the interpreter calls out to: all but the table's overlay rows (sat.h SatFn.ovl)."""
+    table = gen / 'sat_table.c'
+    rows = ROW.findall(table.read_text(encoding='utf-8')) if table.exists() else []
+    return {int(addr, 16) for addr, rest in rows if rest.split(', ')[4:5] != ['1']}
+
+
+def follow_pointers(overlays, translated):
+    """Entries the lists lack: a function whose address a literal pool holds (a callback, a task, a call through a register
+    whose load the translator cannot tie to it), in the file itself or in another it is in memory with. A wrong guess costs
+    only its C: a block runs where the interpreter already is, and only while the words there are the ones it was made
+    from. translated: addresses the port has a function for, which never reach a block."""
+    added = dict.fromkeys(overlays, 0)
+    more = True
+    while more:
+        more = False
+        for source in overlays:
+            for word in sorted(source.words()):
+                for o in overlays:
+                    beside = o is source or o.end <= source.origin or source.end <= o.origin
+                    if not beside or not o.origin <= word < o.end or word & 1 or word in translated:
+                        continue
+                    if word in o.visited or word in o.pool or word in o.tried:
+                        continue
+                    o.tried.add(word)
+                    if o.trace(word, o.entries | translated | {word}, found=True):
+                        o.entries.add(word)
+                        o.starts.add(word)
+                        added[o] += 1
+                        more = True
+    return added
+
+
+def collect(overlay, code, edges, starts):
+    img, visited = overlay.img, overlay.visited
+    starts.update(overlay.starts)
+    ft = PortTranslator(img, min(overlay.entries), Signature.generic(min(overlay.entries)), overlay.facts, entries=overlay.entries)
+    ft.call_sites = ft.hw_push = True
+    ft.live_slots = overlay.live
+    ft.discover()
     for pc in sorted(visited):
         i = img.insn(pc)
         key = pc, img.u16(pc)
@@ -99,7 +165,6 @@ def discover(spec, facts, code, edges, starts):
             starts.add(pc + 2)
         else:
             edges[key].add((pc + 2, img.u16(pc + 2)))
-    print(Path(image).name, len(entries), 'entries,', len(visited), 'instruction addresses')
 
 
 def blocks(code, edges, starts):
@@ -197,11 +262,20 @@ def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument('--gen', type=Path, required=True)
     parser.add_argument('--overlay', action='append', nargs=3, required=True, metavar=('IMAGE', 'BASE', 'ENTRIES'))
+    parser.add_argument('--no-pointers', dest='pointers', action='store_false',
+                        help='only the listed entries, without the functions their literal pools point to')
     args = parser.parse_args()
     facts = TargetFacts.from_target_json(json.loads((DP / 'targets/saturn_sh2/target.json').read_text()))
     code, edges, starts = {}, defaultdict(set), set()
-    for spec in args.overlay:
-        discover(spec, facts, code, edges, starts)
+    overlays = [Overlay(spec, facts) for spec in args.overlay]
+    for o in overlays:
+        for entry in sorted(o.entries):
+            o.trace(entry, o.entries)
+    listed = {o: len(o.entries) for o in overlays}
+    added = follow_pointers(overlays, translated_rows(args.gen)) if args.pointers else dict.fromkeys(overlays, 0)
+    for o in overlays:
+        collect(o, code, edges, starts)
+        print(o.name, listed[o], 'entries,', added[o], 'more held as pointers,', len(o.visited), 'instruction addresses')
     generate(args.gen, blocks(code, edges, starts))
 
 

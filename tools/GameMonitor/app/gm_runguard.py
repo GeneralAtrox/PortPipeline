@@ -161,7 +161,7 @@ def watchdog(st, kill_tree):
     why = "free RAM %.1f%%, commit %.1f%% for %d s: stopped %s (PID %d) and its tree" % (free, commit, now - WATCH["bad_since"], newest[1], newest[0])
     trace("watchdog: " + why)
     st.setdefault("watchdog", []).append({"at": now, "pid": newest[0], "exe": newest[1], "free_pct": round(free, 1), "commit_pct": round(commit, 1)})
-    kill_tree(newest[0])
+    kill_tree(newest[0], created(newest[0]), trace)
     WATCH["bad_since"] = now  # another minute before the next one
 
 

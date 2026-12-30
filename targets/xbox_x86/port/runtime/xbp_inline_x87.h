@@ -179,6 +179,20 @@ static __forceinline void xbp_ild(XbCpu *c, s64 value)
     else xb_fild(c, value);
 }
 
+static __forceinline void xb_fop_noc1_st(XbCpu *c, u32 op, u32 dst, u32 src)
+{
+    XbF80 *p = xbp_st(c, dst), b = *xbp_st(c, src);
+    if (!xbp_noc1(c, op, p, b) && !xbp_arithmetic(c, op, p, b)) xb_fop_st(c, op, dst, src);
+}
+
+static __forceinline void xb_fop_noc1_m32(XbCpu *c, u32 op, u32 bits)
+{
+    XbF80 b;
+    XbF80 *p = xbp_st(c, 0);
+    if (!xbp_decode32(bits, &b) || (!xbp_noc1(c, op, p, b) && !xbp_arithmetic(c, op, p, b)))
+        xb_fop_m32(c, op, bits);
+}
+
 static __forceinline void xbp_op_st(XbCpu *c, u32 op, u32 dst, u32 src)
 {
     XbF80 *p = xbp_st(c, dst);

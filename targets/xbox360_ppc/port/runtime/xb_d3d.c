@@ -320,7 +320,7 @@ static void draw_vertices(unsigned prim, unsigned n, u32 p, u32 stride)
     }
     fdraw_seen(vs, d, key, nat);   /* XB_DRAW_CACHE */
     s_vu.nu = 0, s_vu.at = 0;   /* one row an entry, unless vconv_planned or the cache says it has distinct rows */
-    if ((kept = key && (v = vcache_find(key, n, nat, &vb, &ib, &s_vu.nu, &s_vu.at)) != 0)) { hit = 1; goto converted; }   /* made from the same before */
+    if ((kept = key && (v = vcache_find(key, n, nat, &vb, &ib, &s_vu.nu, &s_vu.at)) != 0) != 0) { hit = 1; goto converted; }   /* made from the same before */
     if (key && !vp && d == &s_from_fetch && gpal_try(prim, n, nat, p, stride, vs, &v)) { gp = 1; goto converted; }
     v = vtx_out(n, nat, key != 0), vkeep_begin(key, n, nat);   /* every byte is written by the conversion (xb_d3d_vconv.h vtx_out) */
     if (s_vr_key) vrows_begin(nat);

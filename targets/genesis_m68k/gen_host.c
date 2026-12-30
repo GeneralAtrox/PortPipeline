@@ -21,9 +21,25 @@
 #include <stdlib.h>
 #include <string.h>
 
+static const unsigned *gen_sim_rates(void)
+{
+#ifdef GEN_SIM_RATES
+#if GEN_NATIVE_HZ != ((REGION & 64) ? 50 : 60)
+#error tick_rate.native_hz disagrees with the cartridge region
+#endif
+    static const unsigned rates[] = {GEN_SIM_RATES, 0};
+#elif REGION & 64
+    static const unsigned rates[] = {50, 100, 120, 144, 0};
+#else
+    static const unsigned rates[] = {60, 120, 144, 0};
+#endif
+    return rates;
+}
+
 const PortConsole port_console = {
-    "genesis", "Mega Drive", GEN_GAME, "Genesis port 1",
-    320, 224, REGION & 64 ? 50 : 60, PORT_CONSOLE_FCAP | PORT_CONSOLE_SPEED | PORT_CONSOLE_STEP_SAFE, 0, NULL
+    "genesis", "Mega Drive", GEN_GAME, "Genesis port 1" GEN_COUNTS,
+    320, 224, REGION & 64 ? 50 : 60, PORT_CONSOLE_FCAP | PORT_CONSOLE_SPEED | PORT_CONSOLE_STEP_SAFE |
+    PORT_CONSOLE_FPSCAP, 0, NULL, GEN_NATIVE_DIGEST, gen_sim_rates
 };
 const PortOptions port_console_options = {NULL, 0};
 const PortOptions port_game_options = {NULL, 0};
@@ -64,7 +80,6 @@ static u64 energy;
 static u32 picture[GEN_MAX_W * 448];
 
 u32 port_vblank_count(void) { return frames; }
-int port_extra_drawing(void) { return 0; }
 const u8 *console_guest_ptr(u32 addr, u32 size)
 {
     if (!work_ram || addr < 0xe00000 || addr > 0xffffff || size > 65536 - (addr & 65535)) return NULL;
@@ -77,31 +92,7 @@ void console_replay_args(struct Json *j, int after)
     if (!after && cart) json_f(j, " --rom \"%s\"", scene_full_path(cart, path, sizeof path));
 }
 
-int console_capture_bmp(const char *path)
-{
-    BITMAPFILEHEADER file = {0};
-    BITMAPINFOHEADER info = {0};
-    u8 row[GEN_MAX_W * 3] = {0};
-    unsigned pitch = (width * 3 + 3) & ~3u;
-    if (!width) return 0;
-    FILE *out = port_fopen(path, "wb");
-    if (!out) return 0;
-    file.bfType = 0x4d42;
-    file.bfOffBits = sizeof file + sizeof info;
-    file.bfSize = file.bfOffBits + pitch * height;
-    info.biSize = sizeof info;
-    info.biWidth = width;
-    info.biHeight = height;
-    info.biPlanes = 1;
-    info.biBitCount = 24;
-    int ok = fwrite(&file, sizeof file, 1, out) && fwrite(&info, sizeof info, 1, out);
-    for (unsigned y = height; ok && y; --y) {
-        for (unsigned x = 0; x < width; ++x)
-            memcpy(row + 3*x, &picture[(y-1)*width+x], 3);
-        ok = fwrite(row, pitch, 1, out) == 1;
-    }
-    return fclose(out) == 0 && ok;
-}
+#include "gen_capture.h"
 
 void console_view(PortView *v) { cpu_present_view(v); }
 void console_watch(u32 word, u32 tick) { (void)word; (void)tick; }
@@ -126,7 +117,6 @@ int console_present_option(const char *a, const char *v) { return fcap_option(a,
 void console_present_over(void *back_buffer) { (void)back_buffer; }
 void console_present_release(void) {}
 int console_widens(void) { return gen_wide_enabled(); }
-int extra_interp(void) { return 0; }
 void extra_set_fps(unsigned fps) { cpu_present_set_fps(fps); }
 unsigned extra_fps(void) { return cpu_present_fps(); }
 
@@ -173,6 +163,7 @@ const char *genesis_save_dir(void)
 
 int genesis_open(u8 *memory)
 {
+    gen_set_sim_hz(port_sim_hz());
     work_ram = memory;
     port_addons_init(!g_gfx.headless && !host_fixed_clock() && !g_gfx.warp && input_live());
     if (!g_gfx.aspect_set && gen_wide_enabled() && (g_gfx.headless || host_fixed_clock()))
@@ -187,7 +178,8 @@ int genesis_open(u8 *memory)
     port_options_start(play);
     port_speed_allow(play);
     cpu_present_thread_start(play);
-    if (!audio_frame_open(&audio, 48000, (double)crystal / clocks, play, wav)) return 0;
+    port_log("hook_count: %u\n", (unsigned)gen_hook_count);
+    if (!audio_frame_open(&audio, 48000, (double)crystal / clocks * ((double)gen_sim_hz() / gen_native_hz()), play, wav)) return 0;
     if (live_replay && !audio.out) return 0;
     if (play) host_ticks(1000000);
     start_us = audio_out_now_ns() / 1000;
@@ -208,16 +200,17 @@ void genesis_sample(s16 left, s16 right)
    Split seconds from fractions to avoid overflowing long sessions. */
 static u64 frame_deadline(u64 now)
 {
-    u64 elapsed = now/1000000 * crystal + now%1000000 * crystal/1000000;
-    u64 next = pace_next(&due, elapsed/clocks, catch_up) * clocks;
-    return next/crystal * 1000000 + (next%crystal * 1000000 + crystal-1)/crystal;
+    u64 freq = (u64)crystal * gen_sim_hz(), field = (u64)clocks * gen_native_hz();
+    u64 elapsed = now/1000000 * freq + now%1000000 * freq/1000000;
+    u64 next = pace_next(&due, elapsed/field, catch_up) * field;
+    return next/freq * 1000000 + (next%freq * 1000000 + freq-1)/freq;
 }
 
 static void pace_frame(void)
 {
     if (port_game_speed_paced() != 100 || (session_replaying() && !live_replay)) {
         due = 0;
-        pace_next_tick(port_console.tick_hz, NULL);
+        pace_next_tick(gen_sim_hz(), NULL);
         return;
     }
     port_speed_gen();
@@ -286,7 +279,7 @@ void genesis_frame(const u32 *pixels, unsigned stride, unsigned w, unsigned h, u
         height = h;
         for (unsigned y = 0; y < h; ++y)
             memcpy(picture + y*w, pixels + y*stride, w * sizeof(u32));
-        cpu_present_post_wide(picture, w, h, frame, w > 320 ? 320 : w);
+        cpu_present_post_wide(picture, width, height, frame, width > 320 ? 320 : width);
         ++posted;
     } else gfx_pump();
     if (field_list) record_field(frame, w, h);
@@ -305,7 +298,7 @@ void genesis_frame(const u32 *pixels, unsigned stride, unsigned w, unsigned h, u
     else {
         due = live_start = 0;
         if (!g_gfx.warp && speed != PORT_SPEED_FREE) {
-            pace_wait_us(1000000u / port_console.tick_hz / speed);
+            pace_wait_us(1000000u / gen_sim_hz() / speed);
             host_tick_real();
         }
     }
@@ -324,6 +317,9 @@ _Noreturn void port_exit(const char *why, int code)
         if (!audio_frame_close(&audio)) code = 1;
         gfx_lock();
         cpu_present_report();
+#ifdef GEN_NATIVE_C
+        gen_native_report();
+#endif
         play_stats_report();
         gfx_unlock();
         port_log("genesis: %s (%d), %u frames, %llu stereo pairs submitted, energy %llu\n",
@@ -356,7 +352,7 @@ int port_main(int argc, char **argv)
         used = audio_stems_option(a, v);
         if (!used) used = port_addons_option(a, v);
         if (used < 0) return 2;
-        if (used || (used = input_live_option(a, v))) continue;
+        if (used || (used = input_live_option(a, v)) != 0) continue;
         if (v && !strcmp(a, "--menu-pick") && strcspn(v, "0123456789")) {
             char pick[256];
             snprintf(pick, sizeof pick, "1:%s", v);
@@ -373,11 +369,11 @@ int port_main(int argc, char **argv)
         else if (v && !strcmp(a, "--frames")) limit = (u32)strtoul(v, NULL, 10);
         else if (v && !strcmp(a, "--save-dir")) save_dir = v;
         else if (v && !strcmp(a, "--fixed-clock")) host_set_fixed_clock(atoi(v) != 0);
-        else if (!(used = port_menu_pick_option(a, v)) && !(used = input_option(a, v)) &&
-                 !(used = session_option(a, v)) && !(used = game_log_option(a, v)) &&
-                 !(used = scene_dump_option(a, v)) && !(used = cpu_present_option(a, v)) &&
-                 !(used = port_speed_option(a, v)) && !(used = pace_option(a, v)) &&
-                 !(used = save_state_test_option(a, v)) && !(used = play_stats_option(a, v))) {
+        else if ((used = port_menu_pick_option(a, v)) == 0 && (used = input_option(a, v)) == 0 &&
+                 (used = session_option(a, v)) == 0 && (used = game_log_option(a, v)) == 0 &&
+                 (used = scene_dump_option(a, v)) == 0 && (used = cpu_present_option(a, v)) == 0 &&
+                 (used = port_speed_option(a, v)) == 0 && (used = pace_option(a, v)) == 0 &&
+                 (used = save_state_test_option(a, v)) == 0 && (used = play_stats_option(a, v)) == 0) {
             if (!cart && i == argc-1 && a[0] != '-') cart = a;
             used = 1;
         }

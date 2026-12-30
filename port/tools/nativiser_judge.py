@@ -130,11 +130,12 @@ def judge(a):
     if a.game:
         sys.path.insert(0, str(pathlib.Path(__file__).resolve().parent))
         import game_config  # noqa: E402
+        import tx_frame  # noqa: E402
         import tx_port  # noqa: E402
         cfg = game_config.load(game_config.find_game(a.game))
         decomp, tx_dir = nv.game_paths(a.game)
         ok, why = tx_port.judged(tx_dir, ns.hash_only(addrs))
-        want = sorted(t for t in (a.transforms.split(",") if a.transforms is not None else cfg.get("native") or ()) if t)
+        want = sorted(t for t in (a.transforms.split(",") if a.transforms is not None else cfg.get("native") or ()) if t and t not in tx_frame.NAMES)
     elif not (a.ws and a.out):
         raise SystemExit("nativiser judge: without --game, give --ws (the judge workspace) and --out")
     ws = pathlib.Path(a.ws or decomp).resolve()
@@ -183,7 +184,7 @@ def judge(a):
 
 def judge_native(a, J, cfg, decomp, ws, out, addrs, ok, want, raw):
     """Step 2 (module doc). Returns ({addr: {verdict, why, judged}}, counts)."""
-    state, game_o2 = nv.load_state(decomp), bool(cfg.get("game_o2"))
+    state, game_o2 = nv.load_state(decomp), cfg.get("game_o2", True)
     opt = nv.need_opt(want, game_o2)
     made, synced, stale, todo, how = [], 0, {}, [], {}
     for x in addrs:

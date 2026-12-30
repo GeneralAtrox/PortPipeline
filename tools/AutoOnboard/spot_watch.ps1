@@ -75,9 +75,27 @@ function Get-Runs {
         if ($s.ended -or -not $s.runner) { continue }
         $rid = $f.Name -replace '\.state\.json$', ''
         $p = Get-CimInstance Win32_Process -Filter "ProcessId=$([int]$s.runner)" -ErrorAction SilentlyContinue
-        if ($p -and $p.CommandLine -like '*gm_runner*' -and $p.CommandLine -like "*$rid*") { $out += [pscustomobject]@{ Id = $rid; Pid = [int]$s.runner; State = $f.FullName } }
+        if ($p -and $p.CommandLine -like '*gm_runner*' -and $p.CommandLine -like "*$rid*") { $out += [pscustomobject]@{ Id = $rid; Pid = [int]$s.runner; State = $f.FullName; Born = $p.CreationDate } }
     }
     return $out
+}
+
+# Ends the process that has this number and start time, and what it started; how many. A child counts only if it started after its
+# parent: Windows gives an ended program's number to the next one, so the parent number alone can name somebody else's program
+# (the rule of tools/own_stop.py, which this script cannot count on finding on a rented server).
+function Stop-OwnTree([int]$RootId, $Born) {
+    $all = @(Get-CimInstance Win32_Process -ErrorAction SilentlyContinue)
+    $list = @($all | Where-Object { $_.ProcessId -eq $RootId -and $_.CreationDate -eq $Born })
+    for ($i = 0; $i -lt $list.Count; $i++) {
+        $up = $list[$i]; $have = @($list | ForEach-Object { $_.ProcessId })
+        $list += @($all | Where-Object { $_.ParentProcessId -eq $up.ProcessId -and $_.CreationDate -ge $up.CreationDate -and $have -notcontains $_.ProcessId })
+    }
+    $n = 0
+    foreach ($q in $list) {
+        $now = Get-CimInstance Win32_Process -Filter "ProcessId=$($q.ProcessId)" -ErrorAction SilentlyContinue
+        if ($now -and $now.CreationDate -eq $q.CreationDate) { Stop-Process -Id $q.ProcessId -Force -ErrorAction SilentlyContinue; $n++ }
+    }
+    return $n
 }
 
 function Invoke-Takeback($Notice, [string]$Kind) {
@@ -110,8 +128,7 @@ function Invoke-Takeback($Notice, [string]$Kind) {
     $saved = @()
     foreach ($r in $runs) {
         $how = 'stopped by itself'
-        if (Get-Process -Id $r.Pid -ErrorAction SilentlyContinue) {
-            & taskkill.exe /PID $r.Pid /T /F 2>&1 | Out-Null
+        if (Stop-OwnTree $r.Pid $r.Born) {
             $how = 'ended by its recorded process number after the grace time'
             Write-Log "run $($r.Id): ended by PID $($r.Pid) and its tree"
         }
@@ -198,7 +215,7 @@ function Stop-Watcher {
     if (Test-Path $f) {
         $id = [int](Get-Content $f -Raw)
         $p = Get-CimInstance Win32_Process -Filter "ProcessId=$id" -ErrorAction SilentlyContinue
-        if ($p -and $p.CommandLine -like '*spot_watch.ps1*') { & taskkill.exe /PID $id /T /F 2>&1 | Out-Null }
+        if ($p -and $p.CommandLine -like '*spot_watch.ps1*') { $null = Stop-OwnTree $id $p.CreationDate }
         Remove-Item $f -Force -ErrorAction SilentlyContinue
     }
 }

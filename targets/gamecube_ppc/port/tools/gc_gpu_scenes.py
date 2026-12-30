@@ -146,7 +146,29 @@ class Scene:
         alpha = b[0x43] & 7 == 1
         viewport, scissor = self.view()
         assert viewport[:4] == [0, 0, W, H], "the reference rasterizes in EFB pixels"
+        # Each fixture projects a rectangle as two equal triangles with identity
+        # model transform. Their centres are a third of the diagonal apart.
+        ortho = bool(self.xf[0x1026])
+        clip_w = 1 if ortho else -zpos
+        depth = 1 / clip_w
+        # The FIFO stores normalized positions as float32. The viewport
+        # rounds to float32 again before computing the triangle statistics.
+        def pixel(v, half):
+            return float(np.float32((float(np.float32(v / half - 1)) + 1) * half))
+
+        def metric(v):
+            return float(f"{v:.8g}")
+
+        x0, x1 = pixel(x, 320), pixel(x + w, 320)
+        y0, y1 = pixel(y, 240), pixel(y + h, 240)
+        dx, dy = x1 - x0, y1 - y0
+        rig = dict(ortho=ortho, tri_total=2, tri_zero_area=0, tri_sliver=0, tri_area_px2=metric(dx * dy),
+                   inv_w=[depth, depth, depth, 0], centroid_px=[metric((x0 + x1) / 2), metric((y0 + y1) / 2)],
+                   centroid_rms_px=metric(np.hypot(dx, dy) / 6), nan_inf=0, coord_spike=0, guardband_clip=0,
+                   mat=dict(checked=1, nan_inf=0, pancake=0, singular=0, inverted=0, shear=0,
+                            scale_ratio_min=1, hadamard_det_min=1, max_axis_cos=0))
         self.record("draw", prim=prim, vtx_count=4, target=dict(w=W, h=EFB_H, fmt="rgba8"),
+                    pos_nan_inf=0, uv_nan_inf=0, rig=rig,
                     viewport=viewport, scissor=scissor,
                     blend=dict(enable=bool(mode & 1), write_mask=(7 if mode & 8 else 0) | (8 if alpha and mode & 16 else 0),
                                src_rgb=src, dst_rgb=dst, op_rgb=op, src_a=src, dst_a=dst, op_a=op, logic_op=logic),
@@ -167,7 +189,6 @@ class Scene:
             textures = [self.sample_texture(rect, zpos)]
         shaded = tev(b, ras, textures, self.colors, self.constants)
         projection = struct.unpack(">2f", struct.pack(">2I", *self.xf[0x1024:0x1026]))
-        clip_w = 1 if self.xf[0x1026] else -zpos
         z = z24(1 + (projection[0] * zpos + projection[1]) / clip_w)
         shaded = np.broadcast_to(fog(shaded, b, z, np.arange(x, x + w), viewport[2] / 2), (h, w, 4))
         visible = np.broadcast_to(alpha_visible(shaded[..., 3], a), (h, w))

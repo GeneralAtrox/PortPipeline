@@ -16,6 +16,7 @@
 #include "console.h"
 #include "game_log.h"
 #include "scene_dump.h"
+#include "frame_diag.h"
 #include "sat_qa_snapshot.h"
 #include "play_stats.h"
 #include "work_count.h"
@@ -37,7 +38,7 @@ void sat_video_options(int headless, u32 shot_vb, const char *shot_path, u32 eve
     g_shot_every = every;
     if (shot_path) {
         g_shot_vb = shot_vb;
-        g_shot_pending = 1;
+        g_shot_pending = sat_v2_hist_on = 1;
         strncpy(g_shot_path, shot_path, sizeof g_shot_path - 1);
     }
 }
@@ -130,7 +131,6 @@ void sat_video_pacing_report(void)
     port_log("pacing: gap between presents <15 ms %u, <25 %u, <35 %u, <50 %u, <100 %u, more %u\n", g_gap[0], g_gap[1], g_gap[2], g_gap[3], g_gap[4], g_gap[5]);
     port_log("pacing: presents a picture was held for 1..9+: %u %u %u %u %u %u %u %u %u\n", g_held[1], g_held[2], g_held[3], g_held[4], g_held[5], g_held[6], g_held[7], g_held[8], g_held[9]);
     cpu_present_report();
-    sat_inb_report();
     sat_v1g_report();
     sat_v2p_report();
 }
@@ -207,7 +207,6 @@ void sat_present(void)
     if (own) play_stats_draw(1);
     sat_perf_phase(1);
     sat_wide_frame(); /* the picture's width this blank (sat_wide.c) */
-    sat_inb_vblank();
     int bt = sat_gpu_batch();
     sat_compose();
     sat_perf_phase(0);
@@ -226,8 +225,6 @@ void sat_present(void)
     scr = sat_screen_make(&pic, &pw, &ph); /* a kit screen is up (sat_screen.c): its picture, -1 not made yet */
     if (scr) {
         if (scr > 0 && (!g_headless || g_work_on || g_shot_presented)) sat_screen_post(sat_vblank_count());
-    } else if (sat_inb_live()) {
-        sat_inb_post(); /* shown a blank later, after the in-between frames (sat_inb.c) */
     } else if (!g_headless || g_work_on || g_shot_presented) {
         sat_wide_post(sat_frame, sat_frame_w, sat_frame_h, sat_vblank_count());
     }
@@ -237,6 +234,7 @@ void sat_present(void)
         g_shot_pending = g_shot_every != 0 && ++g_shots_taken < sat_shot_max;
         g_shot_vb += g_shot_every;
         sat_vdp_report();
+        sat_v2_hist_on = g_shot_pending;
         if (!scr) sat_v2g_shot(&pic, &pw, &ph); /* the GPU's picture at its size (sat_v2g.c), or sat_frame */
         u32 dw = pw, dh = ph;
         if (write_picture(path, pic, &dw, &dh))

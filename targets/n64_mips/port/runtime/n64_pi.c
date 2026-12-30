@@ -1,3 +1,4 @@
+#include "save_trace.h"
 #include "n64.h"
 
 /* PI domain 2. Flash commands select 128-byte pages. The data aperture
@@ -20,6 +21,7 @@ void flash_command(u32 command) {
             u8 *page=m.storage+128*f->page;
             if (f->mode==0x78) memset(page,0xff,128);
             else memcpy(page,f->buffer,128);
+            SAVE_TRACE("n64", "write", "flash", 5, 0, 128*f->page, 128, "\"guest_pc\":%u", m.cpu.pc);
             m.dirty|=4;
         }
         f->mode=0;
@@ -36,6 +38,7 @@ static int transfer(u8 *p,u32 addr,u32 n,int to_cart) {
     if (addr<0x08000000 || addr>=0x08020000) return 0;
     addr-=0x08000000;
     if (cart_storage==SRAM_BYTES && addr<SRAM_BYTES && n<=SRAM_BYTES-addr) {
+        SAVE_TRACE("n64", to_cart ? "write" : "read", "sram", 4, (u32)(p-ram), addr, n, "\"guest_pc\":%u", m.cpu.pc);
         if (to_cart) { memcpy(m.storage+addr,p,n); m.dirty|=4; }
         else memcpy(p,m.storage+addr,n);
         return 1;
@@ -43,6 +46,7 @@ static int transfer(u8 *p,u32 addr,u32 n,int to_cart) {
     if (cart_storage!=FLASH_BYTES) return 0;
     if (to_cart) {
         if (m.flash.mode!=0xb4 || n!=128) return 0;
+        SAVE_TRACE("n64", "stage", "flash", 5, (u32)(p-ram), addr, n, "\"guest_pc\":%u", m.cpu.pc);
         memcpy(m.flash.buffer,p,n);
     } else if (m.flash.mode==0xf0) {
         if (addr>=FLASH_BYTES/2 || n>FLASH_BYTES-2*addr) return 0;

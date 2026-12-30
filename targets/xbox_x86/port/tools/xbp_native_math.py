@@ -24,6 +24,7 @@ import json
 import pathlib
 
 import xbp_math_profile
+from xbp_native_x87 import CLANG_UNUSED
 from xbp_native_math_find import FUNC, INS, REGS, ST, Reject, stretches
 
 MODES = {"off": 0, "on": 1, "check": 2}
@@ -68,7 +69,7 @@ def emit(lines, s, e, an, k, fn, mode):
     slots = [(r, cexpr(v, an)) for r, v in sorted(an["slots"].items())]
     st = f"snm{k}_"
     table = ", ".join("{" + ", ".join(str(x) for x in order[n]) + "}" for n in range(16))
-    statics = [f'    static XbpNmStat {st} = {{{{0x{first}u, 0, "mat4 product {k} of {fn}"}}}};',
+    statics = [f'    static XbpNmStat {st} = {{.s = {{.addr = 0x{first}u, .name = "mat4 product {k} of {fn}"}}}};',
                f"    static const unsigned char onm{k}_[16][4] = {{{table}}};"]
     (ab, a0), (sb, s0) = an["a"], an["s"]
     depth_mask = sum(1 << d for d in range(1, an["depth"] + 1))
@@ -141,7 +142,7 @@ def rewrite(text, mode, skip=frozenset(), only=None):
         taken.append(int(m[1], 16))
     if not taken:
         return None, []
-    head = '#pragma warning(disable: 4102 4189)\n#include "xbp_nm.h"\n'
+    head = '#pragma warning(disable: 4102 4189)\n' + CLANG_UNUSED + '#include "xbp_nm.h"\n'
     return head + "".join(parts) + text[at:], taken
 
 
@@ -199,19 +200,30 @@ def stage(kit, tx_c, pre_x87, kit_c, addon_deps, RUNTIME):
     plain_units = set(tx_c)
     # Native maths first (per game, game.json "native_math", default off): it keeps its functions out of the others.
     listed = kit.native_math_functions
-    whole, tx_c = xbp_math_profile.sources(tx_c, kit.wsdir, listed, kit.variant / "nmf", kit.native_math)
+    reserved = kit.native_c.functions.keys() | kit.native_c.hook_sites
+    if kit.native_math != "off" and (bad := sorted(reserved.intersection(listed or {}))):
+        xbp_math_profile.fail(f"native_c or hook collision at 0x{bad[0]:08x}")
+    automatic = kit.native_math != "off" and listed is None
+    whole_list = xbp_math_profile.discover(kit.wsdir, kit.game, tx_c, reserved) if automatic else listed
+    whole, tx_c = xbp_math_profile.sources(tx_c, kit.wsdir, whole_list, kit.variant / "nmf", kit.native_math, reserved)
     tx_c, nm_units = with_regions(tx_c, pre_x87, kit.game, kit.variant, kit.native_math, kit.native_x87,
                                   xbp_math_profile.stretches(listed))
-    tx_c = xbp_native_lib.sources(tx_c, kit.wsdir, kit.game, kit.variant / "nlib", kit.native_lib)
+    tx_c = xbp_native_lib.sources(tx_c, kit.wsdir, kit.game, kit.variant / "nlib", kit.native_lib, reserved=reserved)
     if whole:
         nm_units, tx_c = nm_units | set(whole), sorted(tx_c + whole, key=lambda s: s.name)
+    kit.native_c.reserve_sdk(int(p.stem, 16) for p in tx_c if p in nm_units or p.parent == kit.variant / "nlib")
     if (kit.native_lib != "off" or kit.native_x87 != "off" or nm_units) and kit.game:
         nx_h = max((RUNTIME / n).stat().st_mtime for n in ("xbp_nx.h", "xbp_nx_ops.h", "xbp_nxr.h", "xbp_nx.c"))
         added = [RUNTIME / "xbp_nx.c"]
         if nm_units:
-            nm_h = [RUNTIME / n for n in ("ml_math.h", "xbp_nm.h", "xbp_nm.c")] + [RUNTIME / "xbp_math.h"] * bool(whole)
+            nm_h = [RUNTIME / n for n in ("ml_math.h", "xbp_nm.h", "xbp_nm.c")]
+            if whole:
+                nm_h += [RUNTIME / "xbp_math.h", RUNTIME / "xbp_math_extra.h"]
             nx_h = max([nx_h] + [p.stat().st_mtime for p in nm_h])
             added += [RUNTIME / "xbp_nm.c"] + [RUNTIME / "xbp_math.c"] * bool(whole)
+        if any(e["routine"].startswith("xbox.xg.") for e in (whole_list or {}).values()) and whole:
+            added.append(RUNTIME / "xbp_xg.c")
+            nx_h = max(nx_h, *(p.stat().st_mtime for p in RUNTIME.glob("xbp_xg*.h")))
         kit_c += added
         addon_deps.update({s: nx_h for s in tx_c if s not in plain_units} | {k: nx_h for k in added})
     # A function's object is shared by its plain and native unit: recompile every unit whose side changed since the

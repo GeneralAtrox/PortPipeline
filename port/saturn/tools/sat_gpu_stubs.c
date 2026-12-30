@@ -36,8 +36,8 @@ int sat_display_post(const u32 *px, void *tex, u32 w, u32 h, u32 sw, u32 vb)
 }
 
 /* sat_vdp.c's memories: the pack's */
-u8 sat_v1_vram[0x80000], sat_v1_fb[2][0x40000], sat_v2_vram[0x80000], sat_v2_cram[0x1000];
-u8 sat_v1_reg[0x20], sat_v2_reg[0x200];
+static SatVdpMemory video;
+SatVdpMemory *sat_vdp_mem = &video;
 u32 sat_vwatch_lo, sat_vwatch_hi, sat_vwatch_vb;
 u8 *sat_v1_draw_fb(void) { return sat_v1_fb[0]; }
 const u8 *sat_v1_display_fb(void) { return sat_v1_fb[0]; } /* the list just drawn is the one shown */

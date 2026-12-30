@@ -9,7 +9,7 @@ static HostShader *shader_for(const XbShader *s)
     if (row >= xb_shader_count) xb_stop("d3d_host", "a shader not in the converted table", s->addr);
     if (s_pre_event) {   /* non-blocking by default; set XB_SHADER_PRECREATE=wait to block frame 1 */
         static int waited;
-        if (!waited && (waited = 1) && getenv("XB_SHADER_PRECREATE") && !strcmp(getenv("XB_SHADER_PRECREATE"), "wait")) {
+        if (!waited && (waited = 1) != 0 && getenv("XB_SHADER_PRECREATE") && !strcmp(getenv("XB_SHADER_PRECREATE"), "wait")) {
             DWORD r; QueryPerformanceCounter(&t0);
             r = WaitForSingleObject(s_pre_event, 120000);
             QueryPerformanceCounter(&t1), QueryPerformanceFrequency(&hz);
@@ -290,7 +290,9 @@ void xb_gpu_present(XbHostTex *src)
     window_prepare_frame();
     xb_flow_frame();
     fcap_present(src);
-    if (!src || !src->srv) return;
+    if (!src || !src->srv) {
+        return;
+    }
     w = (float)g_gfx.frame_w;
 #ifdef XB_COMPOSITE_ASPECT
     /* A non-square-pixel display resolve has a known display shape. Fit

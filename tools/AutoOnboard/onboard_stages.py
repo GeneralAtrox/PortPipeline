@@ -8,15 +8,15 @@ Consoles DP has no translator target for (arcade) are refused at the first stage
 Nearest existing: tools/game_setup.py - one console's setup steps with no state, no verdicts and no overview; the
 adapters here call it (and gdrom.py, decomp.py through it) rather than repeat it.
 """
-import json
 import os
 import pathlib
 import platform
-import shutil
 import subprocess
 import sys
 import time
 import onboard_safename as safename
+from onboard_paths import (CONFIG_PATTERNS, GAME_FONTS, config_local, phangrade_catalogue,  # noqa: F401 (stage API)
+                           place_fonts, set_config_local, sibling_configs)
 
 TOOL = pathlib.Path(__file__).resolve().parents[2]
 CONSOLES = {  # the consoles with a translator target: target, Integrations folder, disc image suffixes
@@ -95,89 +95,6 @@ def need_tools(ctx, rels):
 def ws_of(ctx):
     """The workspace a stage works on: <project>/decomp, or a Dreamcast program's own (onboard_dc_multi.Prog sets ctx.prog_ws)."""
     return getattr(ctx, "prog_ws", None) or ctx.project / "decomp"
-
-
-# ------------------------------------------------------------------------------------- the machine's paths (config)
-def config_local(tool):
-    """PortPipeline's config.local.json (this machine's paths), {} when absent or unreadable."""
-    try:
-        got = json.loads((pathlib.Path(tool) / "config.local.json").read_text(encoding="utf-8"))
-    except (OSError, ValueError):
-        return {}
-    return got if isinstance(got, dict) else {}
-
-
-def set_config_local(tool, updates):
-    """Adds keys to config.local.json (made when absent); keys already there keep their values."""
-    cfg = config_local(tool)
-    new = {k: v for k, v in updates.items() if k not in cfg or not cfg[k]}
-    if not new and (pathlib.Path(tool) / "config.local.json").is_file():
-        return  # nothing to add: never rewritten, so another game's job on this kit reading it is not disturbed
-    cfg.update(new)
-    f = pathlib.Path(tool) / "config.local.json"
-    tmp = f.with_name(f"config.local.json.{os.getpid()}.tmp")  # several games at once on one kit: a reader sees the old file or the new
-    tmp.write_text(json.dumps(cfg, indent=1) + "\n", encoding="utf-8", newline="\n")
-    os.replace(tmp, f)
-
-
-CONFIG_PATTERNS = ("config.local.json", "*/config.local.json", "*/dp/config.local.json", "*/*/dp/config.local.json",
-                   "*/*/config.local.json")
-
-
-def sibling_configs(tool, levels=3):
-    """Other PortPipeline checkouts' config.local.json on this machine, newest first: up to `levels` folders above this
-    checkout (never a drive's root), each searched by CONFIG_PATTERNS. MAGNUS's C:/dpx/<Game>/dp clones and a worktree's
-    main checkout are found this way (onboard_remote's UPDATE takes ghidra_home from the same places)."""
-    own = (pathlib.Path(tool) / "config.local.json").resolve()
-    found = {}
-    for up in list(pathlib.Path(tool).resolve().parents)[:levels]:
-        if up.parent == up:
-            continue
-        for pat in CONFIG_PATTERNS:
-            for f in up.glob(pat):
-                try:
-                    if f.resolve() != own and f.is_file():
-                        found[f.resolve()] = f.stat().st_mtime
-                except OSError:
-                    continue
-    return sorted(found, key=found.get, reverse=True)
-
-
-def phangrade_catalogue(ctx):
-    """Phangrade's launcher catalogue (Base/data/catalogue.json, which Base builds into Phangrade.exe): found above the
-    project or this PortPipeline checkout, else machines.local.json "phangrade_base". Never a file under a dist folder
-    (the installed launcher); a StageError when there is none here (a build box)."""
-    cands = []
-    try:
-        named = json.loads((ctx.tool / "machines.local.json").read_text(encoding="utf-8")).get("phangrade_base")
-    except (OSError, ValueError):
-        named = None
-    if named:
-        cands.append(pathlib.Path(named) / "data" / "catalogue.json")
-    for start in (ctx.project, ctx.tool):
-        cands += [up / "Base" / "data" / "catalogue.json" for up in pathlib.Path(start).resolve().parents]
-    for c in cands:
-        if c.is_file() and not any(p.lower() == "dist" for p in c.parts):
-            return c
-    raise StageError(f"no Phangrade launcher catalogue (Base/data/catalogue.json) above {ctx.project} or {ctx.tool}",
-                     ["Phangrade's Base checkout on this machine"],
-                     "run the register stage on the user's laptop (autoonboard.py --host runs it there), or set "
-                     "\"phangrade_base\" in machines.local.json")
-
-
-GAME_FONTS = ("*.ttf", "*.otf", "OFL*.txt")  # a game's fonts and their licences: port/game/fonts, flat in game_src
-
-
-def place_fonts(game_src, exe_dir):
-    """The fonts a game's own code loads (game_src's GAME_FONTS) into <exe_dir>/fonts, which the game reads beside its exe
-    (Dragon Force's clearer text, port/game/df_text.c); an old folder goes. Returns the names."""
-    names = sorted({f.name for g in GAME_FONTS for f in pathlib.Path(game_src).glob(g)})
-    shutil.rmtree(pathlib.Path(exe_dir) / "fonts", ignore_errors=True)
-    if names:
-        (pathlib.Path(exe_dir) / "fonts").mkdir(parents=True)
-        for n in names:
-            shutil.copyfile(pathlib.Path(game_src) / n, pathlib.Path(exe_dir) / "fonts" / n)
-    return names
 
 
 def log_path(ctx, stage):

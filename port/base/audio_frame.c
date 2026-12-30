@@ -50,7 +50,7 @@ int audio_frame_open(AudioFrame *a, u32 rate, double hz, int live, const char *w
         a->wav = port_fopen(wav, "wb");
         if (!a->wav || !header(a)) return 0;
     }
-    if (live && (a->out = audio_out_open(rate))) {
+    if (live && (a->out = audio_out_open(rate)) != NULL) {
         u32 period = audio_out_device_us(a->out);
         u32 lead = period + 15000;
         if (lead < 2 * a->tick_us) lead = (u32)(2 * a->tick_us + 0.999);

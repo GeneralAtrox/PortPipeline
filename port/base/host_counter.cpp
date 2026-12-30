@@ -1,7 +1,6 @@
-// The menu bar's frame-rate counter (Display > Frame-rate counter): an owner-drawn item before the copy icon,
+// The global Phangrade frame-rate counter: an owner-drawn item before the copy icon,
 // "144 fps   game 55/60": the frames shown a second, and the game's own rate, vertical blanks it ran a second against
-// the console's (port_console.tick_hz). In-between frames keep the shown rate at the cap while the game itself runs
-// slow, and the shown rate alone hid that, so the game's figure is red under 98% of its target. A window title cannot
+// the console's (port_console.tick_hz). The game's figure is red under 98% of its target. A window title cannot
 // be coloured, so it is not in the title any more. frame_counter (host_window.cpp) measures it once a second on the
 // game's or the present thread; the bar is drawn on the window's thread, so the reading is posted to it.
 #include <windows.h>

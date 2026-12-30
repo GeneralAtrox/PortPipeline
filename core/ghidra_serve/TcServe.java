@@ -120,9 +120,9 @@ public class TcServe extends GhidraScript {
         if (!potentialPropertiesFileLocs.isEmpty()) s.setPotentialPropertiesFileLocations(potentialPropertiesFileLocs);
         updateStateFromVariables();
         if (smp != null) smp.script = s;
-        proto.fill(s);  // TcProto.java: no-op when off
+        proto.fill(s, currentProgram, args);  // TcProto.java: no-op when off
         s.execute(state, new ScriptControls(writer, errorWriter, monitor));
-        proto.harvest();  // only after a request that ended ok
+        proto.harvest(monitor.isCancelled());  // only after a request that ended ok
         loadVariablesFromState();
     }
 

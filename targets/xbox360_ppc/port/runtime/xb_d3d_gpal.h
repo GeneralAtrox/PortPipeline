@@ -108,7 +108,7 @@ static int gp_make(Gpal *e, const XbVcEl *el, const float *v, unsigned rows)
             if (!el[k].reach || (el[k].isrc < nat && el[el[k].isrc].mode == 2)) return 0;
             e->k[e->npal++] = k;
         }
-    if (!e->npal || !(ix = (u32 *)malloc((size_t)rows * e->npal * 4u))) return 0;
+    if (!e->npal || (ix = (u32 *)malloc((size_t)rows * e->npal * 4u)) == 0) return 0;
     for (j = 0; j < e->npal; j++) top[j] = 0;
     for (r = 0; r < rows; r++)
         for (j = 0; j < e->npal; j++) {   /* vc_indexed (xb_vconv.c), its absent case kept as ~0 until the table's size is known */
@@ -162,7 +162,7 @@ static int gpal_try(unsigned prim, unsigned n, unsigned nat, u32 p, u32 stride, 
         if (!tmp.bad && s_vu.nu && (tmp.remap = (u32 *)malloc((size_t)n * 4u)) != 0) memcpy(tmp.remap, s_vu.at, (size_t)n * 4u);
         if (!tmp.bad && s_vu.nu && !tmp.remap) xb_gpu_pal_free(tmp.gpu), s_gp_bytes -= tmp.bytes, tmp.bad = 1;
         AcquireSRWLockExclusive(&s_gp_lock);
-        if (!(e = gp_slot(t_vk_s, n, nat, prim, 0)) && (e = gp_slot(t_vk_s, n, nat, prim, 1)) != 0) *e = tmp, s_gp_new++;
+        if ((e = gp_slot(t_vk_s, n, nat, prim, 0)) == 0 && (e = gp_slot(t_vk_s, n, nat, prim, 1)) != 0) *e = tmp, s_gp_new++;
         else if (!tmp.bad) xb_gpu_pal_free(tmp.gpu), free(tmp.remap), s_gp_bytes -= tmp.bytes;
         if (e) tmp = *e;
         ReleaseSRWLockExclusive(&s_gp_lock);
@@ -174,7 +174,7 @@ static int gpal_try(unsigned prim, unsigned n, unsigned nat, u32 p, u32 stride, 
         if (x->mode != 2 || !x->reach || x->reach < tmp.tab[j] - 1u) { s_gp_fb[GPF_INPUTS]++; return 0; }
         tbase[j] = total, total += tmp.tab[j];
     }
-    if (!(tab = (float *)malloc((size_t)total * 16u + 16u))) xb_stop("d3d_draw", "no memory for a palette's rows", total);
+    if ((tab = (float *)malloc((size_t)total * 16u + 16u)) == 0) xb_stop("d3d_draw", "no memory for a palette's rows", total);
     for (j = 0; j < tmp.npal; j++) {   /* palette input j's rows: xb_vconv_run's mode 0 over the elements, then its absent row */
         XbVcEl x = el[tmp.k[j]];
         x.mode = 0, x.base = x.ibase, x.step = x.isz;
@@ -183,7 +183,7 @@ static int gpal_try(unsigned prim, unsigned n, unsigned nat, u32 p, u32 stride, 
     }
     memset(col, 0, sizeof col), memset(tbase + tmp.npal, 0, (32u - tmp.npal) * 4u);
     for (j = 0; j < tmp.npal; j++) col[tmp.k[j]] = j + 1u;
-    if (gpal_check() && !(*vout = (float *)malloc((size_t)tmp.rows * nat * 16u + 16u))) xb_stop("d3d_draw", "no memory for the palette check", tmp.rows);
+    if (gpal_check() && (*vout = (float *)malloc((size_t)tmp.rows * nat * 16u + 16u)) == 0) xb_stop("d3d_draw", "no memory for the palette check", tmp.rows);
     ok = xb_gpu_pal_fill(tmp.gpu, tab, total, col, tbase, *vout);
     free(tab);
     if (!ok) { free(*vout), *vout = 0, s_gp_fb[GPF_FILL]++; return 0; }

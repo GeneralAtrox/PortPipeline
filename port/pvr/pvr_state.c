@@ -65,18 +65,15 @@ void pvr_vram_written(u32 offset, u32 size)
 
 /* Texture memory as guest code writes it through the 64-bit path's window (0x04000000..0x047fffff in any area: a
  * game library that copies texture data itself rather than through the SDK): the host bytes of [addr, addr + size)
- * in that window, NULL for any other range. The bytes are kept for an in-between frame's undo, as the SDK layer
- * keeps them; the writer then calls port_texture_written. */
+ * in that window, NULL for any other range. The writer then calls port_texture_written. */
 #define TEX_WINDOW 0x04000000u
 #define AREA_MASK 0x1fffffffu
 
-static void vram_undone(void *p, u32 size) { pvr_vram_written((u32)((u8 *)p - g_vram), size); }
 
 u8 *port_texture_window(u32 addr, u32 size)
 {
     u32 a = (addr & AREA_MASK) - TEX_WINDOW;
     if ((addr & AREA_MASK) < TEX_WINDOW || a >= PVRX_VRAM_SIZE || size > PVRX_VRAM_SIZE - a) return NULL;
-    port_extra_undo(g_vram + a, size, vram_undone);
     return g_vram + a;
 }
 
@@ -101,58 +98,42 @@ void pvr_vram_dump(u32 scene)
     port_log("pvr: texture memory of scene %u (vblank %u) written to %s\n", scene, port_vblank_count(), name);
 }
 
-/* An in-between frame's settings are put back after it (runtime/frame_extra.c); the fog table is uploaded again. */
-static void state_undone(void *p, u32 size)
-{
-    (void)p;
-    (void)size;
-    g_pvr.fog_dirty = 1;
-}
-
-static void will_set(void) { port_extra_undo(&g_pvr, sizeof g_pvr, state_undone); }
 
 void pvr_set_fog_table(const u16 entries[128])
 {
-    will_set();
     memcpy(g_pvr.fog_table, entries, sizeof g_pvr.fog_table);
     g_pvr.fog_dirty = 1;
 }
 
 void pvr_set_fog_color(u32 argb)
 {
-    will_set();
     g_pvr.fog_color = argb;
 }
 
 void pvr_set_fog_vertex(u32 argb)
 {
-    will_set();
     g_pvr.fog_vertex = argb;
 }
 
 void pvr_set_color_clamp(u32 minimum, u32 maximum)
 {
-    will_set();
     g_pvr.clamp_min = minimum;
     g_pvr.clamp_max = maximum;
 }
 
 void pvr_set_fog_density(u32 reg)
 {
-    will_set();
     g_pvr.fog_density = reg;
 }
 
 void pvr_set_background(const f32 xyz[3][3], const u32 argb[3])
 {
-    will_set();
     memcpy(g_pvr.bg_xyz, xyz, sizeof g_pvr.bg_xyz);
     memcpy(g_pvr.bg_argb, argb, sizeof g_pvr.bg_argb);
 }
 
 void pvr_set_clip(u32 x0, u32 y0, u32 x1, u32 y1)
 {
-    will_set();
     g_pvr.clip[0] = x0;
     g_pvr.clip[1] = y0;
     g_pvr.clip[2] = x1;
@@ -161,7 +142,6 @@ void pvr_set_clip(u32 x0, u32 y0, u32 x1, u32 y1)
 
 void pvr_set_clip_opens_frame(int on)
 {
-    will_set();
     g_pvr.clip_opens_frame = on;
 }
 
@@ -188,7 +168,6 @@ void pvr_frame_bars(void)
 
 void pvr_set_stride(u32 width)
 {
-    will_set();
     g_pvr.stride = width;
 }
 
@@ -196,7 +175,6 @@ void pvr_set_border(u32 argb) { gfx_set_border(argb); }
 
 void pvr_set_cheap_shadow(s32 intensity)
 {
-    will_set();
     g_pvr.shadow = intensity < 0 ? -1 : intensity > 255 ? 255 : intensity;
 }
 

@@ -3,6 +3,7 @@
 #ifndef XBP_X87_BLOCK_H
 #define XBP_X87_BLOCK_H
 #include <float.h>
+#include <xmmintrin.h>
 #include <math.h>
 #include "xbp_inline_mem.h"
 
@@ -15,7 +16,7 @@ extern u32 xbp_vm_frame[];
 static __forceinline int xbp_block_span(u32 address, u32 width)
 {
     u32 off = address - XBP_RAM_SIZE;
-    return xbp_direct_ram(address, width) ||
+    return (address < 2u * XBP_RAM_SIZE && xbp_direct_ram(address, width)) ||
            (off < XBP_RAM_SIZE && width <= 4096u - (off & 4095u) && xbp_vm_frame[off >> 12]);
 }
 
@@ -33,7 +34,24 @@ static __forceinline u32 xbp_block_read(u32 address)
 
 static __forceinline void xbp_block_write(u32 address, u32 word)
 {
+    xbp_dirty_offset(address, 4);
     memcpy(xbp_block_address(address), &word, sizeof word);
+}
+
+static __forceinline int xbp_block_free(const XbCpu *c, u32 depth)
+{
+    for (u32 i = 1; i <= depth; ++i)
+        if (!(c->fempty & (1u << ((c->ftop - i) & 7u)))) return 0;
+    return 1;
+}
+
+static __forceinline double xbp_block_round(double a, double b, double z, u32 *bad)
+{
+    /* A wide FILD operand or a result outside the normal binary32 range
+     * needs the reference operation with x87 exponent range. */
+    if ((double)(float)a != a || (double)(float)b != b ||
+        (z && !(fabs(z) >= FLT_MIN && fabs(z) < 0x1p127))) *bad = 1;
+    return (float)z;
 }
 
 static __forceinline u32 xbp_block_c1(double x, double y, double z)

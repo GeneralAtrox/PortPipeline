@@ -7,58 +7,65 @@
 extern u16 xbp_direct_span[1u << 20];
 
 /* One comparison, including unaligned accesses across a page boundary.
- * Only ordinary identity pages have a span. Keep using write-watched RAM. */
+ * Only identity pages and their ordinary KSEG views have spans. */
 static __forceinline int xbp_direct_ram(u32 a, u32 width)
 {
-    return (a & 4095u) + width <= xbp_direct_span[a >> 12];
+    return width <= 8192u && (a & 4095u) + width <= xbp_direct_span[a >> 12];
 }
 
-/* memcpy preserves the reference accessors' unaligned, little-endian loads and stores. */
-static __forceinline u32 xbp_rd8(u32 a)
+#define XBP_OFFSET(a) ((a) & 0x07ffffffu)
+
+static __forceinline u32 xbp_mrd8(const u8 * __restrict _mem, int known, u32 a)
 {
-    return xbp_direct_ram(a, 1u) ? xbp_mem[a] : rd8(a);
+    u8 value;
+    if (!known && !xbp_direct_ram(a, 1u)) return rd8(a);
+    memcpy(&value, _mem + XBP_OFFSET(a), sizeof value);
+    return value;
 }
 
-static __forceinline u32 xbp_rd16(u32 a)
+static __forceinline void xbp_mwr8(u8 * __restrict _mem, int known, u32 a, u32 v)
+{
+    u8 value = (u8)v;
+    if (!known && !xbp_direct_ram(a, 1u)) { wr8(a, v); return; }
+    xbp_dirty_offset(XBP_OFFSET(a), sizeof value);
+    memcpy(_mem + XBP_OFFSET(a), &value, sizeof value);
+}
+
+static __forceinline u32 xbp_mrd16(const u8 * __restrict _mem, int known, u32 a)
 {
     u16 value;
-    if (!xbp_direct_ram(a, 2u)) return rd16(a);
-    memcpy(&value, xbp_mem + a, sizeof value);
+    if (!known && !xbp_direct_ram(a, 2u)) return rd16(a);
+    memcpy(&value, _mem + XBP_OFFSET(a), sizeof value);
     return value;
 }
 
-static __forceinline u32 xbp_rd32(u32 a)
-{
-    u32 value;
-    if (!xbp_direct_ram(a, 4u)) return rd32(a);
-    memcpy(&value, xbp_mem + a, sizeof value);
-    return value;
-}
-
-static __forceinline void xbp_wr8(u32 a, u32 v)
-{
-    if (xbp_direct_ram(a, 1u)) xbp_mem[a] = (u8)v;
-    else wr8(a, v);
-}
-
-static __forceinline void xbp_wr16(u32 a, u32 v)
+static __forceinline void xbp_mwr16(u8 * __restrict _mem, int known, u32 a, u32 v)
 {
     u16 value = (u16)v;
-    if (xbp_direct_ram(a, 2u)) memcpy(xbp_mem + a, &value, sizeof value);
-    else wr16(a, v);
+    if (!known && !xbp_direct_ram(a, 2u)) { wr16(a, v); return; }
+    xbp_dirty_offset(XBP_OFFSET(a), sizeof value);
+    memcpy(_mem + XBP_OFFSET(a), &value, sizeof value);
 }
 
-static __forceinline void xbp_wr32(u32 a, u32 v)
+static __forceinline u32 xbp_mrd32(const u8 * __restrict _mem, int known, u32 a)
 {
-    if (xbp_direct_ram(a, 4u)) memcpy(xbp_mem + a, &v, sizeof v);
-    else wr32(a, v);
+    u32 value;
+    if (!known && !xbp_direct_ram(a, 4u)) return rd32(a);
+    memcpy(&value, _mem + XBP_OFFSET(a), sizeof value);
+    return value;
 }
 
-#define rd8 xbp_rd8
-#define rd16 xbp_rd16
-#define rd32 xbp_rd32
-#define wr8 xbp_wr8
-#define wr16 xbp_wr16
-#define wr32 xbp_wr32
-
+static __forceinline void xbp_mwr32(u8 * __restrict _mem, int known, u32 a, u32 v)
+{
+    u32 value = (u32)v;
+    if (!known && !xbp_direct_ram(a, 4u)) { wr32(a, v); return; }
+    xbp_dirty_offset(XBP_OFFSET(a), sizeof value);
+    memcpy(_mem + XBP_OFFSET(a), &value, sizeof value);
+}
+#define rd8(a) xbp_mrd8(xbp_mem, 0, (a))
+#define wr8(a,v) xbp_mwr8(xbp_mem, 0, (a), (v))
+#define rd16(a) xbp_mrd16(xbp_mem, 0, (a))
+#define wr16(a,v) xbp_mwr16(xbp_mem, 0, (a), (v))
+#define rd32(a) xbp_mrd32(xbp_mem, 0, (a))
+#define wr32(a,v) xbp_mwr32(xbp_mem, 0, (a), (v))
 #endif

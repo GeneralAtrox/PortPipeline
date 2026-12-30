@@ -12,8 +12,7 @@ typedef struct SpriteField {
 } SpriteField;
 
 /* How many periods beyond the field the frame reaches on one side. The field wraps inside the 4:3 screen's reach or just
- * past it, so a frame's overhang is the most it can need; the count hangs only on the shape, so that a scene and the one
- * before it have the same vertices (pvr_blend.c). */
+ * past it, so the overhang is the most it can need. */
 static int field_reach(f32 overhang, int period) { return overhang > 0.0f ? (int)(overhang / (f32)period) + 1 : 0; }
 
 static int same_size(f32 a, int size)

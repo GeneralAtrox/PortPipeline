@@ -35,16 +35,13 @@ SH4 = ROOT / "targets" / "dreamcast_sh4"
 SIDES = [SH4 / "runtime" / "tc_rt.c", SH4 / "runtime_rd" / "rd_sh4.c", ROOT / "port" / "runtime" / "sh4_rt.c"]
 N = int(os.environ.get("FMAC_N", "20000"))
 
-
 def text(p):
     return p.read_text(encoding="utf-8").replace("\r\n", "\n")
-
 
 def fmac_source(p):
     """sh4_fmac with its comment, as the file has it."""
     return re.search(r"/\* fmac FR0,FRm,FRn:.*?\nf32 sh4_fmac\(f32 fr0, f32 frm, f32 frn\)\n\{\n.*?\n\}\n", text(p),
                      re.S).group(0)
-
 
 # ---------- the exact reference ----------
 def split(b):
@@ -54,14 +51,11 @@ def split(b):
         return s, 0, 0
     return s, fr | 0x800000, ex - 150
 
-
 def is_nan(b):
     return (b & 0x7f800000) == 0x7f800000 and b & 0x7fffff
 
-
 def is_inf(b):
     return (b & 0x7fffffff) == 0x7f800000
-
 
 def ref(a, b, c, rm):
     """fr0*frm + frn rounded once: result bits, "N" (a NaN) or "B" (the oracle rejects the vector)."""
@@ -123,11 +117,9 @@ CORNERS = [0x00000000, 0x80000000, 0x3f800000, 0xbf800000, 0x7f800000, 0xff80000
            0x33800000, 0xb3800000, 0x1f800000, 0x5f800000, 0x00800001, 0x3f000000, 0x40400000, 0xc0400000,
            0x34000000, 0x7f000000]
 
-
 def bits_of(m, e, s=0):
     """The float m * 2^e (m < 2^24), as bits."""
     return f2b((-1) ** s * m * 2.0 ** e)
-
 
 def gen(n, seed=1):
     rnd = random.Random(seed)
@@ -174,7 +166,6 @@ def gen(n, seed=1):
         out.append((a, b, bits_of(rnd.getrandbits(24) | 1 << 23, rnd.randrange(-50, 20), rnd.randrange(2))))
     return out
 
-
 def agree(want, got):
     return got == "N" if want == "N" else want == "B" or got == want
 
@@ -219,14 +210,12 @@ int main(int argc, char **argv)
 }
 """
 
-
 def vcvars(bits):
     if bits == 32:
         return game_config.vcvars32()
     from core import paths
     vc = paths.config().get("vcvars")
     return pathlib.Path(vc) if vc and pathlib.Path(vc).is_file() else None
-
 
 def build_c(d, bits):
     (d / f"fm{bits}.c").write_text(HARNESS % fmac_source(SIDES[0]), encoding="utf-8")
@@ -235,7 +224,6 @@ def build_c(d, bits):
                        capture_output=True, text=True, errors="replace", timeout=300)
     return r, d / f"fm{bits}.exe"
 
-
 def run_c(exe, d, cases, rm):
     src, dst = d / "cases.bin", d / f"out{rm}.bin"
     src.write_bytes(b"".join(struct.pack("<3I", *c) for c in cases))
@@ -243,10 +231,8 @@ def run_c(exe, d, cases, rm):
     got = struct.unpack(f"<{len(cases)}I", dst.read_bytes())
     return ["N" if is_nan(g) else g for g in got]
 
-
 def show(x):
     return x if isinstance(x, str) else "%08x" % x
-
 
 def mismatches(cases, rm, got):
     bad = []
@@ -339,7 +325,7 @@ typedef unsigned int u32;
 #define MODE_FR 0x00200000u
 #define MODE_SZ 0x00100000u
 #define MODE_PR 0x00080000u
-static u32 g_fpscr, g_mode;
+static u32 g_fpscr, g_mode; static void port_sh4_fpu_resync(void) {}
 %s
 static volatile u32 g_in[3] = {0x3fa66666u, 0x3bc49ba6u, 0x38d1b717u}; /* 1.3, 0.006, 1e-4 */
 static __declspec(noinline) f32 rd(int i) { f32 f; u32 u = g_in[i]; memcpy(&f, &u, 4); return f; }
@@ -396,7 +382,7 @@ class KitX87(unittest.TestCase):
 class Wiring(unittest.TestCase):
     def test_text(self):
         fpu, rnd = text(SH4 / "ghidra_scripts" / "TcFpu.java"), text(SH4 / "ghidra_scripts" / "TcRound.java")
-        self.assertIn('if (st.snap == null && list.stream().anyMatch(o -> ONCE.contains(o.kind)))', fpu)  # fmac..
+        self.assertIn('if (st.snap == null && TcKeep.flag(this, pca, list, true, () -> list.stream().anyMatch(o -> ONCE.contains(o.kind))))', fpu)  # fmac..
         self.assertIn('static final Set<String> ONCE = Set.of("fmac", "fipr", "ftrv");', fpu)
         self.assertIn("if (!facts.fpscrModel && !once) continue;", fpu)
         self.assertIn("TcRound.apply(op, rn, 0, st.pr, false);", fpu)  # the p-code check: two roundings
@@ -404,7 +390,7 @@ class Wiring(unittest.TestCase):
         self.assertNotIn('"fr0*fr" + op.m', fpu)  # no intermediate product to reject
         self.assertIn("regs.put(a[2], fb(once ? fma(x, y, z, rm) : add(mul(x, y, rm), z, rm)));", rnd)
         xe = text(SH4 / "xemu" / "xe_fpu.c")
-        self.assertIn("x->fr[n] = U(sh4_fmac(F(x->fr[0]), F(x->fr[m]), F(x->fr[n])));", xe)
+        self.assertIn("x->fr[n] = QN(sh4_fmac(F(x->fr[0]), F(x->fr[m]), F(x->fr[n])));", xe)
         from core import agent
         self.assertEqual(agent.SPECIAL_HELPER["fmac"], "sh4_fmac")
         self.assertIn('m.matches("fsca|fsrra|fsqrt|fmac|', text(SH4 / "ghidra_scripts" / "TcPrepare.java"))

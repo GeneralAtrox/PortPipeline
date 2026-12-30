@@ -1,7 +1,5 @@
 # Operator tools, the audit and the judge regression
 
-Moved from the README; the entry point is AGENTS.md.
-
 ### tools/
 
 Every tool takes `--project DIR` like `decomp.py` (repeatable where several make sense) and reads address lists
@@ -12,7 +10,7 @@ Defender kills such processes as Trojan:Win32/Commando.A!ml.
 |------|------|
 | `port/tools/perf.py segment --a BUILD --exe game.exe --out DIR --state FILE [--warmup N] [--signed-in] -- ARGS` | Every late frame and long tick of one stretch of play (a save state, or a replay from a blank) put down to its cause: the game's function (translated or interpreted), a wait, a kit part or the system, worst first, with a frame-time chart. Runs on a test machine; the user's laptop only as `MAIN_LAPTOP_OK=final-timing`. docs/PERF_TOOLKIT.md. |
 | `port/tools/perf.py threads --a BUILD --exe EXE --run RUN_DIR/TAG --out DIR [--stretch NAME:V0:V1] [--verdicts FILE]` | Every sampled thread of one profiled run split per shown frame into translated code, call dispatch, system calls, graphics, waiting and the rest, with guest functions by self and inclusive time, the 80% function count against translator verdicts and the calls through the kit's lookup per tick (port/tools/perf_split.py). docs/PERF_TOOLKIT.md. |
-| `bounded.py SECONDS CMD...` | Runs CMD with a hard limit and kills its whole process tree (`taskkill /T /F`) on expiry, exit 124. Git Bash `timeout` leaves java.exe/python.exe grandchildren running. |
+| `bounded.py SECONDS CMD...` | Runs CMD with a hard limit and kills its whole process tree (`own_stop.py` on Windows) on expiry, exit 124. Git Bash `timeout` leaves java.exe/python.exe grandchildren running. |
 | `watchdog.py --project DIR... [--workers N] [--minutes M]` | Polls the running servers each minute; exits 1 with `ACTION:` as soon as one is unreachable, usage-blocked, finished, short of workers or has its loop off. Always bounded. |
 | `requeue.py --project DIR --note TEXT (--rx REGEX \| ADDR... \| @FILE) [--status S,S] [--seed NOTE [--stale]] [--dry]` | Requeues by verdict_detail regex (statuses default `skipped,failed`) or by address. `--seed` starts the re-match from the current matched C (`--stale`: from `matched_stale/` first, to get back C a faulty harness forced out), judged before any agent run. Through the server's `/api/requeue` when it runs; otherwise on the ledger directly, exactly as the server does, after a backup to `state/ledger.before-requeue-<time>.json`. |
 | `sigdrift.py --project DIR [--list FILE] [--all] [--json FILE]` | After a checker deploy: matched functions whose stored harness disagrees with the current prototypes (TcSigs.java on a private read-only Ghidra copy). Tier `signature` (signature, result register or support changed: lint R3 fails, requeue) and `compared` (a callee or runtime state compared on more registers: re-judge; or a call records an older callee signature than the callee's own harness: re-prepare it before readable work). `--list` writes the signature tier (with `--all` both) for `requeue.py @FILE`. |
@@ -49,110 +47,7 @@ Defender kills such processes as Trojan:Win32/Commando.A!ml.
 
 ### Multi-level QA sweep
 
-Run the fast anchors through the job registry. The sweep uses the local integration catalogue,
-disables live input and places each run's saves, captures and logs under its own evidence directory.
-
-```powershell
-py -3.12 tools/jobreg.py check -- py -3.12 tools/qa_sweep.py --game all --tier fast --out .work/qa
-py -3.12 tools/jobreg.py run --why "Check the QA anchors" -- py -3.12 tools/qa_sweep.py --game all --tier fast --out .work/qa
-```
-
-Use `--tier full` for the complete ladder. `--scene ID` selects one scene regardless of tier.
-The console filters are `xbox`, `gamecube`, `dreamcast`, `n64` and `saturn`. Override the catalogue
-with `DP_QA_<UPPERCASE_SLUG>_EXE`, `_SOURCE` or `_IMAGE` (Saturn code image).
-The process exits 1 on any failure. Check `QA_REPORT.md` or `qa_report.json` for coverage.
-Missing game files produce SKIP. Unavailable references, stem routes and instrumentation
-produce PARTIAL. Neither status counts as a pass. Scene names describe target checkpoints.
-A successful capture alone does not establish that the expected level was reached.
-
-Import a frame and/or audio from the same original-console ticks. Supply an emulator name,
-build, settings and recording identity with `--source`. The importer saves digests and
-provenance under `.work/qa-baselines/<console>/<game>/<scene>`. The oracle reads WAV or raw
-48 kHz stereo signed little-endian PCM16. The image check compares like-sized RGB frames.
-The default allowance is 0.5% changed pixels beyond the motion checker's noise threshold.
-
-```powershell
-py -3.12 tools/qa_baselines.py --game skies --scene title --source "Dolphin software renderer, title replay" --image reference.png --audio reference.wav
-py -3.12 tools/promote_scene.py scene_dumps/20261213-120000.json --game skies --scene deck --fast --world
-```
-
-Promotion archives the dump and sibling recording or state in `.work/qa-inputs` and adds a
-digest-checked entry to `tests/qa_scenes`. Keep those local files alongside the manifest.
-A recording takes precedence over a state. For new games supply `--console` and set the path overrides.
-Mark 3D checkpoints with `world` and list audible buses in `stems` for the control and mute runs.
-The per-scene defaults for `soft_knee_limit_pct` and `stall_ms` are 5 and 50.
-
-Gate 5A compares three loads. The limits in `leak_limits` default to 32 MiB of working set,
-4 handles, 0 extra temp files, 2 live objects and 16 MiB of VRAM. The last two use optional
-`live_objects=N` and `vram_bytes=N` diagnostics. Cold process peaks do not establish
-whether resources accumulate within one process. The report identifies the sampling method.
-
-Compile a QA kit with `/DDP_QA_BOUNDARY` for scripted in-process state reloads
-(`DP_QA_RELOAD=1`) and the clock probe. The runner sets `DP_BOUNDARY_PERTURB=clock` on
-the second guest, or on a second run of a scene with no peers. A port that never reads the host
-input in the scene reports partial: Saturn reads the clock only in play runs.
-
-QA builds live in `.work/qa-builds/<console>/<game>`, where the sweep picks them up before the
-installed executable. Never build one over an installed port.
-
-- N64: `py -3.12 tools/qa/n64_build.py` builds every manifest, `--asan` the AddressSanitizer copies
-  Gate 5C uses. The guest library is reused; only the host and runtime are compiled.
-- Other kits: run the port's own build recipe with `CL=-DDP_QA_BOUNDARY` in the environment
-  (the `-D` spelling survives Git Bash). For Dreamcast, copy `game.json` and the generated folder
-  into the sandbox, point the generated file lists at the copy and delete any cached
-  `msvc_env_x86*.json` there.
-
-N64 reference sound and frames come from `py -3.12 tools/qa_ares.py`. A scene's `audio_window`
-is the number of video interrupts before the captured frame that both sides record.
-
-### Native-port QA suite (tools/qa)
-
-For our own ports: the all-levels sweep and the model-steered explorer, headless on a fixed clock. Setup,
-models, hardware and the ten-session proof are in [tools/qa/README.md](../tools/qa/README.md).
-
-### Black-box VLM playtester (tools/blackbox)
-
-A local vision model plays a game window from screenshots alone, for builds with no hook to steer them. It opens
-windows and takes focus, so it runs on a test machine only. Setup, the guide format, models, hardware and the
-measured results are in [tools/blackbox/README.md](../tools/blackbox/README.md). `tools/qa/vlm_server.py` holds a
-model server over ssh for the `tools/qa` explorers; its `erase_slots()` empties the server's slots between trials.
-
-### Port captures and controls
-
-Compare a port with an emulator using [gfx_oracle.py](../port/tools/gfx_oracle.py) for PNG frames
-and [audio_oracle.py](../port/tools/audio_oracle.py) for PCM WAV files.
-[Reference emulators](REFERENCE_EMULATORS.md) lists the builds, capture settings and scoring commands.
-
-- [Dreamcast Stage 3](../targets/dreamcast_sh4/README.md#dreamcast-port-controls) exposes display and
-  mixer controls through [dc_addons.c](../port/runtime/dc_addons.c). Use `--addons off` for the original frame and mix.
-- Use `--list-audio-stems` to find mixer IDs and `--audio-stem ID=mute` to isolate a problem.
-  Follow the routing in [Saturn](../port/saturn/sat_stems.c), [Xbox DirectSound](../targets/xbox_x86/port/runtime/xbp_dsound_mix.c)
-  and [Xbox 360](../targets/xbox360_ppc/port/runtime/xb_audio_stems.h).
-- [Skies of Arcadia's design_map.json](../Integrations/GameCube/SkiesOfArcadia/port/addons/lua_mods/design_map.json)
-  defines the hooks for [mod.lua](../Integrations/GameCube/SkiesOfArcadia/port/addons/lua_mods/mod.lua).
-  Leave encounter, reward, damage and spirit percentages at 100 for retail comparisons.
-
-### Build-version tables (which SDK build, compiler and middleware a game or symbol set has)
-
-Each build guide includes an “Our ports” section. Machine-readable copies live in [data/](data/).
-
-| Build guide | CSV | JSON |
-|---|---|---|
-| [GameCube](GAMECUBE_BUILD_VERSIONS.md) | [CSV](data/GAMECUBE_SYMBOL_SETS.csv) | [JSON](data/GAMECUBE_SYMBOL_SETS.json) |
-| [Xbox 360](XBOX360_BUILD_VERSIONS.md) | [CSV](data/XBOX360_SYMBOL_SETS.csv) | [JSON](data/XBOX360_SYMBOL_SETS.json) |
-| [Xbox](XBOX_BUILD_VERSIONS.md) | [CSV](data/XBOX_SYMBOL_SETS.csv) | [JSON](data/XBOX_SYMBOL_SETS.json) |
-| [Dreamcast](DREAMCAST_BUILD_VERSIONS.md) | [CSV](data/DREAMCAST_SYMBOL_SETS.csv) | [JSON](data/DREAMCAST_SYMBOL_SETS.json) |
-| [Saturn](SATURN_BUILD_VERSIONS.md) | [CSV](data/SATURN_DISCS.csv) | [JSON](data/SATURN_DISCS.json) |
-
-Run `targets/gamecube_ppc/tools/symbol_inventory.py` for GameCube. Select `--console xbox|dreamcast|saturn`
-before `scan`, `report` or `one` for the other inventories. `tools/symset_consoles.py` replaces the
-marked `<!-- sets -->` and `<!-- indexes -->` blocks for those three consoles. GameCube writes
-Markdown fragments separately. Xbox 360 uses `pdb_content.py` and `pdb_public.py` in
-`targets/xbox360_ppc/tools/`. See [XDK library matching](XDK_LIBRARY_MATCHING.md) for kit evidence.
-
-**Not ours, kept apart:** `docs/external/n64/` is a snapshot (taken 2026-11-19, upstream commit `34a4fdf3e7`) of the public Nintendo 64 table from [N64-Decomp-Kit](https://github.com/TheGh0stShip/N64-Decomp-Kit): 66 retail ROMs with libultra release, compiler family and microcode each. GPL-3.0, with its own `LICENSE` and a `SOURCE.md`; never edit it. Refresh it with `py -3.12 -I tools/symset_consoles.py refresh-n64`: it pulls the clone in `External/N64-Decomp-Kit`, copies the files when the commit changed and prints the games added or removed and the values changed; a failed pull or an empty table leaves the snapshot as it is.
-
-**PS2 and Arcade have no table yet** (not surveyed). What exists: `Integrations\PS2\PDBs` holds 26 files in 8 set folders (Shinobi in five builds, Kunoichi, Nightshade, and two Sakura Taisen titles, one with DWARF; plain PS2 executables and one `.elf`), and the Xbox reference folder holds an NHL Hitz Pro PS2 ELF with an `ELF.MAP`. No reader for them exists yet. A PS2 table would need: the Sony runtime library stamps in the executables, the EE-gcc `GCC: (GNU)` string, ELF symbol-table and DWARF counts (`symset_sega.elf_info` reads 32-bit ELFs of either byte order), middleware strings, and the retail build of each PS2 port read from its own game executable. Arcade (Bonanza Bros, Gain Ground) has no symbol sets at all, so its table would be retail-only: the board, CPU and sound driver, read from the ROM sets the projects already hold.
+The [operator guide](OPERATOR_GUIDE.md) covers scene sweeps, native and black-box QA, captures, controls and SDK build tables.
 
 #### Every tool (generated)
 
@@ -176,7 +71,7 @@ editing it by hand.
 - `bench_rawc.py`: Raw C benchmark: a fixed seeded sample of a workspace's functions prepared, translated and judged in a fresh copy of the workspace, with the same numbers every ...
 - `bench_samples.py`: The TcServe stack sampler's file for one function (core/ghidra_serve/TcServe.java Sampler), folded for tools/bench_rawc.py: the script phase by pass and by ...
 - `bench_widths.py`: Raw C worker widths compared fairly: tools/bench_rawc.py at several Ghidra slot and judge job counts, each width on the same fixed sample of functions, each in ...
-- `bounded.py`: Run a command with a hard time limit; on expiry kill its whole process tree (taskkill /T /F on Windows).
+- `bounded.py`: Run a command with a hard time limit; on expiry kill its whole process tree (tools/own_stop.py on Windows).
 - `build_prune.py`: Prune a workspace's build/ by hand (core/build_prune.py): the compiler outputs of functions no job holds.
 - `call_coverage.py`: Call-site coverage of a project: which call sites no valid vector reaches, why, and re-preparing with the reach pass.
 - `causal_probe.py`: Compare checkpoint replays, rank divergent code and fields, and test a writer intervention.
@@ -222,6 +117,7 @@ editing it by hand.
 - `is5cab.py`: Extract an InstallShield 5 cabinet set (data1.hdr + data1.cab, one volume) without the installer.
 - `jobreg.py`: Job registry: every heavy job (a Ghidra prepare run, a rejudge, a mutation audit, a re-check, a wave, a regress gate) goes through one wrapper that refuses the ...
 - `jobreg_classify.py`: The job registry's command reader (tools/jobreg.py): which heavy jobs a command line starts outside the wrapper.
+- `judge_platform.py`: Which compiler and system judged a function, when it was not the kit's own judge (MSVC on Windows).
 - `judge_split.py`: several judge processes for one tools/translate_backlog.py run (--procs N, config "judge_procs").
 - `junk_ram.py`: Report-only junk-RAM check (docs/proposals/learnings_dc_decomp_kickoff.md idea 2): run a function's C on each of its vectors twice, with the guest RAM nobody ...
 - `land_smoke.py`: Live-prepare smoke for a landing: a real preparation per game with the code being landed, on the live state as it is.
@@ -236,9 +132,12 @@ editing it by hand.
 - `mutation_audit.py`: Standing mutation audit (docs/PROOF_GATES.md section 2b): no judge or oracle change may lower the kill rate.
 - `mutation_check.py`: Per-function mutation check (core/mutation.py, docs/PROOF_GATES.md): seeded mutants of the matched C, judged on the function's own harness with the official ...
 - `name_pass.py`: Name a game's unnamed functions and parameters in one cheap pass, so the machine lift's files read as named C.
+- `native_c_judge.py`: Judge compile-time native_c entries against existing DP harnesses (Windows x64).
+- `native_c_runner.py`: Build one native entry with the kit's vector runner in a disposable directory.
 - `onboard.py`: AutoOnboard's old entry point, kept so running jobs, handovers, Start Game.bat files and remote runs that call `py -3.12 tools/onboard.py ARGS` go on working: ...
 - `open_list.py`: Write a Markdown list of every function to decompile not matched yet (queued, running, failed, skipped, error, not started), with its tier, size, attempts, ...
 - `oracle_probe.py`: Oracle probe: prepare any functions (skipped, failed or matched) with the CURRENT working-tree oracle on a private copy of one project, and report how many ...
+- `own_stop.py`: Stop a program and the ones it started, and nothing else.
 - `pace_compare.py`: The pace check's compare: does the camera turn (and the player walk) at the same pace at two tick rates?
 - `param_unread.py`: List readable functions that never read a parameter whose storage the original reads (core/param_unread.py).
 - `port_map.py`: Port readiness map: walk the original's call tree from an entry and say what each function still needs.
@@ -277,15 +176,27 @@ editing it by hand.
 - `route_check.py`: Route check: one game's disc through the Game Monitor's own steps, exactly as his buttons start them, on a fresh folder.
 - `route_hook.py`: PreToolUse hook for the route fixer (tools/gm.py route): in route mode only (GM_ROUTE_MODE=1, set by the driver for the fixer it starts), the fixer may read ...
 - `route_landing.py`: Every landing that can change the user's own onboarding route carries a route check result (the Route: line).
+- `route_left.py`: What a route check (tools/route_check.py) leaves while it runs, so it can run on its own and a killed one is cleared.
 - `rows_check.py`: the translate rows file (--rows TSV) is appended to whole, and checked at a run's end; row_line and short_rows (translate_backlog's --rows ...
 - `run_timing.py`: Where a raw C run's time went: one small timing.json per translate step, written by the run itself, so nobody guesses.
+- `save_bootstrap.py`: Capture fresh saves in isolated headless runs and select the runtime mount.
+- `save_checksum_solver.py`: Find save checksum candidates.
+- `save_containers.py`: In-memory Layer A adapters.
+- `save_discover.py`: Generate a donor-free save_discovery.json and draft save_sweep schema.json.
+- `save_discover_fields.py`: Static byte ranges, access evidence and checksum hypotheses for a bounded save slice.
+- `save_discover_graph.py`: Build an address-indexed save call graph from kit artifacts, without loading a guest image.
+- `save_layers.py`: Schema v2 file selection and packing.
+- `save_pak.py`: Single-bank N64 notes, in a standalone pak or one of the four runtime banks.
 - `save_sweep.py`: Validate, synthesize and replay grammar-constrained save cases.
+- `save_sweep_auto.py`: Bind static save discovery, runtime samples and checksum evidence to a v2 sweep.
 - `save_sweep_diverse.py`: Build small, seeded covering arrays from validated save domains.
 - `save_sweep_png.py`: Read proof PNGs and write portable contact sheets without external packages.
 - `save_sweep_report.py`: Aggregate save-sweep coverage and render the engineering handoff.
 - `save_sweep_schema.py`: Validate save grammars and apply typed, coupled changes to authentic saves.
 - `save_sweep_seal.py`: Checksum layers declared by save-sweep schemas.
 - `save_sweep_telemetry.py`: Run and classify isolated headless save replays.
+- `save_synthesize.py`: Build profiles from one fresh save.
+- `save_vmu.py`: Dreamcast data saves.
 - `scene_dump_states.py`: The scene dumps' save states left for closed U entries (U142, Dragon Force's USER_FEEDBACK.md).
 - `scorecard.py`: How far each console is from PortPipeline's definition of done (docs/DEFINITION_OF_DONE.md): six gates per console, each green, amber or red, with every ...
 - `scorecard_data.py`: The readers behind tools/scorecard.py (not a tool itself).
@@ -305,6 +216,7 @@ editing it by hand.
 - `stack_overread.py`: List readable C that reads a host stack local past its end, or copies one out half written (core/stack_overread).
 - `stack_params.py`: Pointer types for the parameters callers pass a frame buffer: a machine pass over the lift's files.
 - `stack_uninit.py`: Frame words functions read before anything writes them (core/stack_uninit.py), and pinning them to 0.
+- `stack_uninit_gate.py`: Generate SH-4 reader offsets or compare native-off/on replay JSONL.
 - `storage_pins.py`: Registry prototypes whose meaning changes under placement by storage (batch 14), and the "storage" pins that keep it.
 - `symbol_seeds.py`: Soft catalog seeds from a matching symbol file: functions Ghidra missed, added at the code symbols' addresses.
 - `symset_common.py`: Shared by the symbol-set inventories (targets/gamecube_ppc/tools/symbol_inventory.py, targets/xbox360_ppc/tools/pdb_public.py): the machine gate and priority ...
@@ -313,6 +225,7 @@ editing it by hand.
 - `symset_sega.py`: What a Dreamcast symbol set or a Saturn disc holds, read from file contents: the Sega library build stamps ("Shinobi Ver 1.62 Build:Aug 30 1999 17:32:03", ...
 - `symset_xbox.py`: What an original Xbox symbol set holds, read from the contents of its XBE, PE, MAP and PDB files: the title and the XDK library versions in the XBE header ...
 - `sync_installed_games.py`: Audit the local Phangrade library.
+- `tool_fault.py`: When the test tools fail, not the function under test: told apart from a verdict, and never remembered as one.
 - `translate_backlog.py`: The translator stage (core/translate_stage, docs/TRANSLATOR_STAGE.md) over the harnesses a workspace already has: what the stage would have done for each ...
 - `tx_aside.py`: the translate pass's per-function lines that let a slice with no progress set its stuck functions aside.
 - `tx_repairs.py`: The NOVECTORS pass's repair limit (tools/wave_game.py Run.novectors): a function whose oracle tries ran out of input repairs is listed in its project.json ...
@@ -326,6 +239,7 @@ editing it by hand.
 - `wave_game.py`: The game route of `tools/wave.py run --game WS`: one hands-off run of a workspace from its catalog to readable C, translator first (docs/DEFINITION_OF_DONE.md ...
 - `wave_game_rows.py`: The game route's row files and threads (tools/wave_game.py): each function's latest prepare and translate rows (state/wave_game_prepare.tsv, ...
 - `worktree_prune.py`: List (and with --apply remove) DP worktrees whose work is done: the standing rule for worktree build-up.
+- `ws_compare.py`: Do two machines (or compilers) give the same analysis of one game?
 - `ws_fingerprint.py`: a local workspace's state for tools/jobreg.py's job key (matched/, harness/, ledger, project.json).
 - `wt_tidy.py`: keep worktrees and local branches from piling up, without blocking work.
 - `wtool.py`: *(no docstring)* The watcher agent's only tool.
@@ -366,10 +280,11 @@ editing it by hand.
 - `AutoOnboard/onboard_move.py`: Move a game's working files (decomp/ and game-data/, with a copy of .work/onboard) from one machine to another, so a step can run where he wants it.
 - `AutoOnboard/onboard_move_locs.py`: After a move of a game's working files (onboard_move.py): the game's LOCATIONS.md on this laptop says where they live now, because the Game Monitor finds a ...
 - `AutoOnboard/onboard_move_ops.py`: Moving a game's working files between machines: the file operations, done on the machine that holds the folder.
-- `AutoOnboard/onboard_paths.py`: The kit's tool folders for one console, put on sys.path once at the start of an autoonboard.py run.
+- `AutoOnboard/onboard_paths.py`: AutoOnboard paths for the console tools, machine settings, launcher catalogue and fonts.
 - `AutoOnboard/onboard_press.py`: AutoOnboard: whether a press may leave out its machine stage.
 - `AutoOnboard/onboard_prove.py`: `onboard.py prove`: the three proofs an onboarded game's build gets before it goes live, in one command.
 - `AutoOnboard/onboard_remote.py`: Runs tools/AutoOnboard/autoonboard.py's build-box stages on a build machine in one ssh call: one script over stdin, a check that no -benchmark process runs ...
+- `AutoOnboard/onboard_room.py`: The room a run gets, checked and set before any work: the length of the project folder's path, and the threads it may use.
 - `AutoOnboard/onboard_s3results.py`: Results to the bucket, from the server (Game Monitor's "Put results in the bucket", off by default).
 - `AutoOnboard/onboard_safename.py`: The folder name a new game gets, and the check that a game's folder path is one the tools' batch files can take.
 - `AutoOnboard/onboard_sat.py`: The Saturn adapters of tools/AutoOnboard/autoonboard.py's stages (onboard_stages.STAGES): disc, extract, census, symbols and boot, each calling the existing ...
@@ -391,22 +306,21 @@ editing it by hand.
 - `AutoOnboard/onboard_xdksend.py`: Sends the one XDK kit a game's symbols stage needs to a queue machine that has no disc bucket, from this laptop's kits folder, by the route the game's disc ...
 - `AutoOnboard/remote_os.py`: What a machine's operating system changes in this laptop's calls to it: the Python command an ssh call runs the script with, how its folders are joined and ...
 - `AutoOnboard/server_agent.py`: The Linux server's agent: the "server is being taken back" watcher and the idle shutdown of a rented Ubuntu server, with the same files and the same behaviour ...
+- `AutoOnboard/spot_job.py`: The work on a rented analysis server (spot_server.py made it): set it up, send games, run them, bring results home all the while, go on on a new server after ...
+- `AutoOnboard/spot_server.py`: One rented Linux analysis server on AWS spot, from nothing to gone: cost, launch, state, end.
+- `AutoOnboard/spot_sync.py`: The server's side of spot_job.py: what changed since the last copy home, as one compressed stream, and the state of the runs there.
 <!-- tools-index:end -->
 
 ### Game Monitor: updates reach the user's app by themselves
 
-To deliver a kit update to the user's Game Monitor, move the ref it follows and do nothing else: merge the work into `join4`
-(fast-forward from `game-monitor`, so `refs/heads/join4` contains the app's current commit). The followed ref is the setting
-`follow` in the app's `GM_DATA/selfupdate.json` (default `refs/heads/join4`). Do not close the app, do not ask him to, and never
-run git or write files in his app folder (`.work/gm-save/wt`). If the app is open it applies the update by itself once nothing it
-started is running on this laptop (a step, an unpacking, a set-up, an agent working in its folder, its own background work; a
-job running detached on another machine or a server does not hold it, and chains, automatic runs and queues resume after the
-restart): it fast-forwards, runs the self-check, restarts its server on the same port and the page reloads itself. If it is
-closed, the update is applied at its next start, before the page opens. A bad update (self-check fails, or the new server does not
-answer within 90 s) is rolled back to the previous commit and not tried again until the ref moves. An app folder with a
-hand-changed tracked file, commits of its own, or an untracked file in the update's way is not updated; the page says so with a
-copyable agent prompt. The result is in `tools/GameMonitor/.data/selfupdate_state.json` in his folder (read only); pushing
-`game-monitor` afterwards, if wanted, is `git push origin game-monitor` from any other worktree (refs are shared).
+To update Game Monitor, fast-forward the ref in `GM_DATA/selfupdate.json` (`follow`, default `refs/heads/join4`) from
+`game-monitor`. Leave the app and its folder (`.work/gm-save/wt`) alone. An open app waits for its local work to finish,
+fast-forwards, runs the self-check, restarts on the same port and reloads the page. Detached remote jobs can keep running.
+Chains, automatic runs and queues resume after restart. A closed app updates before opening the page on its next start.
+A failed self-check or a server that does not answer within 90 seconds rolls back the update until the ref moves.
+Local changes, divergent history or an obstructing untracked file block the update. The page offers an agent prompt.
+Read the result in `tools/GameMonitor/.data/selfupdate_state.json` in the app folder. Any later authorised push of
+`game-monitor` can use another worktree because refs are shared.
 How: `tools/GameMonitor/app/gm_upsup.py` is the supervisor `Start Game Monitor.bat` starts (server.py hands over to it in the
 app folder's own copy, on branch `game-monitor`); `gm_update.py` is the server side (the signal, what counts as busy, the gate
 every start path waits on, the version line); `web/update.js` draws the line. Any other checkout never updates itself.

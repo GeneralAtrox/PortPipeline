@@ -74,7 +74,7 @@ def build(args):
     if args.host or not host.exists() or any((base / f).stat().st_mtime > host.stat().st_mtime for f in guard):
         build_host(out, " ".join(qa))
     rt = target / "runtime"
-    sources = sorted(runtime.glob("*.c")) + [rt / f"tc_{name}.c" for name in ("mips", "tlb", "fp")]
+    sources = sorted(p for p in runtime.glob("*.c") if p.name != "n64_gbi_interp.c") + [rt / f"tc_{name}.c" for name in ("mips", "tlb", "fp")]
     if args.profile:
         generate(args.profile, out)
     guest = out / "native/guest.lib"

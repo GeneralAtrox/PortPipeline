@@ -49,7 +49,7 @@ static void gv_check(ID3D11DeviceContext *c, int pre, int wide, const XbpTexInfo
     if (!g->check || !s_chk_so || !s_chk_read || n > CHK_MAX) return;
     while (j < s_chk_n && s_chk[j].vs != g->vs) j++;
     if (j == s_chk_n) return;
-    if (n > cap) { free(ref); if (!(ref = (XbpHv *)malloc(sizeof *ref * n))) { cap = 0; return; } cap = n; }
+    if (n > cap) { free(ref); if ((ref = (XbpHv *)malloc(sizeof *ref * n)) == NULL) { cap = 0; return; } cap = n; }
     memcpy(ref, g->check, sizeof *ref * n);
     if (wide) widen_projection(ref, ref, n, pre);
     for (u32 i = 0; i < slots; i++) {
@@ -66,7 +66,7 @@ static void gv_check(ID3D11DeviceContext *c, int pre, int wide, const XbpTexInfo
     ID3D11DeviceContext_Draw(c, n, 0);
     ID3D11DeviceContext_SOSetTargets(c, 1, &none, &zero);
     ID3D11DeviceContext_GSSetShader(c, NULL, NULL, 0);
-    s_draw_pipeline_bound = 0; /* topology and the rest are bound again by the next draw */
+    xbp_d3d_dirty_reset();
     ID3D11DeviceContext_CopyResource(c, (ID3D11Resource *)s_chk_read, (ID3D11Resource *)s_chk_so);
     if (FAILED(ID3D11DeviceContext_Map(c, (ID3D11Resource *)s_chk_read, 0, D3D11_MAP_READ, 0, &m))) return;
     s_chk_draws++;

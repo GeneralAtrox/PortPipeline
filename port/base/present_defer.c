@@ -1,13 +1,4 @@
-/* --present-defer on|off (default on): the thread that shows in-between frames (runtime/frame_thread.c) no longer holds
- * gfx_lock while its Present waits.
- *
- * What the game's thread waited on (measured 2026-12-19): that thread drew an in-between frame, copied it into the back
- * buffer and called Present, all under gfx_lock. The Present itself took about 5 ms (Tech Romancer full screen on the
- * user's laptop: 3,841 ms of Present in 5.0 s at 144 a second; Speed Devils headless: 2,322 ms), longest about one
- * refresh, with no DXGI_ERROR_WAS_STILL_DRAWING ever returned: the driver blocks in Present until the GPU has finished
- * the frame, which waits on the display releasing the back buffer. The game's thread, wanting the device context for
- * its render or its frame's end, waited behind it: 1,898.8 ms in 5.0 s (Tech Romancer), 788-1,015 ms (Speed Devils).
- *
+/* --present-defer on|off (default on): the CPU presenter can wait outside gfx_lock.
  * With this on, the frame's commands end with a GPU signal (a fence, or an event query where the driver has none) and
  * are flushed; the lock is let go, the thread waits for the signal holding nothing, then takes the lock again for a
  * Present that has nothing left to wait for. If the game's thread shows a frame of its own in between, that frame
@@ -27,7 +18,7 @@
 #include "play_stats.h"
 
 static int g_off;               /* --present-defer off */
-static int g_armed;             /* the thread of in-between frames asked for it (present_defer_arm) */
+static int g_armed;             /* the presentation thread asked for it (present_defer_arm) */
 static volatile LONG g_due;     /* a frame is in the back buffer; its Present is deferred */
 static ID3D11Fence *g_fence;    /* the GPU's signal: ID3D11DeviceContext4::Signal ... */
 static ID3D11DeviceContext4 *g_ctx4;
@@ -99,7 +90,7 @@ static void make_signal(void)
         SUCCEEDED(ID3D11Device5_CreateFence(dev5, 0, D3D11_FENCE_FLAG_NONE, &IID_ID3D11Fence, (void **)&g_fence)) &&
         (g_event = CreateEventW(NULL, FALSE, FALSE, NULL)) != NULL) {
         ID3D11Device5_Release(dev5);
-        port_log("gfx: in-between frames' Present waits for the GPU holding no lock (a fence; --present-defer off: the old way)\n");
+        port_log("gfx: Present waits for the GPU holding no lock (a fence; --present-defer off: the old way)\n");
         return;
     }
     if (dev5) ID3D11Device5_Release(dev5);
@@ -107,7 +98,7 @@ static void make_signal(void)
     if (g_fence) ID3D11Fence_Release(g_fence);
     g_ctx4 = NULL, g_fence = NULL;
     if (FAILED(ID3D11Device_CreateQuery(g_gfx.dev, &q, &g_query))) g_query = NULL;
-    port_log("gfx: in-between frames' Present waits for the GPU holding no lock (%s)\n",
+    port_log("gfx: Present waits for the GPU holding no lock (%s)\n",
              g_query ? "an event query, polled" : "no signal: it waits as before");
 }
 
@@ -162,7 +153,7 @@ static int query_done(void)
 
 #define DEFER_MAX_MS 100u /* a GPU that never signals (a lost device): presented anyway after this */
 
-/* The thread of in-between frames, holding no lock: the deferred frame's Present once the GPU has finished it. */
+/* The presentation thread, holding no lock: the deferred frame's Present once the GPU has finished it. */
 void present_defer_finish(void)
 {
     u64 t0, t1, t2;
@@ -207,7 +198,6 @@ void present_cpu_line(double secs)
     present_defer_line(secs);
 }
 
-/* frame_thread.c's 5 s line */
 void present_defer_line(double secs)
 {
     LARGE_INTEGER f;

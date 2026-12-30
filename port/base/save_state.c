@@ -86,6 +86,12 @@ int save_state_begin(SaveStateOut *o, const char *tag, u32 version)
     return 1;
 }
 int save_state_put(SaveStateOut *o, const void *data, u32 len) { return o->open_at ? raw(o, data, len) : 0; }
+u8 *save_state_space(SaveStateOut *o, u32 len)
+{
+    if (!o->open_at || !grow(o, len)) return NULL;
+    o->n += len;
+    return o->p + o->n - len;
+}
 int save_state_end(SaveStateOut *o)
 {
     static const u8 zero[4] = {0};
@@ -361,9 +367,9 @@ static int apply_disk(const SaveStateIn *in)
     for (int i = 1; i < __argc; ++i) {
         if (strcmp(__argv[i], "--state-keep-vblank")) continue;
         frame_diag_truncate(vb);
-        if (!(port_console.flags & PORT_CONSOLE_STATE_REPLAY) && port_console.tick_hz &&
+        if (!(port_console.flags & PORT_CONSOLE_STATE_REPLAY) && port_sim_hz() &&
             port_vblank_count() == vb)
-            host_virt_restore((u64)vb * VIRT_HZ / port_console.tick_hz);
+            host_virt_restore((u64)vb * VIRT_HZ / port_sim_hz());
         break;
     }
     return 1;

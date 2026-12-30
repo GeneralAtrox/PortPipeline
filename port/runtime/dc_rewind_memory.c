@@ -7,12 +7,24 @@
 #include <string.h>
 #include "dc_rewind.h"
 #include "dc_rewind_memory.h"
+#include "dc_rewind_game.h"
 #include "platform.h"
 #include "aica.h"
 #include "pvr.h"
+#include "media/media.h"
 
 enum { BLOCK = 64 * 1024, TA_BUFFERS = 2 * PVRX_LISTS + 1,
-       MAX_REGIONS = 16 + DC_P4_BLOCKS + GUEST_RF_STACKS + DC_TALKS + TA_BUFFERS };
+       MAX_REGIONS = 16 + DC_P4_BLOCKS + GUEST_RF_STACKS + TA_BUFFERS + DC_GAME_REGIONS };
+
+/* A game without regions of its own. */
+#pragma comment(linker, "/alternatename:_dc_game_region=_dc_game_region_none")
+u8 *dc_game_region_none(u32 i, u32 *bytes);
+u8 *dc_game_region_none(u32 i, u32 *bytes)
+{
+    (void)i;
+    *bytes = 0;
+    return NULL;
+}
 
 /* Kamui double-buffers TA lists. Keep their allocation outside the SDK
  * snapshot. Restoring a scene can cross a realloc, so snapshots identify
@@ -48,6 +60,7 @@ typedef struct Region {
 
 struct DcMemory {
     Region regions[MAX_REGIONS];
+    MediaTalkBank *talks;
     unsigned count, used;
     Block *blocks[1];
 };
@@ -82,15 +95,15 @@ static void regions(DcMemory *m)
     u8 *base = (u8 *)&__ImageBase;
     const IMAGE_NT_HEADERS *nt = (const IMAGE_NT_HEADERS *)(base + __ImageBase.e_lfanew);
     const IMAGE_SECTION_HEADER *h = IMAGE_FIRST_SECTION(nt);
-    add(m, (void *)GUEST_RAM_BASE, GUEST_RAM_SIZE);
+    add(m, (void *)(uintptr_t)GUEST_RAM_BASE, GUEST_RAM_SIZE);
 #if PORT_EXTRA_RAM
-    add(m, (void *)GUEST_EXTRA_BASE, GUEST_RAM_SIZE);
+    add(m, (void *)(uintptr_t)GUEST_EXTRA_BASE, GUEST_RAM_SIZE);
     add(m, g_move_count, sizeof g_move_count); /* the moved tables' run-time entry counts */
 #endif
     add(m, pvr_vram(), PVRX_VRAM_SIZE);
     add(m, aica_ram(), AICA_RAM_SIZE);
     add(m, (void *)guest_hw_regs(), BLOCK);
-    add(m, (void *)GUEST_P4_CCN, BLOCK);
+    add(m, (void *)(uintptr_t)GUEST_P4_CCN, BLOCK);
     /* Restore TMU start bits and DMA registers even across a restart from boot. */
     for (u32 i = 0; i < DC_P4_BLOCKS; ++i) add(m, dc_p4_block(i), BLOCK);
     for (u32 i = 0; i < 2u; i++) add(m, dc_utlb_array(i), 0x4000u);
@@ -103,10 +116,9 @@ static void regions(DcMemory *m)
         add(m, ta[i].words, ta[i].capacity * sizeof(u32));
         m->regions[m->count - 1].ta_id = i + 1;
     }
-    for (u32 i = 0; i < DC_TALKS; ++i) {
+    for (u32 i = 0; i < DC_GAME_REGIONS; ++i) {
         u32 size = 0;
-        u8 *p = dc_talk_region(i, &size);
-        if (!p) break;
+        u8 *p = dc_game_region(i, &size);
         add(m, p, size);
     }
 }
@@ -114,11 +126,12 @@ static void regions(DcMemory *m)
 /* Payload shared between the ring and any pinned menu slots, counted once.
  * Only the manager releases blocks, after every comparison has finished. */
 static u32 retained;
-u32 dc_memory_bytes(void) { return retained; }
+u32 dc_memory_bytes(void) { return retained + media_talk_saved_bytes(); }
 
 void dc_memory_release(DcMemory *m)
 {
     if (!m) return;
+    media_talk_release(m->talks);
     retained -= (u32)(offsetof(DcMemory, blocks) + m->used * sizeof(Block *));
     while (m->used) {
         Block *p = m->blocks[--m->used];
@@ -197,8 +210,9 @@ DcMemory *dc_memory_capture(const DcMemory *last, u32 *delta)
         CloseThreadpoolWork(work);
     }
     retained += (u32)d.bytes + (u32)(offsetof(DcMemory, blocks) + m->used * sizeof(Block *));
-    if (d.failed) { dc_memory_release(m); return NULL; }
-    *delta = (u32)d.bytes;
+    u32 prior = media_talk_saved_bytes();
+    if (d.failed || !dc_talk_save(&m->talks)) { dc_memory_release(m); return NULL; }
+    *delta = (u32)d.bytes + (media_talk_saved_bytes() - prior);
     return m;
 }
 
@@ -218,5 +232,6 @@ void dc_memory_restore(const DcMemory *m)
         }
     }
     if (shadow) memset(shadow, 0, PVRX_VRAM_SIZE);
+    dc_talk_restore(m->talks);
     dc_vram_restore();
 }

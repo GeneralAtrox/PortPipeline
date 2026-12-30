@@ -1043,16 +1043,16 @@ class FunctionTranslator:
             L.append(f"{{ u64 p_ = {p}; mach = (u32)(p_ >> 32); macl = (u32)p_; }}")
         elif o == "mac.w":
             cu(m, n, "mach", "macl", "ss")
-            L.append(f"{{ u32 an_ = {n}; s32 p_; {n} += 2u; {{ u32 am_ = {m}; {m} += 2u; "
-                     f"p_ = (s32)(s16)rd16(an_) * (s32)(s16)rd16(am_); }} "
+            L.append(f"{{ u32 an_ = {n}; s32 p_; {n} += 2u; p_ = (s32)(s16)rd16(an_); "  # @Rn+ is read first: C may order one expression either way
+                     f"{{ u32 am_ = {m}; {m} += 2u; p_ *= (s32)(s16)rd16(am_); }} "
                      f"if (ss) {{ long long x_ = (long long)(s32)macl + p_; "
                      f"macl = x_ > 0x7fffffffLL ? 0x7fffffffu : x_ < -0x7fffffffLL - 1 ? 0x80000000u : (u32)x_; }} "
                      f"else {{ u64 a_ = (((u64)mach << 32) | macl) + (u64)(long long)p_; mach = (u32)(a_ >> 32); "
                      f"macl = (u32)a_; }} }}")
         elif o == "mac.l":
             cu(m, n, "mach", "macl", "ss")
-            L.append(f"{{ u32 an_ = {n}; long long p_; {n} += 4u; {{ u32 am_ = {m}; {m} += 4u; "
-                     f"p_ = (long long)(s32)rd32(an_) * (long long)(s32)rd32(am_); }} "
+            L.append(f"{{ u32 an_ = {n}; long long p_; {n} += 4u; p_ = (long long)(s32)rd32(an_); "
+                     f"{{ u32 am_ = {m}; {m} += 4u; p_ *= (long long)(s32)rd32(am_); }} "
                      f"{{ u64 a_ = (((u64)mach << 32) | macl) + (u64)p_; "
                      f"if (ss) {{ long long x_ = (long long)a_; if (x_ > 0x00007fffffffffffLL) a_ = 0x00007fffffffffffull; "
                      f"else if (x_ < -0x0000800000000000LL) a_ = 0xffff800000000000ull; }} "

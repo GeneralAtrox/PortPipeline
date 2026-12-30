@@ -4,7 +4,6 @@
  *   --fps N                 the frame-rate cap (the host's play runs pass 144; Display > Frame-rate cap; 0 none)
  *   --shot FRAME,FILE       the frame target of presented frame FRAME (0 the first) to a 24-bit BMP (checks; repeatable)
  *   --frames N              ends the run after N presented frames ("frame limit", exit 0)
- *   --present, --interp-frames   taken with no effect: a native game draws every frame itself
  * then the presenter's (present_device.c gfx_option: --headless, --warp, --window, --aspect, --size ...).
  * PG_DRAW_SPLIT (environment) times a frame's spans and GPU time for finding a slow frame: draw_split.h.
  * Under --fixed-clock each presented frame is one tick of port_console.tick_hz on the clock the game steps by
@@ -45,7 +44,7 @@ static struct {
 int pg_native_option(const char *arg, const char *value)
 {
     if (value && !strcmp(arg, "--fps")) return g_fps = atoi(value) < 0 ? 0 : atoi(value), 2;
-    if (value && (!strcmp(arg, "--present") || !strcmp(arg, "--interp-frames"))) return 2;
+    if (value && !strcmp(arg, "--present")) return 2;
     if (value && !strcmp(arg, "--frames")) return g_max_frames = (u32)strtoul(value, NULL, 10), 2;
     if (value && !strcmp(arg, "--shot")) {
         char *end;
@@ -104,6 +103,7 @@ int pg_native_attach(ID3D11Device *device)
         port_log("native: the game's device could not be joined to the window\n");
         return 0;
     }
+    g_gfx.paced = 1;
     port_log("native: the game draws with its own device; cap %d fps%s\n", g_fps < 0 ? 0 : g_fps,
              host_fixed_clock() ? " (fixed clock: no wait)" : g_gfx.headless ? " (headless: no wait)" : "");
     return 1;

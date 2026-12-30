@@ -1,8 +1,7 @@
 /* Frame-buffer read-back (Km_ReadSurface of the frame buffer surface): the last rendered frame as the console's
  * frame buffer holds it, width x height RGB565 (640x480 for the displayed buffer). The frame target is the output's
  * size, so it is read through a staging copy and box-filtered down on the CPU; games read it rarely (a snapshot of
- * the screen behind a pause or menu frame). In-between frames (--present interp) draw over the frame target, so each
- * game frame is kept in a copy while they are on, and the read takes the game's frame, not an in-between one. A frame
+ * the screen behind a pause or menu frame). A frame
  * wider or taller than 4:3 is read as the 640x480 screen in its middle: the game has nothing outside it. A game that
  * draws the picture back over the whole frame asks for the whole frame instead, squeezed to the size it reads
  * (port_read_whole_frame). */
@@ -14,46 +13,29 @@
 #include "prof.h"
 #include "play_hitch.h"
 
-static ID3D11Texture2D *g_tick, *g_staging;
+static ID3D11Texture2D *g_staging;
 static ID3D11Texture2D *g_pixel;
-static u32 g_tick_w, g_tick_h, g_staging_w, g_staging_h;
-static int g_tick_valid, g_read_whole;
+static u32 g_staging_w, g_staging_h;
+static int g_read_whole;
 
 void port_read_whole_frame(int on) { g_read_whole = on; }
 
-/* A copy-target texture like the frame (staging when cpu is set), recreated when the frame's size changes. */
-static int ensure(ID3D11Texture2D **t, u32 *w, u32 *h, int cpu)
+/* A copy-target texture like the frame, recreated when the frame's size changes. */
+static int ensure(ID3D11Texture2D **t, u32 *w, u32 *h)
 {
     D3D11_TEXTURE2D_DESC d;
     if (*t && *w == g_gfx.frame_w && *h == g_gfx.frame_h) return 1;
     if (*t) ID3D11Texture2D_Release(*t);
     *t = NULL;
     ID3D11Texture2D_GetDesc(g_gfx.frame, &d);
-    d.BindFlags = cpu ? 0u : D3D11_BIND_SHADER_RESOURCE;
-    d.Usage = cpu ? D3D11_USAGE_STAGING : D3D11_USAGE_DEFAULT;
-    d.CPUAccessFlags = cpu ? D3D11_CPU_ACCESS_READ : 0u;
+    d.BindFlags = 0;
+    d.Usage = D3D11_USAGE_STAGING;
+    d.CPUAccessFlags = D3D11_CPU_ACCESS_READ;
     d.MiscFlags = 0;
     if (FAILED(ID3D11Device_CreateTexture2D(g_gfx.dev, &d, NULL, t))) return 0;
     *w = g_gfx.frame_w;
     *h = g_gfx.frame_h;
     return 1;
-}
-
-void pvr_keep_frame(void)
-{
-    if (port_extra_drawing()) return;
-    g_tick_valid = 0;
-    if (!extra_interp() || !g_gfx.frame) return;
-    if (!ensure(&g_tick, &g_tick_w, &g_tick_h, 0)) return;
-    ID3D11DeviceContext_CopyResource(g_gfx.ctx, (ID3D11Resource *)g_tick, (ID3D11Resource *)g_gfx.frame);
-    g_tick_valid = 1;
-}
-
-/* An interpolated picture may have replaced the completed tick in the target. */
-void pvr_restore_tick(void)
-{
-    if (g_tick_valid && g_gfx.frame && g_tick_w == g_gfx.frame_w && g_tick_h == g_gfx.frame_h)
-        ID3D11DeviceContext_CopyResource(g_gfx.ctx, (ID3D11Resource *)g_gfx.frame, (ID3D11Resource *)g_tick);
 }
 
 static u16 rgb565(u32 r, u32 g, u32 b)
@@ -95,9 +77,8 @@ static int map_frame(D3D11_MAPPED_SUBRESOURCE *m)
 {
     u64 pt = prof_begin(PROF_READ);
     int ok;
-    ID3D11Texture2D *src = g_tick_valid && g_tick_w == g_gfx.frame_w && g_tick_h == g_gfx.frame_h ? g_tick
-                                                                                                   : g_gfx.frame;
-    if (!src || !ensure(&g_staging, &g_staging_w, &g_staging_h, 1)) {
+    ID3D11Texture2D *src = g_gfx.frame;
+    if (!src || !ensure(&g_staging, &g_staging_w, &g_staging_h)) {
         prof_end(pt);
         return 0;
     }
@@ -124,8 +105,7 @@ static int read_pixel_locked(u32 x, u32 y, u16 *rgb565_out)
 {
     D3D11_MAPPED_SUBRESOURCE m;
     u32 scr[4];
-    ID3D11Texture2D *src = g_tick_valid && g_tick_w == g_gfx.frame_w && g_tick_h == g_gfx.frame_h ?
-                              g_tick : g_gfx.frame;
+    ID3D11Texture2D *src = g_gfx.frame;
     if (!src || x >= 640u || y >= 480u) return 0;
     gfx_screen_rect(g_gfx.frame_w, g_gfx.frame_h, g_gfx.wide_k, g_gfx.tall_k, scr);
     /* Copy precisely shrink_pixel's footprint. A visibility probe must not

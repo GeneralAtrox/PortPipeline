@@ -354,7 +354,7 @@ void game_log_poll(unsigned frame)
         fault_planted = 1;
         port_plant_fault();
     }
-    if (!gl_on || !gl_started || port_extra_drawing()) return;
+    if (!gl_on || !gl_started) return;
     LARGE_INTEGER t0, t1;
     QueryPerformanceCounter(&t0);
     poll_frame(frame);
@@ -387,4 +387,3 @@ static void poll_frame(unsigned frame)
         autosave();
     }
 }
-

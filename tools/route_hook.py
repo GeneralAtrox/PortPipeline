@@ -26,7 +26,7 @@ WRITE = re.compile(r"(>|\b(rm|del|rmdir|mv|move|cp|copy|xcopy|robocopy|mkdir|git
                    r"New-Item|Copy-Item|Move-Item|Rename-Item)\b)", re.I)
 
 
-DRIVER = {"tools/route_check.py", "tools/gm.py", "tools/gm_app.py", "tools/route_hook.py", "tools/route_landing.py",
+DRIVER = {"tools/route_check.py", "tools/route_left.py", "tools/gm.py", "tools/gm_app.py", "tools/route_hook.py", "tools/route_landing.py",
           ".claude/agents/route-fixer.md"}  # the route itself: a fault in it is fixed by its owner between runs, not mid-route
 
 

@@ -28,7 +28,7 @@ static void load(u32 hdr)
     if (!p) xbp_stop("xbe", "a section outside guest memory", va);
     if (rs > vs) rs = vs;
     if (raw > s_size || rs > s_size - raw) rs = raw < s_size ? s_size - raw : 0;
-    memcpy(p, s_file + raw, rs);
+    xbp_dirty(p, vs); memcpy(p, s_file + raw, rs);
     memset(p + rs, 0, vs - rs);
 }
 
@@ -65,7 +65,7 @@ int xbp_xbe_load(const u8 *file, u32 size)
     }
     if (x->base != xbp_image_base || x->timestamp != xbp_xbe_timestamp || x->entry != xbp_entry) return -1;
     if (x->hdr_size > size || !xbp_ram(x->base, x->hdr_size)) return 0;
-    memcpy(xbp_ram(x->base, x->hdr_size), file, x->hdr_size);
+    memcpy(xbp_ram_write(x->base, x->hdr_size), file, x->hdr_size);
     for (u32 i = 0; i < x->nsec; i++) {
         u32 hdr = x->secs + 56u * i;
         if (rd32(hdr) & 2u) xbp_xbe_section_load(hdr); /* preload */

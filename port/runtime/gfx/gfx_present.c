@@ -25,17 +25,7 @@ static void frame_edges(void)
     else if (g_edges && g_pvr_framed) gfx_carry_edges();
 }
 
-/* platform.h, the renderer's end under --present-thread, holding gfx_lock: with a movie on, its current picture (and the
- * bars) on the frame target now. The in-between thread may show this frame again before gfx_frame_done counts it; it
- * showed it without the movie before: a near-black frame between the movie's frames (seen on 11-11). */
-void gfx_movie_lay_frame(void)
-{
-    if (!gfx_movie_on()) return;
-    gfx_movie_lay();
-    frame_edges();
-}
-
-void gfx_frame_done(void)
+static void gfx_frame_done(void)
 {
     u64 pt;
     if (!g_gfx.dev) return;
@@ -50,7 +40,6 @@ void gfx_frame_done(void)
     frame_edges();
     gfx_capture_frame(g_gfx.frames);
     gfx_unlock();
-    port_extra_thread_counted(); /* the game's thread is done with the device for this frame */
     port_menu_pick_poll(g_gfx.frames);
     game_log_poll(g_gfx.frames);
     scene_dump_poll(g_gfx.frames);
@@ -60,8 +49,8 @@ void gfx_frame_done(void)
 
 static int g_hold;
 void gfx_hold(int on) { g_hold = on; }
-int gfx_held(void) { return g_hold; }
 
+static void gfx_show(void);
 void gfx_present(void)
 {
     if (g_hold) {
@@ -70,22 +59,18 @@ void gfx_present(void)
     }
     g_play_by[1] = _ReturnAddress(); /* play_stats: who presented it */
     gfx_lock();
-    port_extra_thread_hold(); /* the frame target holds this frame until it is shown */
     gfx_frame_done();
     gfx_show();
-    port_extra_shown();
     gfx_unlock();
 }
 
-__declspec(noinline) void gfx_show(void) /* not inlined: its return address is its caller, gfx_present's is apart */
+static __declspec(noinline) void gfx_show(void)
 {
     if (dc_net_silent()) return;
     u64 pt = prof_begin(PROF_PRESENT);
     g_play_by[0] = _ReturnAddress();
     gfx_lock();
     gfx_movie_check_shown(); /* --movie-check on */
-    /* Window changes can block unsynchronised DXGI presents too. Use
-     * the base retry path even for a game with no interpolation thread. */
     static int configured;
     if (!configured && !host_fixed_clock()) {
         gfx_present_nowait(gfx_present_nowait_wanted() ? 2 : 0);
@@ -93,10 +78,9 @@ __declspec(noinline) void gfx_show(void) /* not inlined: its return address is i
     }
     /* The previous attempt consumed a display slot. Retire it before
      * asking for another when no presentation thread owns retries. */
-    if (!port_extra_thread_on() && gfx_present_pending()) gfx_present_retry();
+    if (gfx_present_pending()) gfx_present_retry();
     present_show();
-    port_extra_thread_shown(); /* --present-thread with the game's own draw function: it may be shown again */
-    if (!gfx_on_present_thread() || !present_defer_due()) play_stats_shown(); /* under the lock: that thread shows frames too; a deferred one counts at its Present */
+    play_stats_shown();
     gfx_unlock();
     prof_end(pt);
 }

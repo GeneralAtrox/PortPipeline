@@ -6,6 +6,7 @@ int xbp_net_init(void);
 void xbp_net_shutdown(void);
 void xbp_net_poll(void);
 int xbp_net_active(void);
+int xbp_net_doubled(void); /* negotiated mode for the lifetime of an active room */
 int xbp_net_seat(void);
 int xbp_net_catching_up(void);
 void xbp_net_pace(u32 blanks);

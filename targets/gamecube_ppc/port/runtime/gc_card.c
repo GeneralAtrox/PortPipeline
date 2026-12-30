@@ -1,5 +1,6 @@
 /* Slot A backing, shared by blank cards, raw images and imported directory entries.
  * Nearest existing: gc_exi.c originally formatted blank cards inside the EXI bus model. */
+#include "save_trace.h"
 #include <windows.h>
 #include <stdlib.h>
 #include <string.h>
@@ -126,6 +127,7 @@ static int inject_gci(u8 *card, const u8 *gci, u32 len)
         }
     }
     if (slot == CARD_DIR_ENTRIES) return 0;
+    SAVE_TRACE("gamecube", "mount", (const char *)gci + 8, 32, 0, first * CARD_SECTOR, blocks * CARD_SECTOR, "");
     memcpy(card + first * CARD_SECTOR, gci + GCI_HEADER, blocks * CARD_SECTOR);
     for (u32 i = 0; i < 2u; i++) {
         u8 *dir = card + (1u + i) * CARD_SECTOR;

@@ -4,6 +4,7 @@
  * memory, looping as its header says, at a volume in 0.1 dB steps; a stream at another rate is stepped to 44,100 Hz
  * (nearest sample). The first source starts the kit's sound output (pg_media_kit.audio_begin), as the AICA's modules do. */
 #include <math.h>
+#include <stddef.h>
 #include <stdlib.h>
 #include <string.h>
 #include "media.h"
@@ -60,10 +61,24 @@ s32 media_gain(s32 centibels)
     return (s32)(32768.0 * pow(10.0, centibels / 200.0) + 0.5);
 }
 
+/* One live decoder can own a file, and any number of checkpoints can
+ * pin it. The synchronous loader fills the bytes immediately after this
+ * header. Once pinned, even a smaller replacement needs its own file. */
+typedef struct TalkFile {
+    u32 cap, pins;
+    int live;
+} TalkFile;
+
+static void detach(TalkFile *file)
+{
+    if (!file) return;
+    file->live = 0;
+    if (!file->pins) free(file);
+}
+
 struct MediaTalk {
     AdxStream s;
-    u8 *buf;
-    u32 cap;
+    TalkFile *file;
     s32 gain;    /* 1.15 */
     s32 state;   /* MEDIA_TALK_* */
     int paused;
@@ -84,20 +99,23 @@ void media_talk_free(MediaTalk *t)
 {
     if (!t) return;
     media_remove(t);
-    free(t->buf);
+    detach(t->file);
     free(t);
 }
 
 u8 *media_talk_load(MediaTalk *t, u32 size)
 {
     media_talk_stop(t);
-    if (size > t->cap) {
-        u8 *b = realloc(t->buf, size);
-        if (!b) return NULL;
-        t->buf = b;
-        t->cap = size;
+    if (!size || size > UINT32_MAX - sizeof(TalkFile)) return NULL;
+    if (!t->file || t->file->pins || size > t->file->cap) {
+        TalkFile *file = malloc(sizeof *file + size);
+        if (!file) return NULL;
+        *file = (TalkFile){size, 0, 1};
+        detach(t->file);
+        t->file = file;
     }
-    return t->buf;
+    t->s.buf = NULL;
+    return (u8 *)(t->file + 1);
 }
 
 static u32 talk_pull(void *ctx, s16 *out, u32 n)
@@ -127,11 +145,12 @@ static u32 talk_pull(void *ctx, s16 *out, u32 n)
 
 int media_talk_start(MediaTalk *t, u32 size)
 {
-    if (!t->buf || !adx_parse(t->buf, size, &t->s.h)) {
+    const u8 *buf = t->file ? (const u8 *)(t->file + 1) : NULL;
+    if (!buf || size > t->file->cap || !adx_parse(buf, size, &t->s.h)) {
         t->state = MEDIA_TALK_ERROR;
         return 0;
     }
-    adx_open(&t->s, t->buf, size, 1);
+    adx_open(&t->s, buf, size, 1);
     t->step = (u32)(((u64)t->s.h.rate << 16) / MIX_RATE);
     t->frac = 0x10000u;
     t->clip_gain = 32768;
@@ -164,3 +183,76 @@ s32 media_talk_state(const MediaTalk *t) { return t->state; }
 const AdxInfo *media_talk_info(const MediaTalk *t) { return &t->s.h; }
 u32 media_talk_pos(const MediaTalk *t) { return t->s.pos; }
 u32 media_talk_loops(const MediaTalk *t) { return t->s.loop_count; }
+
+typedef struct SavedTalk {
+    MediaTalk talk;
+    u32 slot;
+} SavedTalk;
+
+struct MediaTalkBank {
+    u32 count;
+    SavedTalk saved[1];
+};
+
+static u32 saved_bytes;
+u32 media_talk_saved_bytes(void) { return saved_bytes; }
+
+static u32 bank_bytes(u32 count)
+{
+    return (u32)offsetof(MediaTalkBank, saved) + count * (u32)sizeof(SavedTalk);
+}
+
+MediaTalkBank *media_talk_save(MediaTalk *const *talks, u32 count)
+{
+    if (!count || count > (UINT32_MAX - offsetof(MediaTalkBank, saved)) / sizeof(SavedTalk)) return NULL;
+    MediaTalkBank *bank = malloc(bank_bytes(count));
+    if (!bank) return NULL;
+    saved_bytes += bank_bytes(count);
+    bank->count = count;
+    for (u32 i = 0; i < count; ++i) {
+        MediaTalk *t = talks[i];
+        TalkFile *file = t->file;
+        if (file && ++file->pins == 1) saved_bytes += (u32)sizeof *file + file->cap;
+        u32 slot = 0;
+        while (slot < SOURCES && g_src[slot].ctx != t) ++slot;
+        bank->saved[i] = (SavedTalk){*t, slot};
+    }
+    return bank;
+}
+
+u32 media_talk_restore(MediaTalk *const *talks, u32 count, const MediaTalkBank *bank)
+{
+    /* Mixing saturates after each source. Clear speculative registrations
+     * first, then reinstate the exact slots without starting audio again. */
+    for (u32 i = 0; i < count; ++i) {
+        media_remove(talks[i]);
+        detach(talks[i]->file);
+        *talks[i] = (MediaTalk){.gain = 32768};
+    }
+    if (!bank) return 0;
+    for (u32 i = 0; i < bank->count; ++i) {
+        MediaTalk *t = talks[i];
+        *t = bank->saved[i].talk;
+        if (t->file) t->file->live = 1;
+        u32 slot = bank->saved[i].slot;
+        if (slot < SOURCES) {
+            g_src[slot].fn = talk_pull;
+            g_src[slot].ctx = t;
+        }
+    }
+    return bank->count;
+}
+
+void media_talk_release(MediaTalkBank *bank)
+{
+    if (!bank) return;
+    for (u32 i = 0; i < bank->count; ++i) {
+        TalkFile *file = bank->saved[i].talk.file;
+        if (file && !--file->pins) {
+            saved_bytes -= (u32)sizeof *file + file->cap;
+            if (!file->live) free(file);
+        }
+    }
+    saved_bytes -= bank_bytes(bank->count);
+    free(bank);
+}

@@ -214,14 +214,7 @@ double gfx_presented_fps(void) { return g_fps; }
 /* QPC keeps measurement independent of the guest's virtual clock. */
 static LONGLONG g_present_worst, g_present_last;
 
-/* --present-cost (runtime/frame_cost.c): how long the last Present call took, in microseconds. */
-u64 gfx_last_present_us(void)
-{
-    LARGE_INTEGER f;
-    QueryPerformanceFrequency(&f);
-    return (u64)g_present_last * 1000000u / (u64)f.QuadPart;
-}
-/* runtime/frame_thread.c's 5 s line: that thread's copies into the back buffer and Presents under gfx_lock, ticks */
+/* CPU presenter copies and Presents under gfx_lock, in counter ticks. */
 static LONGLONG g_split_copy, g_split_present;
 void gfx_lock_split(u64 *copy, u64 *present) { *copy = (u64)g_split_copy, *present = (u64)g_split_present; }
 
@@ -353,6 +346,13 @@ static void show_inner(void)
     LARGE_INTEGER c0, c1; /* gfx_lock_split */
     work_add(WC_PRESENTS, 1);
     if (!g_gfx.dev) return;
+    if (g_gfx.swap && !g_gfx.paced) {
+        QueryPerformanceCounter(&c0), QueryPerformanceFrequency(&c1);
+        if (show_count_skip(port_rates.present_hz, port_sim_hz(), c0.QuadPart, c1.QuadPart)) {
+            if (!gfx_on_present_thread()) gfx_pump();
+            return;
+        }
+    }
     if (g_gfx.swap && (audio_stem_preview() >= 0 || port_speed_skip_present())) {
         if (!gfx_on_present_thread()) gfx_pump();
         return;
@@ -380,7 +380,7 @@ static void show_inner(void)
 void present_show(void) { if (g_wide_check) wide_check_present(); show_inner(); rdc_frame_end(); }
 void gfx_shutdown(void)
 {
-    gfx_lock(); /* kept to the end of the process: the thread that shows in-between frames draws no more */
+    gfx_lock(); /* prevent further drawing during shutdown */
     present_defer_sync(), rewind_live_close();
     np_ui_shutdown();
     if (g_gfx.dropped) port_log("gfx: %u frame(s) dropped in all\n", g_gfx.dropped);

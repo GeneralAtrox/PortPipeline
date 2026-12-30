@@ -96,7 +96,7 @@ static void mark_flagged(void)
 {
     const u8 *flags, *table;
     find_flags();
-    if (!s_tss_flags || !(flags = xbp_ram(s_tss_flags, 128u)) || !(table = xbp_ram(g_xd.tss_guest, sizeof g_xd.tss))) return;
+    if (!s_tss_flags || (flags = xbp_ram(s_tss_flags, 128u)) == NULL || (table = xbp_ram(g_xd.tss_guest, sizeof g_xd.tss)) == NULL) return;
     for (u32 stage = 0; stage < 4u; stage++) {
         u32 op = le32(table + stage * 128u + 12u * 4u);
         if (!op || op > 26u) continue; /* the stage xbp_d3d_tss_sync leaves alone */
@@ -114,16 +114,17 @@ static void clear_flags(void)
 {
     u8 *flags;
     find_flags();
-    if (s_cleared || !s_flag_bytes || !(flags = xbp_ram(s_flags, s_flag_bytes))) return;
-    if (!s_kept && !(s_kept = (u8 *)malloc(s_flag_bytes))) return;
+    if (s_cleared || !s_flag_bytes || (flags = xbp_ram(s_flags, s_flag_bytes)) == NULL) return;
+    if (!s_kept && (s_kept = (u8 *)malloc(s_flag_bytes)) == NULL) return;
     memcpy(s_kept, flags, s_flag_bytes);
-    memset(flags, 0, s_flag_bytes);
+    xbp_dirty(flags, s_flag_bytes); memset(flags, 0, s_flag_bytes);
     s_cleared = 1;
 }
 
 static void restore_flags(void)
 {
     u8 *flags = s_cleared ? xbp_ram(s_flags, s_flag_bytes) : NULL;
+    if (flags) xbp_dirty(flags, s_flag_bytes);
     for (u32 i = 0; flags && i < s_flag_bytes; i++) flags[i] |= s_kept[i];
     s_cleared = 0;
 }
@@ -176,7 +177,7 @@ static void copy_masked(void *dest, const void *src, const u8 *mask, size_t size
     u8 *d = dest;
     const u8 *s = src;
     for (size_t i = 0; i < size; i++)
-        if (mask[i]) d[i] = s[i];
+        if (mask[i]) xbp_dirty(d + i, 1), d[i] = s[i];
 }
 
 static void transfer(StateBlock *block, int apply)
@@ -215,17 +216,17 @@ static u32 create(u32 type, u32 out)
     return 0;
 }
 
-int xbp_block_call(const char *name, XbCpu *c, u32 *ret)
+int xbp_block_call(XbpOp op, XbCpu *c, u32 *ret)
 {
     StateBlock **at;
     u32 token;
     int apply, capture, remove;
-    if (!strcmp(name, "D3D::ClearStateBlockFlags")) {
+    if (op == OP_D3D_NS_ClearStateBlockFlags) {
         memset(s_record_mask, 0, sizeof s_record_mask);
         clear_flags();
         return *ret = 0, 1;
     }
-    if (!strcmp(name, "D3DDevice_BeginStateBlock")) {
+    if (op == OP_D3DDevice_BeginStateBlock) {
         if (s_recording) return *ret = INVALID_CALL, 1;
         memset(s_record_mask, 0, sizeof s_record_mask);
         clear_flags();
@@ -233,7 +234,7 @@ int xbp_block_call(const char *name, XbCpu *c, u32 *ret)
         if (g_xd.device) wr32(g_xd.device + 8u, rd32(g_xd.device + 8u) | 0x20u);
         return *ret = 0, 1;
     }
-    if (!strcmp(name, "D3DDevice_EndStateBlock")) {
+    if (op == OP_D3DDevice_EndStateBlock) {
         if (g_xd.device) wr32(g_xd.device + 8u, rd32(g_xd.device + 8u) & ~0x20u);
         xbp_d3d_tss_sync();
         if (s_recording) mark_flagged();
@@ -243,13 +244,13 @@ int xbp_block_call(const char *name, XbCpu *c, u32 *ret)
         memset(s_record_mask, 0, sizeof s_record_mask);
         return 1;
     }
-    if (!strcmp(name, "D3DDevice_CreateStateBlock")) {
+    if (op == OP_D3DDevice_CreateStateBlock) {
         u32 type = D3A(0);
         return *ret = type >= 1u && type <= 3u && !s_recording ? create(type, D3A(1)) : INVALID_CALL, 1;
     }
-    apply = !strcmp(name, "D3DDevice_ApplyStateBlock");
-    capture = !strcmp(name, "D3DDevice_CaptureStateBlock");
-    remove = !strcmp(name, "D3DDevice_DeleteStateBlock");
+    apply = op == OP_D3DDevice_ApplyStateBlock;
+    capture = op == OP_D3DDevice_CaptureStateBlock;
+    remove = op == OP_D3DDevice_DeleteStateBlock;
     if (!apply && !capture && !remove) return -1;
     token = D3A(0);
     at = &s_blocks;

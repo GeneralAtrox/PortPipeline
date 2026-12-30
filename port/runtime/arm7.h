@@ -54,6 +54,7 @@ struct Arm7 {
     u8 *ram;
     u32 ram_mask;      /* the sound RAM's mirror mask */
     u32 ram_size;      /* addresses below this are the sound RAM */
+    int ram_held;      /* only the ARM writes the RAM until this is cleared: arm7_native.h's checks carry over arm7_run calls */
     Arm7Read rd;
     Arm7Write wr;
     void *user;

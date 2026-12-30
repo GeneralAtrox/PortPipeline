@@ -15,6 +15,7 @@
 #include "play_stats.h"
 #include "play_hitch.h"
 #include "perf.h"
+#include "sat_tsc.h"
 
 enum { MAX_FRAMES = 1 << 16 };
 static LARGE_INTEGER g_freq, g_last, g_wait_from;
@@ -36,12 +37,11 @@ static LONGLONG g_slave_from, g_flag_t, g_flag_acct, g_slave_cur, g_flag_cur, g_
 static u32 g_flag_n;
 void sat_perf_cpu(int id) /* the slave's turns are work (one host thread runs both CPUs), never a gap's waiting */
 {
-    LARGE_INTEGER now;
     if (g_wr_cpu) g_wr_other += sat_wr_n - g_wr_mark;
     if (id != g_wr_cpu) {
-        QueryPerformanceCounter(&now);
-        if (id) g_slave_from = now.QuadPart;
-        else if (g_slave_from) g_acct += now.QuadPart - g_slave_from, g_slave_cur += now.QuadPart - g_slave_from, g_slave_from = 0;
+        LONGLONG now = sat_tsc_now(), turn = now - g_slave_from;
+        if (id) g_slave_from = now;
+        else if (g_slave_from) turn = turn > 0 ? turn : 0, g_acct += turn, g_slave_cur += turn, g_slave_from = 0;
     }
     g_wr_cpu = id, g_wr_mark = sat_wr_n;
 }
@@ -58,15 +58,14 @@ static LONGLONG flag_gap(LONGLONG now)
 }
 void sat_perf_flag(int waiting)
 {
-    LARGE_INTEGER now;
-    LONGLONG gap;
+    LONGLONG gap, now;
     if (g_wr_cpu) return; /* the slave's own wait is in its turn, already work */
-    QueryPerformanceCounter(&now);
+    now = sat_tsc_now();
     if (!g_freq.QuadPart) QueryPerformanceFrequency(&g_freq);
-    gap = flag_gap(now.QuadPart);
+    gap = flag_gap(now);
     g_waited += gap, g_wait_poll += gap, g_acct += gap, g_flag_cur += gap;
     g_flag_n += waiting && !g_flag_t;
-    g_flag_t = waiting ? now.QuadPart : 0, g_flag_acct = g_acct;
+    g_flag_t = waiting ? now : 0, g_flag_acct = g_acct;
 }
 static u32 own_writes(void) { return sat_wr_n - g_wr_other - (g_wr_cpu ? sat_wr_n - g_wr_mark : 0u); }
 static u32 g_n;
@@ -104,14 +103,12 @@ static LONGLONG poll_gap(LONGLONG now)
 
 void sat_perf_poll(void)
 {
-    LARGE_INTEGER now;
-    LONGLONG gap;
-    QueryPerformanceCounter(&now);
+    LONGLONG gap, now = sat_tsc_now();
     if (!g_freq.QuadPart) QueryPerformanceFrequency(&g_freq);
-    gap = poll_gap(now.QuadPart);
+    gap = poll_gap(now);
     g_poll_streak = own_writes() == g_poll_wr ? g_poll_streak + 1u : 0u;
     g_waited += gap, g_wait_poll += gap, g_acct += gap;
-    g_poll_t = now.QuadPart;
+    g_poll_t = now;
     g_poll_wr = own_writes();
     g_poll_acct = g_acct;
 }
@@ -134,7 +131,7 @@ u32 sat_interp_marked(u32 cpu, int depth, u32 entry, u32 top, const TcArgs *a, i
 static const char *const k_sections[] = {"game: translated C", "game: SH-2 interpreter", "wait: game polls a flag (translated)",
                                          "wait: game polls a flag (interpreter)", "wait: pacing to the blank",
                                          "kit: VDP2 + compose", "kit: VDP1 draw", "kit: audio (68000, SCSP)",
-                                         "kit: show (copy, post)", "kit: CD drive, disc read", "kit: in-between frame"};
+                                         "kit: show (copy, post)", "kit: CD drive, disc read"};
 /* slave: the slave SH-2's turns, inside game; flag: the master's wait for its signal, inside wait_poll */
 static const char *const k_parts[] = {"work", "game", "wait_pace", "wait_poll", "vdp2", "vdp1", "audio", "show", "slave", "flag"};
 
@@ -175,8 +172,8 @@ void sat_perf_vblank(void)
     static int told;
     LARGE_INTEGER now;
     LONGLONG gap;
-    QueryPerformanceCounter(&now);
     if (!g_freq.QuadPart) QueryPerformanceFrequency(&g_freq);
+    now.QuadPart = sat_tsc_blank(g_freq.QuadPart);
     if (!told) {
         told = 1;
         perf_sections(section_now, k_sections, (int)(sizeof k_sections / sizeof *k_sections));

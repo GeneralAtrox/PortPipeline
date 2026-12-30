@@ -219,7 +219,7 @@ static int texture_zero(const PvrBatch *b)
 {
     u32 w = 8u << ((b->tsp >> 3) & 7u), h = 8u << (b->tsp & 7u);
     u32 start = ((b->tcw & 0x1fffffu) << 3) & (PVRX_VRAM_SIZE - 1u);
-    u32 n = pvr_texture_bytes(b->tcw, w, h, g_pvr_drawn->stride);
+    u32 n = pvr_texture_bytes(b->tcw, w, h, g_pvr.stride);
     const u8 *vram = pvr_vram();
     if (!vram || !n || n > PVRX_VRAM_SIZE) return 0;
     for (u32 i = 0; i < n; i++)

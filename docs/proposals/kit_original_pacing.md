@@ -7,14 +7,13 @@ was shown one (or more) blanks late, so the game's tick ran slower for that stre
 misses, so those stretches play at full speed. "Original pacing" would wait the extra vertical blanks the console
 waited, at the same moments, so a slow stretch plays as slowly as it did. "Enhanced pacing" is today's behaviour.
 
-The user's frame-rate rule holds either way: the simulation runs at the original tick and the tick is never raised.
-Original pacing only adds the console's missed blanks back; it never removes or shortens one. In-between frames
-(`--present interp`) still draw while the tick waits, so the picture stays smooth while the game slows.
+Compare both pacing modes at the original simulation rate.
+Original pacing only adds the missed blanks back.
 
 ## Where the switch sits
 
-- `--pacing original|enhanced`, parsed beside `--present` in `runtime/frame_extra.c`'s option handling (or a small new
-  `runtime/pacing.c` if frame_extra.c has no room under its 400 lines); the menu's Display entry "Original slowdown"
+- Parse `--pacing original|enhanced` with the other pacing options. Wire the Display entry "Original slowdown"
+  to the selected pacing mode
   and settings.txt `pacing`, as the other enhancements are wired (`base/host_menu.cpp`, `base/host_settings.cpp`).
 - Default `enhanced` (no change for anyone). Check runs (headless or `--fixed-clock`) always run `enhanced`: lockstep
   already takes each frame's length from the emulator, and goldens must not move.

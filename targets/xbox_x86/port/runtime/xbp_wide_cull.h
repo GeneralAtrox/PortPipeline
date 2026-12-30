@@ -6,6 +6,16 @@
  * --wide-check-cull-off (the cull check's 4:3 run). Included once, by xbp_display.c, beside the Hor+ add-on.
  * Nearest existing: addons/hitz_desktop (NHL Hitz re-runs ExtractFrustum with a narrowed projection scale and gives
  * the wide planes to one test only); this is the same mechanism as one table for any title. */
+#if __has_include("xbp_native_c.h")
+#include "xbp_native_c.h"
+#endif
+
+#ifdef XBP_NATIVE_C
+/* Native view code owns the frustum even when the builder is inlined
+ * into its caller. Never register a temporary culling callback. */
+static void wide_cull_start(void) {}
+static void wide_cull_stop(void) {}
+#else
 #include <math.h>
 #include "xbp_d3d.h"
 #include "xbp_hook.h"
@@ -82,3 +92,4 @@ static void wide_cull_stop(void)
     if (s_wide_cull) xbp_hook_remove(0x5743554cu);
     s_wide_cull = NULL;
 }
+#endif

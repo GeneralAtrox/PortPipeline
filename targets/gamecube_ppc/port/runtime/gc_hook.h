@@ -9,7 +9,7 @@ typedef void (*GcPreFn)(u32 addr, const TcArgs *a, void *ctx);
 typedef void (*GcPostFn)(u32 addr, const TcArgs *a, GcRet *o, void *ctx);
 typedef void (*GcAroundFn)(u32 addr, const TcArgs *a, GcRet *o, GcOrigFn orig, void *ctx);
 extern u32 gc_hook_count;
-extern u8 *gc_fn_hooked;
+extern u16 *gc_fn_hooked; /* a function's hook, one-based; 0: none */
 u32 gc_caller(void);
 int gc_hook_add(u32 owner, u32 addr, GcPreFn pre, GcPostFn post, GcAroundFn around, void *ctx);
 void gc_hook_remove(u32 owner);

@@ -26,9 +26,9 @@ typedef struct XbpGvDraw {
     void *vs;                   /* the ID3D11VertexShader for this program or declaration */
     int fixed;                  /* the fixed-function shader: the full record, no program constants */
     const u8 *base[16];         /* each fetched input's stream at the first uploaded vertex */
-    u32 stride[16], lo, span;   /* contiguous: source vertices lo .. lo + span - 1, indices less lo */
+    u32 stride[16], span;       /* contiguous: base starts at the lowest index, span includes the highest */
     const u16 *gather;          /* sparse: these source vertices (base at vertex 0), indices already remapped */
-    u32 gathered;
+    u32 gathered, vc_hi;
     int retry;                  /* raw upload failed before submission, retry with CPU vertices */
     int scene;                  /* Hor+: the CPU path's perspective() holds, so a full-size target widens it */
     const XbpHv *check;         /* measurement only (XBP_GV_CHECK): the CPU path's vertices */

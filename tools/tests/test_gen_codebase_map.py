@@ -43,6 +43,9 @@ class MapFixture(unittest.TestCase):
         self.root = Path(tmp.name)
         self.doc = self.root / "docs/CODEBASE_MAP.md"
         run("git", "init", "-q", cwd=self.root)
+        # The hooks rule diffs against HEAD even when testing a stale map.
+        run("git", "-c", "user.name=Fixture", "-c", "user.email=fixture@example.invalid",
+            "commit", "--allow-empty", "--no-gpg-sign", "-qm", "baseline", cwd=self.root)
         self.write("config.json", "{}")
         self.write("docs/TOOLS.md", "<!-- tools-index:begin (generated from each tool's docstring by "
                    "tools/merge_check.py --write-index; do not edit by hand) -->\n<!-- tools-index:end -->\n")

@@ -7,6 +7,7 @@
 #include <string.h>
 #include "xbp.h"
 #include "xbp_net.h"
+#include "xbp_rate.h"
 #include "rewind.h"
 #include "xbp_local.h"
 #include "xbp_display.h"
@@ -50,8 +51,13 @@ static void log_line(void *ctx, const char *line)
 static void wait_pump(void *ctx, NpWaitFor why, u32 ms)
 {
     (void)ctx;
-    (void)why;
     (void)ms;
+    /* The scripted host has one rendezvous. The idle callback runs outside
+     * the transport lock, so shutdown can drain the reliable refusal. */
+    if (scripted && why == NP_WAIT_FIRST && room && np_turned_away(room)) {
+        port_exit("Xbox network peer refused", 1);
+        return;
+    }
     gfx_pump_mine();
     Sleep(1);
 }
@@ -102,11 +108,7 @@ void xbp_net_right(u32 seat, s8 *x, s8 *y)
     *y = in.right[1];
 }
 
-static int digest(const void *p, u32 bytes, u8 out[32])
-{
-    return BCRYPT_SUCCESS(BCryptHash(BCRYPT_SHA256_ALG_HANDLE, NULL, 0, (PUCHAR)p, bytes, out, 32));
-}
-
+#include "xbp_net_identity.h"
 #include "xbp_net_state.h"
 
 /* Online play owns write-watch until leaving restores the local boot
@@ -163,38 +165,6 @@ static u64 state_hash(void *ctx, u32 tick)
     return hash;
 }
 
-static int identity(void)
-{
-    char manifest[4096] = {0};
-    size_t used = 0;
-    for (unsigned i = 0; i < PORT_ADDONS_MAX; ++i) {
-        const PortAddon *a = port_addon_info(i);
-        if (!a) break;
-        /* A room must agree on gameplay hooks before its first guest tick.
-         * Display choices and local pad routing remain peer-local. */
-        int enabled = (a->flags & PORT_ADDON_NETPLAY) && port_addon_enabled(a->name);
-        int n = _snprintf_s(manifest + used, sizeof manifest - used, _TRUNCATE, "%s%s\n",
-                            a->name, enabled ? "=on" : "");
-        if (n < 0) return 0;
-        used += (size_t)n;
-    }
-    if (!digest(manifest, (u32)used, settings.mod_digest) ||
-        !digest(xbp_disc_digest, 64, settings.digest)) return 0;
-    wchar_t path[MAX_PATH];
-    DWORD len = GetModuleFileNameW(NULL, path, MAX_PATH);
-    if (!len || len >= MAX_PATH) return 0;
-    HANDLE file = CreateFileW(path, GENERIC_READ, FILE_SHARE_READ | FILE_SHARE_DELETE, NULL, OPEN_EXISTING, 0, NULL);
-    if (file == INVALID_HANDLE_VALUE) return 0;
-    DWORD bytes = GetFileSize(file, NULL);
-    HANDLE mapping = CreateFileMappingW(file, NULL, PAGE_READONLY, 0, 0, NULL);
-    const void *image = mapping ? MapViewOfFile(mapping, FILE_MAP_READ, 0, 0, 0) : NULL;
-    int ok = image && bytes != INVALID_FILE_SIZE && digest(image, bytes, settings.code_digest);
-    if (image) UnmapViewOfFile(image);
-    if (mapping) CloseHandle(mapping);
-    CloseHandle(file);
-    return ok;
-}
-
 int xbp_net_option(const char *arg, const char *v)
 {
     if (strncmp(arg, "--xbox-net-", 11)) return 0;
@@ -239,7 +209,8 @@ int xbp_net_init(void)
         /* A fresh guest cannot restore a running host's native fibers.
          * Replay confirmed inputs from boot until the host admits its seat. */
         game.event = room_event;
-        np_live_register(&game, &settings);
+        live_game = game;
+        np_live_register(&live_game, &settings);
         registered = 1;
         return 1;
     }
@@ -320,6 +291,7 @@ static void start_room(void)
     u8 random[32];
     char profile[65];
     xbp_net_restart(1);
+    xbp_local.seat_view = 0;
     if (!BCRYPT_SUCCESS(BCryptGenRandom(NULL, random, sizeof random, BCRYPT_USE_SYSTEM_PREFERRED_RNG)) ||
         !xbp_sha256(random, sizeof random, profile) || !xbp_net_disk(profile))
         xbp_stop("online", "cannot create private match profile", 0);
@@ -331,6 +303,16 @@ static void start_room(void)
 void xbp_net_boundary(void)
 {
     if (scripted) { advance(); return; }
+#ifdef RW_FIBERS
+    /* The UI copies its defaults. F7 or a restore can change the rate between registration and Join. */
+    if (registered && !room && !np_live_session()) {
+        int high = xbp_rate_for_room();
+        if (room_doubled != high || settings.sim_hz != xbp_room_hz(high)) {
+            if (!room_manifest(high)) xbp_stop("online", "cannot refresh room rate", 0);
+            np_live_refresh(&live_game, &settings);
+        }
+    }
+#endif
     NpSession *live = NULL;
     int prepared = 0;
     while (np_live_poll(&live, &controller) == NP_WAIT) {

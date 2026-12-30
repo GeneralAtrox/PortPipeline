@@ -37,7 +37,7 @@ static void put(const void *p, size_t n)
     if (s_failed) return;
     if (s_n + pad > s_cap) {
         while (cap < s_n + pad) cap *= 2u;
-        if (!(b = (u8 *)realloc(s_buf, cap))) {
+        if ((b = (u8 *)realloc(s_buf, cap)) == NULL) {
             s_failed = 1;
             return;
         }
@@ -55,12 +55,12 @@ static void grab(u32 addr, u32 n)
 {
     const u8 *p;
     u32 phys = addr & XBP_RAM_MASK, d0 = ~0u, d1 = 0;
-    if (!n || n > (48u << 20) || !(p = xbp_ram(addr, n)) || phys + n > XBP_RAM_SIZE) return;
+    if (!n || n > (48u << 20) || (p = xbp_ram(addr, n)) == NULL || phys + n > XBP_RAM_SIZE) return;
     for (u32 i = 0; i < n; i++) {
         u32 a = phys + i, o = a & 4095u;
         Page *g = s_pg[a >> 12];
         u8 bit = (u8)(1u << (o & 7u));
-        if (!g && !(g = s_pg[a >> 12] = (Page *)calloc(1, sizeof *g))) {
+        if (!g && (g = s_pg[a >> 12] = (Page *)calloc(1, sizeof *g)) == NULL) {
             s_failed = 1;
             return;
         }
@@ -162,6 +162,10 @@ void xbp_pack_call(const char *name, const XbCpu *c)
     const u8 *s = xbp_ram(c->esp + 4u, 32u);
     size_t at;
     if (!g_xbp_pack_on || n > 200u || IS("D3DDevice_Swap") || IS("D3DDevice_BlockUntilVerticalBlank")) return;
+#if defined(XBP_PORT) && !defined(XBP_GPU_REPLAY)
+    const u32 *args = xbp_arg_words(c);
+    if (args) s = (const u8 *)args;
+#endif
     if (s) memcpy(a, s, sizeof a);
     put32(n), put(name, n), put32(c->ecx), put32(c->edx), put(a, sizeof a);
     at = s_n, put32(0), s_np = 0;
@@ -210,7 +214,7 @@ static int write_file(const char *leaf, const void *p, size_t n, const void *q, 
     FILE *f;
     int ok;
     sprintf_s(path, sizeof path, "%s\\%s", s_dir, leaf);
-    if (!(f = port_fopen(path, "wb"))) return 0;
+    if ((f = port_fopen(path, "wb")) == NULL) return 0;
     ok = fwrite(p, 1, n, f) == n && (!m || fwrite(q, 1, m, f) == m);
     return (fclose(f) == 0) & ok;
 }
@@ -233,7 +237,7 @@ static int write_blobs(FILE *mf)
             if (g && (g->seen[(b & 4095u) >> 3] & (1u << (b & 7u)))) end = b + 1u, gap = 0;
             else gap += g ? 1u : 4096u - (b & 4095u), b = g ? b : (b | 4095u);
         }
-        if (!(data = (u8 *)calloc(end - a, 1))) return 0;
+        if ((data = (u8 *)calloc(end - a, 1)) == NULL) return 0;
         for (b = a; b < end; b++) {
             Page *g = s_pg[b >> 12];
             if (g && (g->seen[(b & 4095u) >> 3] & (1u << (b & 7u)))) data[b - a] = g->init[b & 4095u];

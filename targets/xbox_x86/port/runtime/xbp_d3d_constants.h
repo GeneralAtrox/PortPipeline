@@ -52,6 +52,7 @@ static int update_constants(const u32 *program, u32 kind, u32 textures, XbpTexIn
         vals.ps_scale[stage][1] = !(textures & 0x100u) && tex[stage].h ? 1.0f / (f32)tex[stage].h : 1.0f;
         memcpy(vals.ps_scale[stage] + 2u, st + 26u, 2u * sizeof(u32));
     }
+    if (s_gv_state > 0) return gv_constants(&vals);
     if (s_constants_valid && !memcmp(&vals, &s_constants, sizeof vals)) return 1;
     if (FAILED(ID3D11DeviceContext_Map(g_gfx.ctx, (ID3D11Resource *)s_cb, 0, D3D11_MAP_WRITE_DISCARD, 0, &m))) return 0;
     memcpy(m.pData, &vals, sizeof vals);

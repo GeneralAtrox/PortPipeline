@@ -33,6 +33,8 @@ import time
 import onboard_translate as TR
 import onboard_stages as S
 from onboard_dc_boot import DP_JUDGE, MEMO, TX_DIR
+sys.path.append(os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
+import own_stop  # noqa: E402  (tools/)
 
 WAKE_S, BATCH_S, BATCH_MAX, JOBS = 600, 900, 300, 2  # a batch every 10 minutes, bounded; 300 x 1.5 thread-s at 2 jobs
 DONE = "boot_prewarm_done.txt"  # state/: addresses pre-warmed by an earlier batch (a resumed pass skips them)
@@ -137,7 +139,7 @@ class Prewarm:
         c = self.child
         if c is not None and c.poll() is None:  # the PID this thread started, and its tree; never by name
             if os.name == "nt":
-                subprocess.run(["taskkill", "/PID", str(c.pid), "/T", "/F"], capture_output=True, timeout=60)
+                own_stop.tree(c.pid)
             else:
                 c.kill()
 

@@ -6,7 +6,7 @@
 
 static u32 internal_w, internal_h, requested, active;
 static double multiplier;
-static ID3D11Texture2D *resolved;
+static ID3D11Texture2D *resolved, *msaa_draw; /* non-owning identity of the display MSAA target */
 
 void dc_draw_configure(u32 w, u32 h, double factor, u32 samples)
 {
@@ -19,7 +19,7 @@ void dc_draw_configure(u32 w, u32 h, double factor, u32 samples)
 void dc_display_release(void)
 {
     if (resolved) ID3D11Texture2D_Release(resolved);
-    resolved = NULL;
+    resolved = msaa_draw = NULL;
     active = 0;
 }
 
@@ -61,6 +61,7 @@ static int make_target(u32 w, u32 h, u32 samples)
     g_gfx.draw_rtv = rtv;
     g_gfx.draw_srv = srv;
     active = samples;
+    if (samples > 1) msaa_draw = draw;
     port_log("gfx: PVR %ux%u, %u sample(s), frame %ux%u\n", w, h, samples, g_gfx.frame_w, g_gfx.frame_h);
     return 1;
 fail:
@@ -106,7 +107,7 @@ HRESULT dc_draw_texture(ID3D11Device *dev, const D3D11_TEXTURE2D_DESC *desc,
                         const D3D11_SUBRESOURCE_DATA *data, ID3D11Texture2D **out)
 {
     D3D11_TEXTURE2D_DESC d = *desc;
-    if (active > 1) {
+    if (active > 1 && g_gfx.draw == msaa_draw) {
         if (d.BindFlags == D3D11_BIND_DEPTH_STENCIL) d.SampleDesc.Count = active;
         if (d.BindFlags == D3D11_BIND_SHADER_RESOURCE && d.SampleDesc.Count > 1) d.SampleDesc.Count = 1;
     }
@@ -115,7 +116,7 @@ HRESULT dc_draw_texture(ID3D11Device *dev, const D3D11_TEXTURE2D_DESC *desc,
 
 void dc_draw_copy(ID3D11DeviceContext *cx, ID3D11Resource *dst, ID3D11Resource *src)
 {
-    if (active > 1 && src == (ID3D11Resource *)g_gfx.draw) resolve(cx, dst);
+    if (active > 1 && src == (ID3D11Resource *)msaa_draw) resolve(cx, dst);
     else ID3D11DeviceContext_CopyResource(cx, dst, src);
 }
 

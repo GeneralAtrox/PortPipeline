@@ -8,6 +8,7 @@
 #include "platform.h"
 #include "dc_net.h"
 #include "dc_net_config.h"
+#include "dc_host.h"
 #include "dc_rewind.h"
 #include "netplay_ui.h"
 #include "port_addon.h"
@@ -170,8 +171,8 @@ static int replay(u32 until, u32 prefix)
 
 static int restore_prediction(void *ctx, void *token)
 {
-    /* An ADX load can replace buffers under a local snapshot. Rebuild
-     * the confirmed prefix instead of restoring stale decoder pointers. */
+    /* ADX belongs to the local snapshot. A movie or another unsafe
+     * transition can still require rebuilding the confirmed prefix. */
     if (dc_net_restore(ctx, token)) return 1;
     return replay(count, 0);
 }
@@ -254,7 +255,8 @@ static void log_net(void *ctx, const char *line)
 static NpGame game = {
     .players = 4, .input_size = sizeof(NetPad), .tick_word = "blank",
     .hash = hash, .idle = idle, .log = log_net, .confirmed = confirmed,
-    .rollback = {dc_net_capture, restore_prediction, dc_net_release, step, NULL, pack, unpack}
+    .rollback = {.capture = dc_net_capture, .restore = restore_prediction, .release = dc_net_release,
+                 .step_silent = step, .pack = pack, .unpack = unpack}
 };
 
 void dc_net_init(void)
@@ -275,8 +277,9 @@ void dc_net_init(void)
     config.hash_every = 60;
     config.advertise = 1;
     config.wait_first = host_arg("--net-wait") != NULL;
-    if (direct && (v = host_arg("--net")) && strcmp(v, "on") && strcmp(v, "host")) config.join = v;
-    dc_net_test_options(&config, &plant);
+    v = host_arg("--net");
+    if (direct && v && strcmp(v, "on") && strcmp(v, "host")) config.join = v;
+    (dc_host.test_options ? dc_host.test_options : dc_net_test_options)(&config, &plant);
     QueryPerformanceFrequency(&hz);
     np_live_register(&game, &config);
     registered = 1;
@@ -356,7 +359,7 @@ int dc_net_poll(void)
             room = np_start(&game, &config);
             if (!room) port_exit("netplay could not open the room", PORT_EXIT_FAILED);
             host_online_match(np_is_host(room), "connecting");
-            if (np_is_host(room)) np_set_setup(room, NULL, 0);
+            if (np_is_host(room)) (dc_host.setup ? dc_host.setup : np_set_setup)(room, NULL, 0);
             else {
                 int rc;
                 while ((rc = np_join(room, 15000)) == NP_WAIT) gfx_pump();

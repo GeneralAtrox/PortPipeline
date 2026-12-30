@@ -11,7 +11,8 @@
  * and test with a memory operand (the flags a 0 operand gives). Any other
  * instruction is reported and ends the run, so a new form shows up in the log as the thing to add. Stores: mov
  * from a general register or an immediate, the XMM stores movss/movsd/movups/movaps/movdqu/movdqa/movd/movq/
- * movlps, and the x87 fst/fstp of a float or a double (fstp still pops the x87 stack). */
+ * movlps, the x87 fst/fstp of a float or a double (fstp still pops the x87 stack), and rep stosb/stosd whose whole
+ * range is in the ROM area (an ASan build's memset where the release build has plain stores). */
 #include <string.h>
 #include <windows.h>
 #include "port.h"
@@ -85,7 +86,12 @@ static int xmm_scalar(u8 prefix, u8 op, u8 *xmm)
 
 /* The first site of each read, as port.exe+OFFSET (as the watchdog logs it, so tools/symbolize.py names the
  * function), then the words on the stack that point into port.exe: the callers, since the guest NULL usually
- * comes from one of them. */
+ * comes from one of them. Raw stack scanning intentionally crosses caller frame boundaries, so exempt it from ASan. */
+#if defined(_MSC_VER) && !defined(__clang__)
+__declspec(no_sanitize_address)
+#elif defined(__clang__) || defined(__GNUC__)
+__attribute__((no_sanitize_address))
+#endif
 static void log_site(const CONTEXT *c, u32 addr, int store)
 {
     static u32 seen[64], n;
@@ -148,6 +154,19 @@ static u32 store_len(u8 prefix, const u8 *p, int *pop)
                          (p[1] == 0x7e && prefix == 0x66) || (p[1] == 0xd6 && prefix == 0x66))) /* movd, movq */
         return mlen(p + 2, 2);
     return 0;
+}
+
+/* rep stosb/stosd (opcode at p, after the prefixes) with every byte left to store in the ROM area: the registers move
+ * as if it had run to its end. Returns 0, with nothing changed, for any other instruction or a range that leaves the
+ * ROM. */
+static int rep_stos(u8 prefix, const u8 *p, CONTEXT *c)
+{
+    u32 step = p[0] == 0xab ? 4u : 1u, n = (u32)c->Ecx, a = (u32)c->Edi, base = a & 0xe0000000u;
+    if (prefix != 0xf3 || (p[0] != 0xab && p[0] != 0xaa) || (c->EFlags & 0x400u) != 0) return 0;
+    if (!n || !in_rom(a) || n > (ROM_SIZE - (a - base)) / step) return 0;
+    c->Edi = a + n * step;
+    c->Ecx = 0;
+    return 1;
 }
 
 /* EFLAGS' arithmetic bits (CF PF AF ZF SF OF) after a - b, or a & b for a test, at the operand width. */
@@ -226,8 +245,8 @@ int rom_read(EXCEPTION_POINTERS *ep)
     if (!in_rom(addr)) return 0;
     while (*p == 0x66 || *p == 0xf2 || *p == 0xf3) prefix = *p++;
     if (er->ExceptionInformation[0] == 1) { /* a store */
-        int pop;
-        len = store_len(prefix, p, &pop);
+        int pop = 0;
+        len = rep_stos(prefix, p, c) ? 1u : store_len(prefix, p, &pop);
         if (!len) {
             port_log("boot ROM write of %08x by an instruction rom_read.c does not model (%02x %02x %02x)\n", addr,
                      prefix, p[0], p[1]);

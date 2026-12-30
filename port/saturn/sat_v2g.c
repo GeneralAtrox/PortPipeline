@@ -28,16 +28,16 @@
 u32 sat_v2g_stk[SAT_MAX_W * SAT_MAX_H * 4];
 
 typedef struct { int cmap[4], cm1[4], cm2[4], pr0[4], pr1[4], ra0[4], ra1[4], ofa[4], ofb[4], cm3[4], cm4[4]; } Konst;
-static int g_ready, g_cur, g_held_ok, g_v1ox, g_rb, g_hook_seen, g_logged; /* g_rb: the picture was read back into sat_frame */
+static int g_ready, g_cur, g_v1ox, g_rb, g_hook_seen, g_logged; /* g_rb: the picture was read back into sat_frame */
 static u32 g_declined[4], g_hook_vb, g_hook_cpu, g_hook_missed, g_probe[SAT_MAX_W * SAT_MAX_H];
 static ID3D11ShaderResourceView *g_v1;
 static ID3D11VertexShader *g_vs;
 static ID3D11PixelShader *g_ps;
 static ID3D11Buffer *g_kb, *g_cram;
 static ID3D11ShaderResourceView *g_cram_srv, *g_stk_srv;
-static ID3D11Texture2D *g_stk, *g_pic, *g_held, *g_stage;
+static ID3D11Texture2D *g_stk, *g_pic, *g_stage;
 static ID3D11RenderTargetView *g_pic_rtv;
-static u32 g_pw, g_ph, g_hw, g_hh, g_sw_, g_sh_, g_ww, g_h; /* the picture's, the held one's and the staging texture's size */
+static u32 g_pw, g_ph, g_sw_, g_sh_, g_ww, g_h; /* the picture's, and the staging texture's size */
 static u32 *g_shot;
 static ID3D11Texture2D *g_sfb, *g_pwith;       /* the CPU's VDP1 framebuffer (16-bit words); Clearer text's picture with the lettering */
 static ID3D11ShaderResourceView *g_sfb_srv;
@@ -57,7 +57,7 @@ static int make(void)
     if (g_ready) return g_ready > 0;
     if (sat_gpu_pending()) return 0;
     g_ready = -1;
-    if (!(g_vs = sat_gpu_vs("vs_comp")) || !(g_ps = sat_gpu_ps("ps_comp"))) return 0;
+    if ((g_vs = sat_gpu_vs("vs_comp")) == NULL || (g_ps = sat_gpu_ps("ps_comp")) == NULL) return 0;
     memset(&b, 0, sizeof b);
     b.ByteWidth = sizeof(Konst), b.Usage = D3D11_USAGE_DEFAULT, b.BindFlags = D3D11_BIND_CONSTANT_BUFFER;
     if (FAILED(ID3D11Device_CreateBuffer(g_gfx.dev, &b, NULL, &g_kb))) return 0;
@@ -163,7 +163,7 @@ int sat_v2g_comp(const SatV2gFrame *f, ID3D11ShaderResourceView *stk, const u8 *
     D3D11_VIEWPORT vp;
     int made, rd = 0;
     gfx_lock();
-    if (!(made = pic_tex(pt, tw, th, W, H, D3D11_BIND_RENDER_TARGET | D3D11_BIND_SHADER_RESOURCE, 0))) {
+    if ((made = pic_tex(pt, tw, th, W, H, D3D11_BIND_RENDER_TARGET | D3D11_BIND_SHADER_RESOURCE, 0)) == 0) {
         gfx_unlock();
         return 0;
     }
@@ -213,22 +213,10 @@ void sat_v2g_end(const SatV2gFrame *f)
 
 int sat_v2g_post(int current, u32 w, u32 h, u32 vb, u32 sw)
 {
-    if (current ? !g_cur : !g_held_ok) return 0;
-    if (sat_display.resolution && sat_display_post(NULL, current ? g_pic : g_held, w, h, sw, vb)) return 1;
-    cpu_present_post_gpu(current ? g_pic : g_held, current ? g_pw : g_hw, current ? g_ph : g_hh, w, h, vb, sw);
+    if (!current || !g_cur) return 0;
+    if (sat_display.resolution && sat_display_post(NULL, g_pic, w, h, sw, vb)) return 1;
+    cpu_present_post_gpu(g_pic, g_pw, g_ph, w, h, vb, sw);
     return 1;
-}
-
-void sat_v2g_hold(void)
-{
-    g_held_ok = 0;
-    if (!g_cur) return;
-    gfx_lock();
-    if (pic_tex(&g_held, &g_hw, &g_hh, g_pw, g_ph, D3D11_BIND_SHADER_RESOURCE, 0)) {
-        ID3D11DeviceContext_CopyResource(g_gfx.ctx, (ID3D11Resource *)g_held, (ID3D11Resource *)g_pic);
-        g_held_ok = 1;
-    }
-    gfx_unlock();
 }
 
 void sat_v2g_shot(const u32 **px, u32 *w, u32 *h)

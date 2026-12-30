@@ -46,6 +46,8 @@ static s32 image_make(void *buf, const BUS_BACKUPFILEHEADER *header)
     if (eye && header->visualData) memcpy(b + IMAGE_HEADER + icons, header->visualData, eye);
     if (header->saveSize) memcpy(b + IMAGE_HEADER + icons + eye, header->saveData, header->saveSize);
     vmfs_wr16(b + 0x46, image_crc(b, size));
+    SAVE_TRACE("dreamcast", "make", (const char *)b + 48, 16, (u32)(uintptr_t)buf, 0, size,
+        "\"header_crc16\":%u,\"saveSize\":%u", (unsigned)vmfs_rd16(b + 70), (unsigned)header->saveSize);
     return (s32)(total / IMAGE_BLOCK);
 }
 
@@ -73,5 +75,7 @@ static s32 image_analyze(BUS_BACKUPFILEHEADER *header, void *buf)
     vmfs_wr16(b + 0x46, 0);
     u16 got = image_crc(b, size);
     vmfs_wr16(b + 0x46, crc);
+    SAVE_TRACE("dreamcast", "analyze", (const char *)b + 48, 16, (u32)(uintptr_t)buf, 0, size,
+        "\"header_crc16\":%u,\"saveSize\":%u", (unsigned)vmfs_rd16(b + 70), (unsigned)header->saveSize);
     return got == crc ? ERR_OK : ERR_BAD_IMAGE;
 }

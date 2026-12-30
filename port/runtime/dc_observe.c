@@ -1,9 +1,11 @@
 /* Guest call diagnostics and compatibility with port_hook_call. The typed
  * dc_hook_add sites run in the callee so translated and direct calls agree. */
 #include "platform.h"
+#include "dc_devices.h"
 #include "port.h"
 #include "port_dispatch.h"
 #include "dc_observe.h"
+#include "dc_native_c.h"
 
 /* The guest address of a host function readable C handed over as a pointer (a callback it stored where the original
  * stores a guest address): the dispatch table's row for it, 0 if none. The last few are kept. */
@@ -81,24 +83,30 @@ void port_hook_call(u32 addr, PortCallHookFn before, PortCallHookFn after, void 
     }
     if (addr && !guest_is_ram(addr) && dc_guest_of_host(addr)) addr = dc_guest_of_host(addr);
     addr = guest_fold(addr);
+    if ((!addr && port_native_c.n) || dc_native_c_contains(addr)) port_exit("native_c: observer collides with compiled function", 2);
     unsigned *link = &heads[bucket(addr)];
     while (*link) link = &observers[*link].next;
     Observer row = {addr, before, after, arg, 0};
     observers[++dc_observers] = row;
     *link = dc_observers;
+    port_log("tx: observer_count %u, registered %08x\n", dc_observers, addr);
 }
 
 static void notify(u32 addr, int after)
 {
     /* Merge wildcard and matching buckets in registration order. */
     unsigned key = bucket(addr), i = heads[key], j = key ? heads[0] : 0;
+    unsigned step = 0;
     while (i || j) {
         unsigned *next = !j || (i && i < j) ? &i : &j;
+        /* Preserve interleaving with devices activated between two observers. */
+        step = dc_devices_step(step, after, *next);
         const Observer *row = &observers[*next];
         PortCallHookFn fn = after ? row->after : row->before;
         if (fn && (!row->addr || row->addr == addr)) fn(addr, row->arg);
         *next = row->next;
     }
+    dc_devices_step(step, after, UINT32_MAX);
 }
 
 void dc_observe_enter(DcObserveFrame *frame, u32 addr, const PortTcArgs *args)

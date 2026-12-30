@@ -23,6 +23,8 @@ import onboard_remote as R  # noqa: E402
 import onboard_sat as SAT  # noqa: E402
 import onboard_stages as S  # noqa: E402
 from core.filelock import read_json  # noqa: E402
+sys.path.append(str(TOOL / "tools"))
+import own_stop  # noqa: E402
 
 MARK = "PROVE-RESULT "
 REF = "reference.json"
@@ -240,16 +242,16 @@ def check_title(project, ref, seconds, out, stop_at=None):
 
 
 def child_pid(parent, image="game.exe"):
-    """The PID of `image` started by `parent`, or None (one bounded PowerShell query)."""
-    q = (f"(Get-CimInstance Win32_Process -Filter \"ParentProcessId={int(parent)} and Name='{image}'\")"
-         ".ProcessId")
-    try:
-        r = subprocess.run(["powershell", "-NoProfile", "-NonInteractive", "-Command", q], capture_output=True,
-                           text=True, timeout=30, creationflags=getattr(subprocess, "CREATE_NO_WINDOW", 0))
-    except (OSError, subprocess.TimeoutExpired):
-        return None
-    got = [int(x) for x in r.stdout.split() if x.isdigit()]
-    return got[0] if got else None
+    """The PID of the `image` that parent (this process's own, still held) started, or None."""
+    import psutil
+    procs = own_stop.table()
+    for pid, at in own_stop.family([(parent, procs[parent][0])], procs) if parent in procs else ():
+        try:
+            if procs[pid][1] == parent and psutil.Process(pid).name().lower() == image.lower():
+                return pid
+        except psutil.Error:
+            continue
+    return None
 
 
 def wait_pid(pid, seconds):
@@ -265,7 +267,7 @@ def wait_pid(pid, seconds):
 
 
 def kill_tree(pid):
-    subprocess.run(["taskkill", "/PID", str(int(pid)), "/T", "/F"], capture_output=True, timeout=60)
+    own_stop.tree(pid)
 
 
 def launcher_bat(project):

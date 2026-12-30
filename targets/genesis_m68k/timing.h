@@ -8,20 +8,31 @@ static unsigned vint_cycle(void)
 }
 
 #ifdef GEN_AUDIO
-static unsigned audio_clocks, audio_edge;
+static unsigned audio_clocks, audio_edge, audio_carry;
+
+/* The CPU and VDP keep the full line. Only the sound board's input
+ * clock is divided, with a single remainder across all bus accesses. */
+static unsigned audio_step(unsigned clocks)
+{
+    unsigned hz = gen_sim_hz(), own = gen_native_hz();
+    if (hz == own) return gen_audio_advance(board, clocks);
+    unsigned num = clocks * own + audio_carry;
+    audio_carry = num % hz;
+    return num >= hz ? gen_audio_advance(board, num / hz) : 0;
+}
 
 /* Split at the interrupt even when a stopped CPU or DMA spans the edge.
-   Bus ownership only gates Z80 execution, never the VDP pulse or YM timers. */
+   Extra simulation fields advance the board but issue no extra interrupts. */
 static void audio_until(unsigned end)
 {
     if (audio_edge && end >= audio_edge) {
-        m68k.cyc += gen_audio_advance(board, audio_edge - audio_clocks);
+        m68k.cyc += audio_step(audio_edge - audio_clocks);
         audio_clocks = audio_edge;
         audio_edge = 0;
-        gen_audio_vblank(board);
+        if (!gen_sim_subtick()) gen_audio_vblank(board, gen_sim_hz() > gen_native_hz());
     }
     if (end > audio_clocks) {
-        m68k.cyc += gen_audio_advance(board, end - audio_clocks);
+        m68k.cyc += audio_step(end - audio_clocks);
         audio_clocks = end;
     }
 }
@@ -188,12 +199,12 @@ static void dma_slice(void)
     unsigned slots = line < active_lines && (regs[1]&64) ? (wide ? 18 : 16) : (wide ? 205 : 167);
     unsigned unit = mode == 1 ? 2 : 1;
     unsigned need = dma_words * unit - half_word;
-    unsigned used = (elapsed * slots + line_cycles - 1) / line_cycles;
-    unsigned take = need < slots-used ? need : slots-used;
+    unsigned spent = (elapsed * slots + line_cycles - 1) / line_cycles;
+    unsigned take = need < slots-spent ? need : slots-spent;
     unsigned words = (take + half_word)/unit;
     half_word = (take + half_word)%unit;
     dma_words -= words;
-    m68k.cyc = line_start + ((used+take)*line_cycles + slots-1)/slots;
+    m68k.cyc = line_start + ((spent+take)*line_cycles + slots-1)/slots;
     while (words--) {
         data_word(sat_snd_rd(dma_source & 0xffffff, 2));
         dma_source += 2;
@@ -223,6 +234,8 @@ static void advance_line(void)
 #endif
     if (line == active_lines) vint_due = vint_cycle();
     gen_event_cyc = line_start + (vint_due && vint_due < line_cycles ? vint_due : line_cycles);
+#ifdef GEN_HOST
+#endif
     if (line >= active_lines) hcount = regs[10];
     else {
 #ifdef GEN_CAUSAL

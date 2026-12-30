@@ -7,6 +7,7 @@
 
 int session_write_prefix(const char *path, const char *header, const SessionCursor *c, u32 vb)
 {
+    if (!session_disk) return 0;
     FILE *f = NULL;
     u32 head = (u32)strlen(header), len = head + c->marks;
     if (c->full || c->marks >= MARKS || len >= SESSION_HEADER || fopen_s(&f, path, "wb") || !f) return 0;

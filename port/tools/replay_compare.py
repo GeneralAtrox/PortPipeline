@@ -33,6 +33,8 @@ import time
 
 import replay_keep
 import replay_watch
+sys.path.append(str(pathlib.Path(__file__).resolve().parents[2] / "tools"))
+import own_stop  # noqa: E402
 
 
 def pad_bytes(data):
@@ -120,8 +122,7 @@ def hash_frames(path):
 
 
 def kill_tree(child):
-    if os.name == "nt":  # its whole tree, by its own PID
-        subprocess.run(["taskkill", "/PID", str(child.pid), "/T", "/F"], capture_output=True, timeout=60)
+    own_stop.tree(child.pid)
     child.kill()
 
 
@@ -228,7 +229,7 @@ def main():
     ap.add_argument("--replays", help="folder of .ptrec")
     ap.add_argument("--replay", action="append", default=[], help="one .ptrec; may repeat")
     ap.add_argument("--stop-at", type=int, help="stop every run here instead of at the recording's end (a planted-fault check)")
-    ap.add_argument("--tail", type=int, default=0, help="frames one side may have past the other's last: --present interp counts a frame at its flip, --present tick when it is shown, so a run stopped between them differs by one")
+    ap.add_argument("--tail", type=int, default=0, help="unmatched final frames allowed on either side")
     ap.add_argument("--run-seconds", type=int, default=1500, help="one run's bound")
     ap.add_argument("--budget", type=int, default=3300, help="seconds before this stops starting recordings")
     ap.add_argument("--frame-hashes", action="store_true", help="each side hashes its own frames (the kit's --dump-hashes, "

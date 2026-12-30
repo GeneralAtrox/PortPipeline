@@ -17,7 +17,6 @@
 void measure_start(void);
 void measure_end(void);
 void measure_report(void);
-void gbi_finish(void);
 u32 read_pads(u32 pads[4]);
 int screenshot(const char *path);
 int reference_png(const char *path,u32 w,u32 h);
@@ -118,7 +117,6 @@ int port_main(int argc,char **argv) {
         const char *a=argv[i],*v=argv[i+1];
         if (!strcmp(a,"--recover-sm64-v1")) { recover_v1=1; continue; }
         if (!strcmp(a,"--present") && v) {
-            interpolate=strcmp(v,"off")!=0 && strcmp(v,"tick")!=0;
             i++;
             continue;
         }
@@ -221,7 +219,6 @@ int port_main(int argc,char **argv) {
         }
         int timed=m.vi>=measure;
         if (timed) measure_start();
-        gbi_finish();
         if (!g_gfx.headless) gfx_pump();
         u32 pads[4],connected=read_pads(pads);
         for (int j=0;j<ninputs;j++)

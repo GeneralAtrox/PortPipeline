@@ -2,13 +2,18 @@
  * polygons. The stencil holds three bits per pixel:
  *   0x80  the visible polygon has the PCW shadow bit (written by the opaque and punch-through draws, pvr_states.c);
  *   0x02  parity: each volume face in front of the visible surface flips it, so a closed volume leaves it set on the
- *         surface pixels it encloses (volume instruction 0, the volume's triangles);
+ *         surface pixels it encloses (volume instruction 0, the volume's triangles). An open volume's triangles set
+ *         it instead (see below);
  *   0x01  inside: at a volume's last triangles (instruction 1, inclusion), the pixels with the parity set join the
  *         ones earlier volumes enclosed, and the parity is cleared for the next volume.
  * Last, the pixels with 0x80 and 0x01 are scaled by the cheap shadow intensity (FPU_SHAD_SCALE, kmSetCheapShadowMode)
  * and the volume bits are cleared. The scale comes before fog, as the PowerVR shades: the pass's shadow-bit opaque and
  * punch-through batches are drawn again over those pixels (draw_receivers) with their colour scaled before the colour
  * clamp and fog. Scaling the finished colour darkened the fog as well (Speed Devils' fogged road under the cars).
+ * Open volumes: triangles whose header closes a volume (instruction 1 or 2) without the PCW volume bit, which marks the
+ * last polygon of a closed one, are each a volume of their own. The pixels behind any of them are inside, so their union
+ * counts, not their parity (Soulcalibur's fighters: the front faces of a body flattened on the floor, all instruction 1;
+ * by parity two limbs over each other light the floor again).
  * Exclusion volumes (instruction 2) and the two-parameter mode are to-dos. The same scheme as Flycast's renderers
  * (reference only).
  * Translucent modifier volumes act on the autosort pass's fragments instead (pvr_oit.hlsl ps_volume, ps_merge): the
@@ -24,7 +29,6 @@
 #include "pvr_tvolume.h"
 #include "pvr_tmerge.h"
 
-#define ISP_VOLUME_SHIFT 29
 #define VOLUME_INCLUSION 1u
 #define VOLUME_EXCLUSION 2u
 #define STENCIL_SHADOW 0x80u
@@ -32,7 +36,7 @@
 #define STENCIL_INSIDE 0x01u
 #define STENCIL_VOLUME (STENCIL_PARITY | STENCIL_INSIDE)
 
-enum { MV_PARITY, MV_INCLUDE, MV_DROP, MV_SHADE, MV_DBG_FLAG, MV_DBG_VOL, MV_RECEIVER, MV_STATES };
+enum { MV_PARITY, MV_UNION, MV_INCLUDE, MV_DROP, MV_SHADE, MV_DBG_FLAG, MV_DBG_VOL, MV_RECEIVER, MV_STATES };
 
 static ID3D11DepthStencilState *g_mv[MV_STATES];
 static ID3D11BlendState *g_no_color, *g_shade;
@@ -101,9 +105,12 @@ static int ready(void)
     ID3D11Device *dev = g_gfx.dev;
     if (g_ready || g_broken) return g_ready;
     u64 hitch = hitch_begin();
-    /* parity: flip on each face in front of the surface; include: (value & 3) >= 1 becomes 1, the rest 0; drop: the
-     * parity cleared (an exclusion volume, not applied); shade: 0x81 exactly, and the volume bits cleared everywhere */
+    /* parity: flip on each face in front of the surface; union: set there (an open volume); include: (value & 3)
+     * >= 1 becomes 1, the rest 0; drop: the parity cleared (an exclusion volume, not applied); shade: 0x81 exactly, and
+     * the volume bits cleared everywhere */
     g_ready = stencil_state(MV_PARITY, TRUE, 0, STENCIL_PARITY, D3D11_COMPARISON_ALWAYS, D3D11_STENCIL_OP_INVERT,
+                            D3D11_STENCIL_OP_KEEP) &&
+              stencil_state(MV_UNION, TRUE, 0, STENCIL_PARITY, D3D11_COMPARISON_ALWAYS, D3D11_STENCIL_OP_REPLACE,
                             D3D11_STENCIL_OP_KEEP) &&
               stencil_state(MV_INCLUDE, FALSE, STENCIL_VOLUME, STENCIL_VOLUME, D3D11_COMPARISON_LESS_EQUAL,
                             D3D11_STENCIL_OP_REPLACE, D3D11_STENCIL_OP_ZERO) &&
@@ -155,7 +162,7 @@ static void draw_receivers(const PvrScene *s, u32 pass, ID3D11Buffer *frame_cons
     ID3D11DeviceContext *cx = g_gfx.ctx;
     ID3D11DeviceContext_PSSetShader(cx, g_receiver, NULL, 0);
     ID3D11DeviceContext_PSSetConstantBuffers(cx, 0, 1, &frame_consts);
-    ID3D11DeviceContext_OMSetBlendState(cx, pvr_blend_state(PVRX_LIST_OPAQUE, 0u), NULL, 0xffffffffu);
+    ID3D11DeviceContext_OMSetBlendState(cx, pvr_alpha_state(PVRX_LIST_OPAQUE, 0u), NULL, 0xffffffffu);
     ID3D11DeviceContext_OMSetDepthStencilState(cx, g_mv[MV_RECEIVER], STENCIL_SHADOW | STENCIL_INSIDE);
     for (u32 l = 0; l < 2u; l++)
         for (u32 i = s->range[pass][lists[l]][0]; i < s->range[pass][lists[l]][1]; i++) {
@@ -214,17 +221,17 @@ void pvr_modvol_draw(const PvrScene *s, u32 pass, ID3D11Buffer *frame_consts)
     D3D11_RECT all = {0, 0, (LONG)g_gfx.draw_w, (LONG)g_gfx.draw_h};
     u32 base = r[0];
     int debug;
-    if (g_pvr_drawn->shadow < 0) {
+    if (g_pvr.shadow < 0) {
         pvr_todo("pvr: modifier volumes with two-parameter polygons (cheap shadow off)");
         return;
     }
     if (!ready()) return;
-    pvr_seen("modifier volumes: cheap shadow, intensity %d/256", g_pvr_drawn->shadow);
+    pvr_seen("modifier volumes: cheap shadow, intensity %d/256", g_pvr.shadow);
     ID3D11DeviceContext_PSSetShader(cx, NULL, NULL, 0);
     ID3D11DeviceContext_OMSetBlendState(cx, g_no_color, NULL, 0xffffffffu);
     for (u32 i = r[0]; i < r[1]; i++) {
         u32 mode = (s->batch[i].isp >> ISP_VOLUME_SHIFT) & 7u;
-        draw_batches(s, i, i + 1u, MV_PARITY, 0);
+        draw_batches(s, i, i + 1u, s->batch[i].flags & PVR_BF_OPENVOL ? MV_UNION : MV_PARITY, STENCIL_PARITY);
         if (mode != VOLUME_INCLUSION && mode != VOLUME_EXCLUSION) continue;
         if (mode == VOLUME_EXCLUSION) pvr_todo("pvr: exclusion modifier volumes");
         draw_batches(s, base, i + 1u, mode == VOLUME_INCLUSION ? MV_INCLUDE : MV_DROP, STENCIL_INSIDE);
@@ -273,7 +280,7 @@ void pvr_modvol_trans_draw(const PvrScene *s, u32 pass)
     ID3D11DeviceContext *cx = g_gfx.ctx;
     const u32 *r = s->range[pass][PVRX_LIST_TRANS_MOD];
     u32 base = r[0];
-    if (g_pvr_drawn->shadow < 0) {
+    if (g_pvr.shadow < 0) {
         pvr_todo("pvr: translucent modifier volumes with two-parameter polygons (cheap shadow off)");
         return;
     }
@@ -282,14 +289,16 @@ void pvr_modvol_trans_draw(const PvrScene *s, u32 pass)
     ID3D11DeviceContext_OMSetDepthStencilState(cx, g_tnone, 0);
     for (u32 i = r[0]; i < r[1]; i++) {
         u32 mode = (s->batch[i].isp >> ISP_VOLUME_SHIFT) & 7u;
+        /* an exclusion volume is not applied: an open one's faces are left out, since they would not flip back */
+        u32 end = mode == VOLUME_EXCLUSION && (s->batch[i].flags & PVR_BF_OPENVOL) ? i : i + 1u;
         ID3D11DeviceContext_PSSetShader(cx, g_tvolume, NULL, 0);
-        draw_range(s, i, i + 1u);
+        draw_range(s, i, end);
         if (mode != VOLUME_INCLUSION && mode != VOLUME_EXCLUSION) continue;
-        if (mode == VOLUME_EXCLUSION) /* not applied: its faces again flip each parity back */
+        if (mode == VOLUME_EXCLUSION) /* its faces again flip each parity back */
             pvr_todo("pvr: exclusion modifier volumes");
         else
             ID3D11DeviceContext_PSSetShader(cx, g_tmerge, NULL, 0);
-        draw_range(s, base, i + 1u);
+        draw_range(s, base, end);
         base = i + 1u;
     }
 }

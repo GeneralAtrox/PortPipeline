@@ -86,19 +86,20 @@ set(PORT_C_BASE /fp:strict /arch:SSE2 /W4 /WX)
 set(PORT_C_FLAGS ${PORT_C_BASE} /O1)
 # The kit's own C (runtime, renderer, SDK modules, tx_rt.c) is not judged: it gets /O2 (same /fp:strict arithmetic, so the
 # same floating-point results), while the readable C, the translator C, the game's own sources and the generated glue
-# keep the judge's /O1 exactly. PORT_KIT_O2=OFF puts the kit back on /O1.
-option(PORT_KIT_O2 "compile the kit's own C at /O2 (the judged and generated C stay at the judge's /O1)" ON)
+# take PORT_GAME_O2's. PORT_KIT_O2=OFF puts the kit back on /O1.
+option(PORT_KIT_O2 "compile the kit's own C at /O2" ON)
 set(PORT_KIT_OPT /O1)
 if(PORT_KIT_O2)
   set(PORT_KIT_OPT /O2)
 endif()
-# PORT_GAME_O2: the game's own C (readable, translator, game sources, generated glue) at /O2 too. Off by default: it is not
-# the judge's flag, so a game turns it on (game.json game_o2) only with a whole-replay proof that its frames and audio
-# are identical (docs/RUNTIME_TARGET.md, "What native code must match"). /fp:strict stays.
-option(PORT_GAME_O2 "compile the game's readable and translator C at /O2 instead of the judge's /O1" OFF)
+# PORT_GAME_O2: the game's own C (readable, translator, game sources with native_c, generated glue, overlays) at /O2 too, on
+# by default. /fp:strict and /arch:SSE2 stay, so the arithmetic is the judge's; /GS- drops the stack cookies the game's
+# own code never had. OFF (game.json game_o2 false, build.py --no-game-o2) is the judge's /O1, one unit per function: the
+# build to compare with.
+option(PORT_GAME_O2 "compile the game's C at /O2 (OFF: the judge's /O1)" ON)
 set(PORT_GAME_OPT /O1)
 if(PORT_GAME_O2)
-  set(PORT_GAME_OPT /O2)
+  set(PORT_GAME_OPT /O2 /Oi /GS-)
 endif()
 # A checked build (tools/build.py --checked, its own build folder): no optimisation and run-time stack checks, which
 # stop the run naming a local that a callee wrote past (an undersized stack buffer).
@@ -162,7 +163,7 @@ set_property(TARGET readable PROPERTY C_STANDARD 11)
 
 # Nativised translator C (port/native.cmake: the checks, PORT_TX_ALL): natc compiles each copy at the level its judge
 # ran at (PORT_NATIVE_OPT from native_files.cmake). With the o2 transform (the user, 2026-11-24: "Yes full optimization")
-# that is /O2 with whole-program optimisation (/GL, linked /LTCG); the judged files stay at /O1. A checked or ASan build
+# that is /O2 with whole-program optimisation (/GL, linked /LTCG); the judged files take PORT_GAME_OPT. A checked or ASan build
 # takes the game's flags (/Od /RTC1 when checked).
 include("${CMAKE_CURRENT_SOURCE_DIR}/native.cmake")
 if(PORT_TX_NATIVE)
@@ -173,7 +174,7 @@ if(PORT_TX_NATIVE)
   if(PORT_CHECKED OR PORT_ASAN)
     target_compile_options(natc PRIVATE ${PORT_C_BASE} ${PORT_GAME_OPT} /TC)
   elseif(PORT_NATIVE_O2)
-    target_compile_options(natc PRIVATE ${PORT_C_BASE} /O2 /GL /TC)
+    target_compile_options(natc PRIVATE ${PORT_C_BASE} /O2 /Oi /GS- /GL /TC)
     set_property(TARGET natc APPEND PROPERTY STATIC_LIBRARY_OPTIONS /LTCG)
   else()
     target_compile_options(natc PRIVATE ${PORT_C_BASE} ${PORT_NATIVE_OPT} /TC)
@@ -184,6 +185,10 @@ endif()
 # Translator C (tools/tx_port.py, game.json "translator_c"): each judged translator file, compiled byte for byte inside
 # its glue (tx_ADDR.c) against the judge's own tc_rt.h, with the readable C's flags; runtime/tx/tx_rt.c and tc_call's
 # glue join the executable. Without it the build is as before.
+# PORT_TX_SHARD: 80 functions to a unit (port/tx_shards.cmake), at /O2 only: an /O1, a checked and an ASan build keep a unit
+# per function.
+option(PORT_TX_SHARD "compile the translator C 80 functions to a unit" ON)
+include("${CMAKE_CURRENT_SOURCE_DIR}/tx_shards.cmake")
 # PORT_TX_OBJECTS (build.py --tx-objects): txc an OBJECT library, its objects linked straight into port.exe, so a
 # one-function change re-archives no txc.lib (5.2 s PenPen, 9.7 s Power Stone 2). The same objects, the same flags.
 option(PORT_TX_OBJECTS "translator C linked into port.exe as objects, not through the txc.lib archive" OFF)
@@ -207,6 +212,7 @@ if(PORT_TX AND PORT_TX_SLOW_FIRST AND EXISTS "${PORT_TX_SLOW_LIST}")
     list(PREPEND PORT_TX ${_front})
   endif()
 endif()
+include("${CMAKE_CURRENT_SOURCE_DIR}/guest_compiler.cmake") # PORT_GUEST_COMPILER: cl, or clang-cl's objects in PORT_TX
 if(PORT_TX AND PORT_TX_OBJECTS)
   add_library(txc OBJECT ${PORT_TX})
 elseif(PORT_TX)
@@ -219,7 +225,7 @@ if(PORT_TX)
   target_compile_definitions(txc PRIVATE "PORT_TC_RT_H=\"${PORT_TC_RT}/tc_rt.h\"")
   target_compile_options(txc PRIVATE "/FI${CMAKE_CURRENT_SOURCE_DIR}/runtime/tx/tc_rt_inline.h")
   target_compile_options(txc PRIVATE ${PORT_C_BASE} ${PORT_GAME_OPT} /TC /wd4702)  # generated C: unreachable code after a no-return call is no fault
-  set_property(TARGET txc PROPERTY C_STANDARD 11)
+  set_target_properties(txc PROPERTIES C_STANDARD 11 LINKER_LANGUAGE C) # the language: clang-cl's objects name none
 endif()
 if(PORT_TX_ALL)  # the translated build, also when every wrapper went to natc (PORT_TX empty)
   set(PORT_TX_RUNTIME runtime/tx/tx_rt.c runtime/tx/tx_spin.c runtime/tx/tx_jmp.c ${PORT_TX_CALLS})
@@ -229,7 +235,7 @@ endif()
 find_program(PORT_FXC fxc REQUIRED)
 find_package(Python3 REQUIRED COMPONENTS Interpreter)
 set(PORT_SHADERS "${CMAKE_CURRENT_BINARY_DIR}/shaders")
-set(PORT_SHADER_HEADERS "${PORT_SHADERS}/pvr_vs.h" "${PORT_SHADERS}/pvr_blend_vs.h" "${PORT_SHADERS}/pvr_ps.h" "${PORT_SHADERS}/pvr_gather.h"
+set(PORT_SHADER_HEADERS "${PORT_SHADERS}/pvr_vs.h" "${PORT_SHADERS}/pvr_ps.h" "${PORT_SHADERS}/pvr_gather.h"
     "${PORT_SHADERS}/pvr_pick_ps.h" "${PORT_SHADERS}/pvr_chan_ps.h"
     "${PORT_SHADERS}/pvr_full.h" "${PORT_SHADERS}/pvr_resolve.h" "${PORT_SHADERS}/pvr_shadow.h" "${PORT_SHADERS}/pvr_receiver.h"
     "${PORT_SHADERS}/pvr_tvolume.h" "${PORT_SHADERS}/pvr_tmerge.h" "${PORT_SHADERS}/gfx_movie_ps.h"
@@ -238,8 +244,6 @@ add_custom_command(OUTPUT ${PORT_SHADER_HEADERS}
   COMMAND ${CMAKE_COMMAND} -E make_directory "${PORT_SHADERS}"
   COMMAND "${Python3_EXECUTABLE}" "${CMAKE_CURRENT_SOURCE_DIR}/pvr/tools/pick_prelude.py" "${PORT_SHADERS}/scrub_pick_prelude.hlsli"
   COMMAND ${PORT_FXC} /nologo /O3 /WX /T vs_5_0 /E vs_main /Vn g_pvr_vs /Fh "${PORT_SHADERS}/pvr_vs.h"
-          "${CMAKE_CURRENT_SOURCE_DIR}/pvr/pvr.hlsl"
-  COMMAND ${PORT_FXC} /nologo /O3 /WX /T vs_5_0 /E vs_blend /Vn g_pvr_blend_vs /Fh "${PORT_SHADERS}/pvr_blend_vs.h"
           "${CMAKE_CURRENT_SOURCE_DIR}/pvr/pvr.hlsl"
   COMMAND ${PORT_FXC} /nologo /O3 /WX /T ps_5_0 /E ps_main /Vn g_pvr_ps /Fh "${PORT_SHADERS}/pvr_ps.h"
           "${CMAKE_CURRENT_SOURCE_DIR}/pvr/pvr.hlsl"

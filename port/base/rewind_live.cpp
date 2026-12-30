@@ -7,6 +7,7 @@
 #include "third_party/imgui/imgui.h"
 #include "third_party/imgui/imgui_impl_dx11.h"
 #include "third_party/imgui/imgui_impl_sdl3.h"
+#include "input_imgui.hpp"
 #include "rewind_view.hpp"
 #include "present.h"
 #include "frame_diag.h"
@@ -51,6 +52,7 @@ extern "C" void rewind_live_close()
 extern "C" void rewind_live_open()
 {
     if (history) { rewind_live_close(); return; }
+    if (g_gfx.swap) frame_diag_flush(); // open on the newest shown frame
     if (!host::window() || !g_gfx.swap || !frame_history_count()) {
         port_log("scrub: no frame history to show yet\n");
         host_notice("No frame history yet");
@@ -76,6 +78,7 @@ extern "C" void rewind_live_open()
         port_log("scrub: online history overlay unavailable\n");
         return;
     }
+    ImGui_ImplSDL3_SetGamepadMode(ImGui_ImplSDL3_GamepadMode_Manual);
     controls::release();
     input_kbm_menu_open(1);
     frame_history_hold(1);
@@ -107,6 +110,7 @@ extern "C" void rewind_live_update()
         HistoryContext context;
         ImGui_ImplDX11_NewFrame();
         ImGui_ImplSDL3_NewFrame();
+        input_imgui_pad();
         ImGui::NewFrame();
         open = view.draw(true);
         ImGui::Render();

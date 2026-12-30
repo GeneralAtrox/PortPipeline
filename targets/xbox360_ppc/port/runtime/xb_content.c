@@ -1,6 +1,7 @@
 /* The console's saved content on the host's file system. A content package is a folder under XB_SAVE_DIR (else "save" beside the
  * program), named by its XCONTENT_DATA's file name and holding that record in a file of its own so a list can give it back. While a
  * package is open its root name ("SAVEDRIVE") is a drive for xb_file.c's paths. */
+#include "save_trace.h"
 #include <windows.h>
 #include <stdlib.h>
 #include <string.h>
@@ -91,6 +92,24 @@ int xb_content_path(const char *name, char *out, unsigned room)
     return found;
 }
 
+/* Strip the machine-specific save root, retaining the package and member. */
+const char *xb_trace_member(const char *path)
+{
+    const char *result = strrchr(path, '\\');
+    result = result ? result + 1 : path;
+    AcquireSRWLockShared(&s_lock);
+    for (unsigned i = 0; i < 8; i++) {
+        const char *dir = s_mounts[i].dir;
+        size_t n = strlen(dir);
+        if (n && !_strnicmp(dir, path, n) && (path[n] == '\\' || path[n] == '/')) {
+            result = path + (strrchr(dir, '\\') + 1 - dir);
+            break;
+        }
+    }
+    ReleaseSRWLockShared(&s_lock);
+    return result;
+}
+
 static void mount(const char *root, const char *dir)
 {
     unsigned i, free_at = 8;
@@ -171,53 +190,74 @@ static int next_package(u32 out)
     }
 }
 
-#ifdef XB_CONTENT_FREE_BYTES
-/* Renegade Ops stores a title-specific binary record (82446088) for user 0.
- * Keep it separate from content packages and never consume guest path text. */
-static u32 profile_blob(u32 entry, int write)
+/* Local title settings use up to 32 XUSER_PROFILE_SETTING records, as in
+ * XamUserReadProfileSettings. Each binary title slot holds up to 1000 bytes. */
+typedef struct { u32 key, data, length; } ProfileSlot;
+
+static int profile_record(u32 entry, ProfileSlot *slot, int write)
 {
-    char path[512];
-    DWORD n = 0;
-    u32 key = rd32(entry + 16), p = rd32(entry + 36), len = rd32(entry + 32);
-    if (key < 0x63e83ffdu || key > 0x63e83fffu || !p || len > 1000) return ERROR_INVALID_PARAMETER;
+    slot->key = rd32(entry + 16);
+    slot->data = rd32(entry + 36);
+    slot->length = rd32(entry + 32);
+    return slot->key >= 0x63e83ffdu && slot->key <= 0x63e83fffu && rd8(entry + 24) == 6 &&
+           slot->data && slot->length <= 1000 && xb_mem_readable(slot->data, write ? slot->length : 1000);
+}
+
+static u32 profile_blob(const ProfileSlot *slot, u32 read_entry)
+{
+    char path[512], leaf[32];
+    DWORD n = 0, status = 0;
+    u32 key = slot->key, p = slot->data, len = slot->length;
+    int write = !read_entry;
     xb_save_dir(path, sizeof path);
-    char leaf[32];
     sprintf_s(leaf, sizeof leaf, "\\profile-%08x.bin", key);
     if (strcat_s(path, sizeof path, leaf)) return ERROR_INVALID_NAME;
     HANDLE h = port_create_file(path, write ? GENERIC_WRITE : GENERIC_READ, FILE_SHARE_READ, NULL,
                               write ? CREATE_ALWAYS : OPEN_EXISTING, FILE_ATTRIBUTE_NORMAL, NULL);
     if (h == INVALID_HANDLE_VALUE) return GetLastError();
-    DWORD status = 0;
-    BOOL ok_read;
     if (write) {
         if (!WriteFile(h, tc_base + p, len, &n, NULL) || n != len) status = ERROR_WRITE_FAULT;
-    } else if (xb_mem_host_write(p, 1000, 1), ok_read = ReadFile(h, tc_base + p, 1000, &n, NULL), xb_mem_host_write(p, 1000, 0), ok_read) {
-        wr32(entry, 2);
-        wr32(entry + 32, n);
+    } else {
+        xb_mem_host_write(p, 1000, 1);
+        if (ReadFile(h, tc_base + p, 1000, &n, NULL)) {
+            wr32(read_entry, 2);
+            wr32(read_entry + 32, n);
+        }
+        xb_mem_host_write(p, 1000, 0);
     }
     CloseHandle(h);
     return status;
 }
-#endif
+
+static u32 write_profile(const TcArgs *a)
+{
+    ProfileSlot slots[32];
+    u32 count = (u32)a->r[2], entries = (u32)a->r[3], ov = (u32)a->r[4], status = 0;
+    if (ov && !xb_mem_readable(ov, 28)) return ERROR_INVALID_PARAMETER;
+    if (ov && rd32(ov + 16)) return ERROR_NOT_SUPPORTED; /* No completion routine queue. */
+    if ((u32)a->r[0] || (u32)a->r[1] || !count || count > _countof(slots) || !entries || !xb_mem_readable(entries, count * 40))
+        status = ERROR_INVALID_PARAMETER;
+    /* Validate the entire request before truncating any existing profile file. */
+    for (u32 i = 0; !status && i < count; ++i)
+        if (!profile_record(entries + 40 * i, &slots[i], 1)) status = ERROR_INVALID_PARAMETER;
+    for (u32 i = 0; !status && i < count; ++i)
+        status = profile_blob(&slots[i], 0);
+    return xb_overlapped_finish(ov, status, 0);
+}
+
+/* Called after XAM has sized and initialized the local user's output records. */
+void xb_profile_load(u32 entry)
+{
+    ProfileSlot slot;
+    if (profile_record(entry, &slot, 0)) (void)profile_blob(&slot, entry);
+}
 
 int xb_content_import(unsigned ord, const TcArgs *a, u64 *r3)
 {
     switch (ord) {
-#ifdef XB_CONTENT_FREE_BYTES
-    case 537: {
-        u32 buf = (u32)a->r[7];
-        if (!buf || a->r[0] || a->r[1]) return 0;
-        for (u32 i = 0; i < (u32)a->r[4]; ++i)
-            (void)profile_blob(buf + 8 + 40 * i, 0);
+    case 538: /* XamUserWriteProfileSettings(title, user, count, entries, overlapped) */
+        *r3 = write_profile(a);
         return 1;
-    }
-    case 538: {
-        if (a->r[0] || a->r[1] || a->r[2] != 1) return 0;
-        u32 status = profile_blob((u32)a->r[3], 1);
-        *r3 = xb_overlapped_finish((u32)a->r[4], status, 0);
-        return 1;
-    }
-#endif
     case 600:     /* XamContentCreate takes the overlapped in r9, without cache or size arguments (Full Auto, 82337c10). */
     case 601: {   /* XamContentCreateEx adds cache size and content size before the overlapped on the stack.
                    * The flag low bits: 1 create new, 2 create always, 3 open existing, 4 open always, 5 truncate. Disposition 2 made, 1 opened. */
@@ -240,6 +280,12 @@ int xb_content_import(unsigned ord, const TcArgs *a, u64 *r3)
             }
             if (!exists || how == 2 || how == 5) write_record(dir, (u32)a->r[2]);
             mount(root, dir);
+            if (port_save_trace) {
+                char alias[6 * sizeof root + 1];
+                save_trace_quote(alias, root, sizeof root);
+                SAVE_TRACE("xbox360", "mount", strrchr(dir, '\\') + 1, 42, (u32)a->r[2], 0, CONTENT_DATA_SIZE,
+                           "\"alias\":\"%s\",\"type\":%u,\"disposition\":%u", alias, rd32((u32)a->r[2] + 4), disposition);
+            }
             if ((u32)a->r[4]) wr32((u32)a->r[4], disposition);
             if ((u32)a->r[5]) wr32((u32)a->r[5], 0);
         }

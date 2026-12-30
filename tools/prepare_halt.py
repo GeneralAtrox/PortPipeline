@@ -27,6 +27,8 @@ pass be recorded as done; this names every run-wide cause in one place and stops
 import pathlib
 import re
 
+import tool_fault
+
 NOT_OWN = ("StartError", "not tried", "JudgeChanged")
 BROKE = "the prepare step broke after"
 MASS_SHARE = 0.5  # given up as "error" for more than this share of the scope: not the functions, the run
@@ -167,6 +169,9 @@ def stage_problem(tail, summary):
     line = next((ln for ln in tail if BROKE in ln), None)
     if line:
         return "translate stopped: " + line[line.index(BROKE):].strip()
+    line = next((ln for ln in tail if tool_fault.STOPPED in ln), None)
+    if line:
+        return "translate " + line[line.index(tool_fault.STOPPED):].strip()
     scope = int((summary or {}).get("scope") or 0)
     err = int(((summary or {}).get("prepare_given_up") or {}).get("error") or 0)
     if scope and err > scope * MASS_SHARE:

@@ -26,13 +26,11 @@ const PortMenuItem *sat_logos_menu(void); /* sat_logos.c */
 #include "sat_display.h"
 #include "lockstep_vb.h"
 
-#define SAT_CONSOLE_FLAGS (PORT_CONSOLE_FPSCAP | PORT_CONSOLE_ONLINE | PORT_CONSOLE_SPEED | PORT_CONSOLE_FCAP | PORT_CONSOLE_STEP_LITE) /* online play (sat_net.c): the Online menu */
-const PortConsole port_console = {"saturn", "Saturn", SAT_GAME_NAME, "saturn kit 1", 320u, 224u, SAT_FRAME_HZ, SAT_CONSOLE_FLAGS};
+#include "sat_identity.h"
 
 /* ---- run state ---- */
 u32 port_vblank_count(void) { return sat_vblank_count(); }
 
-int port_extra_drawing(void) { return sat_inb_drawing(); } /* in-between frames: sat_inb.c */
 
 /* ---- the scene dump: the SH-2's memory is big-endian, so a scalar is handed over byte-reversed (the dump reads host
  * order). A field of 2, 4 or 8 bytes is a number; a longer one is a string or a block and is read as it lies. ---- */
@@ -209,15 +207,12 @@ static const char *const k_shadow_labels[] = {"&Under what stands on them", "In 
 static const char *const k_shadow_values[] = {"under", "original"};
 static int shadows_get(void) { return sat_v1_ground_shadows > 0 ? 0 : 1; }
 static void shadows_set(int choice) { sat_v1_ground_shadows = choice == 0; }
-static int inb_get(void) { return sat_inb_on > 0; }
-static void inb_set(int on) { sat_inb_on = on != 0; } /* applied at the next vertical blank (sat_inb.c) */
 
 static const char *const k_v1s_labels[] = {"&Original (as on the Saturn)", "&2x", "&4x", "&Screen (the window's)"};
 static const char *const k_v1s_values[] = {"1", "2", "4", "screen"};
 
 static const PortMenuItem k_menu[] = {
     {"Display", "Fast &disc loads (from the next start)", PORT_MENU_CHECK, "cd-fast-loads", fast_get, fast_set, NULL, NULL, 0, alone},
-    {"Display", "&In-between frames", PORT_MENU_CHECK, "in-between", inb_get, inb_set, NULL, NULL, 0, NULL},
     {"Display", "&Shadows", PORT_MENU_CHOICE, "ground-shadows", shadows_get, shadows_set, k_shadow_labels, k_shadow_values, 2, NULL},
     {"Display", "Native mo&vie player (from the next start)", PORT_MENU_CHECK, "movie-native", sat_movie_get, sat_movie_set, NULL, NULL, 0, alone},
     {"Display", "VDP1 &resolution", PORT_MENU_CHOICE, "vdp1-scale", sat_v1g_scale_get, sat_v1g_scale_set, k_v1s_labels, k_v1s_values, 4, sat_v1g_on},
@@ -238,18 +233,17 @@ const PortMenuItem *console_menu_extra(unsigned *count)
     unsigned n = 0;
     sat_display_menu(menu, &n);
     if (SAT_G(addon_defaults)) { /* the registry owns the legacy switches */
-        if (sat_v1g_wanted()) menu[n++] = k_menu[4];
+        if (sat_v1g_wanted()) menu[n++] = k_menu[3];
         *count = n;
         return menu;
     }
     menu[n++] = k_menu[0];
-    menu[n++] = k_menu[1];
-    if (sat_v1g_wanted()) menu[n++] = k_menu[4]; /* --vdp1 gpu (sat_v1g.c) */
+    if (sat_v1g_wanted()) menu[n++] = k_menu[3]; /* --vdp1 gpu (sat_v1g.c) */
 #ifdef SAT_GROUND_SHADOW_PMOD
-    menu[n++] = k_menu[2];
+    menu[n++] = k_menu[1];
 #endif
 #ifdef SAT_MOVIE_FN
-    menu[n++] = k_menu[3];
+    menu[n++] = k_menu[2];
 #endif
     if (sat_logos_menu()) menu[n++] = *sat_logos_menu(); /* Game > Skip the opening logos (sat_logos.c) */
     if (sat_level_menu()) menu[n++] = *sat_level_menu(); /* Game > Edited arena, greyed online (sat_level.c) */
@@ -275,7 +269,6 @@ int console_widens(void) { return sat_display.enabled; }
 #else
 int console_widens(void) { return sat_display.enabled && sat_game_wide_set(); } /* the game's own code picks its wide pictures (sat_hooks.h wide) */
 #endif
-int extra_interp(void) { return sat_inb_live(); }
 void extra_set_fps(unsigned fps) { cpu_present_set_fps(fps); } /* the menu's cap: the showing thread's rate */
 unsigned extra_fps(void) { return cpu_present_fps(); }
 

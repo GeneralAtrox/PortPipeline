@@ -119,6 +119,15 @@ const AdxInfo *media_talk_info(const MediaTalk *t);
 u32 media_talk_pos(const MediaTalk *t);   /* samples played */
 u32 media_talk_loops(const MediaTalk *t); /* loops taken */
 
+/* In-process only. Keep the same array and objects across restores, even
+ * when the active count shrinks. Save only between completed loads.
+ * Restore resets later objects and returns the saved count (NULL means zero). */
+typedef struct MediaTalkBank MediaTalkBank;
+MediaTalkBank *media_talk_save(MediaTalk *const *talks, u32 count);
+u32 media_talk_restore(MediaTalk *const *talks, u32 count, const MediaTalkBank *bank);
+void media_talk_release(MediaTalkBank *bank);
+u32 media_talk_saved_bytes(void); /* includes shared encoded files once */
+
 /* movie.c: a Sofdec movie (read whole into host memory) shown and heard; states as a talk's */
 typedef struct MediaMovie MediaMovie;
 MediaMovie *media_movie_new(void);

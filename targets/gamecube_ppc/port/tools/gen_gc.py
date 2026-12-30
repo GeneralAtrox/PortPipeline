@@ -12,6 +12,7 @@ PORT_DIR is the game's port folder (outside PortPipeline): game.json {"id", "nam
 gen/fn_ADDR.c (port form + thunk gx_ADDR), gen/tables.c, obj/, gc_run.exe, run.log (+ .stop, .touched), port.json.
 Roles: a function whose body is one of the SDK's time-base shapes (gc_port_form.time_role) and every entry into the cut
 MusyX range from outside it (the snd*/syn* boundary) is answered by the host (runtime/gc_os.c, gc_snd.c), not translated.
+PORT_DIR/native_c/manifest.json, if there is one, puts the game's own C in the place of functions (gc_native_c.py).
 
 Nearest existing: targets/xbox360_ppc/port/tools/gen_xbox.py - the Xbox 360 kit's demand loop, which reads an XEX image,
 the Xenon translator's port form and Direct3D library boundaries; this one drives the GameCube translator (whose judge
@@ -49,15 +50,17 @@ def _own_project():
 _own_project()
 import gc_port_form as pf  # noqa: E402
 import gc_nativise  # noqa: E402
+import gc_typed_calls  # noqa: E402
+import gc_native_c  # noqa: E402
 
 BASE = REPO / "port" / "base"
 RUNTIME = KIT / "runtime"
 KIT_RUNTIME = ["gc_state.c", "gc_rewind.c", "gc_rewind_gpu.c", "gc_rewind_proof.c",
-               "gc_mem.c", "gc_mem_pages.c", "gc_call.c", "gc_hook.c", "gc_gx_display.c", "gc_rel.c", "gc_irq.c", "gc_thread.c", "gc_hw.c", "gc_vi.c", "gc_dvd.c", "gc_exi.c", "gc_card.c", "gc_si.c", "gc_dsp.c", "gc_dsp_zelda.c",
+               "gc_mem.c", "gc_mem_pages.c", "gc_call.c", "gc_hook.c", "gc_gx_display.c", "gc_rel.c", "gc_irq.c", "gc_thread.c", "gc_hw.c", "gc_sim.c", "gc_vi.c", "gc_dvd.c", "gc_exi.c", "gc_card.c", "gc_si.c", "gc_dsp.c", "gc_dsp_zelda.c",
                "gc_dsp_zelda_mix.c", "gc_ai.c",
                "gc_musyx_dsp.c", "gc_musyx_stems.c", "gc_os.c",
-               "gc_gx_fifo.c", "gc_gx_state.c", "gc_gx_vtx.c", "gc_gx_xf.c", "gc_gx_tex.c", "gc_gx_texcache.c", "gc_gx_texstore.c", "gc_gx_tev.c",
-               "gc_gx_shader.c", "gc_gx_d3d.c", "gc_gx_submit.c", "gc_gx_pass.c", "gc_gx_interp.c", "gc_gx_pair.c", "gc_gx_blend.c", "gc_gx_present.c", "gc_gx_dlcache.c", "gc_gx_efb.c", "gc_gx_fcap.c", "gc_gx_pack.c", "gc_qa_snapshot.c", "gc_gx_logic.c", "gc_gx_shot.c", "gc_gx_trace.c", "gc_wide_check.c",
+               "gc_gx_fifo.c", "gc_gx_state.c", "gc_gx_vtx.c", "gc_gx_xf.c", "gc_gx_xf_gpu.c", "gc_gx_xf_table.c", "gc_gx_xf_cull.c", "gc_gx_tex.c", "gc_gx_texcache.c", "gc_gx_texstore.c", "gc_gx_tev.c",
+               "gc_gx_shader.c", "gc_gx_d3d.c", "gc_gx_submit.c", "gc_gx_pass.c", "gc_gx_dlcache.c", "gc_gx_efb.c", "gc_gx_fcap.c", "gc_gx_pack.c", "gc_qa_snapshot.c", "gc_gx_logic.c", "gc_gx_shot.c", "gc_gx_trace.c", "gc_wide_check.c",
                "gc_snd.c", "gc_display_options.c", "gc_display_prompt.c", "gc_main.c", "console_gc.c"]
 SHARED_RUNTIME = [GC / "runtime" / "tc_ppc.c"]
 BASE_LIBS = ["user32.lib", "gdi32.lib", "winmm.lib", "kernel32.lib", "shell32.lib", "advapi32.lib", "ole32.lib", "d3d11.lib",
@@ -94,7 +97,10 @@ class Kit:
         self.gj = json.loads((self.game / "game.json").read_text(encoding="utf-8")) if self.game else {}
         self.iso = getattr(a, "iso", None)
         self.variant = a.variant
-        self.nativise = getattr(a, "nativise", None)
+        self.guest_compiler = getattr(a, "guest_compiler", None) or "auto"
+        self.nativise = a.nativise if getattr(a, "nativise", None) is not None else gc_nativise.DEFAULT
+        self.native = gc_native_c.NativeC(self.game, getattr(a, "native_c", None), self.gj.get("id"), self.ws.binary, self.ws)
+        self.native.declared_hooks(self.gj.get("hooks", ()))
         manifest = self.wsdir / "disc" / "link.json"
         self.rels = json.loads(manifest.read_text(encoding="utf-8"))["modules"] if manifest.is_file() else []
 
@@ -212,16 +218,20 @@ class Kit:
                 continue
             fns.append(a)
             srcs[a] = text
+        fns = self.native.place(fns, self.ws.bodies, roles, refused)
         # The table index and static target come from the same ordered list. The generic call path owns roles and RELs.
         direct = {a: i for i, a in enumerate(fns) if a not in roles and 0x80000000 <= a < 0x81800000}
+        typed = gc_typed_calls.prepare(srcs, direct, self.native.functions) if "direct_call" in self.nativise else {}
+        have = {f"fn_{a:08x}.c" for a in fns if a not in self.native.functions}
         for a in fns:
-            text = srcs.pop(a)
+            text = srcs.pop(a, None)
+            if a in self.native.functions:
+                continue
             if self.nativise:
-                text = gc_nativise.apply(text, self.nativise, direct)
+                text = gc_nativise.apply(text, self.nativise, direct, self.native.symbol, typed)
             dst = self.gen / f"fn_{a:08x}.c"
             if not dst.exists() or dst.read_text(encoding="utf-8") != text:
                 dst.write_text(text, encoding="utf-8")
-        have = {f"fn_{a:08x}.c" for a in fns}
         for p in self.gen.glob("fn_*.c"):
             if p.name not in have:
                 p.unlink()
@@ -235,18 +245,23 @@ class Kit:
         info = {"functions": len(self.ws.bodies), "port_form": len(fns), "roles": {f"{a:08x}": r for a, (r, _) in roles.items()},
                 "refused": refused, "entry": f"{ent:08x}", "stack_top": f"{sp:08x}", "musyx": "cut" if cut else "run",
                 "nativise": self.nativise or []}
+        if self.native.functions:
+            info["native_c"] = [f"{a:08x}" for a in sorted(self.native.functions)]
         (self.out / "port.json").write_text(json.dumps(info, indent=1), encoding="utf-8")
+        self.native.mark(self.out)
         print(f"port form: {len(fns)} functions, {len(roles)} host roles, {len(refused)} refused; entry {ent:08x}, "
-              f"stack top {sp:08x}, MusyX {info['musyx']}", flush=True)
+              f"stack top {sp:08x}, MusyX {info['musyx']}" +
+              (f", {len(self.native.functions)} native_c" if self.native.functions else ""), flush=True)
         for k, v in list(refused.items())[:12]:
             print(f"  refused {k}: {v[:120]}")
 
     def write_tables(self, fns, roles, entry, sp, lib):
         out = ['#include "gc_port.h"', ""]
-        out += [f"void gx_{a:08x}(const TcArgs *a, GcRet *o);" for a in fns]
+        name = self.native.symbol
+        out += [f"void {name(a)}(const TcArgs *a, GcRet *o);" for a in fns]
         out += ["", "const GcFn gc_fn_table[] = {"]
         have = set(fns)
-        out += [f"    {{0x{a:08x}u, gx_{a:08x}, {ROLE_IDS[roles[a][0]] if a in roles else 0}, {roles[a][1] if a in roles else 0}u}},"
+        out += [f"    {{0x{a:08x}u, {name(a)}, {ROLE_IDS[roles[a][0]] if a in roles else 0}, {roles[a][1] if a in roles else 0}u}},"
                 for a in fns]
         rest = [(a, r, n) for a, (r, n) in sorted(roles.items()) if a not in have]
         out += [f"    {{0x{a:08x}u, 0, {ROLE_IDS[r]}, {n}u}}," for a, r, n in rest] or ["    {0, 0, 0, 0}"]
@@ -353,8 +368,11 @@ def main():
     ap.add_argument("--game-dir")
     ap.add_argument("--iso")
     ap.add_argument("--jobs", type=int)
+    ap.add_argument("--guest-compiler", choices=("auto", "msvc", "clang-cl"), help="release guest code only (default: auto prefers clang-cl)")
     ap.add_argument("--nativise", type=gc_nativise.parse, metavar="off|PASS[,PASS]",
-                    help="opt-in port-form passes: inline_mem,direct_call (default for port and bringup: off)")
+                    help="port-form passes: inline_mem,direct_call (default: direct_call, disable with off)")
+    ap.add_argument("--native-c", choices=["on", "off"],
+                    help="the functions of PORT_DIR/native_c/manifest.json in place of the translated ones (default: on if it is there)")
     ap.add_argument("--seconds", type=int, default=15)
     ap.add_argument("--shot-frames", help="frames (XFB copies, from 1) to save as OUT/shots/frame_NNNN.png, e.g. 60,120,240")
     ap.add_argument("--input", help="the base's pad script for the run: [Pn.]NAME@FRAME[+N],... (e.g. START@1400+6)")
@@ -366,10 +384,13 @@ def main():
     k = Kit(a)
     if a.cmd in ("translate", "bringup"):
         k.translate(a.jobs or 8)
-    rebuild = a.cmd in ("build", "run") and a.nativise is not None
+    rebuild = a.cmd in ("build", "run") and (a.nativise is not None or a.native_c is not None or
+                                           a.cmd == "build" and k.native.stale(k.out))
+    if rebuild and a.nativise is None and (k.out / "port.json").exists():  # the passes stay as the port form had them
+        k.nativise = tuple(json.loads((k.out / "port.json").read_text(encoding="utf-8")).get("nativise", []))
     if a.cmd in ("port", "bringup") or rebuild:
         k.port()
-    if a.cmd in ("build", "bringup") or rebuild:
+    if a.cmd in ("build", "bringup") or rebuild or (a.cmd == "run" and a.guest_compiler):
         k.build(a.jobs)
     if a.cmd in ("run", "bringup"):
         k.run(a.iso, a.seconds, a.shot_frames, a.input, a.card)

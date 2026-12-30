@@ -290,11 +290,11 @@ static void serve(int finished)
 static void poll_step(void)
 {
     if (!connected) {
-        PortView view = {0}; /* a CPU-drawn console fills no interp field */
+        PortView view = {0};
         console_view(&view);
         lite = (port_console.flags & (PORT_CONSOLE_STATE_REPLAY | PORT_CONSOLE_STEP_LITE)) != 0;
         int clocked = host_fixed_clock() || (lite && (port_console.flags & PORT_CONSOLE_STEP_REAL_CLOCK));
-        if (!view.headless || !clocked || view.interp || session_replaying() ||
+        if (!view.headless || !clocked || session_replaying() ||
             (!lite && !save_state_has_provider()) || (!lite && !(port_console.flags & PORT_CONSOLE_STEP_SAFE)))
             port_exit("step IPC requires headless fixed-clock ticks and native state support", 2);
         SessionCursor now;
@@ -312,7 +312,7 @@ static void poll_step(void)
  * precede the first poll at V, or a route starting at the reported V presses one blank too soon. */
 void qa_step_poll(void)
 {
-    if (channel && !latch_on_blank && !port_extra_drawing()) poll_step();
+    if (channel && !latch_on_blank) poll_step();
 }
 
 /* A lite console's step also ends in the vertical blank that reaches it, frame or not: a game that waits for a held
@@ -320,7 +320,6 @@ void qa_step_poll(void)
  * counted only at presented frames never ended and the client never sent the release. */
 void qa_step_vblank(void)
 {
-    if (port_extra_drawing()) return;
     ticks++;
     if (latch_on_blank) {
         poll_step(); /* host.c has counted V, before Maple DMA and the guest's interrupt handler */

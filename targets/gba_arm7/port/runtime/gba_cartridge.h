@@ -34,6 +34,7 @@ void gba_eeprom_end(Gba *g)
         unsigned v = 0;
         for (unsigned bit = 0; bit < 8; ++bit)
             v = v * 2 + e->bits[2 + width + byte * 8 + bit];
+        SAVE_BYTE("gba", "eeprom", e->offset + byte, g->save[e->offset + byte], v, 0);
         g->save[e->offset + byte] = (uint8_t)v;
     }
     g->save_dirty = 1;

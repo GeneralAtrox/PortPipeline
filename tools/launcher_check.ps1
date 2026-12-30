@@ -18,6 +18,8 @@ param(
     [int]$DumpFrame = 11000
 )
 $G = $Game.TrimEnd('\'); $O = $Out
+# this check's own process and what it started (own_stop.py), never by name or by parent number alone
+function Stop-Own([int]$Id, [datetime]$At) { py -3.12 "$PSScriptRoot\own_stop.py" $Id $At.ToFileTimeUtc() }
 $bat = "$G\Start Game.bat"
 if (-not (Test-Path $bat)) { "no Start Game.bat in $G"; exit 2 }
 New-Item -ItemType Directory -Force $O | Out-Null
@@ -41,21 +43,21 @@ if ($line) {
     if ($exe.Name -ne 'port.exe') { $a += @('--frames', $StopAt) }  # the Saturn exe stops on --frames, not --stop-at
     $p = Start-Process -FilePath $exe.FullName -ArgumentList ($a -join ' ') -WindowStyle Hidden -PassThru -WorkingDirectory $exe.DirectoryName
     "$($exe.Name) pid $($p.Id)"
-    if (-not $p.WaitForExit(150000)) { "timeout"; taskkill /PID $p.Id /T /F | Out-Null }
+    if (-not $p.WaitForExit(150000)) { "timeout"; Stop-Own $p.Id $p.StartTime }
     "seconds $([int]((Get-Date)-$t0).TotalSeconds)"
 } else {
     # stdin from NUL: a "pause" in the bat after a failed run ends at once instead of waiting
     $c = Start-Process -FilePath cmd.exe -ArgumentList "/c `"`"$bat`" $($a -join ' ') <NUL`"" -WindowStyle Hidden -PassThru -WorkingDirectory $G
     "cmd pid $($c.Id)"
     $g = $null
-    while (-not $g -and ((Get-Date) - $t0).TotalSeconds -lt 20) { Start-Sleep -Milliseconds 300; $g = Get-CimInstance Win32_Process -Filter "ParentProcessId=$($c.Id) and Name='game.exe'" }
-    if (-not $g) { $k = Get-CimInstance Win32_Process -Filter "ParentProcessId=$($c.Id)"; foreach ($x in $k) { $g = Get-CimInstance Win32_Process -Filter "ParentProcessId=$($x.ProcessId) and Name='game.exe'"; if ($g) { break } } }
-    if (-not $g) { "no game.exe child"; taskkill /PID $c.Id /T /F | Out-Null; exit 1 }
+    while (-not $g -and ((Get-Date) - $t0).TotalSeconds -lt 20) { Start-Sleep -Milliseconds 300; $g = Get-CimInstance Win32_Process -Filter "ParentProcessId=$($c.Id) and Name='game.exe'" | Where-Object CreationDate -ge $c.StartTime }
+    if (-not $g) { $k = Get-CimInstance Win32_Process -Filter "ParentProcessId=$($c.Id)" | Where-Object CreationDate -ge $c.StartTime; foreach ($x in $k) { $g = Get-CimInstance Win32_Process -Filter "ParentProcessId=$($x.ProcessId) and Name='game.exe'" | Where-Object CreationDate -ge $x.CreationDate; if ($g) { break } } }
+    if (-not $g) { "no game.exe child"; Stop-Own $c.Id $c.StartTime; exit 1 }
     "game.exe pid $($g.ProcessId): $($g.CommandLine.Substring(0,[Math]::Min(200,$g.CommandLine.Length)))"
     $p = Get-Process -Id $g.ProcessId
-    if (-not $p.WaitForExit(150000)) { "timeout"; taskkill /PID $g.ProcessId /T /F | Out-Null }
+    if (-not $p.WaitForExit(150000)) { "timeout"; Stop-Own $g.ProcessId $g.CreationDate }
     "seconds $([int]((Get-Date)-$t0).TotalSeconds)"
-    if (-not $c.WaitForExit(15000)) { "Start Game.bat still running: stopped"; taskkill /PID $c.Id /T /F | Out-Null }
+    if (-not $c.WaitForExit(15000)) { "Start Game.bat still running: stopped"; Stop-Own $c.Id $c.StartTime }
 }
 Select-String -Path "$O\port.log" -Pattern 'headless|mouse:|dragons:|auto-resolve:|markers:|dialogue: Quick|cartridge|exit:|STUB #|crash|dispatch:|usage:' -EA SilentlyContinue | Select -First 10 | % { $_.Line.Substring(0,[Math]::Min(170,$_.Line.Length)) }
 Get-ChildItem $O -Filter *.png | % { $_.Name + ' ' + (Get-FileHash $_.FullName).Hash.Substring(0,10).ToLower() }

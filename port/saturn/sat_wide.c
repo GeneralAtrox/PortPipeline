@@ -18,7 +18,6 @@
  *  ox (sat_vdp1.c): clip rectangles that reach the screen's left or right edge reach the wide edge instead, the erase
  *  that reaches an edge covers the side too (sat_wide_erase), and a CPU write into the guest framebuffer goes into its
  *  twin. After each list the twin's dots ox..ox+511 are copied back, so a game reading its framebuffer sees what it drew.
- *  An in-between frame (sat_inb.c) saves and puts back the twin with the guest one.
  *  VDP2. The composer (sat_vdp2.c) makes Ww = screen + 2 ox dots a line, each at screen x - ox: cell planes and RBG0
  *  carry on past the screen's edge, an NBG bitmap (NBG0/NBG1 in bitmap mode) shows over the screen alone (it is the
  *  game's canvas for the screen: past it the game parks what it is not showing, and a 512-dot bitmap wraps, so Dragon
@@ -44,6 +43,7 @@
 #include "sat_game.h"
 #include "present.h"
 #include "present_cpu.h"
+#include "frame_diag.h"
 #include "sat_gpu.h"
 #include "sat_display.h"
 
@@ -53,7 +53,7 @@ int sat_wide_want; /* the dots each side the window's shape asks for, whether or
 int sat_wide_ox;  /* this vertical blank's: dots added on each side of the screen; 0 the Saturn's picture */
 u32 sat_wide_sw;  /* the screen width they were added to */
 int sat_wide_now; /* the picture being composed: its ox (0 when its mode is not the one widened) */
-static u8 *g_fb[2], *g_save; /* the twins of sat_v1_fb[0] and [1]; an in-between frame's copy of one */
+static u8 *g_fb[2]; /* the twins of sat_v1_fb[0] and [1] */
 static struct { u32 w, sw; } g_recent[4]; /* the last pictures' widths and their screens', for sat_wide_post */
 static unsigned g_nrecent;
 
@@ -78,7 +78,7 @@ void sat_wide_frame(void)
     int ox = 0;
     if (!sat_display.enabled) k = 1.0f;
     if (k > 1.0f && sw <= 352u) {
-        u32 ww = ((u32)ceilf((f32)sw * k) + 1u) & ~1u;
+        u32 ww = ((u32)ceil((double)((f32)sw * k)) + 1u) & ~1u;
         sat_wide_want = (int)(ww - sw) / 2 > OX_MAX ? OX_MAX : (int)(ww - sw) / 2;
     } else {
         sat_wide_want = 0;
@@ -88,13 +88,13 @@ void sat_wide_frame(void)
 #endif
     if (k > 1.0f && sat_game_wide_set() && !SAT_G(wide)()) k = 1.0f; /* the game's own choice: a screen with no more art keeps its width */
     if (k > 1.0f && sw <= 352u) {
-        u32 ww = ((u32)ceilf((f32)sw * k) + 1u) & ~1u;
+        u32 ww = ((u32)ceil((double)((f32)sw * k)) + 1u) & ~1u;
         ox = (int)(ww - sw) / 2;
         if (ox > OX_MAX) ox = OX_MAX;
     }
     if (ox && !g_fb[1]) {
-        g_fb[0] = (u8 *)malloc(WBYTES), g_fb[1] = (u8 *)malloc(WBYTES), g_save = (u8 *)malloc(WBYTES);
-        if (!g_fb[0] || !g_fb[1] || !g_save) port_exit("widescreen: no memory for VDP1's wide framebuffers", 1);
+        g_fb[0] = (u8 *)malloc(WBYTES), g_fb[1] = (u8 *)malloc(WBYTES);
+        if (!g_fb[0] || !g_fb[1]) port_exit("widescreen: no memory for VDP1's wide framebuffers", 1);
     }
     if (ox && (ox != sat_wide_ox || sw != sat_wide_sw)) {
         fill_twin(0, ox), fill_twin(1, ox);
@@ -137,23 +137,6 @@ void sat_wide_cpu(const u8 *guest, u32 o, u32 size, u32 v)
     u8 *w = sat_wide_fb(guest);
     u32 at = ((o >> 10) * WS + (u32)sat_wide_ox) * 2u + (o & 1023u);
     for (u32 i = 0; w && i < size; i++) w[at + i] = (u8)(v >> (8u * (size - 1u - i)));
-}
-
-/* an in-between frame draws into a framebuffer and puts it back (sat_inb.c): guest into save, and its twin too */
-void sat_wide_save(const u8 *guest, u8 *save)
-{
-    u8 *w = sat_wide_fb(guest);
-    memcpy(save, guest, 0x40000);
-    if (w) memcpy(g_save, w, WBYTES);
-    sat_v1g_save(guest);
-}
-
-void sat_wide_restore(u8 *guest, const u8 *save)
-{
-    u8 *w = sat_wide_fb(guest);
-    memcpy(guest, save, 0x40000);
-    if (w) memcpy(w, g_save, WBYTES);
-    sat_v1g_restore(guest);
 }
 
 /* ---- VDP2 (sat_vdp2.c) ---- */

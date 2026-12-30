@@ -2,10 +2,11 @@
  * direct (a guest pointer is a host pointer), calls by guest address go through tc_call's generated glue, and the
  * translated bodies run on a guest stack where the original's was. The rest of tc_rt.h (the FPU and its modes, r8..r14,
  * FPSCR, GBR, SR, the hardware hooks, tc_halt, tc_spin, the double helpers) is sh4_rt.c's, shared with readable C. */
-#include <intrin.h>
+#include <intrin.h> /* and emmintrin.h */
 #include <string.h>
 #include <windows.h>
 #include "platform.h"
+#include "dc_devices.h"
 #include "dc_observe.h"
 #include "port.h"
 #include "port_dispatch.h"
@@ -27,12 +28,9 @@ extern const int port_tx_nchunks;
 #include "dc_rewind_region.h"
 static u32 g_sp = TX_STACK_TOP, g_top = TX_STACK_TOP, g_low = TX_STACK_TOP, g_reported = TX_STACK_TOP, g_word_calls, g_no_fn;
 static PortTcRet g_last;
-static int g_fpu_whole;
+int port_tx_whole; /* port_tx_fpu_whole; the generated glue sets it inline */
 static u32 g_rlo[4]; /* r0..r3 of the last tc_call, until a translated callee takes them */
-/* The 8 stack words of the last tc_call (TcArgs.s), until a translated callee's frame takes them: the original's
- * callee finds them at its r15, also those its registry prototype does not name (a va_list pointer, the words
- * after a variadic function's format), which its judged body reads there. */
-static u32 g_slo[8];
+static u32 g_slo[8]; /* tc_call's stack words, including unnamed arguments, until the translated callee takes them. */
 static int g_slo_set;
 
 typedef union {
@@ -86,16 +84,21 @@ void wr32(u32 addr, u32 value) { if (SQ_WINDOW(addr)) port_tx_call_seq++, *(u32 
 void wrf32(u32 addr, f32 value) { wr32(addr, port_tx_f2u(value)); }
 void port_tx_wr32(uint32_t addr, uint32_t value) { wr32(addr, value); }
 
-/* The translated caller's r15 for a call's 8 stack words: where they lie, at or above the innermost translated frame's
- * floor (from), with room for a word at off: the lowest match. 0: none. */
+/* Prefer live arguments above tx_text.frame_bound's spare area. Host callers may lack the margin. */
+#define TX_FRAME_SPARE 64u
 static u32 caller_stack(const u32 *s, u32 from, u32 off)
 {
-    for (u32 p = from; p + off + 4u <= g_top; p += 4u) {
-        int i = 0;
-        while (i < 8 && rd32(p + 4u * (u32)i) == s[i]) i++;
-        if (i == 8) return p;
+    if (from > g_top || g_top - from < 32u || off > g_top - from - 4u) return 0;
+    u32 last = g_top - (off < 28u ? 28u : off) - 4u;
+    for (u32 start = last - from >= TX_FRAME_SPARE ? from + TX_FRAME_SPARE : from;; start = from) {
+        for (u32 p = start; p <= last; p += 4u) {
+            u32 i = 0;
+            while (i < 8 && rd32(p + 4u * i) == s[i]) ++i;
+            if (i == 8) return p;
+        }
+        if (start == from) return 0;
+        last = start - 4u;
     }
-    return 0;
 }
 
 uint32_t port_tx_enter(uint32_t frame, uint32_t args)
@@ -108,12 +111,11 @@ uint32_t port_tx_enter(uint32_t frame, uint32_t args)
                  frame, args, g_sp, limit);
         port_exit("translator C: guest stack overflow", 3);
     }
-    /* a frame past the 8 words a call carries: the callee reads those words at its sp too, named or not (a body that
-     * hands its entry r15 on, and reads through that), so they come from the caller's stack */
+    /* The callee may also read unnamed arguments beyond the eight carried words via its entry r15. */
     u32 from = g_slo_set && args > 32u ? caller_stack(g_slo, g_sp, args - 4u) : 0u;
     g_sp = sp - frame;
-    if (g_slo_set && args >= 32u)
-        for (u32 i = 0; i < 8u; i++) wr32(sp + 4u * i, g_slo[i]);
+    if (g_slo_set && args >= 32u) /* RAM, like every stack: two plain stores, the same 32 bytes */
+        for (u32 i = 0; i < 32u; i += 16u) _mm_storeu_si128((__m128i *)(uintptr_t)(sp + i), _mm_loadu_si128((const __m128i *)&g_slo[i / 4u]));
     if (from)
         for (u32 off = 32u; off < args; off += 4u) wr32(sp + off, rd32(from + off));
     g_slo_set = 0;
@@ -192,6 +194,7 @@ static u32 site_off(const void *site)
     return (u32)(uintptr_t)site - (u32)(uintptr_t)GetModuleHandleW(NULL);
 }
 #include "tx/tx_thunk.h"
+#include "dc_empty_call.h"
 
 /* SDK callbacks can start at a BRA with an argument in its delay slot or a MOV just before the translated entry.
  * The boot image still has the instructions even if guest RAM has been patched with host thunks. */
@@ -239,7 +242,7 @@ static void call_target(u32 target, const PortTcArgs *a, PortTcRet *o, int want_
     o->fr0 = 0.0f;
     /* Older translated callers pass fr4..fr11 only in TcArgs. State-backed callers already published their changes,
      * and any floats they forwarded through a previous call are still in the active bank. */
-    if (!g_fpu_whole)
+    if (!port_tx_whole)
         for (int i = 0; i < 8; i++) port_sh4_fr[4 + i] = port_tx_f2u(a->fr[i]);
     /* r4..r7 as the callee got them: a caller reading one after the call (meta r_out) reads the callee's output, which
      * a translated callee hands back with sh4_set_r before returning (TcOut), else the argument it kept */
@@ -258,6 +261,7 @@ static void call_target(u32 target, const PortTcArgs *a, PortTcRet *o, int want_
     } else {
         g = glue_of(guest_fold(target));
         if (!g && !fn && !dispatch_of(guest_fold(target))) {
+            if (dc_empty_call(target)) { o->r0 = a->rlo[0]; o->fr0 = sh4_fr(0); return; }
             thunk_args = *a;
             u32 dest = port_tx_branch_target(target, &thunk_args);
             if (dest && (g = glue_of(dest)) != NULL) {
@@ -310,15 +314,15 @@ static void call(u32 target, const PortTcArgs *a, PortTcRet *o, int want_f, cons
     work_add(WC_GUEST_CALLS, 1);
     if (g_perf_on) perf_push(guest_fold(target)); /* the sampler's call stack by original address (base/perf.h) */
     DcObserveFrame frame = {0};
-    int watching = dc_observers != 0;
+    int watching = dc_observers != 0, devices = dc_devices_active != 0;
     if (watching) {
         if (at && !guest_is_ram(at) && dc_guest_of_host(at)) at = dc_guest_of_host(at); /* a host function pointer */
         dc_observe_enter(&frame, guest_fold(at), a);
-    }
-    if (!watching || !frame.skip) call_target(target, a, o, want_f, site);
-    else memset(o, 0, sizeof *o);
+    } else if (devices) dc_devices_step(0, 0, UINT32_MAX);
+    if (frame.skip) memset(o, 0, sizeof *o); else call_target(target, a, o, want_f, site);
     port_sh4_lo[0] = o->r0;
     if (watching) dc_observe_leave(&frame);
+    else if (devices) dc_devices_step(0, 1, UINT32_MAX);
     port_tx_poll_call(target, a, o, seq);
     if (g_perf_on) perf_pop();
 }
@@ -344,7 +348,7 @@ void port_tx_interrupt_call(u32 target)
 {
     Sh4Context context;
     PortTcRet last = g_last;
-    int slo_set = g_slo_set, whole = g_fpu_whole;
+    int slo_set = g_slo_set, whole = port_tx_whole;
     u32 sp = g_sp, top = g_top;
     u32 rlo[4], slo[8];
     PortTcArgs args = {0};
@@ -357,13 +361,13 @@ void port_tx_interrupt_call(u32 target)
     memcpy(g_slo, slo, sizeof slo);
     g_last = last;
     g_sp = sp, g_top = top;
-    g_slo_set = slo_set, g_fpu_whole = whole;
+    g_slo_set = slo_set, port_tx_whole = whole;
 }
 
 int port_tx_fpu_whole(int whole)
 {
-    int was = g_fpu_whole;
-    g_fpu_whole = whole;
+    int was = port_tx_whole;
+    port_tx_whole = whole;
     return was;
 }
 
@@ -375,8 +379,7 @@ void port_tx_take_rlo(uint32_t *lo)
     }
 }
 
-/* A stack argument past the 8 words a call carries, where the translated caller stored it: at its r15 + off. Its
- * r15 is where the 8 words lie, at or above the innermost translated frame's floor (g_sp): the lowest match. */
+/* A stack argument beyond the eight carried words lives at the caller's r15 + off. */
 uint32_t port_tx_stack_word(const PortTcArgs *a, uint32_t off)
 {
     static u32 g_misses;
@@ -392,6 +395,6 @@ void port_tx_set_fr0(float value) { sh4_set_fr(0, value); }
 float port_tx_fr_arg(int reg) { return sh4_fr(reg); }
 void port_tx_scratch_result(PortTcRet *o)
 {
-    o->r0 = port_sh4_lo[0];
-    o->fr0 = sh4_fr(0);
+    o->r0 = port_sh4_lo[0], o->fr0 = sh4_fr(0);
 }
+#include "tx/tx_direct.h"

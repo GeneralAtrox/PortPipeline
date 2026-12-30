@@ -8,7 +8,8 @@
  *            [--fixed-clock 1]  (virtual time: the vertical blank comes by the machine's own count, so a run repeats exactly)
  *            [--headless] [--fast] [--frames N] [--dump-ram on] [--wav FILE | --wav-mix FILE] [--audio-stem ID=GAIN|mute] [--list-audio-stems] [--shot VB FILE] [--shot-every N] [--shot-max N]
  *            [--input NAME@V[+N],..] [--replay FILE.ptrec] [--record off] [--scene-dump-at V] [--stop-at V]
- *            [--ground-shadows under|original] [--cd-fast-loads on|off] [--in-between on|off]   (play runs: under, on, on; checks: original, off, none)
+ *            [--sim-hz HZ] [--present-hz HZ]  (default simulation: disc rate, presentation: 144)
+ *            [--ground-shadows under|original] [--cd-fast-loads on|off]   (play runs: under, on; checks: original, off)
  *            [--twin-stick on|off]   (game.json twin_stick: in fights the right stick turns; on in unscripted runs)
  *            [--auto-load on|off]   (the game's load path at boot when its save is there: on in unscripted play runs)
  *            [--part-choice NAME]   (a model part the game offers, sat_part.c; default the original)
@@ -45,17 +46,19 @@
 #include "sat_disc.h"
 #include "sat_part.h"
 #include "sat_game.h"
+#include "sat_native.h"
 #include "sat_scsp.h"
 #include "sat_stems.h"
 #include "sat_m68k.h"
 #include "sat_vdp.h"
 #include "sat_gpu.h"
-#include "console.h"
+#include "rate_options.h"
 #include "game_log.h"
 #include "scene_dump.h"
 #include "sat_qa_snapshot.h"
 #include "mod_support.h"
 #include "session.h"
+#include "sat_stack_clean.h"
 #include "play_stats.h"
 #include "work_count.h"
 #include "present_cpu.h"
@@ -116,7 +119,7 @@ void port_exit(const char *why, int code)
     sat_fallback_report();
     port_log_flush();
     host_stopped(why, code, !strcmp(why, "the entry function returned") ? HOST_STOPPED_ENTRY : HOST_STOPPED_AUTO);
-    ExitProcess((UINT)code);
+    game_log_exit(code);
 }
 
 static DWORD WINAPI watchdog(LPVOID unused)
@@ -141,10 +144,12 @@ static DWORD WINAPI game_thread(LPVOID unused)
     sh4_ldc_gbr(SAT_ENTRY_GBR);
     sh4_ldc_sr(g_entry_sr);
     if (!setjmp(sat_state_jb)) {
+        sat_native_start();
         sat_state_ready();
         if (sat_snapshot_path) sat_snapshot_poll(0);
         sat_call(SAT_ENTRY_SP, SAT_ENTRY_FN, 0, 0, 0, 0);
-    } else {
+    } else { /* the one landing of every sat_state_jb jump: sat_state.c, sat_net_step.c and sat_task_state.h */
+        sat_stack_clean(0);
         port_addons_reset();
         sat_state_resume(); /* a save state was loaded: its frames run on from where it was made (sat_state.c) */
     }
@@ -209,8 +214,6 @@ static int kit_option(const char *a, const char *v, KitRun *r)
     else if (!strcmp(a, "--v1dump")) sat_v1_dump_every = (u32)atoi(v);
     else if (!strcmp(a, "--v1-bands")) sat_v1_bands_set(strcmp(v, "off") != 0);
     else if (!strcmp(a, "--ground-shadows")) sat_v1_ground_shadows = !strcmp(v, "under");
-    else if (!strcmp(a, "--in-between-shot")) sat_inb_shot_option(v);
-    else if (!strcmp(a, "--in-between")) sat_inb_on = !strcmp(v, "on"); /* play runs: on (sat_inb.c) */
     else if (!strcmp(a, "--cd-fast-loads")) sat_cd_fast_loads = strcmp(v, "off") != 0;
     else if (!strcmp(a, "--part-choice")) sat_part_option(v);
     else if (!strcmp(a, "--skip-logos")) sat_logos_option(v);
@@ -285,7 +288,9 @@ int port_main(int argc, char **argv)
 #endif
     for (int i = 1, used; i < argc; i += used) {
         const char *a = argv[i], *v = i + 1 < argc ? argv[i + 1] : NULL;
-        used = sat_snapshot_option(a, v);
+        used = port_rate_option(&port_rates, a, v);
+        if (used > 0 && !strcmp(a, "--present-hz")) cpu_present_set_fps(port_rates.present_hz);
+        if (!used) used = sat_snapshot_option(a, v);
         if (!used) used = mod_arg(a, v);
         if (!used) used = sat_stems_option(a, v);
         if (!used) used = sat_display_option(a, v, i <= argc - original);
@@ -316,11 +321,11 @@ int port_main(int argc, char **argv)
     port_log_open(run.log);
     game_log_start();
     if ((code = sat_load_verified_image(g_cue, g_image, g_image_given, &buf, &n, what, sizeof what)) != 0) return code;
+    sat_sys_set(port_sim_hz(), run.fast);
     sat_net_start(buf, n); /* prepare room settings before the game starts */
     host_phangrade_start();
     sat_mem_init();
     sat_sys_init();
-    sat_sys_set(SAT_FRAME_HZ, run.fast);
     sat_sys_set_det(run.det || sat_net_on()); /* online play runs on the --det timeline */
     sat_call_init();
     sat_scu_init();

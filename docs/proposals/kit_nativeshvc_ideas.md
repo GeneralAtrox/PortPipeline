@@ -133,7 +133,7 @@ when a game's script actually needs a late scene; today `args` carries `--replay
 |---|---|---|
 | ASM (bytes) | none: the disc's code is the oracle (Ghidra); no rebuild to the same bytes | no counterpart: DP's judge compares behaviour (registers, memory) on generated inputs, not bytes |
 | C (behaviour-exact) | **raw C** (judge PASS, translator or agent) then **readable C** (named, typed, judged again) | the judge per function; `final_audit.py`; lockstep for the whole game against Flycast |
-| Enhanced | **the port** with its enhancements on (`--present interp`, widescreen, texture pack: `port/CONTRACT.md` "Enhancements") | each is off in a check run, so goldens and lockstep see the original |
+| Enhanced | **the port** with its enhancements on (widescreen, texture pack: `port/CONTRACT.md` "Enhancements") | each is off in a check run, so goldens and lockstep see the original |
 
 **Benefit.** One word per game on the dashboard (`docs/DASHBOARD.md`, each game's `progress.json`) and in Phangrade's
 catalogue: *raw*, *readable*, *enhanced*, each with the check that earns it, so TC, Spawn, PS2 and V8 are comparable at

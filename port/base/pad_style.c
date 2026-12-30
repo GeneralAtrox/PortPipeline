@@ -12,10 +12,10 @@
  * The keyboard, a raw joystick (no gamepad mapping: what a USB adapter for a console's pad usually is) and any gamepad SDL
  * doesn't call Xbox or PlayStation are style 0. So is one whose name says it is a Dreamcast pad, whatever type it reports.
  * One style for every player: a pack's variant replaces a texture for all its draws.
- * Polled from host_pads_read (the game thread, which owns SDL's devices). */
+ * The worker identifies each device at open. The game thread tracks which one was used. */
 #include <stdlib.h>
 #include <string.h>
-#include <SDL3/SDL.h>
+#include "input_priv.h"
 #include "base.h"
 #include "game_log.h"
 
@@ -84,7 +84,7 @@ void pad_art_set(int on)
     g_serial++;
 }
 
-static int style_of(SDL_JoystickID id)
+int input_device_style(SDL_JoystickID id)
 {
     const char *name = SDL_GetGamepadNameForID(id);
     for (size_t i = 0; name && i < sizeof kDreamcastNames / sizeof kDreamcastNames[0]; i++)
@@ -108,30 +108,22 @@ void pad_style_used(u32 device)
     g_polls = 0;
 }
 
-static void set_style(int style, const char *what, u32 id)
-{
-    if (style == g_style) return;
-    port_log("input: pad style %s (%s, %04x:%04x)\n", kNames[style], what, id ? SDL_GetJoystickVendorForID(id) : 0u,
-             id ? SDL_GetJoystickProductForID(id) : 0u);
-    g_style = style;
-    g_serial++;
-}
-
 void pad_style_poll(void)
 {
-    int n = 0;
-    SDL_JoystickID *ids;
+    const PollDeviceSnap *first = NULL, *used = NULL;
     if (g_forced >= 0 || g_polls++ % POLL_EVERY) return;
-    if (g_used_known && g_used && !SDL_GetJoystickNameForID(g_used)) g_used_known = 0; /* unplugged */
-    if (g_used_known) {
-        const char *name = g_used ? SDL_GetJoystickNameForID(g_used) : "the keyboard";
-        set_style(g_used && SDL_IsGamepad(g_used) ? style_of(g_used) : 0, name ? name : "?", g_used);
-        return;
+    for (int i = 0; i < g_dev_n; ++i) {
+        const PollDeviceSnap *d = &g_dev[i].sample;
+        if (!first && d->mapped) first = d;
+        if (d->id == g_used) used = d;
     }
-    ids = SDL_GetGamepads(&n);
-    if (ids && n > 0) set_style(style_of(ids[0]), SDL_GetGamepadNameForID(ids[0]), ids[0]);
-    else set_style(0, "no gamepad", 0u);
-    SDL_free(ids);
+    if (g_used && !used) g_used_known = 0;
+    if (!g_used_known) used = first;
+    int style = used ? used->style : 0;
+    if (style == g_style) return;
+    port_log("input: pad style %s (%s)\n", kNames[style], used ? used->desc : g_used_known ? "the keyboard" : "no gamepad");
+    g_style = style;
+    g_serial++;
 }
 
 /* Every read, live or not: a test's swaps, and the game's log says what shows when it changes. */

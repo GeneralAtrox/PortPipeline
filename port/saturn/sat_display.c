@@ -113,7 +113,6 @@ void sat_display_start(int play, int check)
     if (locked) {
         /* The pre-registry kit normally enables these presentation features
          * in play. Keep headless baselines and explicit guest scripts intact. */
-        sat_inb_on = 0;
         port_options_option("--clear-text", "off");
     }
     /* Scripted checks normally start with no features. A migrated title may

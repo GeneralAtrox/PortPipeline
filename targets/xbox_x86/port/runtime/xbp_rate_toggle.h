@@ -5,18 +5,20 @@
  *   applied at the game's next pad read and recorded there, so a replay flips at the same tick. A play run starts at the
  *   title's default; checks, scripted runs and replays of recordings without the note run the original rate. Overrides:
  *   --tick-rate original|double (the base's flag), --xbox-sixty on (doubled from the start), --xbox-sixty-from FRAME.
+ * - --sim-hz HZ above the original rate is the doubled rate for the run: it starts there, and F7 or the menu flips between
+ *   it and the original. --sim-hz at the original rate pins the run to it (F7 off).
  * - F7 flips the setting (the same recorded pick as the menu, and saved); a game whose own keyboard layout takes F7
  *   keeps it (host_console_key). --xbox-rate-toggle-at T[,T..] flips at those ticks in a scripted test (never real input).
  * - When: a flip happens at a tick boundary (xbp_rate_tick from xbp_tick_end), so a tick runs wholly in one mode.
  * - Doubled: the title's own frame-lock bytes (pokes) are written; each Swap is paced at the doubled rate: one blank for a
- *   60 tick result, half a blank (xbp_pace_div 2, vertical blanks at 120 Hz too) for a 120 one; the whole-ms carry
+ *   60 tick result, one high-rate interval at 120 or 144; the whole-ms carry
  *   runs; hold words read on the original rate's grid inside their functions; the guest's QueryPerformanceCounter and
  *   rdtsc move in microseconds instead of whole ms (a 120 tick title measuring 8 or 9 ms steps would gain time).
  * - Shown: host_notice ("60 ticks a second"), the game log, and per flip the frame times of the stretch that ended. */
 #ifndef XBP_RATE_TOGGLE_H
 #define XBP_RATE_TOGGLE_H
 #include "game_log.h"
-#include "console.h"
+#include "rate_options.h"
 void host_notice(const char *utf8);
 extern int (*host_console_key)(int scancode, int down);
 static void sixty_install(void);
@@ -36,8 +38,31 @@ static u64 s_rate_t0;
 static u32 s_hold_kept[RATE_HOLDS], s_hold_real[RATE_HOLDS], s_hold_depth[RATE_HOLDS], s_hold_wrote[RATE_HOLDS];
 static struct { const void *poke; u32 at, orig; } s_rate_poke[RATE_POKES];
 
+static u32 s_explicit_hz;
+#include "sim_rate.h"
+u32 xbp_native_hz(void) { return XBP_NATIVE_HZ; }
+static int rate_pinned(void) { return s_explicit_hz && s_explicit_hz <= xbp_native_hz(); }
+/* What --sim-hz takes: the title's original rate and the shared rates above it, 0 last. A title without a tick_rate
+ * setting does not say whether it is a 30 or a 60 game, so it keeps both. */
+const u32 *xbp_sim_rates(void)
+{
+    return xbp_rate_choices;
+}
+u32 xbp_room_hz(int high)
+{
+    if (s_explicit_hz && (high || rate_pinned())) return s_explicit_hz;
+    return high && xbp_rate_hz ? xbp_rate_hz : xbp_native_hz();
+}
+u32 xbp_sim_hz(void) { return xbp_room_hz(s_rate_on); }
+
+float xbp_sim_scale(void) { return (float)xbp_native_hz() / (float)xbp_sim_hz(); }
+/* s_frames is already in the rewind stream. */
+u32 xbp_sim_subtick(void) { return port_sim_subtick(xbp_frame_number(), xbp_native_hz(), xbp_sim_hz()); }
+
 static int rate_want(void)
 {
+    if (xbp_net_active()) return xbp_net_doubled();
+    if (rate_pinned()) return 0;
     if (s_sixty_from && xbp_frame_number() < s_sixty_from) return 0;
     if (s_rate_force >= 0) return s_rate_force;
     return xbp_rate_hz && port_option("tick-rate") == 1;
@@ -56,9 +81,38 @@ static int rate_taped(void)
 static void rate_mode(int on)
 {
     s_rate_on = on;
-    xbp_pace_div = on && xbp_rate_hz > 60u ? xbp_rate_hz / 60u : 1u;
+    /* Legacy original uses the device's own one/two-blank interval. */
+    xbp_pace_hz = rate_pinned() || on ? xbp_sim_hz() : 60u;
+    port_rates.sim_hz = xbp_pace_hz;
     xbp_rate_fine = on;
 }
+
+static int between(u32 frame)
+{
+    return port_sim_subtick(frame, xbp_native_hz(), xbp_sim_hz()) != 0;
+}
+
+int xbp_rate_doubled(void)
+{
+    if (!xbp_rate_hz && s_rate_force < 0) return 0;
+    if (!s_rate_init) s_rate_init = 1, rate_mode(rate_taped()); /* as in rate_seen */
+    return s_rate_on;
+}
+
+int xbp_rate_for_room(void) { return s_rate_init ? xbp_rate_doubled() : rate_want(); }
+
+#ifdef XBP_NATIVE_C
+int xbp_rate_between(void) { return xbp_rate_doubled() && between(xbp_frame_number() + 1u); }
+int xbp_rate_carried(void) { return xbp_rate_doubled() || xbp_ms_carry; }
+
+int xbp_rate_held(u32 word, u32 *value)
+{
+    if (s_holds_off || !xbp_rate_between()) return 0;
+    for (u32 i = 0; i < xbp_rate_holds_n && i < RATE_HOLDS; i++)
+        if (xbp_rate_holds[i].a == word) return *value = s_hold_kept[i], 1;
+    return 0;
+}
+#endif
 
 /* Remembers where a poke lands and the title's own value there; returns 1 when the doubled mode should write it now. */
 static int rate_seen(const void *poke, u32 at)
@@ -94,7 +148,7 @@ static void hold_pre(XbCpu *c, u32 addr, void *ctx)
 {
     u32 i = (u32)((const XbpRateWord *)ctx - xbp_rate_holds), w = xbp_rate_holds[i].a;
     (void)c, (void)addr;
-    if (s_hold_depth[i]++ || !s_rate_on || ((xbp_frame_number() + 1u) & 1u) == 0u) { s_hold_wrote[i] = s_hold_depth[i] == 1u ? 0u : s_hold_wrote[i]; return; }
+    if (s_hold_depth[i]++ || !s_rate_on || !between(xbp_frame_number() + 1u)) { s_hold_wrote[i] = s_hold_depth[i] == 1u ? 0u : s_hold_wrote[i]; return; }
     s_hold_real[i] = rd32(w), s_hold_wrote[i] = 1u;
     wr32(w, s_hold_kept[i]);
 }
@@ -123,7 +177,7 @@ static void rate_flip_key(void) /* F7: the menu's own pick, so it is recorded, a
 
 static int rate_key(int scancode, int down)
 {
-    if (scancode != RATE_KEY) return 0;
+    if (rate_pinned() || scancode != RATE_KEY) return 0;
     if (down) {
         InterlockedExchange(&s_rate_req, 1);
         game_log_line("shortcut: F7 (tick rate)");
@@ -131,22 +185,18 @@ static int rate_key(int scancode, int down)
     return 1;
 }
 
-static u32 xbp_rate_blanks(u32 blanks) /* the slot a Swap is paced to, in blanks (of 1/(60 * xbp_pace_div) s) */
+static u32 xbp_rate_blanks(u32 blanks) /* the slot a Swap is paced to, in device intervals */
 {
+    if (rate_pinned()) return 1u;
     if (!xbp_rate_hz && s_rate_force < 0) return blanks;
     if (s_rate_on) return 1u;
     if (blanks > 1u && !s_rate_flips) s_rate_blanks_orig = blanks; /* the title's own interval, before any flip */
-    if (!s_rate_flips || xbp_rate_hz > 60u) return blanks;
+    /* Only a poked frame lock leaves the title on one blank after a flip back. Without pokes the interval is its own:
+     * Phantom Crash runs its menus at 60 and its battles at 30, and waits for the second blank itself. */
+    if (!s_rate_flips || !xbp_rate_pokes_n || xbp_native_hz() != 30u) return blanks;
     return blanks > 1u ? blanks : s_rate_blanks_orig ? s_rate_blanks_orig : 2u;
 }
 
-/* Pictures follow the player's frame-rate cap, not the tick rate (the owner, 2026-12-21: "When I press F7. Only tickrate should
- * change. Fps should remain to what I have it set to"). While a Swap waits out its slot (pace_swap), the picture it has
- * finished is shown again every 1/cap s (Display > Frame-rate cap; Uncapped: whenever the display takes one), until the
- * slot ends and the Swap shows it as before. No interpolation: a repeat is the same picture. Only a real-clock wait gets here
- * (checks, replays, fixed-clock and net runs return from pace_swap first), so their frames do not change; a repeat is not a
- * made frame (play_stats counts ticks) and the tick is still paced by its slot. On by default for a title with a tick_rate
- * setting while it runs at the original rate (F7); the doubled rate stays as it was; --xbox-repeat-present on|off. The 600-tick rate line counts them: repeats shown, and due ones the display refused. */
 static int s_repeat = -1;
 static u32 s_repeats, s_repeats_refused;
 void present_show(void);
@@ -205,20 +255,19 @@ static void xbp_rate_tick(u32 frame) /* at the tick boundary, from xbp_tick_end 
     if (InterlockedExchange(&s_rate_req, 0)) rate_flip_key();
     for (u32 i = 0; i < s_rate_at_n; i++)
         if (s_rate_at[i] == frame) s_rate_force = !s_rate_on;
-    if (!(frame & 1u))
+    if (!(s_rate_on ? between(frame) : (int)(frame & 1u)))
         for (u32 i = 0; i < xbp_rate_holds_n && i < RATE_HOLDS; i++) s_hold_kept[i] = rd32(xbp_rate_holds[i].a);
     u64 now = xbp_now_ms();
     if (!s_rate_t0) s_rate_t0 = now;
     int want = rate_taped(), flip = want != s_rate_on;
     if (flip) {
         char text[48];
-        u32 hz = xbp_rate_hz ? xbp_rate_hz : 60u;
         stretch_end(); /* the stretch that ends: its frame times, in the game log */
         rate_mode(want), s_rate_flips++;
         rate_apply();
-        snprintf(text, sizeof text, "%u ticks a second", want ? hz : hz / 2u);
+        snprintf(text, sizeof text, "%u ticks a second", xbp_sim_hz());
         if (!host_fixed_clock()) host_notice(text);
-        game_log_line("rate: %u ticks a second from tick %u", want ? hz : hz / 2u, frame);
+        game_log_line("rate: %u ticks a second from tick %u", xbp_sim_hz(), frame);
     }
     if (flip || frame % 600u == 0u) /* the flip's own line too, in the run log */
         port_log("xbox: rate %s at tick %u: real %llu ms, game clock %u ms, flips %u, pictures repeated %u (refused %u, cap %u)\n",
@@ -228,17 +277,47 @@ static void xbp_rate_tick(u32 frame) /* at the tick boundary, from xbp_tick_end 
 
 static void xbp_rate_start(void) /* after the options, before the title runs: the title's hooks, and F7 */
 {
-    if (xbp_rate_hz || s_keys) s_keys = 1, host_console_key = kit_key;
+    if (s_explicit_hz) {
+        /* The setting starts doubled too, so that F7's and the menu's recorded picks flip it. A replay of a recording
+         * without the setting's note has no picks of it: the run stays at the rate asked. */
+        if (!rate_pinned() && xbp_rate_hz) {
+            port_options_option("--tick-rate", "double");
+            s_rate_force = port_option("tick-rate") == 1 ? -1 : 1;
+        }
+        rate_mode(!rate_pinned());
+    }
+    if ((xbp_rate_hz && !rate_pinned()) || s_keys) s_keys = 1, host_console_key = kit_key;
     if (!xbp_rate_hz && s_rate_force < 0) return;
     sixty_install(), carry_install();
     for (u32 i = 0; i < xbp_rate_holds_n && i < RATE_HOLDS && !s_holds_off; i++)
+#ifdef XBP_NATIVE_C
+        if (xbp_rate_holds[i].fn) /* 0: native C holds it itself */
+#endif
         if (!xbp_hook_add(0x484f4c44u, xbp_rate_holds[i].fn, hold_pre, hold_post, NULL, (void *)&xbp_rate_holds[i]))
             port_log("xbox: tick rate: cannot hook %08x (%s)\n", xbp_rate_holds[i].fn, xbp_rate_holds[i].why);
-    port_log("xbox: tick rate: %u a second doubled, %u holds%s, F7 %s\n", xbp_rate_hz, xbp_rate_holds_n, s_holds_off ? " (off)" : "", xbp_rate_hz ? "flips it" : "off");
+    port_log("xbox: tick rate: %u a second doubled, %u holds%s, F7 %s\n", xbp_room_hz(1), xbp_rate_holds_n, s_holds_off ? " (off)" : "",
+             xbp_rate_hz && !rate_pinned() ? "flips it" : "off");
+}
+
+/* host_main.cpp refuses these first; a game with its own copy of that file may not. xbp_main.c exits with the same 1. */
+static int rate_refuse(const char *value)
+{
+    char list[32];
+    int n = 0;
+    for (const u32 *r = xbp_sim_rates(); *r; r++)
+        n += snprintf(list + n, sizeof list - n, "%s%u", !n ? "" : r[1] ? ", " : " or ", *r);
+    return -port_media_fail(1, "--sim-hz %s: %s takes %s", value, xbp_game_name, list);
 }
 
 static int rate_option(const char *arg, const char *value)
 {
+    if (!strcmp(arg, "--sim-hz")) {
+        s_explicit_hz = port_parse_hz(value);
+        if (!port_rate_listed(xbp_sim_rates(), s_explicit_hz)) return rate_refuse(value);
+        s_rate_force = !rate_pinned();
+        return 2;
+    }
+    if (!strcmp(arg, "--present")) return 2;
     if (!strcmp(arg, "--xbox-rate-toggle")) return 2; /* F7 is on for every title with a tick_rate setting */
     if (!strcmp(arg, "--xbox-rate-holds")) return s_holds_off = !strcmp(value, "off"), 2;
     if (!strcmp(arg, "--xbox-repeat-present")) return s_repeat = !strcmp(value, "on"), 2;

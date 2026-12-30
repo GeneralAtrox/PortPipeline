@@ -4,13 +4,25 @@
 # allowance after the branch was cut (size: core/check.py, core/compare.py, port/saturn/sat_call.c, sat_interp.c, sat_mem.c,
 # port/tools/contract_doc.py, gen_saturn.py, xb_call.c, xenontranslate/translate.py, vmx.py; new: docs/NATIVISER.md) and the
 # triage's merge rows; splitting them is not mechanical, so each waits for its own card.
+# 2026-12-27 audit against master f9e873c4. Both N64 programs are standalone synthetic tests.
+drift	1	targets/n64_mips/port/tests/test_midpoint.c	a program entry of its own
+drift	1	targets/n64_mips/port/tests/test_wave2.c	a program entry of its own
 drift	1	port/saturn/sat_v2p.c	pacing of its own
 drift	1	targets/xbox360_ppc/port/games/too_human/xb_native_th.c	a log of its own
 drift	1	targets/xbox360_ppc/port/runtime/xb_flow.c	pacing of its own
 drift	1	targets/xbox360_ppc/port/runtime/xb_gpu_draw.h	pacing of its own
-drift	1	targets/xbox360_ppc/port/runtime/xb_main.c	pacing of its own
+# The GPU fence yields until command completion. The overlay test polls for a loopback room.
+drift	1	targets/xbox360_ppc/port/runtime/xb_gpu_query.h	pacing of its own
+drift	1	targets/xbox360_ppc/port/tests/xb_net_overlay.cpp	pacing of its own
+# Only the VMX logger and presentation stall sampler remain from master's three waits.
+drift	2	targets/xbox360_ppc/port/runtime/xb_main.c	pacing of its own
 drift	1	targets/xbox360_ppc/port/runtime/xb_xma_hw.c	pacing of its own
 drift	2	targets/xbox360_ppc/port/runtime/xb_imports_krnl.h	pacing of its own
+# Room waits pump events. The slot deadline yields on wall time to keep the hashed virtual clock unchanged.
+drift	1	targets/xbox_x86/port/runtime/xbp_net.c	pacing of its own
+drift	1	targets/xbox_x86/port/runtime/xbp_net_pace.h	pacing of its own
+# The Dreamcast registration bridge needs generated game types and boot IDs to select the matching add-ons.
+game	1	port/runtime/dc_game_addons.c	game.h
 game	1	port/runtime/guest_mem.c	8c2d2d0a
 game	1	port/tools/perf.py	Toy Commander
 game	1	port/tools/perf_report.py	Spawn
@@ -48,7 +60,6 @@ size	408	docs/NEW_GAME.md
 size	409	port/tools/gen_port.py	
 size	411	port/saturn/sat_mem.c	
 size	411	docs/proofs/judge-gaps.md	
-size	412	port/saturn/sat_inb.c	
 size	412	targets/xbox360_ppc/runtime/tc_rt.c	
 size	413	targets/saturn_sh2/ghidra_scripts/TcOracle.java	
 size	414	tests/test_fmac.py	
@@ -135,7 +146,11 @@ x360hw	1	targets/xbox360_ppc/port/runtime/xb_imports_krnl.h	XMA hardware model
 x360hw	1	targets/xbox360_ppc/port/tools/gen_xbox.py	XMA hardware model
 x360hw	16	targets/xbox360_ppc/port/runtime/xb_d3d.c	eDRAM model
 x360hw	16	targets/xbox360_ppc/port/runtime/xb_xma_hw.c	XMA hardware model
-x360hw	3	targets/xbox360_ppc/port/runtime/xb_gpu.c	eDRAM model
+# Renegade Ops selects the existing tile alias model for its display resolve. The GPU has two comments
+# and two clear/write notifications. The gamma view has one comment and five diagnostic labels.
+x360hw	1	targets/xbox360_ppc/port/games/renegade_ops/xb_game.h	eDRAM model
+x360hw	4	targets/xbox360_ppc/port/runtime/xb_gpu.c	eDRAM model
+x360hw	6	targets/xbox360_ppc/port/runtime/xb_gpu_gamma_view.h	eDRAM model
 x360hw	5	targets/xbox360_ppc/port/runtime/xb.h	eDRAM model
 x360hw	5	targets/xbox360_ppc/port/runtime/xb_xma_dll.c	XMA hardware model
 x360hw	5	targets/xbox360_ppc/port/runtime/xb_xma_dll.h	XMA hardware model
@@ -147,4 +162,4 @@ x360hw	7	targets/xbox360_ppc/port/runtime/xb_d3d_draw.h	eDRAM model
 # is not mechanical and waits for its own card). The dc3 XDK headers are reference content, not our source.
 size	2460	docs/references/dc3/xdk_headers/d3d9i/d3d9.h	
 size	3031	docs/references/dc3/xdk_headers/d3d9i/d3d9types.h	
-size	468	docs/references/dc3/xdk_headers/xaudio2/xaudio2.h	
+size	468	docs/references/dc3/xdk_headers/xaudio2/xaudio2.h

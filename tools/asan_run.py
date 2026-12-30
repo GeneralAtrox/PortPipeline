@@ -39,6 +39,7 @@ import time
 ROOT = pathlib.Path(__file__).resolve().parents[1]
 sys.path.insert(0, str(ROOT / "tools"))
 import asan_landing  # noqa: E402
+import own_stop  # noqa: E402
 sys.path.insert(0, str(ROOT))
 from core import filelock, toolcfg  # noqa: E402
 
@@ -197,7 +198,7 @@ def jobreg(kit, why, tag, cmd, env, timeout, log, cwd=None):
         try:
             rc = p.wait(timeout=timeout + 120)
         except subprocess.TimeoutExpired:
-            subprocess.run(["taskkill", "/PID", str(p.pid), "/T", "/F"], capture_output=True)
+            own_stop.tree(p.pid)
             return "killed", time.time() - t0
     m = re.findall(r"jobreg: job \S+ done \(exit (-?\d+)\)", pathlib.Path(log).read_text(errors="replace"))
     return (m[-1] if m else str(rc)), time.time() - t0

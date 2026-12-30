@@ -4,6 +4,7 @@
  * Format reference: Dolphin DSPHLE/UCodes/Zelda.cpp (default GC protocol). */
 #include "gc_rewind_internal.h"
 #include "gc.h"
+#include "gc_dsp_simd.h"
 #include "base.h"
 #include <string.h>
 
@@ -165,8 +166,14 @@ static int render_voice(u32 pb, s16 *buf)
             buf[i] = raw[phase >> 12];
         } else {
             const s16 *taps = s_table + ((phase >> 6) & 63u) * 4u;
-            s64 sum = 0;
-            for (u32 j = 0; j < 4; j++) sum += (s64)taps[j] * raw[(phase >> 12) + j];
+            /* PMADDWD can overflow on two -32768 * -32768 products.
+             * Widen all four products before reducing in 64 bits. */
+            __m128i a = _mm_loadl_epi64((const __m128i *)taps);
+            __m128i b = _mm_loadl_epi64((const __m128i *)(raw + (phase >> 12)));
+            __m128i prod = _mm_unpacklo_epi16(_mm_mullo_epi16(a, b), _mm_mulhi_epi16(a, b));
+            __m128i sign = _mm_srai_epi32(prod, 31);
+            __m128i halves = _mm_add_epi64(_mm_unpacklo_epi32(prod, sign), _mm_unpackhi_epi32(prod, sign));
+            s64 sum = _mm_cvtsi128_si64(halves) + _mm_cvtsi128_si64(_mm_srli_si128(halves, 8));
             buf[i] = clamp16(sum >> 15);
             phase += ratio;
         }
@@ -179,9 +186,16 @@ static int render_voice(u32 pb, s16 *buf)
 
 static void ramp(u32 channel, const s16 *buf, s32 from, s32 to)
 {
-    for (s32 i = 0; i < FRAME; i++) {
-        s32 gain = from + (to - from) * i / FRAME;
-        s_mix[channel][i] += (s32)(((s64)buf[i] * gain) >> 15);
+    /* JAudio uses 80 samples, two full subframes and a 16-sample tail.
+     * Signed division here must truncate toward zero, including fades. */
+    for (s32 i = 0; i < FRAME; i += 4) {
+        s16 gains[4];
+        for (s32 j = 0; j < 4; j++) gains[j] = (s16)(from + (to - from) * (i + j) / FRAME);
+        __m128i a = _mm_loadl_epi64((const __m128i *)(buf + i));
+        __m128i b = _mm_loadl_epi64((const __m128i *)gains);
+        __m128i prod = _mm_unpacklo_epi16(_mm_mullo_epi16(a, b), _mm_mulhi_epi16(a, b));
+        s32 *dst = s_mix[channel] + i;
+        dsp_store(dst, _mm_add_epi32(dsp_load(dst), _mm_srai_epi32(prod, 15)));
     }
 }
 

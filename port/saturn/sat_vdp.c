@@ -13,9 +13,10 @@
 #include "sat_part.h"
 #include "sat_net.h"
 #include "sat_screen.h"
+#include "sat_v1_erase.h"
 
-u8 sat_v1_vram[0x80000], sat_v1_fb[2][0x40000], sat_v2_vram[0x80000], sat_v2_cram[0x1000];
-u8 sat_v1_reg[0x20], sat_v2_reg[0x200];
+static SatVdpMemory video;
+SatVdpMemory *sat_vdp_mem = &video;
 static int g_vblank_flag, g_v1_draw_end, g_fb_swapped, g_manual_pending, g_erase_armed, g_auto_draw;
 static int g_end_later, g_end_held; /* sat_vdp_frame_change: the draw's end interrupt is the caller's to raise later */
 
@@ -40,8 +41,7 @@ static void v1fb_w(u32 p, u32 s, u32 v)
     sat_v1g_fb_touched(1);
     put(sat_v1_fb[1 - g_fb_swapped], (p - 0x05c80000u) & 0x3ffffu, s, v);
     sat_wide_cpu(sat_v1_fb[1 - g_fb_swapped], (p - 0x05c80000u) & 0x3ffffu, s, v); /* and its wide twin (sat_wide.c) */
-    sat_inb_fb_written(sat_v1_fb[1 - g_fb_swapped]); /* its picture is no longer its list's alone (sat_inb.c) */
-    sat_text_dirty(sat_v1_fb[1 - g_fb_swapped], 1);  /* nor clearer text's copy of it (sat_text.c) */
+    sat_text_dirty(sat_v1_fb[1 - g_fb_swapped], 1);  /* invalidate the clearer text copy (sat_text.c) */
 }
 static u32 v2vram_r(u32 p, u32 s) { return get(sat_v2_vram, p - 0x05e00000u, s); }
 u32 sat_vwatch_lo, sat_vwatch_hi, sat_vwatch_vb; /* --vwatch LO,HI[,VB]: from vertical blank VB, log guest writes that change VDP2 VRAM [LO,HI), with the call chain (a test aid) */
@@ -82,21 +82,15 @@ const u8 *sat_v1_display_fb(void) { return sat_v1_fb[g_fb_swapped]; }
 /* EWDR over the erase window (EWLR upper left, EWRR lower right) of a framebuffer */
 static void v1_erase(u8 *fb)
 {
-    u32 data = get(sat_v1_reg, 6, 2), ul = get(sat_v1_reg, 8, 2), lr = get(sat_v1_reg, 10, 2);
-    u32 x0 = ((ul >> 9) & 0x3fu) * 8u, y0 = ul & 0x1ffu, x1 = ((lr >> 9) & 0x7fu) * 8u, y1 = lr & 0x1ffu;
-    for (u32 y = y0; y <= y1 && y < 256u; y++)
-        for (u32 x = x0; x < x1 && x < 512u; x++) put(fb, (y * 512u + x) * 2u, 2, data);
-    sat_wide_erase(fb, data, x0, y0, x1, y1); /* and its wide twin's (sat_wide.c) */
+    SatV1Window w = sat_v1_window(sat_v1_reg);
+    sat_v1_window_fill(fb, &w);
+    sat_wide_erase(fb, w.data, w.x0, w.y0, w.x1, w.y1); /* and its wide twin's (sat_wide.c) */
     sat_text_dirty(fb, 0);
 }
-
-void sat_v1_fb_flip(void) { g_fb_swapped ^= 1; }
-void sat_v1_erase_draw(void) { v1_erase(sat_v1_draw_fb()); }
 
 static void v1_start_draw(void)
 {
     sat_v1_draw();
-    sat_inb_drawn(sat_v1_draw_fb());
     g_v1_draw_end = 1;
     if (g_end_later) g_end_held = 1;
     else sat_scu_raise(13u); /* sprite draw end */
@@ -275,11 +269,11 @@ void sat_vdp_init(void)
 }
 
 /* a save state's VDP1 frame state (its memory and registers are blocks of their own); after a load the presenter's copies
- * of the frame buffers (clearer text's, the in-between frame's) are stale */
+ * of the frame buffers for clearer text are stale */
 void sat_vdp_state(SatSt *io)
 {
     sat_st(io, &g_vblank_flag, 4), sat_st(io, &g_v1_draw_end, 4), sat_st(io, &g_fb_swapped, 4);
     sat_st(io, &g_manual_pending, 4), sat_st(io, &g_erase_armed, 4), sat_st(io, &g_auto_draw, 4);
     if (!sat_st_loading(io)) return;
-    for (int i = 0; i < 2; i++) sat_inb_fb_written(sat_v1_fb[i]), sat_text_dirty(sat_v1_fb[i], 1);
+    for (int i = 0; i < 2; i++) sat_text_dirty(sat_v1_fb[i], 1);
 }

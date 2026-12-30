@@ -11,7 +11,7 @@ usage: python tools/bounded.py 3600 python tools/translate_backlog.py --project 
             (once per run; one with no harness/ADDR/meta.json is skipped), its harness checked when its judge starts,
             not at the run's start (tools/wave_game.py streams its prepares' harnesses here)
   --jobs    translate+judge jobs at once (default: sized to the machine, tools/machine_size.plan, printed)
-  --procs   judge processes the jobs are spread over (default config "judge_procs", 4; 1 = one process as before; never more than --jobs): the list split
+  --procs   judge processes the jobs are spread over (default config "judge_procs", 4, more past 8 jobs a process; 1 = one process as before; never more than --jobs): the list split
             into P parts, P children of jobs/P threads, their rows merged back (tools/judge_split.py)
   Without --record the attempts' runs/ and build/ go to a folder of the tool's own (removed at the end; --keep DIR
   keeps them there), not the workspace's build/ADDR/official, which a live worker uses too: no private copy needed.
@@ -43,6 +43,8 @@ import tempfile
 import threading
 import time
 
+import judge_platform  # who judged, when it was not MSVC on Windows
+import tool_fault  # a failure of the test tools is never a verdict
 import spot_stop  # AWS take-back: no further function is started once the watcher asks (tools/spot_stop.py)
 
 TOOL = pathlib.Path(__file__).resolve().parents[1]
@@ -180,7 +182,7 @@ def main():
             sys.exit("the project's server is running: stop it first (--record writes the ledger)")
     from core import check, filelock, ghidra, job, oracle_fresh, paths, translate_stage
     ghidra.prepare = ghidra.slot = no_ghidra
-    a.procs = max(1, min(a.procs or int(paths.config().get("judge_procs") or 1), a.jobs))  # never more processes than jobs
+    a.procs = max(1, min(a.procs or __import__("judge_split").procs(paths.config(), a.jobs), a.jobs))  # never more processes than jobs
     if a.procs > 1 and not a.child:  # several judge processes (tools/judge_split.py)
         import judge_split
         return judge_split.run(a, sys.modules[__name__], paths, translate_stage, None if a.follow else listed(a, paths))
@@ -234,12 +236,11 @@ def report(a, paths, filelock, check, job, oracle_fresh, translate_stage):
             drawn = (gen.get("starts") or 2 * int(cfg["vectors_dev"])) if gen is not None else None
             return dict(addr=addr, **before[addr], harness=harness, verdict="NOVECTORS", why=novectors_why(summary, mv, drawn),
                         drawn=drawn, valid=summary.get("dev_valid", 0) + summary.get("hidden_valid", 0))
-        probe = Probe(o)  # the attempt writes its row here; only --record's PASS reaches the ledger
-        try:
-            att = translate_stage.attempt(probe, w, addr, job.judge)
-        except Exception as e:  # one function the tester cannot handle (x360_check.gen_thunk refusing a parameter kind) must
-            #                     not end the run of the others
-            return dict(addr=addr, **before[addr], harness=harness, verdict="NOJUDGE", why=f"tester error: {e!r}"[:300])
+        # the attempt writes its row to a Probe; only --record's PASS reaches the ledger. why: the tester cannot handle it
+        probe, att, why = tool_fault.attempt(lambda: Probe(o), lambda p: judge_platform.mark(
+            cfg, translate_stage.attempt(p, w, addr, job.judge), paths.STATE, addr))
+        if why:
+            return dict(addr=addr, **before[addr], harness=harness, verdict="NOJUDGE", why=why)
         tx = probe.row.get("translator") or {}
         row = dict(addr=addr, **before[addr], harness=harness, translator=tx)
         if att is None:
@@ -248,7 +249,7 @@ def report(a, paths, filelock, check, job, oracle_fresh, translate_stage):
         row.update(verdict=att["verdict"], stage=att["stage"], score=att["score"], summary=att["summary"],
                    translate_s=att["duration_s"], judge_s=att["judge_s"], lint=att["lint"][:3],
                    build=att["build"][:4], run_error=att.get("run_error"), diff=d[0]["diffs"][:4] if d else [],
-                   coverage=att.get("coverage"), wall_s=round(time.monotonic() - t0, 2))
+                   coverage=att.get("coverage"), wall_s=round(time.monotonic() - t0, 2), **{k: att[k] for k in ("judged_by",) if k in att})
         meta = paths.read_json(paths.HARNESS / addr / "meta.json") or {}
         if (a.record and att["verdict"] == "PASS" and before[addr]["status"] != "matched"
                 and addr not in stale and not meta.get("unsupported")):  # a worker judges on a current harness only
@@ -276,8 +277,8 @@ def report(a, paths, filelock, check, job, oracle_fresh, translate_stage):
             stale.update(got)
 
     def one_kept(addr):  # --rows: each function's line as soon as it is judged, so a run killed part way keeps them
-        if spot_stop.skip():
-            return None  # the server is being taken back: this function is left for the next press
+        if tool_fault.stopped() or spot_stop.skip():
+            return None  # the tools failed, or the server is being taken back: left for the next press
         if a.follow:
             arrive(addr)
         with __import__("core.admit").admit.job_gate(cfg):  # memory admits each job as it starts (core/admit): the pool is the most
@@ -296,7 +297,7 @@ def report(a, paths, filelock, check, job, oracle_fresh, translate_stage):
                 rows = [f.result() for f in [ex.submit(one_kept, x) for x in follow(pathlib.Path(a.follow), paths)]]
             else:
                 rows = list(ex.map(one_kept, addrs))
-        rows = [r for r in rows if r is not None]
+        tool_fault.end(rows := [r for r in rows if r is not None])
         from core import run_consts
         try:
             run_consts.end()  # config "judge_run_consts": the judge stamp once more; a judge file changed stops the run
@@ -321,6 +322,8 @@ def summarise(a, paths, translate_stage, st, rows, total, addrs, how):
     if few:
         print(f"  too few cases: {len(few)} function(s): drew {sum(r['drawn'] for r in few)} starting vectors, "
               f"{sum(r['valid'] for r in few)} valid; the generator's repair dropped the rest")
+    for ln in judge_platform.lines(judge_platform.of(rows)):
+        print("  " + ln)
     import rows_check
     rows_check.verify(a, paths, rows)  # every judged function has a whole --rows line (and a recorded one its ledger entry)
     for r in rows:
@@ -348,7 +351,7 @@ def follow(path, paths):
     only one with a harness meta.json."""
     pos, seen = 0, set()
     while True:
-        if spot_stop.skip():
+        if tool_fault.stopped() or spot_stop.skip():
             return
         try:
             data = path.read_bytes()
@@ -390,6 +393,7 @@ def keep_verdicts(paths, translator, rows):
     tmp = f.with_suffix(".tmp")
     tmp.write_text(json.dumps({"translator": translator, "functions": old}, indent=0), encoding="utf-8")
     os.replace(tmp, f)
+    judge_platform.settle(paths.STATE, rows)
 
 
 if __name__ == "__main__":

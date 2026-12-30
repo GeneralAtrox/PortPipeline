@@ -25,13 +25,15 @@
  *            VDP1's frame state and the interpreter's VBR
  * The identity is the state layout and the translated functions' table: a state from a build with other code at other
  * addresses is refused, and a load checks every block's length before it changes anything.
- * Not in a state: the presentation (the picture's caches, wide twins, in-between frames: made again each frame), the
+ * Not in a state: the presentation (the picture's caches, wide twins: made again each frame), the
  * host's sound and CD audio output, the session recording (a load is not recorded yet), the movie player (refused). */
 #include <setjmp.h>
 #include <stdio.h>
 #include <string.h>
 #include "sat.h"
 #include "sat_cpu.h"
+#include "sat_game.h"
+#include "sat_native.h"
 #include "sat_qa_snapshot.h"
 #include "sat_slave_state.h"
 #include "sat_vdp.h"
@@ -94,7 +96,10 @@ static u32 g_why_n[8];
 static void pend_visit(SatSt *io)
 {
     sat_st(io, &g_pend.target, 4), sat_st(io, &g_pend.site, 4), sat_st(io, &g_pend.csp, 4);
-    sat_st(io, &g_pend.a, sizeof g_pend.a);
+    /* the layout every state was written in: r, 8 float registers the SH-2 does not have (0), s, rlo */
+    u32 none[8] = {0};
+    sat_st(io, g_pend.a.r, sizeof g_pend.a.r), sat_st(io, none, sizeof none);
+    sat_st(io, g_pend.a.s, sizeof g_pend.a.s), sat_st(io, g_pend.a.rlo, sizeof g_pend.a.rlo);
 }
 static u32 measure(Visit v)
 {
@@ -236,6 +241,7 @@ static int sat_state_load(const SaveStateIn *in)
     sat_call_loaded();
     sat_interp_loaded();
     sat_slave_restore(slave ? &wait : NULL);
+    sat_native_reset(); /* successful disk, rewind or rollback restore, before guest execution */
     if (sat_task_on && !sat_net_silent()) port_log("state: loaded KRNL scheduler at %08x\n", g_pend.target);
     else if (!sat_net_silent()) port_log("state: loaded: %u open frame(s), the pending call %08x returns to %08x\n", d, g_pend.target, g_pend.site);
     return 1;

@@ -54,9 +54,10 @@ def _textures(ref):
         if bpp is None or (code == 0x0B and not ref.pal[0]):
             return []
         count = ((size >> 24) + 1) * 64 * h if size and code in LINEAR else w * h * bpp
+    data = ref.rd(addr, count)
     return [dict(slot=0, fmt=f"nv2a_0x{code:02x}", w=w, h=h, mips=levels,
                  wrap=[_WRAP.get(x, "wrap") for x in ref.tss[0][:2]], filter="linear",
-                 sha256=hashlib.sha256(ref.rd(addr, count)).hexdigest())]
+                 sha256=hashlib.sha256(data).hexdigest(), zero=not any(data))]
 
 
 def _program_hash(ref, textured):
@@ -85,13 +86,16 @@ def draw(ref, count, sx, sy, sz, iw, uv):
     box[2:] = [max(box[i], box[i + 2]) for i in range(2)]
     textures = _textures(ref)
     simple = ref.simple
-    bad = sum(int(np.count_nonzero(~np.isfinite(x))) for x in (sx, sy, sz, iw, uv[:, :2]))
+    positions = ~np.isfinite(np.column_stack((sx, sy, sz, iw)))
+    coords = ~np.isfinite(uv[:, :2])
+    bad = int(positions.sum() + coords.sum())
     record(ref.records, "draw", prim="triangles", vtx_count=count, target=dict(w=ref.w, h=ref.h, fmt="x8r8g8b8"),
            viewport=viewport, scissor=[0, 0, ref.w, ref.h], blend=_blend(simple),
            depth=dict(enable=bool(ref.zenable), write=bool(simple[0x17]), func=_COMPARE.get(simple[0x15], "unknown"), bias=0),
            alpha_test=dict(enable=bool(simple[0] & 1), func=_COMPARE.get(simple[0xF], "unknown"), ref=simple[0x10] & 255),
            cull={0x900: "front", 0x901: "back"}.get(ref.cull, "none"), prog_hash=_program_hash(ref, bool(textures)),
-           textures=textures, bbox_px=box, nan_inf=bad, pretransformed=pre)
+           textures=textures, bbox_px=box, nan_inf=bad, pretransformed=pre,
+           pos_nan_inf=int(positions.any(axis=1).sum()), uv_nan_inf=int(coords.any(axis=1).sum()))
 
 
 def present(rows, frame, image):

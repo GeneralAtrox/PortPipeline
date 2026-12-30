@@ -1,5 +1,8 @@
 # Original Xbox (x86-32) target: design and measurements
 
+**Moved 2026-12-27:** the translator's neutral modules, `xbref/`, the runtime (all but the kernel files), the slice judge, prepare
+and check are shared with the Win32 target and live in `targets/x86_core` (see its README). File names below are unchanged.
+
 **The target is built and in use.** It has a translator, a judge and a Windows port kit that runs games, MechAssault among
 them. Current state: `targets/xbox_x86/README.md` (translator and judge) and `targets/xbox_x86/port/README.md` (port kit).
 The rest of this page is the design record; its status and numbers are from the date given.
@@ -241,7 +244,7 @@ Not built: the coverage gate (oracle_summary.json counts instructions, not block
 ## 7. The judge
 
 Three executors run one job file (`job.txt`): the translated C (`runtime/xb_runner.c`), Ghidra's p-code emulator
-(`ghidra_scripts/XbOracle.java`, on laptop2) and xbref, our own reference interpreter (`targets/xbox_x86/xbref`,
+(`ghidra_scripts/XbOracle.java`, on the BIOS laptop) and xbref, our own reference interpreter (`targets/x86_core/xbref`,
 Python, judge only, nothing of it ships). The rules are in `tools/slice_compare.py`.
 
 | Rule | Slice judge |

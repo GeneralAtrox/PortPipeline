@@ -148,10 +148,13 @@ static u32 run_samples(u32 n, int booting)
     t0 = g_timed ? arm7_probe_now_ns() : 0;
     pb = arm7_probe_run_begin();
     pt = prof_begin(PROF_ARM);
+    arm7_native_stretch(); /* the SH-4 has run since the last samples, and does not until these are done */
+    g_arm.ram_held = 1;
     while (ran < n && (!booting || (g_arm.psr & ARM_PSR_F))) {
         sample_step();
         ran++;
     }
+    g_arm.ram_held = 0;
     prof_end(pt);
     arm7_probe_run_end(pb, i0, ran, &g_arm);
     work_add(WC_SOUND_CPU, (u32)(g_arm.executed - i0));

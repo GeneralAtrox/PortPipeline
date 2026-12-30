@@ -33,6 +33,31 @@ static TickRow *g_ticks;
 static u32 g_nrows, g_nticks, g_nparts, g_from_load, g_seg_pending; /* g_from_load: --perf-from load+N, N + 1 */
 static const char *g_frames_path;
 static const char *const *g_part_names;
+static INIT_ONCE g_trace_once = INIT_ONCE_STATIC_INIT;
+
+static BOOL CALLBACK perf_trace_alloc_once(PINIT_ONCE once, PVOID param, PVOID *ctx)
+{
+    (void)once;
+    (void)param;
+    (void)ctx;
+    if (!g_frames_path) return TRUE;
+    g_rows = malloc(ROWS_MAX * sizeof *g_rows);
+    g_ticks = malloc(TICKS_MAX * sizeof *g_ticks);
+    if (!g_rows || !g_ticks) {
+        free(g_rows);
+        free(g_ticks);
+        g_rows = NULL;
+        g_ticks = NULL;
+        g_perf_frames = 0;
+        g_frames_path = NULL;
+    }
+    return TRUE;
+}
+
+static void perf_trace_ensure(void)
+{
+    InitOnceExecuteOnce(&g_trace_once, perf_trace_alloc_once, NULL, NULL);
+}
 
 void perf_parts(const char *const *names, int count)
 {
@@ -43,7 +68,9 @@ void perf_parts(const char *const *names, int count)
 void perf_tick(const u32 *us)
 {
     TickRow *r;
-    if (!g_ticks || port_vblank_count() < g_perf_from) return;
+    if (!g_frames_path || port_vblank_count() < g_perf_from) return;
+    if (!g_ticks) perf_trace_ensure();
+    if (!g_ticks) return;
     r = &g_ticks[g_nticks++ % TICKS_MAX];
     r->t_us = perf_now_us();
     r->tick = g_perf_tick;
@@ -54,7 +81,9 @@ void perf_tick(const u32 *us)
 void perf_frame(u32 gap_us, u32 make_us, u32 tick_us, u32 tick, u32 flags, u32 draw_us)
 {
     Row *r;
-    if (!g_rows || port_vblank_count() < g_perf_from) return;
+    if (!g_frames_path || port_vblank_count() < g_perf_from) return;
+    if (!g_rows) perf_trace_ensure();
+    if (!g_rows) return;
     r = &g_rows[g_nrows++ % ROWS_MAX];
     r->t_us = perf_now_us();
     r->tick = tick;
@@ -99,10 +128,9 @@ int perf_trace_option(const char *arg, const char *value)
         return 1;
     }
     if (!strcmp(arg, "--play-frames")) {
+        /* Defer ring allocation until after guest fixed-address memory reservation. */
         g_frames_path = value;
-        if (!g_rows) g_rows = malloc(ROWS_MAX * sizeof *g_rows);
-        if (!g_ticks) g_ticks = malloc(TICKS_MAX * sizeof *g_ticks);
-        g_perf_frames = g_rows != NULL && g_ticks != NULL;
+        g_perf_frames = value != NULL && value[0] != '\0';
         return 2;
     }
     return 0;

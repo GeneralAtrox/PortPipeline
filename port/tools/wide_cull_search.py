@@ -138,7 +138,7 @@ def main():
     exe = Path(a.exe) if a.exe else None
     if not exe:
         port, new = copy_port(a.game_json, out)
-        new["wide_cull"] = {"viewport": f"{vp:08x}", "functions": cands, "search": True}
+        new["wide_cull"] = {**{k: v for k, v in (new.get("wide_cull") or {}).items() if k == "sdk"}, "viewport": f"{vp:08x}", "functions": cands, "search": True}
         (port / "game.json").write_text(json.dumps(new, indent=1), encoding="utf-8")
         cmd = [sys.executable, str(HERE / "build.py"), "--game", str(port), "--engine", "--build-dir", "search",
                "--no-build-gc", "--jobs", "12"]

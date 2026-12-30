@@ -23,8 +23,8 @@ int g_prof_on;
 
 static const char *const k_names[ROWS] = {"wait for blank", "sound tick (AICA mix, CD)", "ARM7 sound driver",
                                           "media decoders", "TA list parse", "Direct3D calls (CPU)",
-                                          "frame done (capture, log)", "present", "in-between: RAM copies",
-                                          "in-between: game draw code", "GPU read-back", "game code (translated C)"};
+                                          "frame done (capture, log)", "present",
+                                          "GPU read-back", "game code (translated C)"};
 
 typedef struct Rec {
     u32 vblank, us[ROWS], gpu_us, headers, triangles, work_us;
@@ -61,7 +61,6 @@ static int top(void) { return g_depth ? g_stack[g_depth - 1u] : GAME; }
 u64 prof_enter(int id)
 {
     if (gfx_on_present_thread()) { /* the rows are the game thread's */
-        if (g_prof_on == 2) prof_tc_note_present();
         return 0u;
     }
     u64 t = prof_now();
@@ -198,11 +197,11 @@ static void worst(u32 first, u32 count)
     for (u32 k = 0; k < np; k++) {
         const Rec *r = &g_rec[first + used[k]];
         port_log("prof:   worst %u: vblank %u work %.2f ms (game %.2f, sound %.2f, arm %.2f, ta %.2f, d3d %.2f, done %.2f, "
-                 "present %.2f, x-copy %.2f, x-draw %.2f, read %.2f; gpu %.2f; %u headers %u triangles)\n", k + 1u,
+                 "present %.2f, read %.2f; gpu %.2f; %u headers %u triangles)\n", k + 1u,
                  r->vblank, r->work_us / 1000.0, r->us[GAME] / 1000.0, r->us[PROF_AUDIO] / 1000.0,
                  r->us[PROF_ARM] / 1000.0, r->us[PROF_TA] / 1000.0, r->us[PROF_D3D] / 1000.0,
-                 r->us[PROF_DONE] / 1000.0, r->us[PROF_PRESENT] / 1000.0, r->us[PROF_X_COPY] / 1000.0,
-                 r->us[PROF_X_DRAW] / 1000.0, r->us[PROF_READ] / 1000.0, r->gpu_us / 1000.0, r->headers, r->triangles);
+                 r->us[PROF_DONE] / 1000.0, r->us[PROF_PRESENT] / 1000.0,
+                 r->us[PROF_READ] / 1000.0, r->gpu_us / 1000.0, r->headers, r->triangles);
     }
 }
 
@@ -210,9 +209,9 @@ static void csv_row(const Rec *r)
 {
     char line[512];
     DWORD put;
-    int n = sprintf_s(line, sizeof line, "%u,%u,%u,%u,%u,%u,%u,%u,%u,%u,%u,%u,%u,%u,%u,%u,%u\n", r->vblank, r->work_us,
+    int n = sprintf_s(line, sizeof line, "%u,%u,%u,%u,%u,%u,%u,%u,%u,%u,%u,%u,%u,%u,%u\n", r->vblank, r->work_us,
                       r->us[GAME], r->us[PROF_AUDIO], r->us[PROF_ARM], r->us[PROF_MEDIA], r->us[PROF_TA],
-                      r->us[PROF_D3D], r->us[PROF_DONE], r->us[PROF_PRESENT], r->us[PROF_X_COPY], r->us[PROF_X_DRAW],
+                      r->us[PROF_D3D], r->us[PROF_DONE], r->us[PROF_PRESENT],
                       r->us[PROF_READ], r->us[PROF_WAIT], r->gpu_us, r->headers, r->triangles);
     if (n > 0) WriteFile(g_csv, line, (DWORD)n, &put, NULL);
 }
@@ -343,7 +342,7 @@ int prof_option(const char *arg, const char *value)
     if (!strcmp(arg, "--prof-csv")) {
         g_csv = port_create_file(value, GENERIC_WRITE, FILE_SHARE_READ, NULL, CREATE_ALWAYS, FILE_ATTRIBUTE_NORMAL, NULL);
         if (g_csv != INVALID_HANDLE_VALUE) {
-            static const char head[] = "vblank,work_us,game,sound,arm,media,ta,d3d,done,present,xcopy,xdraw,read,wait,gpu,headers,triangles\n";
+            static const char head[] = "vblank,work_us,game,sound,arm,media,ta,d3d,done,present,read,wait,gpu,headers,triangles\n";
             DWORD put;
             WriteFile(g_csv, head, sizeof head - 1u, &put, NULL);
         }

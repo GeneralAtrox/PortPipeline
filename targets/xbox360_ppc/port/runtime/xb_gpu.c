@@ -19,6 +19,7 @@
 #include "present.h"
 #include "host.h"
 #include "xb_display.h"
+#include "session.h"   /* session_replaying: visibility answers wait in a replay */
 #include "play_hitch.h"
 
 #pragma comment(lib, "d3dcompiler.lib")

@@ -16,7 +16,7 @@ import java.util.*;
 public class TcTailStub {
     static final AddressSpace RAM = new GenericAddressSpace("ram", 32, AddressSpace.TYPE_RAM, 0);
     static final TreeMap<Long, String[]> INS = new TreeMap<>();  // addr -> {kind, text, target or null}
-    static final Map<Long, long[]> FNS = new HashMap<>();         // entry -> {start, end}
+    static final Map<Long, Function> FNS = new HashMap<>();       // farJump compares owners by identity
     static Program prog;
 
     interface Fn {
@@ -100,12 +100,11 @@ public class TcTailStub {
         return stub(Instruction.class, m);
     }
 
-    static Function fn(long entry) {
-        long[] b = FNS.get(entry);
-        if (b == null) return null;
+    static Function fn(long entry, long start, long end) {
+        AddressSet body = new AddressSet(at(start), at(end));
         Map<String, Fn> m = new HashMap<>();
         m.put("getEntryPoint", x -> at(entry));
-        m.put("getBody", x -> new AddressSet(at(b[0]), at(b[1])));
+        m.put("getBody", x -> body);
         return stub(Function.class, m);
     }
 
@@ -123,7 +122,10 @@ public class TcTailStub {
         });
         Listing listing = stub(Listing.class, lm);
         Map<String, Fn> fm = new HashMap<>();
-        fm.put("getFunctionAt", x -> fn(((Address) x[0]).getOffset()));
+        fm.put("getFunctionAt", x -> FNS.get(((Address) x[0]).getOffset()));
+        fm.put("getFunctionContaining", x -> FNS.values().stream()
+            .filter(f -> f.getBody().contains((Address) x[0]))
+            .findFirst().orElse(null));
         FunctionManager functions = stub(FunctionManager.class, fm);
         Map<String, Fn> rm = new HashMap<>();
         rm.put("getReferencesTo", x -> {
@@ -153,14 +155,14 @@ public class TcTailStub {
             long a = Long.parseLong(w[1], 16);
             if (w[0].equals("F")) {
                 String[] r = w[2].split("\\s+");
-                FNS.put(a, new long[] {Long.parseLong(r[0], 16), Long.parseLong(r[1], 16)});
+                FNS.put(a, fn(a, Long.parseLong(r[0], 16), Long.parseLong(r[1], 16)));
             } else if (w[0].equals("I")) {
                 String[] k = w[2].split("\\s+", 2);
                 String[] t = k[1].split("\\s*->\\s*");
                 INS.put(a, new String[] {k[0], t[0].trim(), t.length > 1 ? t[1].trim() : null});
             } else if (w[0].equals("X")) {
                 StringBuilder out = new StringBuilder("X " + w[1] + ":");
-                for (AddressRange r : TcTail.extent(prog, fn(a))) {
+                for (AddressRange r : TcTail.extent(prog, FNS.get(a))) {
                     out.append(String.format(" %x-%x", r.getMinAddress().getOffset(), r.getMaxAddress().getOffset()));
                 }
                 System.out.println(out);

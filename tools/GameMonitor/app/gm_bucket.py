@@ -35,6 +35,7 @@ from pathlib import Path
 sys.path.insert(0, str(Path(__file__).resolve().parent))
 import gm_hosts  # noqa: E402
 import gm_bucketrun  # noqa: E402
+import gm_plat  # noqa: E402
 import gm_srvcons  # noqa: E402
 
 sys.path.append(str(Path(__file__).resolve().parents[2] / "AutoOnboard"))
@@ -246,10 +247,11 @@ def show(p, host="<server>"):
 
 
 def _blobs(machine):
-    """fetch.py, and on a Windows server aws_cli_setup.ps1 (a Linux server never runs it: machine_setup.sh installs aws there)."""
+    """fetch.py, and on a Windows server own_stop.py and aws_cli_setup.ps1 (a Linux server never runs it: machine_setup.sh installs aws there)."""
     pack = lambda t: base64.b64encode(gzip.compress(t.encode("utf-8"), 9)).decode("ascii")
     b = {"fetch.py": pack(gm_bucketrun.FETCH)}
     if gm_hosts.os_of(machine) != "linux":
+        b["own_stop.py"] = pack(Path(gm_plat.own_stop.__file__).read_text(encoding="utf-8"))
         b["aws_cli_setup.ps1"] = pack((AO / "aws_cli_setup.ps1").read_text(encoding="utf-8"))
     return b
 

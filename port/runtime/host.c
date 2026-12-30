@@ -54,26 +54,21 @@ void port_set_irq_return(void (*fn)(void)) { g_irq_return = fn; }
 
 /* Waits for the next 1/60 s boundary of the host clock (a 60 Hz display's vertical blank) and counts it; with
  * --fixed-clock it moves the virtual clock there instead. Window events are handled here too, so the window stays
- * responsive in loops that wait without rendering. extra: in-between frames are drawn while it waits. */
-static void wait_vblank(int extra)
+ * responsive in loops that wait without rendering. */
+void port_wait_vblank(void)
 {
     u64 pt;
-    extra |= port_extra_pending(); /* a frame held at a flip: its in-between frames are drawn in this wait */
-    if (g_scrub_replaying) extra = 0; /* a preview's replay: nothing is shown, and nothing waits */
-    if (extra && port_extra_thread_go()) extra = 0; /* or by their own thread, from now on (--present-thread) */
     if (!dc_net_silent()) gfx_pump();
     play_stats_wait(1);
     pt = prof_begin(PROF_WAIT);
     if (host_fixed_clock()) {
-        if (extra) port_extra_idle(0);
         host_virt_to_tick();
     } else if (!g_scrub_replaying) {
         port_speed();
-        pace_next_tick(PORT_VBLANK_HZ, extra ? port_extra_idle : NULL);
+        pace_next_tick(PORT_VBLANK_HZ, NULL);
     }
     prof_end(pt);
     play_stats_wait(0);
-    port_extra_land();
     g_vblanks++;
     dc_state_vblank(g_vblanks); /* before anything this blank reads: a state's recording ends here (dc_state.c) */
     work_count_tick(g_vblanks);
@@ -103,17 +98,11 @@ static void wait_vblank(int extra)
     if (!g_in_tasks && g_irq_return) g_irq_return();
 }
 
-void port_wait_vblank(void) { wait_vblank(0); }
-void port_wait_vblank_extra(void) { wait_vblank(1); }
-
 u32 port_vblank_count(void) { return g_vblanks; }
 
 int port_in_vblank_task(void) { return g_in_tasks; }
 
 u32 port_vblank_phase(int look) { return host_tick_phase(look); }
-
-/* The virtual clock moves when an in-between frame looks at it: put back afterwards (frame_extra.c). */
-void host_extra_state(void) { port_extra_state(host_virt_ptr(), sizeof(u64)); }
 
 void *host_map_fixed(u32 addr, u32 size)
 {

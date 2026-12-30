@@ -43,7 +43,10 @@ static int listener_import(const XbImp *imp, const TcArgs *a, u64 *r3)
             *r3 = 0;
             return 1;
         case 20:
-            Sleep(1);  /* No arriving packets. Yield the offline receive thread. */
+            /* A host sleep would keep the serial turn while the guest retries. */
+            xb_wait_enter();
+            guest_wait(NULL, 0, NULL, FALSE, 1);
+            xb_wait_leave();
             s_nonet_error = 10035;
             *r3 = XB_STATUS(0xffffffffu);
             return 1;

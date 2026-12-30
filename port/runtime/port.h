@@ -89,12 +89,11 @@ void disc_loose_start(const char *image); /* game.json loose_dir / --loose-dir, 
 void disc_set_run(PortDisc *d); /* the disc gdFs reads at run time (platform.h host_disc_*) */
 
 /* host.c (the rest is in platform.h and base.h) */
-void host_extra_state(void);               /* registers the virtual clock with frame_extra.c */
 
 /* sh4_rt.c */
 int sh4_rt_init(const char *check_table); /* check_table: an optional fsca table file to compare */
 void sh4_rt_set_fpu_mode(void);           /* MXCSR/x87 as the game's FPSCR (0x00040001: DN=1, RM=toward zero) */
-void sh4_rt_extra_state(void);            /* registers the register file with frame_extra.c */
+void port_sh4_fpu_resync(void);           /* sh4_fpu.h's mirrors, after MXCSR or XMTRX changed behind sh4_rt.c */
 u32 sh4_rt_regs(u8 *out, u32 cap);         /* the register file and SR into out (a save state's check): the bytes written */
 
 /* dc_state.c: save states, replayed from boot (its comment) */
@@ -103,12 +102,8 @@ void dc_state_start(void);                 /* after the options: the provider, a
 void dc_state_vblank(u32 vblank);          /* each vertical blank, first: the load's check, a test's request, the safe point */
 
 /* port_libm.c */
-void port_libm_extra_state(void); /* registers rand's state with frame_extra.c */
 u32 port_rand_state(void);         /* rand's state (lockstep.c) */
 volatile u32 *port_rand_word(void); /* where rand keeps it (the write watch on @rand, lockstep_spec.c) */
-
-/* frame_extra.c: --present tick|interp, --interp-frames N, --interp-verify 1; 0 if not ours */
-int extra_option(const char *arg, const char *value);
 
 /* dispatch.c */
 int dispatch_install(void);

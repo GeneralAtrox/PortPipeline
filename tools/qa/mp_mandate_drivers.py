@@ -239,10 +239,7 @@ def command(driver, seat, guest, port, buttons, count=2, perf=False, offline_sav
     else:
         args += ["--disc", driver.disc, "--headless", "--stop-at", r.stop + r.grace]
         if perf and (driver.game in ROOM_SCENES or driver.game == "speeddevils"):
-            # The native presenter holds frames during synchronous dumps.
-            # This route already captures the exact vblank via the scene API.
-            thread = "on" if driver.game == "speeddevils" else "room"
-            args += ["--present", "interp", "--interp-scene", "only", "--present-thread", thread, "--vsync", "off"]
+            args += ["--present", "tick", "--vsync", "off"]
             if driver.game == "spawn":
                 # The hidden card check holds the display for 94 network ticks.
                 args += ["--loading-splash", "off", "--card-screens", "show"]

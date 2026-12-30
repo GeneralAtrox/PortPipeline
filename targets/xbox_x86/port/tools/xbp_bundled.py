@@ -4,7 +4,7 @@ import runpy
 
 def bundle(root, digest, out, obj, game=None):
     unit = obj / "xbp_bundled.c"
-    lines = ['#include "xbp_display.h"', '#include "port_addon.h"']
+    lines = ['#define XBP_MUTABLE_BORROW 1', '#include "xbp_display.h"', '#include "port_addon.h"']
     calls, modified = [], 0
     for recipe in sorted(root.glob("*/build.py")):
         module = runpy.run_path(str(recipe))

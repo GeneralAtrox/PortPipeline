@@ -10,6 +10,9 @@ import subprocess
 import sys
 import tempfile
 
+sys.path.append(str(Path(__file__).resolve().parents[1]))
+import own_stop  # noqa: E402
+
 NEUTRAL = (0, 0, 0, 0, 0)
 PADS = {"idle": NEUTRAL, "idle_repeat": NEUTRAL, "move_L": (64, 0, 0, -128, 0),
         "move_R": (128, 0, 0, 127, 0), "move_U": (16, 0, 0, 0, -128),
@@ -68,7 +71,7 @@ def launch(cmd, path, timeout):
             return p.wait(timeout)
         except subprocess.TimeoutExpired:
             if os.name == "nt":
-                subprocess.run(["taskkill", "/PID", str(p.pid), "/T", "/F"], capture_output=True)
+                own_stop.tree(p.pid)
             else:
                 p.kill()
             p.wait()

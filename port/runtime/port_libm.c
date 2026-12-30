@@ -4,10 +4,21 @@
  * PORT_OWN_CRT_name (port_config.h, gen_port.py OWN_CRT): the game's own judged C defines that one, rounding as the
  * console's library does, so it is left out here.
  * Also rand and srand: the SHC library's generator (state * 1103515245 + 12345, bits 16..30; the Shinobi SDK's rand),
- * with its state here, so an in-between frame (frame_extra.c) can put it back and the lockstep check
- * (lockstep.c) can read it. <stdlib.h> is not included either. */
-#include <xmmintrin.h>
+ * with its state here so the lockstep check (lockstep.c) can read it. */
 #include "platform.h"
+
+/* The x64 UCRT exports the float functions itself. Defining them as well collides with its import library. */
+#ifndef _M_X64
+/* Clang's SSE header pulls in <stdlib.h>. Keep its imported rand and srand separate from the guest definitions. */
+#ifdef __clang__
+#define rand host_crt_rand
+#define srand host_crt_srand
+#endif
+#include <xmmintrin.h>
+#ifdef __clang__
+#undef rand
+#undef srand
+#endif
 
 double sin(double x);
 double cos(double x);
@@ -63,10 +74,10 @@ f32 sqrtf(f32 x) { return _mm_cvtss_f32(_mm_sqrt_ss(_mm_set_ss(x))); }
 #ifndef PORT_OWN_CRT_ldexpf
 f32 ldexpf(f32 x, s32 exp) { return (f32)ldexp(x, exp); }
 #endif
+#endif /* !_M_X64 */
 
 s32 rand(void);
 void srand(u32 seed);
-void port_libm_extra_state(void);
 
 static u32 g_rand_state = 1u; /* the library's seed until srand */
 
@@ -78,7 +89,6 @@ s32 rand(void)
 
 void srand(u32 seed) { g_rand_state = seed; }
 
-void port_libm_extra_state(void) { port_extra_state(&g_rand_state, sizeof g_rand_state); }
 
 u32 port_rand_state(void) { return g_rand_state; }
 

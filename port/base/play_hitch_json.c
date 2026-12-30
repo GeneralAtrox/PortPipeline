@@ -7,6 +7,8 @@
 /* The tag as a JSON key: "file I/O" is the log's word for file_io. */
 static const char *key(int which) { return which == HT_FILE ? "file_io" : hitch_name(which); }
 
+static const char *const input_keys[HI_COUNT] = {"poll", "events", "scan", "pads", "session", "gamelog", "rumble"};
+
 static void one(Json *j, const HitchRecord *r)
 {
     json_f(j, "{\"kind\":\"%s\",\"vblank\":%u,\"wall_s\":%.3f,\"total_ms\":%.3f,\"dominant_cause\":\"%s\",\"parts_ms\":{",
@@ -14,8 +16,14 @@ static void one(Json *j, const HitchRecord *r)
     for (int i = 0; i < HT_COUNT; i++)
         if (r->part_us[i]) json_f(j, "\"%s\":%.3f,", key(i), r->part_us[i] / 1000.0);
     json_f(j, "\"cpu_other\":%.3f},\"wait_ms\":%.3f,\"loading_window\":%s,\"disc_bytes\":%u,\"shaders\":%u,"
-              "\"tex_uploads\":%u,\"audio_gaps_so_far\":%u}", hitch_other_us(r) / 1000.0, r->wait_us / 1000.0,
+              "\"tex_uploads\":%u,\"audio_gaps_so_far\":%u", hitch_other_us(r) / 1000.0, r->wait_us / 1000.0,
            r->loading ? "true" : "false", r->disc_bytes, r->calls[HT_SHADER], r->calls[HT_TEX_UPLOAD], r->gaps);
+    if (r->part_us[HT_INPUT]) {
+        json_put(j, ",\"input_parts_ms\":{");
+        for (int i = 0; i < HI_COUNT; i++) json_f(j, "%s\"%s\":%.3f", i ? "," : "", input_keys[i], r->input_us[i] / 1000.0);
+        json_put(j, "}");
+    }
+    json_put(j, "}");
 }
 
 static void list(Json *j, const char *name, const HitchRecord *r, u32 n)
@@ -43,6 +51,9 @@ void hitch_json(Json *j, const HitchLog *h)
     bands(j, h);
     json_f(j, ",\n  \"bucket_totals_ms\": {\"all_ticks\":%.1f", h->ticks_ms);
     for (int i = 0; i < HT_COUNT; i++) json_f(j, ",\"%s\":%.1f", key(i), h->total_ms[i]);
+    json_put(j, "}");
+    json_put(j, ",\n  \"input_bucket_totals_ms\": {");
+    for (int i = 0; i < HI_COUNT; i++) json_f(j, "%s\"%s\":%.3f", i ? "," : "", input_keys[i], h->input_total_ms[i]);
     json_put(j, "}");
     list(j, "worst_ticks", h->ticks, h->tick_n);
     list(j, "worst_draws", h->draws, h->draw_n);

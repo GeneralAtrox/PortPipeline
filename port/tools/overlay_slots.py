@@ -12,6 +12,8 @@ the code windows decide, also between two overlays with one name (STG09.PRS and 
 import json
 import re
 
+from overlay_same import in_block
+
 LITERAL = re.compile(r"(?<![\w.])0x([0-9a-f]{8})u" + chr(92) + "b")
 COMMENT = re.compile("(/" + chr(92) + "*.*?" + chr(92) + "*/|//[^" + chr(92) + "n]*)", re.S)
 SWITCH = re.compile(r"switch " + chr(92) + r"((" + chr(92) + "w+)" + chr(92) + r")(" + chr(92) + "s*" + chr(92) + "{(?:" + chr(92) + "s|/" + chr(92) + "*.*?" + chr(92) + "*/)*)(case )" + LITERAL.pattern, re.S)
@@ -30,9 +32,15 @@ def parse(uid, slot, error=ValueError):
     return s
 
 
+def home(u):
+    """[lo, hi) of a slot unit's canonical block, None for a fixed unit."""
+    s = u.get("slot")
+    return (s["canon"], s["canon"] + s["align"]) if s else None
+
+
 def canon_ranges(units):
-    """[lo, hi) of each slot unit's canonical block, for the translator C worker (rebase_text)."""
-    return [(u["slot"]["canon"], u["slot"]["canon"] + u["slot"]["align"]) for u in units if u.get("slot")]
+    """Each slot unit's home(), for the translator C worker (rebase_text)."""
+    return [home(u) for u in units if u.get("slot")]
 
 
 def dump(ranges):
@@ -57,17 +65,33 @@ def extent(u):
     return [(s["lo"], s["hi"])] if s else u["ranges"]
 
 
+def groups(units):
+    """Group number per unit: units whose extents overlap (directly or through others) share one."""
+    parent = list(range(len(units)))
+
+    def root(i):
+        while parent[i] != i:
+            i = parent[i]
+        return i
+    for i, a in enumerate(units):
+        for j in range(i):
+            if any(lo < h and l2 < hi for lo, hi in extent(a) for l2, h in extent(units[j])):
+                parent[root(i)] = root(j)
+    order = {}
+    return [order.setdefault(root(i), len(order)) for i in range(len(units))]
+
+
 def rivals_of(units, grp, reads, i):
-    """[(id, ranges, read)] of the units that can be loaded over unit i, in unit i's addresses. A slot unit's rivals
-    are the others of its slot region, compared at the same offset from their bases (a slot unit is never loaded
-    over a fixed one here)."""
+    """[(id, ranges, read, block)] of the units that can be loaded over unit i, in unit i's addresses (block: the
+    rival's own, as it was translated: home()). A slot unit's rivals are the others of its slot region, compared at the
+    same offset from their bases (a slot unit is never loaded over a fixed one here)."""
     u, out = units[i], []
     for j, v in enumerate(units):
         if j == i or grp[j] != grp[i] or bool(u.get("slot")) != bool(v.get("slot")):
             continue
         s = v["slot"]["canon"] - u["slot"]["canon"] if u.get("slot") else 0  # a in unit i is a + s in unit j
         out.append((v["id"], [(lo - s, hi - s) for lo, hi in v["ranges"]],
-                    lambda a, n, rd=reads[j], s=s: rd(a + s, n)))
+                    lambda a, n, rd=reads[j], s=s: rd(a + s, n), home(v)))
     return out
 
 
@@ -77,7 +101,7 @@ def rebase_text(text, ranges):
     translated, and takes the addresses it folded in (pc-relative data, its own functions) with it. Comments and case
     labels keep theirs, so a switch on such a label takes the delta off what it compares (a jump table's target)."""
     def inside(lit):
-        return any(lo <= int(lit, 16) & 0x0fffffff < hi for lo, hi in ranges)
+        return any(in_block(int(lit, 16), r) for r in ranges)
 
     def one(m):
         return f"({m.group(0)} + tx_ovl_delta)" if inside(m.group(1)) else m.group(0)
@@ -93,9 +117,8 @@ def rebased(texts, ok, ranges, folder):
     """tx_ADDR.c texts (tx_port.inbound) with each function inside ranges compiled from a rebased copy of its judged
     file in folder (the #include line names it). Only its own block moves with it: an address in another unit's block is
     a fixed place in RAM (a stage reading a shared table that another stage's base happens to cover) and stays."""
-    rb = [(lo & 0x0fffffff, hi & 0x0fffffff) for lo, hi in ranges]
     for a, t in list(texts.items()):
-        own = [(lo, hi) for lo, hi in rb if lo <= int(a, 16) & 0x0fffffff < hi]
+        own = [r for r in ranges if in_block(int(a, 16), r)]
         if not own:
             continue
         folder.mkdir(parents=True, exist_ok=True)
@@ -114,17 +137,6 @@ def off_header(u, win, window=16):
         return win
     lo = u["ranges"][0][0]
     return [w for w in win if w[0] + window <= lo or w[0] >= lo + window]
-
-
-def same_code(own, read, blocks, rr):
-    """1 if a rival holds the unit's very code wherever its ranges overlap the unit's blocks (only data differs):
-    either build of it runs right, so the two need no telling apart."""
-    for s, e in blocks:
-        for lo, hi in rr:
-            a, b = max(s, lo), min(e, hi)
-            if a < b and own(a, b - a) != read(a, b - a):
-                return 0
-    return 1
 
 
 def edge_windows(own, ranges, blocks, n):

@@ -5,7 +5,7 @@ Stop ends that PID's tree only (its children are found by parent PID, so a game 
 Nearest existing: gm_runs.py - it runs the kit's tools hidden, below normal priority and with a time limit, which is right for tool
 runs and wrong for the game he plays; tools/launcher_check.ps1 starts Start Game.bat hidden and headless for a check. Agents never
 click this: the no-window rule binds them, and he is the one who sees and plays the game.
-A record: .data/visible/<game>.json {pid, started, bat, build, log, ended} (GM_DATA moves .data).
+A record: .data/visible/<game>.json {pid, born, started, bat, build, log, ended} (GM_DATA moves .data).
 """
 import ctypes
 import ctypes.wintypes as W
@@ -16,6 +16,8 @@ import subprocess
 import threading
 import time
 from pathlib import Path
+
+from gm_plat import own_stop
 
 DATA = Path(os.environ.get("GM_DATA") or Path(__file__).resolve().parent.parent / ".data") / "visible"
 LOCK = threading.Lock()
@@ -167,15 +169,21 @@ def _born(pid):
 
 
 def tree(rec):
-    """The PIDs of his game still alive: the .bat's PID and every process started under it since the click."""
+    """The PIDs of his game still alive: the .bat's PID and every process started under it since the click. Windows gives an ended
+    program's id to the next one, so a child counts only if it started after its parent; and once the .bat has ended and its id is
+    another program's (rec["born"] differs), only children from before that program are his."""
     ps, t0, alive = _procs(), rec["started"] - 2, []
     todo = [rec["pid"]]
     while todo:
         p = todo.pop()
         b = _born(p) if p in ps else None
-        if b is not None and b >= t0:
+        his = b is not None and b >= t0 and (p != rec["pid"] or b == rec.get("born", b))
+        if his:
             alive.append(p)
-        todo += [c for c, par in ps.items() if par == p and c not in alive and c not in todo and (_born(c) or 0) >= t0]
+        for c in [c for c, par in ps.items() if par == p and c not in alive and c not in todo]:
+            k = _born(c) or 0
+            if k >= t0 and (b is None or (k >= b if his else k < b)):
+                todo.append(c)
     return sorted(set(alive))
 
 
@@ -202,19 +210,21 @@ def start(game, state=None):
         argv, cwd, shown = command(game, state)
         info = read_bat(bat_of(game))
         p = subprocess.Popen(argv, cwd=cwd, creationflags=0x00000010)  # CREATE_NEW_CONSOLE: a normal window, as a double-click
-        rec = {"pid": p.pid, "started": time.time(), "bat": str(bat_of(game)), "shown": shown, **info, "ended": None, "state": state or ""}
+        rec = {"pid": p.pid, "born": _born(p.pid), "started": time.time(), "bat": str(bat_of(game)), "shown": shown, **info, "ended": None, "state": state or ""}
         _write(game["id"], rec)
         return dict(rec, running=True)
 
 
 def stop(game):
-    """Ends his game: the recorded PID's tree only (taskkill /PID n /T /F each), never by name."""
+    """Ends his game: the recorded PID's tree only (tools/own_stop.py), never by name."""
     with LOCK:
         rec = _read(DATA / (game["id"] + ".json"))
         if not rec or rec.get("ended"):
             raise ValueError("The game is not running from here.")
         for p in tree(rec):
-            subprocess.run(["taskkill", "/PID", str(p), "/T", "/F"], capture_output=True, timeout=60)
+            b = _born(p)
+            if b is not None:
+                own_stop.tree(p, created=b)
         rec["ended"] = time.time()
         _write(game["id"], rec)
 

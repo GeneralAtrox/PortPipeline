@@ -59,7 +59,7 @@ typedef struct GxPipeline {
     float factor[4];
 } GxPipeline;
 
-extern int gx_submit_batch_enabled;
+extern int gx_submit_batch_enabled, gx_xf_pending;
 void gx_submit_init(ID3D11Buffer *vb, ID3D11Buffer *cb, ID3D11InputLayout *layout, ID3D11VertexShader *vs);
 void gx_submit_bind(const GxPipeline *state, const u32 words[GX_TEV_CB_WORDS], u32 serial); /* serial: gx_tev_words */
 void gx_submit_view(const D3D11_VIEWPORT *view, const D3D11_RECT *scissor);
@@ -69,7 +69,9 @@ void gx_submit_stats(u64 *draws, u64 *uploads); /* since the start */
 u32 gx_surfaces_made(void);                    /* gc_gx_texstore.c: textures created, those reused left out */
 void gx_submit_draw(u32 count);
 u32 gx_submit_take(u32 count); /* the mapped vertices' first number; the ring moves past them */
-void gx_submit_input(void);    /* the ring, its layout and the vertex shader */
+/* What feeds the vertex stage: CPU XF's ring, or GPU XF for either target. NONE: something else was bound since. */
+enum { GX_INPUT_NONE, GX_INPUT_CPU, GX_INPUT_XF, GX_INPUT_XF_DISPLAY };
+void gx_submit_input(int kind);
 void gx_submit_display(const GxVtx *v, u32 n, const D3D11_VIEWPORT *vp, const D3D11_RECT *sc); /* the bound state's display draw */
 GxVtx *gx_submit_batch(u32 count);
 void gx_submit_flush(void);

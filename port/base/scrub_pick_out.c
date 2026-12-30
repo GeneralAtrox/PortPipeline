@@ -151,7 +151,14 @@ int scrub_pick_select(int fx, int fy, int layer, int toggle)
             return 1;
         }
     if (!toggle) g_sp.nsel = 0;
-    if (g_sp.nsel == SCRUB_MAX_SELECT) return 0;
+    if (g_sp.nsel == g_sp.sel_cap) {
+        u32 cap = g_sp.sel_cap ? 2 * g_sp.sel_cap : 16;
+        if (cap > g_sp.ndraw) cap = g_sp.ndraw; /* one entry per distinct draw in this frame */
+        ScrubSel *sel = realloc(g_sp.sel, cap * sizeof *sel);
+        if (!sel) return 0;
+        g_sp.sel = sel;
+        g_sp.sel_cap = cap;
+    }
     g_sp.sel[g_sp.nsel++] = (ScrubSel){id, fx, fy, layer, st};
     return 1;
 }
@@ -159,11 +166,17 @@ int scrub_pick_select(int fx, int fy, int layer, int toggle)
 void scrub_pick_select_clear(void) { g_sp.nsel = 0; }
 u32 scrub_pick_selected_count(void) { return g_sp.nsel; }
 
+/* Matches cbuffer OV. Bit zero stays clear for pixels with no draw. */
+typedef struct OverlayCB {
+    f32 view[4];
+    u32 dims[4], sel_bits[SCRUB_MAX_DRAWS / 32];
+} OverlayCB;
+
 static int overlay_ready(void)
 {
     D3D11_TEXTURE2D_DESC d = {0};
     D3D11_RASTERIZER_DESC r = {D3D11_FILL_SOLID, D3D11_CULL_NONE};
-    D3D11_BUFFER_DESC b = {64, D3D11_USAGE_DEFAULT, D3D11_BIND_CONSTANT_BUFFER, 0, 0, 0};
+    D3D11_BUFFER_DESC b = {sizeof(OverlayCB), D3D11_USAGE_DEFAULT, D3D11_BIND_CONSTANT_BUFFER, 0, 0, 0};
     if (g_sp.ov_ps && g_sp.ov_w == g_gfx.frame_w && g_sp.ov_h == g_gfx.frame_h) return 1;
     scrub_pick_release_view();
     d.Width = g_sp.ov_w = g_gfx.frame_w, d.Height = g_sp.ov_h = g_gfx.frame_h, d.MipLevels = d.ArraySize = d.SampleDesc.Count = 1;
@@ -190,17 +203,22 @@ ID3D11ShaderResourceView *scrub_pick_overlay(int mode)
     ID3D11BlendState *blend = NULL;
     ID3D11DepthStencilState *dss = NULL;
     ID3D11RasterizerState *rs = NULL;
-    ID3D11ShaderResourceView *old[4] = {0};
+    ID3D11ShaderResourceView *old[5] = {0};
     ID3D11Buffer *old_cb = NULL;
     D3D11_VIEWPORT vp, old_vp;
     D3D_PRIMITIVE_TOPOLOGY topo;
     FLOAT factor[4];
     UINT nvp = 1, ref, mask;
-    struct { f32 view[4]; u32 dims[4]; u32 sel[8]; } cb = {{(f32)g_sp.vx, (f32)g_sp.vy, (f32)g_sp.vw, (f32)g_sp.vh}, {g_sp.cw, g_sp.ch, (u32)mode | ((u32)g_sp.near_high << 8), g_sp.hover}, {0}};
-    ID3D11ShaderResourceView *views[4];
+    OverlayCB cb = {{(f32)g_sp.vx, (f32)g_sp.vy, (f32)g_sp.vw, (f32)g_sp.vh},
+                    {g_sp.cw, g_sp.ch, (u32)mode | ((u32)g_sp.near_high << 8), g_sp.hover}, {0}};
+    ID3D11ShaderResourceView *views[5];
     if (!g_sp.have || !overlay_ready()) return NULL;
-    for (u32 i = 0; i < g_sp.nsel; i++) cb.sel[i] = g_sp.sel[i].id;
+    for (u32 i = 0; i < g_sp.nsel; i++) {
+        u32 id = g_sp.sel[i].id;
+        cb.sel_bits[id >> 5] |= 1u << (id & 31u);
+    }
     views[0] = g_sp.snap.srv, views[1] = g_sp.srv[0], views[2] = g_sp.srv[1], views[3] = g_sp.srv[2];
+    views[4] = g_sp.srv[SP_PREV];
     vp = (D3D11_VIEWPORT){0, 0, (f32)g_sp.ov_w, (f32)g_sp.ov_h, 0, 1};
     gfx_lock();
     ID3D11DeviceContext_OMGetRenderTargets(c, 1, rtv, &dsv);
@@ -212,7 +230,7 @@ ID3D11ShaderResourceView *scrub_pick_overlay(int mode)
     ID3D11DeviceContext_OMGetDepthStencilState(c, &dss, &ref);
     ID3D11DeviceContext_RSGetState(c, &rs);
     ID3D11DeviceContext_RSGetViewports(c, &nvp, &old_vp);
-    ID3D11DeviceContext_PSGetShaderResources(c, 0, 4, old);
+    ID3D11DeviceContext_PSGetShaderResources(c, 0, _countof(old), old);
     ID3D11DeviceContext_PSGetConstantBuffers(c, 0, 1, &old_cb);
     ID3D11DeviceContext_UpdateSubresource(c, (ID3D11Resource *)g_sp.ov_cb, 0, NULL, &cb, 0, 0);
     ID3D11DeviceContext_OMSetRenderTargets(c, 1, &g_sp.ov_rtv, NULL);
@@ -225,9 +243,9 @@ ID3D11ShaderResourceView *scrub_pick_overlay(int mode)
     ID3D11DeviceContext_VSSetShader(c, g_sp.ov_vs, NULL, 0);
     ID3D11DeviceContext_PSSetShader(c, g_sp.ov_ps, NULL, 0);
     ID3D11DeviceContext_PSSetConstantBuffers(c, 0, 1, &g_sp.ov_cb);
-    ID3D11DeviceContext_PSSetShaderResources(c, 0, 4, views);
+    ID3D11DeviceContext_PSSetShaderResources(c, 0, _countof(views), views);
     ID3D11DeviceContext_Draw(c, 3, 0);
-    ID3D11DeviceContext_PSSetShaderResources(c, 0, 4, old);
+    ID3D11DeviceContext_PSSetShaderResources(c, 0, _countof(old), old);
     ID3D11DeviceContext_PSSetConstantBuffers(c, 0, 1, &old_cb);
     ID3D11DeviceContext_RSSetViewports(c, nvp, &old_vp);
     ID3D11DeviceContext_RSSetState(c, rs);
@@ -241,7 +259,7 @@ ID3D11ShaderResourceView *scrub_pick_overlay(int mode)
     gfx_unlock();
     SP_RELEASE(rtv[0]), SP_RELEASE(dsv), SP_RELEASE(vs), SP_RELEASE(ps), SP_RELEASE(layout), SP_RELEASE(blend), SP_RELEASE(dss), SP_RELEASE(rs);
     SP_RELEASE(old_cb);
-    for (u32 i = 0; i < 4; i++) SP_RELEASE(old[i]);
+    for (u32 i = 0; i < _countof(old); i++) SP_RELEASE(old[i]);
     return g_sp.ov_srv;
 }
 
@@ -259,10 +277,13 @@ static int write_texture(const char *path, ID3D11Texture2D *src, u32 w, u32 h)
     gfx_lock();
     if (SUCCEEDED(ID3D11Device_CreateTexture2D(g_gfx.dev, &d, NULL, &stage))) {
         ID3D11DeviceContext_CopyResource(c, (ID3D11Resource *)stage, (ID3D11Resource *)src);
-        if (SUCCEEDED(ID3D11DeviceContext_Map(c, (ID3D11Resource *)stage, 0, D3D11_MAP_READ, 0, &m)) && (px = malloc((size_t)w * h * 4))) {
-            for (u32 y = 0; y < h; y++) memcpy(px + (size_t)y * w, (const u8 *)m.pData + (size_t)y * m.RowPitch, (size_t)w * 4);
+        if (SUCCEEDED(ID3D11DeviceContext_Map(c, (ID3D11Resource *)stage, 0, D3D11_MAP_READ, 0, &m))) {
+            px = malloc((size_t)w * h * 4);
+            if (px) {
+                for (u32 y = 0; y < h; y++) memcpy(px + (size_t)y * w, (const u8 *)m.pData + (size_t)y * m.RowPitch, (size_t)w * 4);
+                ok = 1;
+            }
             ID3D11DeviceContext_Unmap(c, (ID3D11Resource *)stage, 0);
-            ok = 1;
         }
         ID3D11Texture2D_Release(stage);
     }

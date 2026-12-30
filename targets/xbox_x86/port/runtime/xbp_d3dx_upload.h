@@ -23,8 +23,8 @@ static int xbp_upload_a8(XbCpu *c)
     u8 *out = xbp_ram(XBP_KSEG | t.data, out_bytes);
     if (!in || !out || ((uintptr_t)in < (uintptr_t)out + out_bytes &&
                         (uintptr_t)out < (uintptr_t)in + in_bytes)) return 0;
-    if (pitch == t.w && t.pitch == t.w) memcpy(out, in, in_bytes);
-    else for (u32 y = 0; y < t.h; ++y) memcpy(out + y * t.pitch, in + y * pitch, t.w);
+    if (pitch == t.w && t.pitch == t.w) xbp_dirty(out, in_bytes), memcpy(out, in, in_bytes);
+    else for (u32 y = 0; y < t.h; ++y) xbp_dirty(out + y * t.pitch, t.w), memcpy(out + y * t.pitch, in + y * pitch, t.w);
     c->eax = 0;
     c->esp += 44; /* ten stdcall arguments and return PC */
     return 1;

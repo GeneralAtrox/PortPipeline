@@ -77,6 +77,7 @@ typedef struct GfxState {
     int aspect_set;         /* --aspect or the menu chose a shape; else 4:3, or fit in a play run of a widescreen game */
     f32 aspect;             /* the chosen shape, width over height; 0: fit the window */
     f32 wide_k, tall_k;     /* the frame's width and height over the 640x480 screen's (each 1 or more), set with the frame */
+    int paced;              /* CPU presentation thread or native host schedules its own frames */
 } GfxState;
 
 extern GfxState g_gfx;
@@ -106,7 +107,7 @@ void gfx_window_made(void);
 void gfx_startup_present(void);
 void gfx_note_shown(void);                          /* a frame was presented: the log's time to the game's first one */
 void gfx_pump(void);                                /* host_window.cpp: window events; closing the window ends the run */
-/* host_window.cpp: --present-thread (runtime/frame_extra.c). The thread that shows in-between frames and the game's thread
+/* host_window.cpp: the CPU presenter and the game's thread
  * share the device context: each holds this lock around its use. It does nothing until gfx_lock_on. The lock nests. */
 void gfx_lock_on(void);
 void gfx_lock(void);
@@ -147,8 +148,7 @@ void gfx_resolve(void);               /* the draw target into the frame (--ssaa)
 void gfx_clear(u32 argb);             /* fills the frame with one colour (the alpha is ignored) */
 int gfx_can_show(void);               /* 1 if the display would take a frame now without blocking */
 void gfx_show_wait(void);             /* --present-thread: waits a moment for that */
-u64 gfx_last_present_us(void);         /* the last Present call's duration (runtime/frame_cost.c) */
-void gfx_lock_split(u64 *copy, u64 *present); /* the thread of in-between frames' copies and Presents so far, counter ticks */
+void gfx_lock_split(u64 *copy, u64 *present); /* CPU presentation thread, counter ticks */
 int gfx_capture_rgb(u8 *rgb, u32 w, u32 h); /* the frame sampled to w x h top-down RGB8; 0 on failure */
 void present_show(void);              /* the frame onto the window; a frame the display will not take is dropped */
 void gfx_present_nowait(int on);      /* --present-thread's thread is up: a Present that would wait is made again by it */

@@ -9,17 +9,17 @@
 #include <xmmintrin.h>
 #include "port.h"
 #include "work_count.h"
-#include "sh4_vec.h"
+#include "sh4_fpu.h"
 #include "platform.h"
 #include "sh4_context.h"
 
-#define MODE_FR 0x00200000u
-#define MODE_SZ 0x00100000u
-#define MODE_PR 0x00080000u
+#define MODE_FR SH4_MODE_FR
+#define MODE_SZ SH4_MODE_SZ
+#define MODE_PR SH4_MODE_PR
+#define g_mode port_sh4_mode /* sh4_fpu.c, with frchg, fschg and fpchg */
 
 u32 port_sh4_xf[16]; /* tx/tc_rt_inline.h reads and writes these inline, like port_sh4_fr */
 u32 port_sh4_fr[16]; /* tx/tc_rt.h reads and writes these inline */
-static u32 g_mode;  /* FPSCR.FR | SZ | PR in their FPSCR bit positions */
 static u32 g_fpscr = 0x00040001u; /* FPSCR's other fields: sh4_rt_set_fpu_mode's DN=1, RM=1 until sh4_lds_fpscr */
 u32 port_sh4_gs[7]; /* r8..r14 */
 u32 port_sh4_fpul; /* FPUL handed over at calls and exits (tc_rt_inline.h sh4_fpul) */
@@ -101,7 +101,7 @@ void sh4_fsca(u32 fpul, f32 *s, f32 *c)
     *c = u2f(tab[(i + 0x4000u) & 0xffffu]); /* the cosine is the sine a quarter turn on */
 }
 
-/* fipr FVm,FVn and ftrv XMTRX,FVn: sh4_vec.h's packed forms, the judged runtimes' results bit for bit
+/* fipr FVm,FVn and ftrv XMTRX,FVn: sh4_vec.h's packed forms (sh4_fpu.h), the judged runtimes' results bit for bit
  * (tests/test_fipr.py). tx/tc_rt_inline.h has the translator C's own inline copies of these four helpers, with the same
  * count; readable and native C call these. */
 typedef char sh4v_wc_matches[(WC_VECTOR_OPS == SH4V_WC_VECTOR_OPS) ? 1 : -1];
@@ -109,20 +109,20 @@ typedef char sh4v_wc_matches[(WC_VECTOR_OPS == SH4V_WC_VECTOR_OPS) ? 1 : -1];
 f32 sh4_fipr(const f32 a[4], const f32 b[4])
 {
     work_add(WC_VECTOR_OPS, 1);
-    return sh4v_fipr(a, b);
+    return _mm_cvtss_f32(sh4f_fipr_ss(a, b));
 }
 
 void sh4_ftrv(f32 v[4])
 {
     work_add(WC_VECTOR_OPS, 1);
-    sh4v_ftrv(port_sh4_xf, v, v);
+    sh4f_ftrv(v, v);
 }
 
 f32 sh4_xf(int i) { return (i >= 0 && i < 16) ? u2f(port_sh4_xf[i]) : 0.0f; }
 
 void sh4_set_xf(int i, f32 v)
 {
-    if (i >= 0 && i < 16) port_sh4_xf[i] = f2u(v);
+    if (i >= 0 && i < 16) port_sh4_xf[i] = f2u(v), port_sh4_xf_stale = 1u;
 }
 
 f32 sh4_fr(int i) { return (i >= 0 && i < 16) ? u2f(port_sh4_fr[i]) : 0.0f; }
@@ -131,26 +131,6 @@ void sh4_set_fr(int i, f32 v)
 {
     if (i >= 0 && i < 16) port_sh4_fr[i] = f2u(v);
 }
-
-void sh4_frchg(void)
-{
-    if (g_mode & MODE_PR) return;
-    for (int i = 0; i < 16; i++) {
-        u32 t = port_sh4_fr[i];
-        port_sh4_fr[i] = port_sh4_xf[i];
-        port_sh4_xf[i] = t;
-    }
-    g_mode ^= MODE_FR;
-}
-
-void sh4_fschg(void)
-{
-    if (!(g_mode & MODE_PR)) g_mode ^= MODE_SZ;
-}
-
-void sh4_fpchg(void) { g_mode ^= MODE_PR; }
-
-u32 sh4_sz(void) { return (g_mode & MODE_SZ) != 0u; }
 
 /* Double precision (FPSCR.PR=1) on fr pairs: the judge's definitions (sh4_double.h), PR from g_mode */
 #define SH4D_PR() ((g_mode & MODE_PR) != 0u)
@@ -161,14 +141,14 @@ void sh4_ftrv_fv(int n)
 {
     if (n < 0 || n > 12 || (n & 3)) return;
     work_add(WC_VECTOR_OPS, 1);
-    sh4v_ftrv(port_sh4_xf, (const f32 *)(port_sh4_fr + n), (f32 *)(port_sh4_fr + n));
+    sh4f_ftrv((const f32 *)(port_sh4_fr + n), (f32 *)(port_sh4_fr + n));
 }
 
 void sh4_fipr_fv(int m, int n)
 {
     if (m < 0 || m > 12 || (m & 3) || n < 0 || n > 12 || (n & 3)) return;
     work_add(WC_VECTOR_OPS, 1);
-    _mm_store_ss((f32 *)(port_sh4_fr + n + 3), sh4v_fipr_ss((const f32 *)(port_sh4_fr + m), (const f32 *)(port_sh4_fr + n)));
+    _mm_store_ss((f32 *)(port_sh4_fr + n + 3), sh4f_fipr_ss((const f32 *)(port_sh4_fr + m), (const f32 *)(port_sh4_fr + n)));
 }
 
 u32 sh4_r(int i)
@@ -262,6 +242,7 @@ void sh4_lds_fpscr(u32 v)
     g_mode = v & (MODE_FR | MODE_SZ | MODE_PR);
     _mm_setcsr((_mm_getcsr() & ~0xe040u) | ((v >> 18) & 1u ? 0x8040u : 0u) | ((v & 3u) == 1u ? 0x6000u : 0u));
     __control87_2(((v & 3u) == 1u ? _RC_CHOP : _RC_NEAR) | X87_PC(v), _MCW_RC | X87_MCW_PC, &x87, NULL);
+    port_sh4_fpu_resync();
 }
 
 void sh4_ldc_gbr(u32 v) { g_gbr = v; }
@@ -280,6 +261,7 @@ void sh4_context_load(const Sh4Context *c)
 {
     memcpy(port_sh4_fr, c->fr, sizeof c->fr);
     memcpy(port_sh4_xf, c->xf, sizeof c->xf);
+    port_sh4_xf_stale = 1u;
     memcpy(port_sh4_gs, c->gs, sizeof c->gs);
     memcpy(port_sh4_ro, c->ro, sizeof c->ro);
     memcpy(port_sh4_lo, c->lo, sizeof c->lo);
@@ -323,17 +305,6 @@ void port_sh4_irq_event(u32 event, u32 vector_offset)
     dispatch_irq(event, vector_offset, 1);
 }
 
-/* The register state an in-between frame (frame_extra.c) must leave as it found it. */
-void sh4_rt_extra_state(void)
-{
-    port_extra_state(port_sh4_xf, sizeof port_sh4_xf);
-    port_extra_state(port_sh4_fr, sizeof port_sh4_fr);
-    port_extra_state(&g_mode, sizeof g_mode);
-    port_extra_state(&g_fpscr, sizeof g_fpscr);
-    port_extra_state(port_sh4_gs, sizeof port_sh4_gs);
-    port_extra_state(&g_gbr, sizeof g_gbr);
-    port_extra_state(&g_vbr, sizeof g_vbr);
-}
 
 /* The same registers and SR, into out (a save state's check, dc_state.c): the bytes written, at most cap */
 u32 sh4_rt_regs(u8 *out, u32 cap)
@@ -376,6 +347,7 @@ void sh4_rt_set_fpu_mode(void)
     unsigned int x87 = 0;
     _mm_setcsr((_mm_getcsr() & ~0x6000u) | 0x8040u | 0x6000u);
     __control87_2(_RC_CHOP | X87_PC(0u), _MCW_RC | X87_MCW_PC, &x87, NULL);
+    port_sh4_fpu_resync();
 }
 
 /* tc_halt (rd_rt.h): the original's endless loop (`bra .`, an error halt). The port ends the run there instead of

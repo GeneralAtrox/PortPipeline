@@ -1,6 +1,15 @@
 #include "n64_gbi.h"
 #include "present.h"
 #include "frame_capture.h"
+#include "console.h"
+
+u32 draws;
+void gbi_present(void) {
+    fcap_poll_frame(m.vi+1);
+    rdp_draw(&frame);
+    if (!port_speed_skip_present()) present_show();
+    draws++;
+}
 
 /* The frame target read back, handed to use as RGBA rows. */
 static int read_frame(int (*use)(const char *,u32,u32,const u8 *,u32),const char *path) {
@@ -35,15 +44,14 @@ int screenshot(const char *path) { return read_frame(write_png,path); }
 
 /* The game's draws are recorded when the frame is drawn, a blank after the RSP task that made them, so the display list
  * is read from memory then. Only its top level is kept: the lists it calls are in ram.bin. */
-extern int between;
 u32 task_at,task_size;
 void fcap_begin(const Frame *f,int kept) {
     const u8 *list=task_size?span(task_at,task_size):NULL;
     int stored=list && fcap_blob("gbi_task.bin",list,task_size);
     fcap_rec("\"k\":\"task\",\"address\":\"%08x\",\"bytes\":%u,\"ucode\":%d,\"blob\":\"%s\"",task_at,task_size,f3dex,
              stored?"gbi_task.bin":"");
-    fcap_rec("\"k\":\"clear\",\"flags\":\"%s\",\"image\":\"%08x\",\"restored\":%d,\"in_between\":%d,\"vertices\":%u,\"texels\":%u",
-             kept?"depth":"colour+depth",f->image,kept,between,f->count,f->used);
+    fcap_rec("\"k\":\"clear\",\"flags\":\"%s\",\"image\":\"%08x\",\"restored\":%d,\"vertices\":%u,\"texels\":%u",
+             kept?"depth":"colour+depth",f->image,kept,f->count,f->used);
 }
 void fcap_draw(const Frame *f,u32 i,u32 end,u32 mode,const RECT *clip) {
     const Vertex *v=f->v+i;

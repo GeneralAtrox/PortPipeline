@@ -41,7 +41,15 @@ int xb_gpu_query_result(u32 guest, u64 *samples)
 {
     GpuQuery *q = *query_link(guest);
     if (!q || q->phase != 2) return 0;
-    HRESULT hr = ID3D11DeviceContext_GetData(s_ctx, (ID3D11Asynchronous *)q->query, samples, sizeof *samples, 0);
+    /* A play run answers "not ready" at once, as the console does. On a fixed clock or in a replay the answer must not depend on how fast the
+     * host's GPU was (Kameo fades by it, Viva Pinata draws a random delay from it), so wait as a fence does, before the first read: polled at
+     * once, WARP sometimes gave the count of an earlier issue of the same object that had not finished. */
+    int wait = host_fixed_clock() || session_replaying();
+    HRESULT hr;
+    do {
+        if (wait) xb_gpu_wait_commands();
+        hr = ID3D11DeviceContext_GetData(s_ctx, (ID3D11Asynchronous *)q->query, samples, sizeof *samples, 0);
+    } while (wait && hr == S_FALSE);
     if (FAILED(hr)) gpu_fail("read visibility query", hr);
     return hr == S_OK;
 }

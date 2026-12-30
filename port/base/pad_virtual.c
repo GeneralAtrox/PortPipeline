@@ -1,5 +1,5 @@
 /* --virtual-pad NAME (tests only): an SDL virtual gamepad that a test driver presses through shared memory, so a scripted
- * walk reaches the game the way a real controller's presses do: SDL lists the device, input.c opens it as a gamepad,
+ * walk reaches the game the way a real controller's presses do: SDL lists the device, input_poll.c opens it as a gamepad,
  * claims it as a player when first used and reads its buttons and sticks through SDL's gamepad mapping, then the
  * assignments, the recording and the game's pad. Nothing is installed (no ViGEm): the pad lives in this process.
  *   NAME is a Windows file mapping the driver makes before the run (Python: mmap.mmap(-1, 64, tagname=NAME)), laid out
@@ -59,6 +59,7 @@ static int ready(void)
     if (!g_shm) {
         HANDLE h = OpenFileMappingA(FILE_MAP_ALL_ACCESS, FALSE, g_name);
         g_shm = h ? (VPadShared *)MapViewOfFile(h, FILE_MAP_ALL_ACCESS, 0, 0, sizeof(VPadShared)) : NULL;
+        if (h) CloseHandle(h);
         if (!g_shm || g_shm->magic != VPAD_MAGIC) {
             port_log("input: --virtual-pad %s: no driver block (error %lu); no virtual pad\n", g_name, GetLastError());
             g_failed = 1;
@@ -81,10 +82,11 @@ static int ready(void)
     return g_joy != NULL;
 }
 
+int pad_virtual_active(void) { return g_name[0] != 0; }
+
 void pad_virtual_init(void) { if (g_name[0]) (void)ready(); }
 
-/* From host_pads_read before the devices are scanned: the driver's buttons and sticks onto the SDL device, and the
- * vertical blank back to the driver. */
+/* Only the worker touches the SDL handle. */
 void pad_virtual_tick(void)
 {
     u32 b;
@@ -99,7 +101,18 @@ void pad_virtual_tick(void)
     /* a trigger is a whole axis on the device: -32768 at rest, so 0..32767 from the driver is spread over it */
     SDL_SetJoystickVirtualAxis(g_joy, SDL_GAMEPAD_AXIS_LEFT_TRIGGER, (Sint16)(g_shm->lt * 2 - 32768));
     SDL_SetJoystickVirtualAxis(g_joy, SDL_GAMEPAD_AXIS_RIGHT_TRIGGER, (Sint16)(g_shm->rt * 2 - 32768));
-    SDL_UpdateJoysticks();
+}
+
+/* Acknowledge on the game thread after this request's sample has been published. */
+void pad_virtual_complete(void)
+{
+    if (!g_joy) return;
     g_shm->vblank = port_vblank_count();
     g_shm->reads++;
+}
+
+void pad_virtual_close(void)
+{
+    if (g_joy) SDL_CloseJoystick(g_joy);
+    if (g_shm) UnmapViewOfFile(g_shm);
 }

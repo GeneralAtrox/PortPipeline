@@ -269,10 +269,6 @@ int xb_net_import(unsigned ord, const TcArgs *a, u64 *result)
             wr32(y,!rc);
         }
         break;
-    case 538:
-        port_log("XNet: profile settings acknowledged for user %u\n",user);
-        rc = xb_overlapped_finish(z,0,0);
-        break;
     case 759: rc = stats_enum(arg(a,6),arg(a,7)); break;
     case 592: {
         AcquireSRWLockShared(&xb_room_lock);

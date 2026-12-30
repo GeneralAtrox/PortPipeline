@@ -21,15 +21,48 @@
 #include "frame_capture.h"
 #include <d3d10.h>
 #include "xb_game.h"
+#include "xb_rate.h"
+
+extern const char xb_cli_version[];
+extern char xb_build_version[];
+extern const unsigned xb_manifest_rates[];
+#ifdef XB_NATIVE_C
+extern const u8 xb_manifest_digest[32];
+#define XB_DIGEST xb_manifest_digest
+#else
+#define XB_DIGEST NULL
+#endif
+
+static const unsigned *xb_sim_rates(void)
+{
+    return xb_manifest_rates;
+}
+
+/* host_main prints the version before kit startup. Keep normal scene and state IDs unchanged.
+ * The generator sizes xb_build_version for the complete command-line string. */
+static void __cdecl xb_version_init(void)
+{
+    for (int i = 1; i < __argc; ++i) {
+        if (strcmp(__argv[i], "--version")) continue;
+        memcpy(xb_build_version, xb_cli_version, strlen(xb_cli_version) + 1);
+        break;
+    }
+}
+#pragma section(".CRT$XCU", read)
+#ifdef __cplusplus
+extern "C"
+#endif
+__declspec(allocate(".CRT$XCU")) void (__cdecl *const xb_version_ctor)(void) = xb_version_init;
+#pragma comment(linker, "/include:xb_version_ctor")
 
 /* A replay's time limit at 2 frames a second: Too Human ran 12653 frames in 900 s headless on a test laptop (14 a second), but only 2 to 4 a second in its first
  * 90 s while it loads, and the limit is only a guard against a hang: --stop-at ends the run at its frame */
 /* No fixed-clock replay of a dump yet. The fixed clock is one time for everything the game sees (xb_check_clock.h), but Too Human runs some thirty
  * guest threads on host threads and Windows picks their order, so two runs still differ unless they take turns (XB_SERIAL=1, a check build).
  * A dump replays on the real clock instead and says so */
-const PortConsole port_console = {"xbox360", "Xbox 360", XB_GAME_NAME, "xbox360 kit 1", 1280u, 720u, 60u, PORT_CONSOLE_FCAP | PORT_CONSOLE_SPEED | PORT_CONSOLE_STEP_LITE | PORT_CONSOLE_STEP_REAL_CLOCK, 2u,
+const PortConsole port_console = {"xbox360", "Xbox 360", XB_GAME_NAME, xb_build_version, 1280u, 720u, 60u, PORT_CONSOLE_FPSCAP | PORT_CONSOLE_FCAP | PORT_CONSOLE_SPEED | PORT_CONSOLE_STEP_LITE | PORT_CONSOLE_STEP_REAL_CLOCK, 2u,
                                   "its guest threads run on the host's threads, so the fixed clock does not give the same run "
-                                  "unless they take turns (XB_SERIAL=1)"};
+                                  "unless they take turns (XB_SERIAL=1)", XB_DIGEST, xb_sim_rates};
 
 /* ---- run state ---- */
 /* Only IPC counts blanks without a Swap. The presenter and the fallback clock hold gfx_lock. */
@@ -49,7 +82,6 @@ void xb_step_blank(int shown)
     }
     InterlockedIncrement(&step_vb);
 }
-int port_extra_drawing(void) { return 0; }
 
 /* ---- the scene dump: guest memory is big-endian, so a scalar is handed over byte-reversed ---- */
 const u8 *console_guest_ptr(u32 addr, u32 size)
@@ -79,6 +111,7 @@ void console_replay_args(struct Json *j, int after)
     if (after) return;
     scene_carry(j, "--image", 1);
     scene_carry(j, "--entry", 0);
+    if (port_rates.sim_hz) json_f(j, " --sim-hz %u", xb_target_hz());
     /* Match xb_file.c's mount precedence. The launcher sets XB_GAME_DIR
      * only in its own process tree. A pasted replay runs outside it. */
     const char *dir = getenv("XB_GAME_DIR");
@@ -353,10 +386,15 @@ static void telemetry(ConsoleTelemetry *t, struct Json *x)
     json_f(x, ",\"xaudio\":{\"dropped\":%u,\"over_range\":%llu,\"repaired\":%llu}", s.dropped, s.over, s.repaired);
 }
 void xb_telemetry_begin(void) { console_telemetry = telemetry; }
+int console_widens(void) { return 1; }
+
 void console_present_over(void *back_buffer) { (void)back_buffer; }
 void console_present_release(void) {}
-int console_widens(void) { return 1; }
-void extra_set_interp(int on) { (void)on; }
-int extra_interp(void) { return 0; }
-void extra_set_fps(unsigned fps) { (void)fps; }
-unsigned extra_fps(void) { return 0; }
+static volatile LONG cap_override = -1;
+void extra_set_fps(unsigned fps) { cap_override = (LONG)fps; }
+unsigned extra_fps(void)
+{
+    LONG cap = cap_override;
+    unsigned hz = cap < 0 ? port_rates.present_hz : (unsigned)cap;
+    return hz > 1000000u ? 0 : hz;
+}

@@ -129,12 +129,10 @@ static int buttons_init(void)
     return 1;
 }
 
-/* Older staged builds have neither moved tables nor the character wrappers.
+/* Older staged builds have no moved tables.
  * Keep their existing selection controls usable until regenerated. */
-#if PORT_EXTRA_RAM && PORT_PART_DRAW
+#if PORT_EXTRA_RAM
 #include "pvr.h"
-int extra_option(const char *arg, const char *value);
-int pvr_parts_blend_option(const char *value);
 void Fighters8_HudFrame(void);
 void Fighters8_Watch(void);
 void Fighters8_SetOriginal(int original);
@@ -211,14 +209,6 @@ static int artwork_init(void)
     return 1;
 }
 
-static int parts_init(void)
-{
-    pvr_parts_blend_option("on");
-    extra_option("--interp-scene", "only");
-    if (!host_arg("--present")) extra_option("--present", "auto");
-    return 1;
-}
-
 static int ps_features(void)
 {
     static const PortAddon fighters = {
@@ -233,14 +223,8 @@ static int ps_features(void)
         "hd_faces", "HD faces and HUD", "Use high-resolution character portraits and clearer status panels",
         "Display", 1, 0, NULL, artwork_init, NULL, NULL
     };
-    static const PortAddon parts = {
-        "part_interpolation", "Per-object interpolation", "Match moving object parts between rendered frames",
-        "Display", 1, 0, NULL, parts_init, NULL, NULL
-    };
-    /* The generator enables part tracking by default for part_draw games. */
-    pvr_parts_blend_option("off");
     if (!port_addon_register(&fighters) || !port_addon_register(&kraken) ||
-        !port_addon_register(&art) || !port_addon_register(&parts)) return 0;
+        !port_addon_register(&art)) return 0;
     /* Legacy scripts remain usable. The registry still owns --addons off,
      * replay marks and any explicit --addon choices parsed afterwards. */
     const char *count = host_arg("--fighters"), *extra = host_arg("--kraken");
@@ -267,7 +251,7 @@ static int ps_register(void)
         "Controls", 1, 0, NULL, buttons_init, NULL, NULL
     };
     if (!port_addon_register(&players) || !port_addon_register(&pause) || !port_addon_register(&buttons)) return 0;
-#if PORT_EXTRA_RAM && PORT_PART_DRAW
+#if PORT_EXTRA_RAM
     return ps_features();
 #else
     return 1;

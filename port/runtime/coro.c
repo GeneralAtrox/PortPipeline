@@ -8,6 +8,7 @@
 #include "platform.h"
 #include "dc_rewind.h"
 #include "dc_net.h"
+#include "stack_clean.h"
 
 #define CORO_STACK_COMMIT 0x10000u
 #define CORO_STACK_RESERVE 0x100000u
@@ -26,6 +27,7 @@ static HostCoro g_thread;
 static HostCoro *g_running;
 static void *manager;
 static HostCoro *live;
+void (*host_coro_deleted)(HostCoro *c);
 
 typedef struct Stack {
     HostCoro *owner;
@@ -53,14 +55,24 @@ static void __cdecl restored(void)
     SwitchToFiber(manager);
 }
 
+#ifdef __clang__
+/* A direct stdcall target avoids a second indirection through the import under clang-cl. */
+static __declspec(noinline) void WINAPI switch_to(void *target)
+{
+    SwitchToFiber(target);
+}
+#endif
+
 /* x86 cdecl. Save integer registers, an aligned FXSAVE image and a
  * pointer back to the saved registers. A resumed switch may be at a different
  * depth. Pivot before copying so there is no call frame in the destination.
  * These pages were committed by this very fiber and pinned until release. */
 __declspec(naked) static void __cdecl switch_frame(u8 **saved, void *target)
 {
+#ifndef __clang__  /* clang-cl requires an assembly-only naked body. */
     (void)saved; /* [entry esp + 4] */
     (void)target; /* [entry esp + 8] */
+#endif
     __asm {
         pushad
         mov eax, esp
@@ -71,7 +83,13 @@ __declspec(naked) static void __cdecl switch_frame(u8 **saved, void *target)
         mov edx, [eax+36]
         mov [edx], esp
         push dword ptr [eax+40]
+#ifdef __clang__
+        call switch_to
+    } /* Split the register clobbers so clang-cl can allocate the call operands. */
+    __asm {
+#else
         call SwitchToFiber
+#endif
     check_load:
         mov eax, loading
         test eax, eax
@@ -110,17 +128,21 @@ static void park(HostCoro *from, void *to)
         from->top = (u8 *)((NT_TIB *)NtCurrentTeb())->StackBase;
         from->seh = ((NT_TIB *)NtCurrentTeb())->ExceptionList;
         switch_frame(&from->sp, to);
+        port_sh4_fpu_resync(); /* back with this fiber's own MXCSR */
         return;
     }
 #else
     (void)from;
 #endif
     SwitchToFiber(to);
+    port_sh4_fpu_resync();
 }
 
 static void WINAPI coro_main(void *p)
 {
     HostCoro *c = p;
+    stack_clean(1);
+    port_sh4_fpu_resync();
     c->fn(c->arg);
     port_exit("host coroutine: its function returned", 1);
 }
@@ -174,6 +196,7 @@ static void retire(HostCoro *c)
 void host_coro_delete(HostCoro *c)
 {
     if (!c || c == g_running || c == &g_thread) return;
+    if (host_coro_deleted) host_coro_deleted(c);
     HostCoro **at = &live;
     while (*at && *at != c) at = &(*at)->next;
     if (*at) *at = c->next;

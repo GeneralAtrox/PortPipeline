@@ -45,13 +45,34 @@ public class TcSum {
     final Map<Address, S> trial = new HashMap<>(); // the current cycle's iterate
     int counter;
 
+    // TcServe supplies a bounded, generation-local store, reset to null with the other statics.
+    // Share only complete acyclic subgraphs with no prototype fallback. The value is immutable,
+    // never a live S, an in-progress iterate or a Function. One fresh S per hit per request.
+    static Map<Address, List<Integer>> servedMasks;
+    final Set<Address> independent = new HashSet<>();
+    int contextReads;
+
+    S known(Address a) {
+        S s = done.get(a);
+        if (s != null || servedMasks == null || index.containsKey(a)) return s;
+        List<Integer> masks = servedMasks.get(a);
+        if (masks == null) return null;
+        s = new S();
+        s.reads = masks.get(0);
+        s.defs = masks.get(1);
+        s.writes = masks.get(2);
+        done.put(a, s);
+        independent.add(a);
+        return s;
+    }
+
     TcSum(Program prog, TaskMonitor monitor) {
         this.prog = prog;
         this.monitor = monitor;
     }
 
     S of(Function g) {
-        S s = done.get(g.getEntryPoint());
+        S s = known(g.getEntryPoint());
         if (s != null) return s;
         visit(g);
         return done.get(g.getEntryPoint());
@@ -86,15 +107,21 @@ public class TcSum {
         counter++;
         stack.push(v);
         onStack.add(va);
+        boolean pure = servedMasks != null, self = false;
         for (Function w : callees(v)) {
             Address wa = w.getEntryPoint();
-            if (done.containsKey(wa)) continue;
+            self |= va.equals(wa);
+            if (known(wa) != null) {
+                if (pure) pure = independent.contains(wa);
+                continue;
+            }
             if (!index.containsKey(wa)) {
                 visit(w);
                 low.put(va, Math.min(low.get(va), low.get(wa)));
             } else if (onStack.contains(wa)) {
                 low.put(va, Math.min(low.get(va), index.get(wa)));
             }
+            if (pure) pure = independent.contains(wa);
         }
         if (!low.get(va).equals(index.get(va))) return;
         List<Function> scc = new ArrayList<>();
@@ -104,18 +131,27 @@ public class TcSum {
             onStack.remove(w.getEntryPoint());
             scc.add(w);
         } while (!w.getEntryPoint().equals(va));
-        solve(scc);
+        int before = contextReads;
+        solve(scc, self);
+        if (pure && !self && scc.size() == 1 && contextReads == before) {
+            S s = done.get(va);
+            if (!s.opaque && !s.modes && !s.abi && !monitor.isCancelled()) {
+                independent.add(va);
+                servedMasks.put(va, List.of(s.reads, s.defs, s.writes));
+            }
+        }
     }
 
     // One component: iterate its members' summaries to a fixpoint (a single non-recursive function: one round).
-    void solve(List<Function> scc) {
+    void solve(List<Function> scc, boolean self) {
         Set<Address> members = new HashSet<>();
         for (Function f : scc) {
             members.add(f.getEntryPoint());
             trial.put(f.getEntryPoint(), new S());
         }
-        boolean recursive = scc.size() > 1;
-        if (!recursive) {
+        // The visit already enumerated every edge, including a singleton's self-edge.
+        boolean recursive = scc.size() > 1 || (servedMasks != null && self);
+        if (!recursive && servedMasks == null) {
             for (Function g : callees(scc.get(0))) recursive |= g.getEntryPoint().equals(scc.get(0).getEntryPoint());
         }
         boolean stable = false;
@@ -202,6 +238,8 @@ public class TcSum {
 
     // A callee's summary: final, or the current cycle's iterate (a callee outside both: solved first by visit()).
     S get(Function g) {
+        // A call discovered only by flow can bypass visit's edge list, including an open cycle.
+        if (servedMasks != null && !independent.contains(g.getEntryPoint())) contextReads++;
         S s = done.get(g.getEntryPoint());
         if (s == null) s = trial.get(g.getEntryPoint());
         if (s == null) { // reached through a call TcFlow sees but callees() did not list: solve it on its own

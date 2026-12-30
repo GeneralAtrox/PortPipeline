@@ -116,6 +116,7 @@ def coverage(cases, dimensions):
 class Planner:
     def __init__(self, grammar, bases, plan, seed):
         self.grammar, self.bases = grammar, bases
+        self.include_baseline = False
         self.random = random.Random(seed)
         self.raw = {k: grammar.encode(data) if grammar.is_json else grammar.baseline(data, raw)
                     for k, (data, raw) in bases.items()}
@@ -184,7 +185,7 @@ class Planner:
                 fields = {k: self.grammar.field(data, k) for k in self.constraint_keys & self.grammar.fields.keys()}
                 if not self.legal({**fields, **labels, "base": donor}):
                     continue
-                if not partial and self.grammar.encode(data) == self.raw[donor]:
+                if not partial and not self.include_baseline and self.grammar.encode(data) == self.raw[donor]:
                     self.error = "byte-identical to donor"
                     continue
             except (ValueError, struct.error, OverflowError) as exc:
@@ -296,7 +297,7 @@ class Planner:
             raise ValueError(f"no legal mutation for primary {label}: {self.error}")
 
 
-def generate(grammar, bases, seed=None, max_cases=None):
+def generate(grammar, bases, seed=None, max_cases=None, *, include_baseline=False):
     plan = grammar.schema.get("diverse_plan", {})
     seed = plan.get("seed", 0) if seed is None else seed
     max_cases = plan.get("max_cases") if max_cases is None else max_cases
@@ -305,9 +306,28 @@ def generate(grammar, bases, seed=None, max_cases=None):
     require(plan.keys() <= {"enabled", "primary", "dimensions", "constraints", "seed", "max_cases"},
             "unknown diverse_plan option")
     planner = Planner(grammar, bases, plan, seed)
+    planner.include_baseline = include_baseline
     rows = planner.cover()
     chosen = rows[:max_cases]
     cases = [case for _, case in chosen]
     return cases, {"seed": seed, "max_cases": max_cases, "dimensions": planner.names,
                    "full_cases": len(rows), "legal": counts(planner.seen),
                    "covered": coverage(cases, planner.names)}
+
+
+def scene_plan(grammar, bases, seed, max_cases):
+    """Retain positive profiles alongside the generated scene witnesses in automatic sweeps."""
+    if not grammar.schema.get("bootstrap", {}).get("auto_discovered"):
+        return generate(grammar, bases, seed, max_cases)
+    rows, plan = generate(grammar, bases, seed, max_cases, include_baseline=True)
+    mutations, baselines = [], []
+    for row in rows:
+        data, raw = bases[row["base"]]
+        if grammar.encode(grammar.changed(data, row)) == grammar.baseline(data, raw):
+            baselines.append(row)
+        else:
+            mutations.append(row)
+    # A scene already covered by the live baseline must not be replayed as a mutation.
+    plan["baseline_scenes"] = baselines
+    limit = max_cases if max_cases is not None else plan["max_cases"]
+    return (mutations + grammar.schema.get("mutations", []))[:limit], plan

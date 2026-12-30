@@ -32,6 +32,9 @@
 #define sh4_ftrv tcx_decl_sh4_ftrv
 #define sh4_fipr_fv tcx_decl_sh4_fipr_fv
 #define sh4_ftrv_fv tcx_decl_sh4_ftrv_fv
+#define sh4_fmac tcx_decl_sh4_fmac
+#define sh4_fschg tcx_decl_sh4_fschg
+#define sh4_sz tcx_decl_sh4_sz
 #include PORT_TC_RT_H
 #undef rd8
 #undef rd16
@@ -53,12 +56,14 @@
 #undef sh4_ftrv
 #undef sh4_fipr_fv
 #undef sh4_ftrv_fv
-#include "../sh4_vec.h"
+#undef sh4_fmac
+#undef sh4_fschg
+#undef sh4_sz
+#include "../sh4_fpu.h"
 
 extern u32 port_tx_spin_bits, port_tx_spin_mask; /* tx_spin.c: only an address these match can be a spin word (port_spin_word) */
 u32 port_tx_rd32_slow(u32 addr);  /* tx_rt.c's rd32, spin words included */
 extern u32 port_sh4_fr[16];       /* sh4_rt.c: fr0..fr15 as bits */
-extern u32 port_sh4_xf[16];       /* sh4_rt.c: xf0..xf15 as bits */
 extern u32 port_sh4_gs[7];        /* r8..r14 */
 extern u32 port_sh4_fpul;         /* sh4_rt.c: FPUL handed over at calls and exits */
 extern u32 port_sh4_ro[4];        /* r4..r7 as the last tc_call passed them */
@@ -135,6 +140,49 @@ static __forceinline void wrf32(u32 addr, f32 value)
     wr32(addr, b.u);
 }
 
+/* tools/tx_frame.py (game.json native "ram_direct"): an access it has proven to be RAM that is no spin word, the function's
+ * own stack frame or a constant in the 16 MB at 0x8c000000. rd32's and wr32's last line alone, volatile like it: the same
+ * storage is read and written through its 0xac and 0x0c mirrors, whose order must hold. Never for an address not proven. */
+static __forceinline u8 rd8_ram(u32 addr) { return *(const volatile u8 *)(uintptr_t)addr; }
+static __forceinline u16 rd16_ram(u32 addr) { return *(const volatile u16 *)(uintptr_t)addr; }
+static __forceinline u32 rd32_ram(u32 addr) { return *(const volatile u32 *)(uintptr_t)addr; }
+static __forceinline f32 rdf32_ram(u32 addr)
+{
+    TcxBits b;
+    b.u = rd32_ram(addr);
+    return b.f;
+}
+static __forceinline void wr8_ram(u32 addr, u8 value) { *(volatile u8 *)(uintptr_t)addr = value; }
+static __forceinline void wr16_ram(u32 addr, u16 value) { *(volatile u16 *)(uintptr_t)addr = value; }
+static __forceinline void wr32_ram(u32 addr, u32 value) { *(volatile u32 *)(uintptr_t)addr = value; }
+static __forceinline void wrf32_ram(u32 addr, f32 value)
+{
+    TcxBits b;
+    b.f = value;
+    wr32_ram(addr, b.u);
+}
+
+/* tx_frame.py's frame_locals: a stack word read from the local its last store also filled. _CHECK (DP_TX_FRAME=check)
+ * reads RAM too, reports a word that differs (tx_spin.c) and goes on with RAM's. */
+void port_tx_slot_bad(u32 addr, u32 local, u32 ram);
+static __forceinline u32 tcx_slot_check(u32 addr, u32 local)
+{
+    u32 ram = *(const volatile u32 *)(uintptr_t)addr;
+    if (ram != local) port_tx_slot_bad(addr, local, ram);
+    return ram;
+}
+static __forceinline f32 tcx_slot_check_f(u32 addr, f32 local)
+{
+    TcxBits b;
+    b.f = local;
+    b.u = tcx_slot_check(addr, b.u);
+    return b.f;
+}
+#define TCX_SLOT(local, addr) (local)
+#define TCX_SLOTF(local, addr) (local)
+#define TCX_SLOT_CHECK(local, addr) tcx_slot_check((addr), (local))
+#define TCX_SLOT_CHECKF(local, addr) tcx_slot_check_f((addr), (local))
+
 static __forceinline f32 sh4_fr(int i)
 {
     TcxBits b;
@@ -161,7 +209,7 @@ static __forceinline void sh4_set_xf(int i, f32 v)
 {
     TcxBits b;
     b.f = v;
-    if (i >= 0 && i < 16) port_sh4_xf[i] = b.u;
+    if (i >= 0 && i < 16) port_sh4_xf[i] = b.u, port_sh4_xf_stale = 1u;
 }
 static __forceinline u32 sh4_r(int i)
 {
@@ -177,28 +225,33 @@ static __forceinline void sh4_set_r(int i, u32 v)
 static __forceinline u32 sh4_fpul(void) { return port_sh4_fpul; }
 static __forceinline void sh4_set_fpul(u32 v) { port_sh4_fpul = v; }
 
-/* fipr and ftrv (sh4_rt.c's, through sh4_vec.h): the same bits and the same count, without a call per vector. */
+/* fmac, fschg and SZ (sh4_fpu.h): no call, and fmac no read of MXCSR. */
+static __forceinline f32 sh4_fmac(f32 fr0, f32 frm, f32 frn) { return sh4f_fmac(fr0, frm, frn); }
+static __forceinline void sh4_fschg(void) { sh4f_fschg(); }
+static __forceinline u32 sh4_sz(void) { return (port_sh4_mode & SH4_MODE_SZ) != 0u; }
+
+/* fipr and ftrv (sh4_rt.c's, through sh4_fpu.h): the same bits and the same count, without a call per vector. */
 static __forceinline f32 sh4_fipr(const f32 a[4], const f32 b[4])
 {
     if (g_work_on) g_work_now[SH4V_WC_VECTOR_OPS] += 1u;
-    return sh4v_fipr(a, b);
+    return _mm_cvtss_f32(sh4f_fipr_ss(a, b));
 }
 static __forceinline void sh4_ftrv(f32 v[4])
 {
     if (g_work_on) g_work_now[SH4V_WC_VECTOR_OPS] += 1u;
-    sh4v_ftrv(port_sh4_xf, v, v);
+    sh4f_ftrv(v, v);
 }
 static __forceinline void sh4_ftrv_fv(int n)
 {
     if (n < 0 || n > 12 || (n & 3)) return;
     if (g_work_on) g_work_now[SH4V_WC_VECTOR_OPS] += 1u;
-    sh4v_ftrv(port_sh4_xf, (const f32 *)(port_sh4_fr + n), (f32 *)(port_sh4_fr + n));
+    sh4f_ftrv((const f32 *)(port_sh4_fr + n), (f32 *)(port_sh4_fr + n));
 }
 static __forceinline void sh4_fipr_fv(int m, int n)
 {
     if (m < 0 || m > 12 || (m & 3) || n < 0 || n > 12 || (n & 3)) return;
     if (g_work_on) g_work_now[SH4V_WC_VECTOR_OPS] += 1u;
-    _mm_store_ss((f32 *)(port_sh4_fr + n + 3), sh4v_fipr_ss((const f32 *)(port_sh4_fr + m), (const f32 *)(port_sh4_fr + n)));
+    _mm_store_ss((f32 *)(port_sh4_fr + n + 3), sh4f_fipr_ss((const f32 *)(port_sh4_fr + m), (const f32 *)(port_sh4_fr + n)));
 }
 
 #pragma warning(pop)

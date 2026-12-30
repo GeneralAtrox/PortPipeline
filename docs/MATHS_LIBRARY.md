@@ -63,6 +63,23 @@ rival is the plain translation, not the `native_lib` answer it replaces: compare
 An adapter body is `int body(XbCpu *c)`: 1 when it answered in full, 0 when it refused having written nothing. That is
 the form a handwritten rewrite uses, so a body can move between the two.
 
+## Original Xbox XG maths
+
+With no function allowlist, `--native-math on` or `--native-math check` discovers six XG routines at translated
+entries. The profile names are `xbox.xg.inverse`, `multiply`, `transpose`, `coord`, `normalize` and `epsilon` (each with the
+`xbox.xg.` prefix). The default remains off. `targets/xbox_x86/port/tools/xbp_xg.py` verifies complete bodies,
+including every relocated call target and constant. A D3DX alias can qualify by identical code. A different
+callee, an unavailable translation or a conflicting native entry disqualifies the caller.
+
+The inverse keeps binary32 spills and rounds operations at PC24 or PC53. The vector routines retain both
+division layouts and the normalizer's single backward jump. A pending slow tick runs through the translation.
+Check mode compares the optional determinant, stack bytes, XMM lanes and all eight physical x87 slots.
+Only the translated side of a check records nested calls.
+
+From a Visual Studio developer shell, run `py -3.12 targets/xbox_x86/tests/xg_proof.py PORT/recomp/ws` for a
+fresh single-title differential test. Add `--clang` or `--asan` for compiler coverage, or `--optimized --bench`
+for alternating batches against port-optimized C. This harness does not start a game or establish replay parity.
+
 ## Another console
 
 Tier 1 does not change. A console adds one adapter file, a table of names, and the same wrapper idea around its

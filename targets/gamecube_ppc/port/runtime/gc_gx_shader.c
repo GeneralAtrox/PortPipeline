@@ -51,8 +51,8 @@ ID3D10Blob *gx_compile_tev(const char *entry, const char *profile)
     if (SUCCEEDED(D3DCreateBlob(k_code[i].size, &code))) memcpy(ID3D10Blob_GetBufferPointer(code), k_code[i].bytes, k_code[i].size);
     return code;
 #else
-    static const D3D_SHADER_MACRO opaque[] = {{"TEV_OPAQUE", "1"}, {NULL, NULL}}, lerp[] = {{"TEV_LERP", "1"}, {NULL, NULL}};
-    const D3D_SHADER_MACRO *defines = !strncmp(entry, "ps_tev_opaque", 13) ? opaque : !strcmp(entry, "vs_lerp") ? lerp : NULL;
+    static const D3D_SHADER_MACRO opaque[] = {{"TEV_OPAQUE", "1"}, {NULL, NULL}};
+    const D3D_SHADER_MACRO *defines = !strncmp(entry, "ps_tev_opaque", 13) ? opaque : NULL;
     ID3D10Blob *code = NULL, *err = NULL;
     HRESULT hr = D3DCompile(gx_tev_hlsl, strlen(gx_tev_hlsl), "gx_tev", defines, NULL, entry, profile,
                             D3DCOMPILE_OPTIMIZATION_LEVEL3, 0, &code, &err);

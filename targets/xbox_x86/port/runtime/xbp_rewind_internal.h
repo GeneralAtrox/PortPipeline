@@ -6,10 +6,11 @@
 #include "xbp.h"
 
 #include "rewind_limits.h"
+#include "asan_enabled.h"
 /* Keep a predecessor at 61 s when the 60 s link has been thinned. */
 #define RW_SLOTS (REWIND_SLOTS + 1u)
 enum { RW_BOOT = RW_SLOTS, RW_QUICK, RW_ROLLBACK, RW_PREVIEW, RW_TOTAL };
-#if defined(_M_X64) && !defined(__SANITIZE_ADDRESS__) && !defined(XBP_GPU_REPLAY)
+#if defined(_M_X64) && !PG_ASAN_ENABLED && !defined(XBP_GPU_REPLAY)
 #define RW_FIBERS 1
 #endif
 typedef struct RwState {

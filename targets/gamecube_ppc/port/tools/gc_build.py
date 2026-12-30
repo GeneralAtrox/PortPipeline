@@ -11,6 +11,21 @@ import time
 import gc_nativise
 
 
+def guest_tool(request, variant, env, cl):
+    """Keep host code and diagnostic builds on the MSVC toolchain."""
+    if request == "msvc" or (request != "clang-cl" and variant != "release"):
+        return cl
+    if variant != "release":
+        sys.exit("--guest-compiler clang-cl requires a release build")
+    from core import toolcfg
+    clang = toolcfg.guest_clang(env)
+    if not clang and request != "clang-cl":
+        return cl
+    if not clang:
+        sys.exit("--guest-compiler clang-cl requested but clang-cl.exe was not found")
+    return clang
+
+
 def build(self, BASE, RUNTIME, GC, REPO, KIT_RUNTIME, SHARED_RUNTIME, CXX_FLAGS, BASE_LIBS, jobs=None):
     from core import check as core_check, paths
     sys.path.insert(0, str(REPO / "port" / "tools"))
@@ -87,8 +102,9 @@ def build(self, BASE, RUNTIME, GC, REPO, KIT_RUNTIME, SHARED_RUNTIME, CXX_FLAGS,
         header.write_text(text)
     main = RUNTIME / "gc_main.c"
     shard_deps[main] = max(shard_deps[main], header.stat().st_mtime)
-    strict_names = ("qa_export.c", "qa_export_gpu.c", "frame_capture.c", "clock.c", "port_addon.c",
-                    "audio_stems.c", "host_menu_extra.cpp", "host_settings.cpp")
+    kit_c.extend(self.native.units(self.obj, RUNTIME, shard_deps))
+    strict_names = ("qa_export.c", "qa_export_gpu.c", "frame_capture.c", "frame_diag.c", "clock.c", "port_addon.c",
+                    "audio_stems.c", "input_poll.c", "port_log.c", "host_menu_extra.cpp", "host_settings.cpp")
     strict = [s for s in base if s.name in strict_names]
     # Both consumers must agree on the game's menu, including when
     # changing a cached build from a game with a menu to one without.
@@ -107,19 +123,22 @@ def build(self, BASE, RUNTIME, GC, REPO, KIT_RUNTIME, SHARED_RUNTIME, CXX_FLAGS,
     flags = ["/nologo", "/c", "/fp:strict", f"/MP{jobs or ''}", "/DTC_GC_PORT", *(f"/I{i}" for i in incs),
              f"/Fo{self.obj}\\"]
     flags += lua_flags
-    newest_h = max(p.stat().st_mtime for p in list(RUNTIME.glob("*.h")) + [GC / "runtime" / "tc_rt.h"])
+    ppc_headers = [GC / "runtime" / name for name in ("tc_rt.h", "tc_ppc.c", "tc_ppc_simd.h")]
+    newest_h = max(p.stat().st_mtime for p in list(RUNTIME.glob("*.h")) + ppc_headers)
     variant = self.variant or "release"
-    generated_headers = [RUNTIME / "gc_port.h", GC / "runtime" / "tc_rt.h"]
+    generated_headers = [RUNTIME / "gc_port.h", RUNTIME / "gc_call_state.h", *ppc_headers]
     manifest = self.out / "port.json"
     active = json.loads(manifest.read_text(encoding="utf-8")).get("nativise", []) if manifest.exists() else gc_nativise.PASSES
     if variant == "release":
         generated_headers.extend([RUNTIME / "gc_guest_mem.h", pathlib.Path(__file__)])
     if variant == "release" or "inline_mem" in active:
-        generated_headers.extend([RUNTIME / "gc.h", RUNTIME / "gc_inline_mem.h"])
+        generated_headers.extend([RUNTIME / "gc.h", RUNTIME / "gc_inline_mem.h", RUNTIME / "gc_wgp.h"])
     if "direct_call" in active:
         generated_headers.append(RUNTIME / "gc_direct_call.h")
     stamp = self.out / "gc_variant.txt"
-    changed = (stamp.read_text() if stamp.exists() else "release") != variant
+    compiler = guest_tool(getattr(self, "guest_compiler", "auto"), variant, env, cl)
+    signature = variant if compiler == cl else f"{variant}:clang-cl:{compiler}"
+    changed = (stamp.read_text() if stamp.exists() else "release") != signature
     if changed:
         stamp.write_text("incomplete")
     if self.variant == "asan":
@@ -134,7 +153,7 @@ def build(self, BASE, RUNTIME, GC, REPO, KIT_RUNTIME, SHARED_RUNTIME, CXX_FLAGS,
     for s in kit_c + base + gen_c + lua_sources:
         o = self.obj / (s.stem + ".obj")
         ot = o.stat().st_mtime if o.exists() else 0
-        headers = runtime_stamp if s in kit_c else newest_kit if s in base else newest_gen
+        headers = runtime_stamp if s in kit_c or s in base else newest_gen
         if changed or ot < max(s.stat().st_mtime, shard_deps.get(s, 0), headers):
             stale.append(s)
     t0, warns = time.time(), 0
@@ -147,26 +166,41 @@ def build(self, BASE, RUNTIME, GC, REPO, KIT_RUNTIME, SHARED_RUNTIME, CXX_FLAGS,
     for suffix, lang in [(".c", ["/std:c11", "/DWIN32_LEAN_AND_MEAN", "/utf-8"]), (".cpp", CXX_FLAGS)]:
         files = [s for s in kit_stale if s.suffix == suffix and s not in cpp_includes]
         if files:
-            batches.append((["/O2", "/W4", "/WX", *lang], files))
+            for shared in (True, False):
+                units = [s for s in files if (BASE in s.parents) == shared]
+                if units:
+                    opt = ["/Oi", "/GS-"] if shared and variant == "release" else []
+                    batches.append((["/O2", *opt, "/W4", "/WX", *lang], units))
     for unit, includes in cpp_includes.items():
         if unit in kit_stale:
-            batches.append((["/O2", "/W4", "/WX", *CXX_FLAGS, *includes], [unit]))
+            opt = ["/Oi", "/GS-"] if BASE in unit.parents and variant == "release" else []
+            batches.append((["/O2", *opt, "/W4", "/WX", *CXX_FLAGS, *includes], [unit]))
     # Keep the kit, shared sources and diagnostic builds on their usual paths.
+    fast = set()
     if variant == "release":
-        guest = [s for s in other_stale if s.stem.startswith(("fn_", "shard_")) and self.gen in s.parents]
+        guest = [s for s in other_stale if s.suffix == ".c" and s.stem.startswith(("fn_", "shard_", "gt_"))
+                 and self.gen in s.parents]
         fast = set(guest)
         other_stale = [s for s in other_stale if s not in fast]
         batches.extend((["/O2", "/W3", *CXX_FLAGS, "/FIgc_guest_mem.h"], guest[at:at + 1500])
                        for at in range(0, len(guest), 1500))
-    batches.extend((["/O1", "/W3", *CXX_FLAGS], other_stale[at:at + 1500]) for at in range(0, len(other_stale), 1500))
+    base_flags = ["/O2", "/Oi", "/GS-"] if variant == "release" else ["/O2"]
+    batches.extend(([*base_flags, "/W3", *CXX_FLAGS], other_stale[at:at + 1500]) for at in range(0, len(other_stale), 1500))
     compiled = 0
     for extra_flags, sources in batches:
         if self.variant == "checked":
             extra_flags = ["/Od", "/RTC1", *extra_flags[1:]]
         rsp = self.out / "cl.rsp"
-        rsp.write_text(subprocess.list2cmdline(flags + extra_flags + list(map(str, sources))), encoding="utf-8")
-        rc, log, reason = paths.run_bounded([cl, f"@{rsp}"], 2400, cwd=self.out, env=env)
-        warns += len(re.findall(r"warning C\d+", log))
+        tool = compiler if sources[0] in fast else cl
+        args = flags + extra_flags
+        if tool != cl:
+            args = [x for x in args if not x.startswith("/MP") and x not in ("/EHsc", "/permissive-", "/std:c++20")]
+            # Only translated guest functions (gt_ thunks live in fn_ files or their shards).
+            args.extend(["-Wno-unused-but-set-variable", "-Wno-self-assign"])
+            args.extend(["/std:c11", "/arch:AVX2", "-Xclang", "-ffp-contract=off"])
+        rsp.write_text(subprocess.list2cmdline(args + list(map(str, sources))), encoding="utf-8")
+        rc, log, reason = paths.run_bounded([tool, f"@{rsp}"], 2400, cwd=self.out, env=env)
+        warns += len(re.findall(r"warning(?: C\d+|:)", log))
         (self.out / "build.log").open("a", encoding="utf-8").write(log)
         if rc != 0 or reason:
             errs = [ln for ln in log.splitlines() if re.search(r"error C\d+|fatal error", ln)]
@@ -187,7 +221,7 @@ def build(self, BASE, RUNTIME, GC, REPO, KIT_RUNTIME, SHARED_RUNTIME, CXX_FLAGS,
     if self.variant == "asan":
         dll = pathlib.Path(cl).with_name("clang_rt.asan_dynamic-x86_64.dll")
         shutil.copy2(dll, self.out / dll.name)
-    stamp.write_text(variant)
+    stamp.write_text(signature)
     shutil.copy2(sdl / "bin" / "SDL3.dll", self.out / "SDL3.dll")
     print(f"built {exe.name}: {len(stale)} sources compiled in {t1 - t0:.0f} s ({warns} warnings), linked {len(objs)} objects "
           f"in {time.time() - t1:.0f} s", flush=True)

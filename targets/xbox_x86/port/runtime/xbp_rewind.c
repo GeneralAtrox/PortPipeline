@@ -12,6 +12,7 @@
 #include "rewind.h"
 #include "rewind_preview.h"
 #include "xbp_d3d_written.h"
+#include "xbp_native_c.h"
 
 const char *host_online_locked(void);
 extern const ConsoleScrubOps xbp_scrub_ops; /* xbp_rewind_preview.c */
@@ -193,6 +194,9 @@ int rw_transfer(RwState *s, int load)
     rw_device(s); rw_res(s); rw_state(s); rw_push(s); rw_vertices(s);
     rw_overlay(s); rw_draw(s); rw_shaders(s); rw_blocks(s); rw_query(s);
     rw_gpu(s); rw_audio(s); rw_threads(s); rw_main(s);
+#ifdef XBP_NATIVE_C
+    if (load) xbp_native_c_reset(); /* native C's own statics are not in the state */
+#endif
     return !s->failed;
 }
 
@@ -210,7 +214,7 @@ static int record_page(Checkpoint *c, unsigned index, const u8 *src)
     }
     Page *p = pool;
     if (p) pool = p->next, --pooled;
-    else if (!(p = (Page *)malloc(sizeof *p))) return 0;
+    else if ((p = (Page *)malloc(sizeof *p)) == NULL) return 0;
     else ++pages;
     memcpy(p->data, src, PAGE_BYTES);
     if (c) c->changes[c->count++] = (Change){index, old};
@@ -316,7 +320,8 @@ static void restore(unsigned seconds)
             release_page(latest[r->index]);
             latest[r->index] = r->previous;
             r->previous = NULL;
-            recover_page(r->index, region[off / XBP_RAM_SIZE] + off % XBP_RAM_SIZE);
+            u8 *dst = region[off / XBP_RAM_SIZE] + off % XBP_RAM_SIZE;
+            xbp_dirty(dst, PAGE_BYTES); recover_page(r->index, dst);
         }
         drop(slot);
     }
@@ -373,7 +378,6 @@ static int capture(void)
                  1000.0 * (double)(end.QuadPart - start.QuadPart) / (double)freq.QuadPart);
     return 1;
 }
-
 #include "xbp_rewind_walk.h"
 #include "xbp_rewind_proof.h"
 

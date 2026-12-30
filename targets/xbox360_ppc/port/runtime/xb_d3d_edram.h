@@ -205,11 +205,13 @@ static void clear_surface_value(u32 hdr, float *rgba)
     if (fmt == 3 || fmt == 12) {
         for (c = 0; c < 3; c++) rgba[c] = edram_7e3(rgba[c]);
         rgba[3] = edram_alpha2(rgba[3]);
-    } else if (fmt == 7)
-        for (c = 0; c < 4; c++)
+    } else if (fmt == 7) {
+        for (c = 0; c < 4; c++) {
             if (rgba[c] != rgba[c]) rgba[c] = 0;
             else if (rgba[c] > 65504.0f) rgba[c] = 65504.0f;
             else if (rgba[c] < -65504.0f) rgba[c] = -65504.0f;
+        }
+    }
 }
 
 /* XB_DIAG_EDRAM=<frame>: from 600 frames before that frame (from frame 2000 for a scene-marker offset), each distinct clear of each target once, at most 40 lines: the raw words of the game's colour, the floats, any NaN,

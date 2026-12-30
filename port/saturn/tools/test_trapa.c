@@ -5,9 +5,20 @@
 #include <stdio.h>
 #include "sat_interp.c"
 
+/* The interpreter now also links the overlay and parked slave paths. */
+int sat_body_nest;
+const SatGameHooks sat_game_table = {0};
+int sat_slave_polling(void) { return 0; }
+void sat_slave_finish_poll(void) { assert(0); }
+void sat_slave_poll_reset(void) { assert(0); }
+void sat_vblank_wait(void) { assert(0); }
+u32 sat_ovl_call(u32 t, const TcArgs *a, u32 sp)
+{ (void)t; (void)a; (void)sp; assert(0); return 0; }
+
 static u32 vector, pushed[2], reads, stores;
 static SatCpu cpu;
-static u8 code[1024];
+u8 sat_wram_h[SAT_WRAM_SIZE], sat_wram_l[SAT_WRAM_SIZE];
+static u8 *const code = sat_wram_l;
 SatCpu g_cpu[2];
 u32 sat_ret, sat_entry_sp, sat_ist[2][SAT_IST_MAX], sat_interp_depth[2];
 int sat_ist_n[2], sat_ist_base[2];

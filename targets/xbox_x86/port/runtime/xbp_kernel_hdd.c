@@ -5,6 +5,7 @@
  * host file <hdd>\partitionN.raw that reads zeros past its end (partition0 holds the cache partitions' table that
  * XMountUtilityDrive reads and writes; a cache partition is formatted through it). xbp_kernel_io.c sends a path or an
  * object here when it is on the hard disk. */
+#include "save_trace.h"
 #include <windows.h>
 #include <string.h>
 #include "xbp.h"
@@ -14,16 +15,13 @@
 #include "xbp_hook.h"
 #include "xbp_rewind_internal.h"
 #include "xbp_hdd_root.h"
-
 #define SLOTS 256u
 static HANDLE s_file[SLOTS], s_find[SLOTS];
 static u8 s_delete[SLOTS];
 static char s_root[MAX_PATH], s_mask[SLOTS][64];
 static u32 s_opens, s_creates, s_writes;
 static u64 s_written;
-
 static const char k_prefix[] = "\\Device\\Harddisk0\\partition";
-
 int xbp_hdd_path(const char *full) { return !_strnicmp(full, k_prefix, sizeof k_prefix - 1u); }
 
 /* Select the whole disk before the first guest access, including raw devices
@@ -231,8 +229,10 @@ u32 xbp_hdd_rw(XbCpu *c, XbpObj *o, int write)
     xbp_state_event(&got, sizeof got);
     if (got > len) return fail(iosb, 0xC000000Du);
     if (write) replay_write(o->a, off, mem, got);
-    else if (got) xbp_state_event(mem, got);
+    else if (got) xbp_dirty(mem, got), xbp_state_event(mem, got);
     if (!write && !got && len) return fail(iosb, 0xC0000011u); /* END_OF_FILE */
+    if (port_save_trace && !_strnicmp(o->name + sizeof k_prefix, "\\UDATA\\", 7))
+        SAVE_TRACE("xbox", write ? "write" : "read", o->name, 512, buf, off, got, "");
     if (strstr(o->name, "\\UDATA\\") && GetEnvironmentVariableA("XBP_TRACE_SAVES", NULL, 0))
         port_log("save: %s %s at %llu, %lu bytes\n", write ? "write" : "read", o->name,
                  (unsigned long long)off, (unsigned long)got);

@@ -88,7 +88,7 @@ int main(void)
 {
     u64 result = 0;
     f64 f = 0;
-    TcArgs kernel = {{512, 256, 256, 14}, {0, 13}, {2, 1, 1, 0}};
+    TcArgs kernel = {{512, 256, 256, 14}, {0, 13}, {2, 1, 1, 0}, {0}};
     assert(kameo(0x820dc6a0, &kernel, &result, &f));
     float total = 0;
     for (unsigned j = 0; j < 13; ++j) total += rdf32(520 + 16*j);
@@ -96,7 +96,7 @@ int main(void)
     assert(rdf32(512) == -4.0f / 256 && rdf32(512 + 16*12) == 4.0f / 256);
     assert(rdf32(520 + 16*6) > rdf32(520) && !rd32(512 + 16*13));
     f = 0;
-    TcArgs a = {{4, 8, 12}, {0}};
+    TcArgs a = {{4, 8, 12}, {0}, {0}, {0}};
     wr32(12, 32); wr32(32 + 0x44, 112); wr32(112 + 0x18, 156); wr32(156 + 12, 200);
     /* Each compressed triplet tests its own byte, absent groups and both
      * possible offsets of the last byte. Exercise the lazy cursor as well. */
@@ -112,7 +112,7 @@ int main(void)
         }
         assert(rd32(4) == 201u + (mask == 3 ? 2u : mask != 0));
     }
-    TcArgs draw = {{0x280, 4, 1, 3, 3, 0x500, 0, 0x600}, {4}};
+    TcArgs draw = {{0x280, 4, 1, 3, 3, 0x500, 0, 0x600}, {4}, {0}, {0}};
     wr32(0x604, 22); wr32(0x608, 33); wr32(0x60c, 44);
     wr32(0x500, 0x00030001); wr32(0x504, 0x00020000);
     draw_indexed_up(&draw);

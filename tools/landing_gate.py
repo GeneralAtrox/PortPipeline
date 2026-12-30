@@ -36,6 +36,7 @@ ROOT = pathlib.Path(__file__).resolve().parents[1]
 sys.path.insert(0, str(ROOT / "tools"))
 import asan_run  # noqa: E402
 import gate_replay  # noqa: E402
+import own_stop  # noqa: E402
 
 ASAN_GAMES = "tc,ps2,spawn"  # the three Dreamcast core games; add robopit with --asan-games for a Saturn kit change
 WAIT_LIMIT = 2900  # seconds: under the 50-minute wait the conversation cache allows
@@ -54,7 +55,7 @@ def remote_dir(name):
 
 
 def run(cmd, timeout, cwd=ROOT, env=None):
-    """(exit code, output). On timeout the child and everything it started are killed by PID (taskkill /T on Windows, the
+    """(exit code, output). On timeout the child and everything it started are killed by PID (own_stop on Windows, the
     process group elsewhere), never by image name."""
     posix = os.name != "nt"
     p = subprocess.Popen(cmd, cwd=cwd, env=env, stdout=subprocess.PIPE, stderr=subprocess.STDOUT, text=True, errors="replace",
@@ -65,7 +66,7 @@ def run(cmd, timeout, cwd=ROOT, env=None):
         if posix:
             os.killpg(p.pid, 9)
         else:
-            subprocess.run(["taskkill", "/PID", str(p.pid), "/T", "/F"], capture_output=True, timeout=120)
+            own_stop.tree(p.pid)
         out, _ = p.communicate(timeout=60)
         return 124, (out or "") + f"\ntimed out after {timeout} s; pid {p.pid} and its children were killed"
     return p.returncode, out or ""
@@ -217,9 +218,10 @@ p = subprocess.Popen([sys.executable, "-B", "tools/landing_gate.py"] + {flags}, 
 try:
     out, err = p.communicate(timeout={limit}); code = p.returncode
 except subprocess.TimeoutExpired:  # kill the gate AND its build children, by the PID recorded here (never by image name)
-    subprocess.run(["taskkill", "/PID", str(p.pid), "/T", "/F"], capture_output=True, timeout=120)
+    sys.path.insert(0, str(R / "tools")); import own_stop
+    own_stop.tree(p.pid)
     out, err = p.communicate(timeout=60); code = 1
-    out += "\nGate: timed out after {limit} s; landing_gate pid " + str(p.pid) + " and its children were killed (taskkill /T)"
+    out += "\nGate: timed out after {limit} s; landing_gate pid " + str(p.pid) + " and its children were killed"
 sys.stdout.write(out[-6000:] + err[-1500:]); sys.exit(code)
 '''.replace("{limit}", str(WAIT_LIMIT))
 

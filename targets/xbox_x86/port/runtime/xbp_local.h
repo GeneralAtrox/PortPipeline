@@ -18,6 +18,7 @@ typedef struct XbpLocal {
     void (*screen_input)(XbCpu *offline, HostPad *pad, s8 online_motion[2]);
     void (*screen_overlay)(void);
     int modal;
+    int seat_view; /* a draw filter has been set since the room began: this seat's back buffer is its own */
 } XbpLocal;
 extern XbpLocal xbp_local;
 void xbp_local_overlay(void); /* overlay, then screen_overlay */

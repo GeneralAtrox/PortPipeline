@@ -112,7 +112,7 @@ writes nothing for such a frame). Shown by: `tools/hw_check.py`, `tools/lockstep
 ## Input and the session recording
 
 ### What a recording leaves out
-In-between frames are not recorded (drawn and undone); only player 1 is recorded and replayed; a scripted `--input`
+Only player 1 is recorded and replayed; a scripted `--input`
 holds 4096 presses and drops later ones (logged once); a `--fixed-clock` run keeps no saves without `--save-dir`.
 Handled: `base/session.c`, `base/input.c`, `sdk/bu_vmu.c`. Shown by: `session: replay out of step` in
 the log.

@@ -18,6 +18,7 @@
 #ifndef WIN32_LEAN_AND_MEAN
 #define WIN32_LEAN_AND_MEAN
 #endif
+#include <cstring>
 #include <windows.h>
 #include <commctrl.h>
 #include <SDL3/SDL.h>
@@ -122,9 +123,14 @@ namespace host {
 static void pump_turn()
 {
     u64 input = hitch_ticks[HT_INPUT], began = hitch_begin();
+    u64 parts[HI_COUNT];
+    std::memcpy(parts, hitch_in_ticks, sizeof parts);
+    u32 calls = hitch_calls[HT_INPUT];
     bool modal = g_modal;
     SwitchToFiber(g_pump);
     if (!modal && !g_modal) return;
+    std::memcpy(hitch_in_ticks, parts, sizeof parts);
+    hitch_calls[HT_INPUT] = calls;
     hitch_ticks[HT_INPUT] = input;
     hitch_end(HT_HOST_UI, began);
 }

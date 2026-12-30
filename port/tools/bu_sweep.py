@@ -35,9 +35,9 @@ import sys
 import time
 
 HERE = pathlib.Path(__file__).resolve().parent
-sys.path.insert(0, str(HERE))
+sys.path[:] = [str(HERE), *sys.path, str(HERE.parents[1] / "tools")]
 import game_config  # noqa: E402
-import symbolize  # noqa: E402
+import own_stop, symbolize  # noqa: E401,E402
 
 ROW = re.compile(r'\{0x([0-9a-f]{8})u,\s*(?:\(PortFn\))?(\w+),\s*"(\w+)"\}')
 FLOAT = re.compile(r"^\s*(?:extern\s+)?(?:f32|f64|float|double)\s+\**\s*(\w+)\s*\(", re.M)
@@ -88,7 +88,7 @@ class Build:
 
 
 def kind_of(obj):
-    if re.search(r"(^|:)tx_[0-9a-f]{8}\.c\.obj$", obj):
+    if re.search(r"(^|:)(tx_[0-9a-f]{8}|txchunk_\d+)\.c\.obj$", obj):
         return "translator"
     if re.search(r"stubs(_\d+)?\.c\.obj$", obj) or obj.startswith("dispatch_"):
         return "stub"
@@ -125,7 +125,7 @@ def run_port(b, cfg, script, rd, skip=(), must=None, cover=False):
         try:
             code = p.wait(timeout=secs + 60)
         except subprocess.TimeoutExpired:
-            subprocess.run(["taskkill", "/PID", str(p.pid), "/T", "/F"], capture_output=True)
+            own_stop.tree(p.pid)
             p.wait(timeout=30)
             code = "killed"
     return code, round(time.time() - t, 1)

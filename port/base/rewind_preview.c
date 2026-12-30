@@ -18,6 +18,8 @@ int g_audio_preview_mute;
 static struct {
     int active, seeking, landed, passed, near_target, paused;
     u32 wanted, target, from, ticks;
+    u32 pick_vb;
+    f32 pick_x, pick_y;
     u32 shown, before, last;  /* the rebuilt frame's blank, and those of the frames presented before it */
     u32 step_from;            /* a -1f from this blank: the frame found must be earlier */
     u32 refused;              /* the last blank that could not be rebuilt */
@@ -54,6 +56,12 @@ void rewind_preview_request(u32 vb)
     g.step_from = 0;
 }
 
+void rewind_preview_pick(u32 vb, f32 x, f32 y)
+{
+    rewind_preview_request(vb);
+    if (g.wanted == vb) g.pick_vb = vb, g.pick_x = x, g.pick_y = y;
+}
+
 void rewind_preview_step(u32 vb, int dir)
 {
     /* A 30 fps game shows a frame every second blank. The replay notes the frame before the one it lands on. */
@@ -80,7 +88,7 @@ u32 rewind_preview_vblank(int age)
 int rewind_preview_native(int age)
 {
     const FrameInfo *f = frame_history(age, NULL);
-    if (!f || !scrub_pick_has_frame()) return 0;
+    if (!f || !scrub_pick_has_frame() || (age && f->visual_only)) return 0;
     if (g.active) return g.shown && rewind_preview_vblank(age) == g.shown;
     return !age && rewind_preview_vblank(age) == f->vb;
 }
@@ -209,6 +217,12 @@ static void show(void)
 {
     const char *shot = g.shot_open ? g.shot : NULL;
     if (g.shot_open && !shot) return; /* --scrub-at without --scrub-shot: only the replay was asked for */
+    if (g.pick_vb && g.pick_vb == g.shown) {
+        u32 w, h;
+        scrub_pick_frame_size(&w, &h);
+        scrub_pick_select((int)(g.pick_x * w), (int)(g.pick_y * h), 0, 0);
+    }
+    g.pick_vb = 0;
     if (shot && g.shown) scrub_pick_headless_select();
     rewind_modal(shot);
 }

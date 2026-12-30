@@ -15,7 +15,7 @@ The report (late-<stamp>.md, late-<stamp>.html with the frame-time chart, late-<
 the bar, the late frames and long ticks grouped by cause, worst first, with the game's function names and whether each
 was translated or interpreted, and the share of the game thread that was work, waiting or the system's. A late frame is
 one whose gap spans more than one 144 slot; its cause is what took the most time on the game's thread in the gap (left
-out: the pacing wait, where the kit draws in-between frames on time), or else on the thread that shows frames.
+out: the pacing wait), or else on the thread that shows frames.
 
 Nearest existing: perf.py all/bench/profile - pools runs and ranks functions by tick, but has no per-frame cause, no
 state-load segment and no tick parts; perf_report.py's worst frames list what ran in the ten worst only. This reuses

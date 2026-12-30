@@ -1,6 +1,12 @@
 /* Generated readable and translator entries share these typed call sites.
  * Binding is cold. Each call checks just its own head, including direct calls. */
 #include "dc_hook.h"
+#if __has_include("port_config.h")
+#include "port_config.h"
+#endif
+#ifdef PORT_DC_NATIVE_C
+#include "dc_native_c.h"
+#endif
 
 typedef struct Hook {
     unsigned owner, next;
@@ -17,8 +23,12 @@ int dc_hook_sites(DcHookSite *sites, unsigned count)
 {
     if (table) return sites == table && count == length;
     if (!sites || !count) return 0;
-    for (unsigned i = 0; i < count; i++)
+    for (unsigned i = 0; i < count; i++) {
         if (!sites[i].addr || sites[i].head || (i && sites[i-1].addr >= sites[i].addr)) return 0;
+#ifdef PORT_DC_NATIVE_C
+        if (dc_native_c_contains(sites[i].addr)) return 0;
+#endif
+    }
     table = sites;
     length = count;
     return 1;
@@ -27,6 +37,9 @@ int dc_hook_sites(DcHookSite *sites, unsigned count)
 int dc_hook_add(unsigned owner, uint32_t addr, DcObserver pre, DcObserver post, DcAround around, void *ctx)
 {
     unsigned lo = 0, hi = length;
+#ifdef PORT_DC_NATIVE_C
+    if (dc_native_c_contains(addr)) return 0;
+#endif
     if (!owner || (!pre && !post && !around)) return 0;
     while (lo < hi) {
         unsigned mid = lo + (hi - lo) / 2;

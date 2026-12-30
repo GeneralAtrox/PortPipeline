@@ -4,7 +4,7 @@
  *   --perf-samples FILE  where the samples go at exit (binary words, see perf.c)
  *   --perf-from VBLANK   samples and frame rows from that vertical blank on; load+N: N blanks after a save state loads,
  *                        and the play summary and verdict then count from there too (a segment measured on its own)
- *   --play-frames FILE   one row per shown frame: when, its tick, the gap before it, its make time, its in-between draw
+ *   --play-frames FILE   one row per shown frame: when, its tick, the gap before it, its make time, its draw
  *                        and present time; beside it FILE's .ticks.csv, one row per tick with the kit's parts (perf_tick).
  *                        Both are rings: a long run keeps its last rows.
  *   --perf-plant US      a planted slow function, US microseconds in every tick (proves the report finds one)

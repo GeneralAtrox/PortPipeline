@@ -15,6 +15,8 @@ extern "C" {
 /* A console's own shortcut key (host_menu_kbm.cpp): set by a kit option, NULL by default; returns 1 for a key it
  * takes. A key the game's own keyboard layout binds stays the game's. */
 extern int (*host_console_key)(int scancode, int down);
+/* Unconsumed physical transitions. Scancode zero reports window focus. */
+extern void (*host_game_key)(int scancode, int down);
 
 /* host_phangrade.cpp: Phangrade's game volume (PHANGRADE_SETTINGS), before the sound device opens */
 void host_phangrade_start(void);
@@ -42,7 +44,7 @@ int host_window_open(const char *title, unsigned *w, unsigned *h, int *fullscree
 int gfx_window_pending(void); /* present_window_later.c: the device is made and its window is not open yet */
 void gfx_pump(void);                                         /* window events: closing, resizing, full screen, F9, pausing while unfocused */
 void gfx_pump_mine(void);                                    /* gfx_pump on the window's own thread, else nothing (pace.c's long waits) */
-/* host_window.cpp: --present-thread (runtime/frame_extra.c). The thread that shows in-between frames and the game's thread
+/* host_window.cpp: the CPU presenter and the game's thread
  * share the device context: each holds this lock around its use. It does nothing until gfx_lock_on. The lock nests. */
 void gfx_lock_on(void);
 void gfx_lock(void);

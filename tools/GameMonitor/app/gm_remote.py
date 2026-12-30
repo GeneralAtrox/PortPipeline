@@ -135,14 +135,11 @@ if os.name != "nt":  # Linux: the command line from /proc, the tree by parent li
     print("GM-REMOTE " + json.dumps({"killed": _proc_kill_tree(P["pid"]) > 0, "why": "killed by PID with its tree"} if mine else
                                     {"killed": False, "why": "process %d is not this job" % P["pid"]}))
     raise SystemExit(0)
-q = subprocess.run(["powershell", "-NoProfile", "-NonInteractive", "-Command",
-                    "(Get-CimInstance Win32_Process -Filter ('ProcessId=' + %d)).CommandLine" % P["pid"]], capture_output=True, text=True, errors="replace", timeout=60)
-if P["rid"] not in (q.stdout or ""):  # the PID is not (or no longer) this job's supervisor: nothing is killed
-    print("GM-REMOTE " + json.dumps({"killed": False, "why": "process %d is not this job" % P["pid"]}))
-else:
-    k = subprocess.run(["taskkill", "/PID", str(P["pid"]), "/T", "/F"], capture_output=True, text=True, timeout=60)
-    print("GM-REMOTE " + json.dumps({"killed": k.returncode == 0, "why": (k.stdout + k.stderr).strip()[-200:]}))
-'''.replace("#PROC", gm_alive.gm_plat.PROC)
+#OWN
+said = []
+n = OWN["tree"](P["pid"], names=P["rid"], log=said.append)  # only while the PID is still this job's supervisor
+print("GM-REMOTE " + json.dumps({"killed": n > 0, "why": "; ".join(said)[-400:] or "process %d is not this job" % P["pid"]}))
+'''.replace("#PROC", gm_alive.gm_plat.PROC).replace("#OWN", gm_alive.gm_plat.OWN)
 
 
 def ssh(host, body, params, seconds=90):

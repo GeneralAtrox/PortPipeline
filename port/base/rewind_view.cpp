@@ -53,15 +53,20 @@ void View::choose(u32 vb)
 {
     const int n = frame_history_count();
     int age = 0;
-    while (age + 1 < n && frame_history(age + 1, nullptr)->vb >= vb) ++age;
+    while (age + 1 < n) {
+        const auto *f = frame_history(age, nullptr);
+        if (f->vb <= vb) break;
+        ++age;
+    }
     index = exact_index = n - 1 - age;
     exact = vb;
 }
 
-// A frame still in the last sixteen shows its thumbnail at once and is rebuilt when the choice rests; further back the
-// frame has to be rebuilt to know which one it is.
+// Alt and the buttons step rebuilt guest frames where the console can
+// supply them. Otherwise they follow the same timeline as the arrows.
 void View::step(int dir, u32 vb)
 {
+    if (!console_scrub_ops) { index += dir; return; }
     const FrameInfo *beside = frame_diag_recent_at(vb, 0, nullptr) ? frame_diag_recent_at(vb, dir, nullptr) : nullptr;
     if (beside) choose(beside->vb);
     else rewind_preview_step(vb, dir);
@@ -71,8 +76,8 @@ void View::step_buttons(u32 vb)
 {
     const FrameInfo *last = frame_diag_recent(0, nullptr);
     const bool known = frame_diag_recent_at(vb, 0, nullptr) != nullptr;
-    const bool back = (known && frame_diag_recent_at(vb, -1, nullptr)) || rewind_preview_reaches(vb - 1);
-    const bool on = (last && vb < last->vb) && (known || rewind_preview_reaches(vb + 1));
+    const bool back = !console_scrub_ops ? index > 0 : (known && frame_diag_recent_at(vb, -1, nullptr)) || rewind_preview_reaches(vb - 1);
+    const bool on = !console_scrub_ops ? index + 1 < frame_history_count() : (last && vb < last->vb) && (known || rewind_preview_reaches(vb + 1));
     const bool alt = ImGui::GetIO().KeyAlt;
     ImGui::SameLine();
     ImGui::BeginDisabled(!back);
@@ -147,9 +152,20 @@ bool View::draw(bool online)
     ImGui::SetNextWindowSize(size);
     ImGui::Begin("Frame history", nullptr, ImGuiWindowFlags_NoDecoration | ImGuiWindowFlags_NoMove);
     if (ImGui::IsKeyPressed(ImGuiKey_Escape) || ImGui::IsKeyPressed(ImGuiKey_F6, false)) open = false;
-    if (!ImGui::GetIO().KeyAlt && ImGui::IsKeyPressed(ImGuiKey_LeftArrow)) --index;
-    if (!ImGui::GetIO().KeyAlt && ImGui::IsKeyPressed(ImGuiKey_RightArrow)) ++index; // Alt steps one frame (step_buttons)
     index = std::clamp(index, 0, n - 1);
+    if (!ImGui::GetIO().KeyAlt) {
+        const int dir = int(ImGui::IsKeyPressed(ImGuiKey_RightArrow)) - int(ImGui::IsKeyPressed(ImGuiKey_LeftArrow));
+        if (dir) {
+            const auto time_at = [n](int i) { return frame_history(n - 1 - i, nullptr)->time_ms; };
+            const u64 start = time_at(index);
+            while (index + dir >= 0 && index + dir < n) {
+                index += dir;
+                if (!ImGui::GetIO().KeyShift) break;
+                const u64 t = time_at(index);
+                if ((dir > 0 ? t - start : start - t) >= 1000) break;
+            }
+        }
+    }
     const u64 now = frame_history(0, nullptr)->time_ms;
     const double span = (now - frame_history(n - 1, nullptr)->time_ms) / 1000.0;
     ImGui::TextColored(accent, "%s    /    Scrub %.1f s", !online || host::manual_pause() ? "PAUSED" : "ONLINE", span);
@@ -187,6 +203,11 @@ bool View::draw(bool online)
     ImGui::SetCursorPos({ImGui::GetCursorPosX() + (width - w) * 0.5f, above + (height - w / aspect) * 0.5f});
     ID3D11ShaderResourceView *shown = native ? scrub_pick_overlay(idmap ? 1 : 0) : nullptr;
     ImGui::Image(reinterpret_cast<ImTextureID>(shown ? shown : image), {w, w / aspect});
+    const bool preview = open && !online && !native && !f->visual_only && !host_headless();
+    if (preview && ImGui::IsItemClicked(ImGuiMouseButton_Left)) {
+        const ImVec2 m = ImGui::GetMousePos(), pos = ImGui::GetItemRectMin(), extent = ImGui::GetItemRectSize();
+        rewind_preview_pick(vb_shown, (m.x - pos.x) / extent.x, (m.y - pos.y) / extent.y);
+    }
     if (shown && ImGui::IsItemHovered()) pick(ImGui::GetItemRectMin(), ImGui::GetItemRectSize());
     else if (hover_x >= 0) { // the pointer left the frame: its hover outline goes, re-entry probes again
         hover_x = hover_y = -1, layer = 0, hit = {};
@@ -200,7 +221,7 @@ bool View::draw(bool online)
     if (exact && !beside && exact != f->vb) ImGui::Text("    VBlank %u", exact);
     else ImGui::Text("    Frame %u    /    VBlank %u", (beside ? beside : f)->frame, vb_shown);
     ImGui::SameLine();
-    ImGui::TextDisabled("    %d of %d    |    Left / Right to step, Alt for one frame", index + 1, n);
+    ImGui::TextDisabled("    %d of %d    |    Left / Right 1 frame, Shift 1 s", index + 1, n);
     if (!online) step_buttons(vb_shown);
     ImGui::SetNextItemWidth(-1);
     ImGui::SliderInt("##history", &index, 0, n - 1, "", ImGuiSliderFlags_NoInput);
@@ -227,7 +248,7 @@ bool View::draw(bool online)
     button = {at_button.x + 10, at_button.y + 10};
     ImGui::PopStyleColor();
     if (!online && rewind_available(1)) {
-        const u32 vb = age > oldest || f->visual_only ? 0 : rewind_checkpoint(f->vb);
+        const u32 vb = f->visual_only ? 0 : rewind_checkpoint(f->vb);
         ImGui::SameLine();
         ImGui::BeginDisabled(!vb);
         if (ImGui::Button("Resume here")) rewind_resume(vb), open = false;
@@ -244,7 +265,7 @@ bool View::draw(bool online)
     }
     ImGui::SameLine();
     if (ImGui::Button("Return to game")) open = false;
-    if (open && !online && !native && !host_headless() && !ImGui::IsAnyItemActive()) rewind_preview_settle(vb_shown);
+    if (open && preview && !ImGui::IsAnyItemActive() && index == n - 1 - age) rewind_preview_settle(vb_shown);
     if (rewind_preview_pending()) { // the game rebuilds it, then this screen opens again on it (rewind_preview.c)
         result = "Rebuilding this frame...";
         open = false;

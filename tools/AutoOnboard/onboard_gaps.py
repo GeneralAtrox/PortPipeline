@@ -42,6 +42,7 @@ TOOL = pathlib.Path(__file__).resolve().parents[2]
 sys.path[:0] = [str(TOOL), str(TOOL / "tools"), str(TOOL / "port" / "tools")]
 from core.audit import norm  # noqa: E402
 import libclass as LC  # noqa: E402  (tools/: library code as a class)
+import tool_fault  # noqa: E402  (tools/: a failure of the test tools is no verdict)
 from wave_game import given_up, recorded  # noqa: E402  (tools/: the translate pass's per-function records)
 from onboard_history import (HISTORY, HISTORY_COLS, append_history, history_mark, history_since,  # noqa: E402,F401 (moved there)
                              translate_lines_since)
@@ -116,6 +117,8 @@ def outcome(a, ws, led, rows, tv, st, refusals=None):
     row = rows.get(a)
     if row:
         v, stage, harness, why = row
+        if tool_fault.in_row({"verdict": v, "stage": stage, "why": why, "build": [why]})[0]:
+            return "not tried", f"the test tools failed on it, not the function: {short(tool_fault.first(why))}"
         if v == "PASS":
             return ("not translated", f"PASS on a harness that is not current ({short(harness)}): not recorded") \
                 if harness != "current" else ("translated", "")
@@ -282,7 +285,8 @@ def build(ws, console, name=None, boot_run=True):
     ws = pathlib.Path(ws)
     sc, st, src = scope_of(ws)
     led = (read(ws / "state" / "ledger.json", {}) or {}).get("functions") or {}
-    tv = (read(ws / "state" / "translator_verdicts.json", {}) or {}).get("functions") or {}
+    tvf = read(ws / "state" / "translator_verdicts.json", {}) or {}
+    tv = tvf.get("functions") or {}
     rows = {}
     tsv = ws / "state" / "wave_game_translate.tsv"
     if tsv.is_file():
@@ -318,6 +322,7 @@ def build(ws, console, name=None, boot_run=True):
             + ", ".join(x for x, ok in (("wave_game_translate.tsv", tsv.is_file()), ("ledger.json", bool(led)),
                                         ("translator_verdicts.json", bool(tv))) if ok) + ".", "",
             ] + ([f"**PARTIAL:** {part}", ""] if part else []) + [
+            x for ln in (lambda m: m.lines(m.held(ws)))(__import__("judge_platform")) for x in (f"**JUDGED ELSEWHERE:** {ln}", "")] + [
             "## 1. Not translated, by what stopped them", ""] + table(by["not translated"], n["not translated"]) + [
             "", "## 2. Refused or not judged", ""] + table(by["refused"], n["refused"]) + ([
             "", "By the instruction that caused the refusal:", "", "| instruction | functions |", "|---|---|"]

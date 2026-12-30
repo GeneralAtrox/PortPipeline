@@ -1,5 +1,5 @@
 /* Real save-state provider, independent of the synthetic rewind ring.
- * cl /std:c11 /W4 /WX /I"%BASE%" "%BASE%/tests/test_rewind_codec.c" "%BASE%/save_state.c" */
+ * cl /DHITCH_NONE /std:c11 /W4 /WX /I"%BASE%" "%BASE%/tests/test_rewind_codec.c" "%BASE%/save_state.c" */
 #include <assert.h>
 #include <stdio.h>
 #include <string.h>

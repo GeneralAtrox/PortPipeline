@@ -5,7 +5,7 @@
 // closes). A menu taller than the screen scrolls (wheel, keys, or the pointer at its top or bottom edge).
 // Nearest existing: TrackPopupMenu (the native menu) - it cannot be drawn dark or driven by a controller.
 #include "host_bar.hpp"
-#include <SDL3/SDL.h>
+#include "input_priv.h"
 #include <algorithm>
 
 namespace bar {
@@ -248,32 +248,8 @@ LRESULT CALLBACK proc(HWND h, UINT msg, WPARAM wp, LPARAM lp)
     }
 }
 
-struct Pad {
-    bool dir[4], a, b, guide; // up, down, left, right
-};
-
-Pad read_pad() // every controller SDL has open (input_device.c opened them), ORed
-{
-    Pad p{};
-    if (!SDL_WasInit(SDL_INIT_GAMEPAD)) return p;
-    SDL_UpdateGamepads();
-    int n = 0;
-    SDL_JoystickID *ids = SDL_GetGamepads(&n);
-    for (int i = 0; ids && i < n; i++) {
-        SDL_Gamepad *gp = SDL_GetGamepadFromID(ids[i]);
-        if (!gp) continue;
-        int x = SDL_GetGamepadAxis(gp, SDL_GAMEPAD_AXIS_LEFTX), y = SDL_GetGamepadAxis(gp, SDL_GAMEPAD_AXIS_LEFTY);
-        p.dir[0] |= SDL_GetGamepadButton(gp, SDL_GAMEPAD_BUTTON_DPAD_UP) || y < -20000;
-        p.dir[1] |= SDL_GetGamepadButton(gp, SDL_GAMEPAD_BUTTON_DPAD_DOWN) || y > 20000;
-        p.dir[2] |= SDL_GetGamepadButton(gp, SDL_GAMEPAD_BUTTON_DPAD_LEFT) || x < -20000;
-        p.dir[3] |= SDL_GetGamepadButton(gp, SDL_GAMEPAD_BUTTON_DPAD_RIGHT) || x > 20000;
-        p.a |= SDL_GetGamepadButton(gp, SDL_GAMEPAD_BUTTON_SOUTH);
-        p.b |= SDL_GetGamepadButton(gp, SDL_GAMEPAD_BUTTON_EAST);
-        p.guide |= SDL_GetGamepadButton(gp, SDL_GAMEPAD_BUTTON_GUIDE);
-    }
-    SDL_free(ids);
-    return p;
-}
+using Pad = MenuPadSnap;
+Pad read_pad() { return input_poll_menu_pad(); }
 
 } // namespace
 

@@ -25,6 +25,7 @@ class Workspace:
         self.dol = Dol(self.binary.read_bytes())
         tj = json.loads(pathlib.Path(target).read_text())
         self.facts = Facts.from_target(tj, self.project.get("fixed_regs", {}))
+        self.facts.port_simd = generic_signatures
         self.bodies = {}
         for ln in (self.root / "state" / "function_bodies.txt").read_text().splitlines():
             t = ln.split()

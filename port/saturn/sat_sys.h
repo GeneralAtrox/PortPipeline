@@ -45,8 +45,6 @@ long long sat_sys_qpf(void);
 void sat_sys_hold(long long began, unsigned ms); /* sat_cd.c: hold the picture until ms after began (sat_sys_qpc), unseen by the machine */
 void sat_sys_set(u32 hz, int fast); /* the frame rate and the test-only no-wait mode */
 int sat_sys_det(void);           /* --det: vertical blanks and the timer follow the machine's progress, not the real clock */
-long long sat_inb_due(void);     /* sat_inb.c: when the next in-between frame is due (QueryPerformanceCounter), 0 none */
-void sat_inb_poll(long long now, long long next); /* sat_inb.c: draws it if it is due and there is time */
 void sat_sys_set_det(int on);
 u32 sat_det_frt(u32 shift);
 int sat_black_possible(void);    /* a play run with fast loads: black screens may run without waiting */
@@ -78,7 +76,7 @@ void sat_video_pacing_report(void); /* sat_video.c: picture pacing, to the log *
 void sat_perf_poll(void);            /* the master polls: a stretch of polls with no guest write between is the game waiting */
 /* The kit part the game's thread is in now, for the sampler (base/perf.c, --perf-sample): 0 the game's own code, else a
  * SAT_SEC_*. Two stores around each part; read only by the sampler while the thread is held (sat_perf.c). */
-enum { SAT_SEC_GAME, SAT_SEC_PACE = 4, SAT_SEC_COMPOSE, SAT_SEC_VDP1, SAT_SEC_AUDIO, SAT_SEC_SHOW, SAT_SEC_DISC, SAT_SEC_INB };
+enum { SAT_SEC_GAME, SAT_SEC_PACE = 4, SAT_SEC_COMPOSE, SAT_SEC_VDP1, SAT_SEC_AUDIO, SAT_SEC_SHOW, SAT_SEC_DISC };
 extern volatile int sat_sec;
 extern u32 sat_interp_depth[2]; /* per CPU: the call depth of the innermost frame the interpreter runs (sat_call.c), 0 none */
 void sat_perf_flag(int waiting); /* the CPU read FTCSR: ICF clear, it waits on the other CPU */

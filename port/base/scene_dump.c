@@ -38,6 +38,7 @@
 #include "scrub_pick.h"
 #include "rewind_preview.h"
 #include "scene_take.h"
+#include "frame_present.h"
 
 #define SCENE_STATE_WAIT 60u /* vertical blanks a dump waits for its state's safe point */
 
@@ -318,8 +319,8 @@ void scene_dump_poll(u32 frame)
     qa_trace_poll(port_vblank_count());
     scene_poke_poll();
     if (g_fcap_on) fcap_frame_end(frame); /* a frame recorded since the last dump is written now (PORT_CONSOLE_FCAP only) */
-    if (port_extra_drawing()) return;
     screenshot_poll();
+    if (!frame_display && rewind_available(0)) frame_display = &live_display;
     frame_diag_poll(frame);
     np_ui_capture_frame();
     scrub_pick_poll(port_vblank_count());

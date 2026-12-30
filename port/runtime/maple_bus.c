@@ -7,7 +7,7 @@
  * SB_MDST (0x005f6c18), or at each vertical blank when SB_MDTSEL (0x005f6c10) asks for the blank as its trigger. It
  * is done here at once and SB_MDST reads 0 again, which is what the driver polls for (mpdrv_frame_send and
  * mpdrv_frame_recv_pre both answer "busy" while it is set). It is looked at each vertical blank and, once the game has
- * turned SB_MDEN on, before each guest call too (tx_rt.c port_hook_call), so a game that never touches the bus pays
+ * turned SB_MDEN on, before each guest call too (tx_rt.c device step), so a game that never touches the bus pays
  * nothing. Polling drivers see completion immediately; the DMA end interrupt is delivered at the next kit blank.
  *
  * The transfer list at SB_MDSTAR: per entry a word (bit 31 the last entry, bits 16..17 the connector A..D, bits 8..10
@@ -30,7 +30,9 @@
 #include <string.h>
 #include "port.h"
 #include "platform.h"
+#include "dc_devices.h"
 #include "dc_addons.h"
+#include "dc_host.h"
 #include "../sdk/vmu_flash.h"
 
 #define REG(off) ((off) / 4u) /* a register's index in guest_hw_regs(), which starts at 0x005f0000 */
@@ -68,7 +70,6 @@ typedef struct Card {
     u8 image[VMFS_SIZE];
 } Card;
 static Card g_cards[CARD_SOCKETS];
-static int g_hooked;
 
 int dc_maple_writing(void)
 {
@@ -87,7 +88,7 @@ static u32 g_dmas, g_frames[3], g_cut, g_logged; /* g_frames: to a controller, t
  * sdk/bu_vmu.c's (platform.h). */
 u32 maple_card_sockets(void)
 {
-    const char *s = host_arg("--vmu");
+    const char *s = (dc_host.maple_arg ? dc_host.maple_arg : host_arg)("--vmu");
     u32 mask = 0;
     if (!s) return dc_private_vmus ? 0x55u : 1u; /* A1/B1/C1/D1 for private hands */
     if (!strcmp(s, "off") || !strcmp(s, "none")) return 0u;
@@ -303,7 +304,7 @@ static void dma(volatile u32 *r)
 {
     u32 at = r[REG(SB_MDSTAR)] & 0x1fffffe0u, e = 0;
     static u32 in[MAX_WORDS], out[MAX_WORDS];
-    g_connected = (dc_pads_read(g_pads) & ((1u << HOST_GAME_PADS) - 1u)) | 1u; /* the frame's input poll */
+    g_connected = ((dc_host.pads ? dc_host.pads : dc_pads_read)(g_pads) & ((1u << HOST_GAME_PADS) - 1u)) | 1u; /* the frame's input poll */
     if (!g_dmas++ && ram(at, 32u)) {
         const u32 *w = (const u32 *)ram(at, 32u);
         port_log("maple: first transfer (SB_MMSEL %u), list %08x: %08x %08x %08x %08x %08x %08x %08x %08x: controllers "
@@ -336,16 +337,10 @@ static void dma(volatile u32 *r)
     g_dma_done = 1;
 }
 
-static void poll(void)
+void maple_bus_step(void)
 {
     volatile u32 *r = guest_hw_regs();
     if (r && (r[REG(SB_MDST)] & 1u) && (r[REG(SB_MDEN)] & 1u)) dma(r);
-}
-
-static void before_call(u32 target, void *arg)
-{
-    (void)target, (void)arg;
-    poll();
 }
 
 /* At each vertical blank (host.c): the blank's trigger, a transfer waiting, the cards written since the last one. */
@@ -353,12 +348,9 @@ void maple_bus_vblank(void)
 {
     volatile u32 *r = guest_hw_regs();
     if (!r || !(r[REG(SB_MDEN)] & 1u)) return;
-    if (!g_hooked) {
-        g_hooked = 1;
-        port_hook_call(0u, before_call, NULL, NULL);
-    }
+    dc_device_start(DC_MAPLE);
     if (r[REG(SB_MDTSEL)] & 1u) r[REG(SB_MDST)] = 1u;
-    poll();
+    maple_bus_step();
     if (g_dma_done && (r[REG(SB_IML2NRM)] & IRQ_MAPLE_DMA)) {
         u32 status = r[REG(SB_ISTNRM)];
         g_dma_done = 0;

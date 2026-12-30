@@ -27,7 +27,7 @@ int sat_v1g_wanted(void);                      /* --vdp1 gpu: the device is open
 int sat_gpu_batch(void);                       /* sat_video.c: a play run's picture on the GPU under one take of gfx_lock; 1 if taken */
 void sat_gpu_batch_end(int taken);
 void sat_v1g_play_start(int play_run);        /* game.json vdp1 "gpu": on in a play run with no --vdp1 */
-int sat_v1g_on(void);                          /* wanted, a device, and the game has not touched its framebuffer */
+int sat_v1g_on(void);                          /* wanted, a device, and the game has not read a framebuffer the GPU drew at another scale */
 int sat_v1g_draw(u8 *guest_fb, u8 *wide_fb);   /* sat_vdp1.c: 1 if the list was drawn on the GPU (not on the CPU) */
 extern int sat_v1g_listing;                    /* the list being walked is recorded for the GPU (sat_vdp1.c) */
 extern int sat_v1g_replay;                     /* capture replay reads packed native pixels and one field */
@@ -67,8 +67,6 @@ void sat_v1g_cmd(u32 cmd, u32 ctrl);           /* one command, recorded */
 void sat_v1g_erase(const u8 *guest_fb, u32 data, u32 x0, u32 y0, u32 x1, u32 y1); /* sat_wide.c, with the CPU's erase */
 void sat_v1g_fb_touched(int write);            /* sat_vdp.c: the game read or wrote a VDP1 framebuffer */
 void sat_v1g_state(int loading);               /* sync guest pixels on save, invalidate cached targets on load */
-void sat_v1g_save(const u8 *guest_fb);         /* sat_wide.c: an in-between frame draws into this framebuffer */
-void sat_v1g_restore(const u8 *guest_fb);
 ID3D11ShaderResourceView *sat_v1g_shown(const u8 *guest_fb, int *ox); /* its GPU target, NULL if the CPU drew it */
 int sat_v1g_scale_get(void);                   /* the menu's Display > VDP1 resolution: 0 Original, 1 2x, 2 4x, 3 Screen */
 void sat_v1g_scale_set(int choice);
@@ -116,7 +114,6 @@ int sat_v2g_begin(const u8 *shown_fb, u32 w);  /* sat_vdp2.c: 1 the GPU places t
                                                  the planes too (sat_v2p.c), 6 and the CPU composes them to check it; 0 the CPU */
 void sat_v2g_end(const SatV2gFrame *f);        /* the stack is written: compose at the target's size */
 int sat_v2g_post(int current, u32 w, u32 h, u32 vb, u32 sw); /* sat_wide.c: 1 if a GPU picture was posted */
-void sat_v2g_hold(void);                       /* sat_inb.c: the picture just composed is held back a blank */
 void sat_v2g_shot(const u32 **px, u32 *w, u32 *h); /* sat_video.c: the picture for a shot (the GPU's read back) */
 /* sat_v1g_draw keeps the list on the CPU for any set bit: 1 Clearer text, 2 CPU menu panel,
  * 4 recent frame hook drawing, 8 open kit screen. */

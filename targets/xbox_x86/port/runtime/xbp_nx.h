@@ -2,7 +2,7 @@
  * the game's own functions): translated text runs a second time with the x87 calls answered in host double instead
  * of 80-bit integer emulation.
  *
- * When double is exact: the control word is 0x027F (53-bit precision, round to nearest, every exception masked),
+ * PC 24 rounds each guarded operation separately. For PC 53 the control word is 0x027F (53-bit precision, round to nearest, every exception masked),
  * every memory operand is a finite normal number or zero, and the host raised none of IE, DE, ZE, OE or UE while the
  * code ran. Then every intermediate stayed a normal double, so the x87's wider exponent made no difference, each
  * result was rounded once to the same 53 bits, and the stores, compares and integer conversions are the same IEEE
@@ -40,10 +40,9 @@ typedef struct NxUndo {
 typedef struct Nx {
     double r[8];                 /* by physical slot, as XbCpu.st */
     u32 top, empty, written, opaque;
-    u32 bad, csr, ticks, room, n;
+    u32 bad, csr, ticks, room, n, single;
     u32 fsw, last, c1, cc, cc_set; /* fsw on entry; the last C1 writer; C0, C2, C3 of the last compare */
     double la, lb, lz;
-    u32 sv[15];                  /* a library answer's registers and flags on entry (XbCpu eax..df) */
     NxUndo log[NX_LOG];
 } Nx;
 
@@ -72,6 +71,7 @@ static __forceinline int nx_wr(Nx *x, u32 a, u32 w, u32 v)
     NxUndo *u = &x->log[x->n++];
     u->a = a, u->w = w, u->old = 0;
     memcpy(&u->old, nx_host(a), w);
+    xbp_dirty(nx_host(a), w);
     memcpy(nx_host(a), &v, w);
     return 1;
 }
@@ -111,7 +111,12 @@ static __forceinline XbF80 nx_to80(double d)
         v.sig = (1ull << 63) | (m << 11);
     } else if (m) { /* a subnormal double: normal in 80 bits */
         unsigned long hi;
+#ifdef _M_IX86
+        if (_BitScanReverse(&hi, (u32)(m >> 32))) hi += 32;
+        else _BitScanReverse(&hi, (u32)m);
+#else
         _BitScanReverse64(&hi, m);
+#endif
         v.sig = m << (63 - hi);
         v.se |= 15361u - (52u - (u32)hi);
     }
@@ -125,7 +130,8 @@ static __forceinline int nx_begin(Nx *x, const XbCpu *c, u32 tick)
     x->last = NX_LAST_NONE, x->c1 = 0, x->fsw = c->fsw;
     x->top = c->ftop & 7u, x->empty = c->fempty & 0xffu;
     x->csr = _mm_getcsr();
-    if ((c->fcw & 0xf3fu) != 0x23fu) return (x->bad = NX_FCW), 0;
+    x->single = (c->fcw & 0xf3fu) == 0x03fu;
+    if (!x->single && (c->fcw & 0xf3fu) != 0x23fu) return (x->bad = NX_FCW), 0;
     if ((x->csr & 0xffc0u) != 0x1f80u) return (x->bad = NX_HOSTMODE), 0;
     if (x->csr & ((c->fsw & XF_PE) ? 0x1fu : 0x3fu)) _mm_setcsr(x->csr &= ~0x3fu);
     for (u32 k = 0; k < 8u; k++)
@@ -140,7 +146,10 @@ static __forceinline void nx_set1(Nx *x, u32 c1) { x->last = NX_LAST_SET, x->c1 
 static __forceinline u32 nx_reg(Nx *x, u32 i)
 {
     u32 k = (x->top + i) & 7u;
-    if (((x->empty | x->opaque) >> k) & 1u) nx_fail(x, NX_STACK);
+    if (((x->empty | x->opaque) >> k) & 1u) {
+        nx_fail(x, NX_STACK);
+        x->r[k] = 0;
+    }
     return k;
 }
 
@@ -185,6 +194,33 @@ static __forceinline double nx_f64(Nx *x, u64 bits)
     return d;
 }
 
+/* Loads do not round to PC. Never silently narrow a double or integer
+ * operand, or lose the extended exponent on underflow or overflow. */
+static __forceinline int nx_single(double d)
+{
+    return !d || (fabs(d) >= 0x1p-126 && fabs(d) < 0x1p128 && (double)(float)d == d);
+}
+
+static __forceinline double nx_round(Nx *x, double a, double b, double z)
+{
+    if (!x->single) return z;
+    /* A binary64 rounding can change the subsequent binary32 rounding
+     * only at a binary32 midpoint. At those ties require single inputs.
+     * Never narrow the inputs merely to test eligibility (sticky PE). */
+    u64 bits;
+    memcpy(&bits, &z, sizeof bits);
+    if ((z && !(fabs(z) >= 0x1p-126 && fabs(z) < 0x1p127)) ||
+        ((bits & 0x1fffffffull) == 0x10000000ull && (!nx_single(a) || !nx_single(b)))) {
+        nx_fail(x, NX_RANGE);
+        return 0;
+    }
+    double q = (float)z;
+    /* If binary64 was already exact at PC24 the residual still matters
+     * (e.g. 1 + 2^-80). Otherwise the direction is known immediately. */
+    if (q != z) nx_set1(x, fabs(q) > fabs(z));
+    return q;
+}
+
 static __forceinline void nx_arith(Nx *x, u32 k, u32 op, double b)
 {
     double a = x->r[k], z;
@@ -196,6 +232,7 @@ static __forceinline void nx_arith(Nx *x, u32 k, u32 op, double b)
     case XB_FDIV: z = a / b; x->last = NX_LAST_DIV, x->la = a, x->lb = b; break;
     default: z = b / a; x->last = NX_LAST_DIV, x->la = b, x->lb = a; break;
     }
+    z = nx_round(x, a, b, z);
     x->lz = z;
     nx_put(x, k, z);
 }
@@ -217,7 +254,8 @@ static __forceinline double nx_twoprod_err(double a, double b, double p) /* a * 
 }
 static __forceinline u32 nx_c1_now(Nx *x)
 {
-    double a = x->la, b = x->lb, z = x->lz;
+    if (x->last <= NX_LAST_SET) return x->c1;
+    double a = x->la, b = x->last == NX_LAST_SQRT ? 0 : x->lb, z = x->lz;
     switch (x->last) {
     case NX_LAST_ADD: {
         double bb = z - a, err = (a - (z - bb)) + (b - bb);
@@ -241,14 +279,19 @@ static __forceinline u32 nx_c1_now(Nx *x)
 }
 
 /* The status word (without TOP) the translation would hold now. */
-static __forceinline u32 nx_fsw_now(Nx *x)
+static __forceinline u32 nx_fsw_at(Nx *x, u32 before)
 {
     u32 f = x->fsw;
     if (x->cc_set) f = (f & ~(XF_C0 | XF_C2 | XF_C3)) | x->cc;
+    /* Dekker splitting can itself set host PE. Only guest arithmetic
+     * contributes to the sticky status, even across a mid-region FNSTSW. */
     if (x->last != NX_LAST_NONE) f = (f & ~XF_C1) | (nx_c1_now(x) ? XF_C1 : 0u);
-    if (!(f & XF_PE) && (_mm_getcsr() & 0x20u)) f |= XF_PE;
+    if (x->last >= NX_LAST_MUL && _mm_getcsr() != before) _mm_setcsr(before);
+    if (before & 0x20u) f |= XF_PE;
     return f;
 }
+
+static __forceinline u32 nx_fsw_now(Nx *x) { return nx_fsw_at(x, _mm_getcsr()); }
 
 int xbp_nx_end(Nx *x, XbCpu *c);
 void xbp_nx_abort(Nx *x);

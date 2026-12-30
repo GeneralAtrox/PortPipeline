@@ -18,6 +18,12 @@
 #define MMIO_PAGES (MMIO_SIZE >> 12)
 
 u8 *xbp_mem;
+#if XBP_TRACK_RAM
+u16 xbp_ww_page[32768];
+u32 xbp_ww_now = 1, xbp_ww_base, *xbp_ww_previous;
+u32 xbp_light_first = ~0u, xbp_light_last, xbp_light_dirty = 1;
+u32 xbp_tss_first = ~0u, xbp_tss_last, xbp_tss_dirty = 1;
+#endif
 #ifndef XBP_GPU_REPLAY
 extern u32 xbp_vm_frame[];
 extern u8 *xbp_vm_view(u32 addr, u32 bytes);
@@ -33,12 +39,17 @@ int xbp_mem_init(void)
 #ifndef XBP_GPU_REPLAY
     /* The title's virtual range (0x04000000..) directly follows low RAM in one host block, so a committed virtual
      * page sits at xbp_mem + its guest address and the inline accessors' one span check covers the heap too. */
+#if !XBP_TRACK_RAM
     flags |= MEM_WRITE_WATCH;
+#endif
     xbp_mem = (u8 *)VirtualAlloc(NULL, 2u * (SIZE_T)XBP_RAM_SIZE, flags, PAGE_READWRITE);
     if (!xbp_mem) return 0;
     xbp_vm = xbp_mem + XBP_RAM_SIZE;
 #else
     xbp_mem = (u8 *)VirtualAlloc(NULL, XBP_RAM_SIZE, flags, PAGE_READWRITE);
+#endif
+#ifndef XBP_GPU_REPLAY
+    flags |= MEM_WRITE_WATCH; /* independent MMIO snapshots */
 #endif
     xbp_mmio = (u8 *)VirtualAlloc(NULL, MMIO_SIZE, flags, PAGE_READWRITE);
     return xbp_mem && xbp_mmio;
@@ -83,6 +94,7 @@ static u8 *slow(u32 a, u32 n, int wr)
             u32 tick = xbp_kernel_data(156u); /* KeTickCount is a live millisecond counter. */
             if (a < tick + 4u && tick < a + n) {
                 u32 now = (u32)xbp_now_ms();
+                xbp_dirty_offset(tick - XBP_KSEG, 4);
                 memcpy(xbp_mem + (tick - XBP_KSEG), &now, sizeof now);
             }
         }
@@ -123,16 +135,25 @@ u32 rd32(u32 a)
 void wr8(u32 a, u32 v)
 {
     u8 b = (u8)v;
-    *(xbp_low_ram(a, 1u) ? xbp_mem + a : slow(a, 1, 1)) = b;
+    u8 *p = xbp_low_ram(a, 1u) ? xbp_mem + a : slow(a, 1, 1);
+    xbp_dirty(p, 1);
+    *p = b;
 }
 
 void wr16(u32 a, u32 v)
 {
     u16 h = (u16)v;
-    memcpy(xbp_low_ram(a, 2u) ? xbp_mem + a : slow(a, 2, 1), &h, 2);
+    u8 *p = xbp_low_ram(a, 2u) ? xbp_mem + a : slow(a, 2, 1);
+    xbp_dirty(p, 2);
+    memcpy(p, &h, 2);
 }
 
-void wr32(u32 a, u32 v) { memcpy(xbp_low_ram(a, 4u) ? xbp_mem + a : slow(a, 4, 1), &v, 4); }
+void wr32(u32 a, u32 v)
+{
+    u8 *p = xbp_low_ram(a, 4u) ? xbp_mem + a : slow(a, 4, 1);
+    xbp_dirty(p, 4);
+    memcpy(p, &v, 4);
+}
 
 void xbp_mem_report(void)
 {

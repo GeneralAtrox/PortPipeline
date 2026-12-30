@@ -19,7 +19,7 @@
 #include "sat_sys.h"
 #include "sat_net.h"
 
-enum { QUEUE_MS = 160, MAX_FRAMES = SAT_AUDIO_FRAMES, LEAD_MAX = 2048 };
+enum { QUEUE_MS = 160, MAX_FRAMES = SAT_AUDIO_FRAMES, LEAD_MAX = 2048, DUMMY_LEAD = SAT_SCSP_RATE * QUEUE_MS / 2000 };
 
 static AudioOut *g_out;
 static FILE *g_wav;
@@ -27,8 +27,7 @@ static u32 g_wav_frames, g_dropped, g_drops, g_pushed, g_held, g_relead;
 static u32 g_dry, g_qn, g_qmin = 0xffffffffu, g_qmax; /* the device's queue as each frame came: empty (ran dry), least, most */
 static u64 g_qsum;
 static int g_silent = 1, g_was_held = 1;
-static u32 g_lead, g_leads;   /* silence put where a sound starts: the device buffer, one blank and 10 ms, the margin the queue then keeps
-                               * (audio_out_steer) while the game's frames come */
+static u32 g_lead, g_leads;   /* initial silence and subsequent queue target (audio_out_steer) */
 static u32 g_gaps, g_gap_us;  /* the output's gaps as of the last frame put (not the run's end, whose sound runs out on purpose) */
 static float g_smin = 1, g_smax = 1;
 static u64 g_last_ns;
@@ -80,7 +79,11 @@ void sat_audio_enable(int on)
      * Reserve that interval before the steering loop has any samples. */
     g_lead += SAT_SCSP_RATE / (sat_sys_hz() ? sat_sys_hz() : 50u);
     if (g_lead > LEAD_MAX) g_lead = LEAD_MAX;
-    port_log("audio: %.1f ms of silence leads each sound (device buffer, one blank and 10 ms), a margin then kept by playing up to 1 %% faster or slower\n", g_lead * 1000.0 / SAT_SCSP_RATE);
+    /* The timer-driven consumer and producer can wake in separate bursts.
+     * Center the target between empty and full. Raising it again after
+     * a late push would spend the headroom needed for a late drain. */
+    if (audio_out_dummy(g_out)) g_lead = DUMMY_LEAD;
+    port_log("audio: %.1f ms of silence leads each sound, a margin then kept by tracking the device clock\n", g_lead * 1000.0 / SAT_SCSP_RATE);
     audio_out_start(g_out);
 }
 
@@ -179,7 +182,7 @@ void sat_audio_push(const s16 *stereo, u32 frames)
         return;
     }
     {
-        static const s16 lead[(LEAD_MAX + 1024) * 2] = {0};
+        static const s16 lead[(DUMMY_LEAD + 1024) * 2] = {0};
         u32 q = audio_out_queued(g_out) / 4u, per = SAT_SCSP_RATE / (sat_sys_hz() ? sat_sys_hz() : 50u); /* frames the device still holds; a video frame's */
         u64 now = audio_out_now_ns();
         u32 us = 0, gaps = audio_out_gaps(g_out, &us);
@@ -198,6 +201,7 @@ void sat_audio_push(const s16 *stereo, u32 frames)
         } else {
             double late = (double)(now - g_last_ns) / 1e6 - frames * 1000.0 / SAT_SCSP_RATE, add;
             float s;
+            if (audio_out_dummy(g_out)) late = 0;
             g_late = late > g_late ? late : g_late * 0.998; /* fades to a third in 500 frames */
             g_late_max = g_late > g_late_max ? g_late : g_late_max;
             add = g_late < 40.0 ? g_late : 40.0;
@@ -209,7 +213,7 @@ void sat_audio_push(const s16 *stereo, u32 frames)
         }
         g_was_held = 0, g_last_ns = now;
     }
-    if (audio_out_queued(g_out) / 4u >= SAT_SCSP_RATE / 1000u * QUEUE_MS) { /* in time, whatever this frame's size */
+    if (audio_out_queued(g_out) / 4u >= SAT_SCSP_RATE * QUEUE_MS / 1000u) { /* in time, whatever this frame's size */
         if (++g_drops <= 5u)
             port_log("audio: the device queue held %.1f ms at vertical blank %u: %u frames of sound dropped\n", audio_out_queued(g_out) / 4u * 1000.0 / SAT_SCSP_RATE, sat_vblank_count(), frames);
         g_dropped += frames; /* the device has stopped taking: this frame's sound is lost */

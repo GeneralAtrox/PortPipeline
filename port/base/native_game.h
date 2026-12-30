@@ -67,7 +67,7 @@ typedef struct PgNativeFrame {
     f32 wide_k, tall_k;
 } PgNativeFrame;
 
-int pg_native_option(const char *arg, const char *value); /* --fps N, --present and --interp-frames (taken, no effect),
+int pg_native_option(const char *arg, const char *value); /* --fps N, --present (taken, no effect),
                                                              then the presenter's (gfx_option: window, aspect, size,
                                                              headless, warp); the arguments taken, 0 if none */
 int pg_native_warp(void);                                 /* --warp: make the device on WARP (the same pictures on any machine) */
@@ -88,7 +88,7 @@ void pg_native_split_report(void);                       /* at exit: PG_DRAW_SPL
 void pg_native_release(void);                             /* the base lets the game's device go (a game ending its device before the run ends) */
 
 /* What the game wants from the keyboard and mouse beside its pads, said each tick (any kit's game may use them). What came
- * is taken at the tick's pad read (host_pads_read; never in an in-between frame) and is recorded (the recording's EVENTS
+ * is taken at the tick's pad read (host_pads_read) and is recorded (the recording's EVENTS
  * section, base/session_events.c); a replay gives the recording's instead and ignores the window's.
  *   text   pg_native_text(1) while the game's own text field is open: the keyboard types into it (SDL's text input, so
  *          any layout), the layout's keys press no pad button (pads and --input still do), Esc is the field's (Guide or

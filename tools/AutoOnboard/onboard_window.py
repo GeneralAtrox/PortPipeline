@@ -28,9 +28,12 @@ import os
 import pathlib
 import shutil
 import subprocess
+import sys
 import time
 
 import onboard_stages as S
+sys.path.append(str(pathlib.Path(__file__).resolve().parents[1]))
+import own_stop  # noqa: E402  (tools/)
 
 ASIDE = ("window",)
 SHELL_REL = "port/build/shell"
@@ -159,7 +162,7 @@ def check(ctx, exe, console):
     try:
         rc = p.wait(CHECK_S)
     except subprocess.TimeoutExpired:
-        subprocess.run(["taskkill", "/PID", str(p.pid), "/T", "/F"], capture_output=True, timeout=60)
+        own_stop.tree(p.pid)
         rc = None
     logs = sorted((data / "logs").glob("*")) if (data / "logs").is_dir() else []
     text = "\n".join(f.read_text(encoding="utf-8", errors="replace") for f in logs if f.is_file())

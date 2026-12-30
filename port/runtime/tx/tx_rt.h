@@ -27,6 +27,14 @@ typedef struct {
 } PortTcRet;
 
 typedef void (*PortTcGlue)(const PortTcArgs *a, PortTcRet *o);
+/* tx_direct.h: a call to a constant target by its glue's name (tools/tx_direct.py) */
+typedef struct {
+    PortTcRet o;
+    uint32_t seq, delta;
+} PortTxCall;
+void port_tx_no_glue(const PortTcArgs *a, PortTcRet *o);
+int port_tx_open(uint32_t target, PortTcGlue glue, const PortTcArgs *a, PortTxCall *c); /* 0: call it through tc_call */
+void port_tx_close(uint32_t target, const PortTcArgs *a, PortTxCall *c);
 float port_tx_fr_arg(int reg);
 void port_tx_scratch_result(PortTcRet *o);
 /* A call to one of the boot ROM's system-call entries (runtime/bios_dc.c): 1 when answered (o set), else 0. */
@@ -64,6 +72,7 @@ void port_tx_set_fr0(float value);
 /* Marks the running translated body as one that keeps the whole FPU as state (1) or not (0); returns the mark it
  * replaces, which the glue restores when the body returns. */
 int port_tx_fpu_whole(int whole);
+extern int port_tx_whole; /* the mark itself: generated glue saves, sets and restores it inline */
 /* r0..r3 as translator C had them at its last tc_call (the registry prototype carries no such registers), for the
  * translated callee's body; reading them clears them, so a call from readable C finds 0. */
 void port_tx_take_rlo(uint32_t *lo);

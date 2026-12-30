@@ -3,17 +3,18 @@
  * Each retrace the beam passes sets the enabled display interrupts, which hold PI's VI cause until the handler clears them. */
 #include "gc_rewind_internal.h"
 #include "gc.h"
+#include "gc_sim.h"
 #include "base.h"
 #include "qa_step.h"
 #include "qa_export.h"
 #include "gc_qa_snapshot.h"
 
 #define LINES 525u
-void (*gc_vi_present_pending)(void);
 static u64 s_last_frame;
 static u32 s_retraces, s_xfb;
 
-#define PER_FRAME ((u64)GC_TB_HZ * 1001u / 60000u)
+static u64 edge(u64 n) { return gc_vi_edge(n, gc_sim_hz()); }
+static u64 frame_at(u64 tb) { return gc_vi_frame(tb, gc_sim_hz()); }
 
 /* VI's cause holds while an enabled display interrupt reports itself */
 static void level(void)
@@ -29,8 +30,8 @@ static void level(void)
 static u64 beam(u32 *line)
 {
     u64 tb = gc_timebase();
-    u64 frame = tb / PER_FRAME;
-    if (line) *line = (u32)((tb % PER_FRAME) * LINES / PER_FRAME) + 1u;
+    u64 frame = frame_at(tb);
+    if (line) *line = (u32)((tb - edge(frame)) * LINES / (edge(frame + 1u) - edge(frame))) + 1u;
     if (frame != s_last_frame) {
         s_retraces += (u32)(frame - s_last_frame);
         s_last_frame = frame;
@@ -41,11 +42,6 @@ static u64 beam(u32 *line)
         level();
         gc_si_retrace();
         qa_step_vblank(); /* --step-ipc: a step ends after its retraces even while nothing is copied to the XFB (a load) */
-        if (gc_vi_present_pending) {
-            void (*show)(void) = gc_vi_present_pending;
-            gc_vi_present_pending = NULL;
-            show();
-        }
         if (gc_snapshot_pending) gc_snapshot_vblank();
         if (qa_export_on) qa_export_vblank();
     }
@@ -59,8 +55,8 @@ void gc_vi_update(void)
     (void)beam(NULL);
     gc_dvd_update();
 }
-u64 gc_vi_deadline(void) { return (s_last_frame + 1u) * PER_FRAME; }
-u64 gc_vi_next_tb(void) { return (gc_timebase() / PER_FRAME + 1u) * PER_FRAME; }
+u64 gc_vi_deadline(void) { return edge(s_last_frame + 1u); }
+u64 gc_vi_next_tb(void) { return edge(frame_at(gc_timebase()) + 1u); }
 
 int gc_vi_read(u32 off, int size, u32 *v)
 {

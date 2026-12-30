@@ -10,7 +10,7 @@
 #include <stdlib.h>
 #include <string.h>
 #include "gc_gx_fcap.h"
-#include "gc_gx_interp.h"
+#include "gc_gx_xf_gpu.h"
 #include "console.h"
 #include "region_guard.h"
 #include "game_log.h"
@@ -18,7 +18,7 @@
 #include "save_state.h"
 #include "session.h"
 #include "play_stats.h"
-#include "pace.h"
+#include "perf.h"
 #include "present.h"
 #include "present_cpu.h"
 #include "host.h"
@@ -26,7 +26,9 @@
 #include "audio_stems.h"
 #include "qa_export.h"
 #include "gc_hook.h"
+#include "gc_sim.h"
 #include "gc_mod_config.h"
+#include "gc_native_c.h"
 #include "gc_extra_addons.h"
 #ifdef GC_LUA_MODS
 #include "lua_mods.h"
@@ -41,7 +43,7 @@ void gc_gx_report(void);
 void gc_snd_report(void);
 void gc_ai_wav_option(const char *path);
 void gx_hash_option(const char *path);
-static u32 s_frames;
+static u32 s_frames, s_tick_start;
 
 u32 gc_frame_number(void) { return s_frames; }
 
@@ -62,12 +64,12 @@ void port_exit(const char *why, int code)
     if (qa_export_on && !code) code = qa_export_end(code);
     port_log("EXIT: %s after %u vertical blanks (code %d)\n", why, s_frames, code);
     report();
-    if (code == 0) gc_rewind_shutdown();
+    if (code == 0) { gx_xf_drop(); gc_rewind_shutdown(); }
     if (code != 4) port_addons_shutdown(); /* watchdog cannot interrupt guest callbacks safely */
     play_stats_report();
     game_log_end(!strcmp(why, "the window was closed") ? "the window was closed by the user" : why, code, code != 0);
     port_log_flush();
-    ExitProcess((UINT)code);
+    game_log_exit(code);
 }
 
 /* A debugging run (GC_DUMP_MEM set): MEM1 as the stop left it, beside the log (delete it after) */
@@ -120,6 +122,7 @@ void gc_tick_end(void)
         if (!gc_state_busy()) scene_dump_poll(frame);
         return;
     }
+    u32 guest_end = g_perf_frames ? perf_now_us() : 0;
     static u32 last_rate = 1u;
     if (last_rate != port_speed_rate()) {
         last_rate = port_speed_rate();
@@ -142,10 +145,26 @@ void gc_tick_end(void)
     }
 #endif
     gc_cadence_frame();
-    if (!gx_present_handed()) play_stats_shown(); /* else its thread counts what it shows (gc_gx_present.c) */
+    play_stats_shown();
+    if (g_perf_frames) {
+        u32 parts[] = {guest_end - s_tick_start, perf_now_us() - guest_end};
+        perf_tick(parts);
+    }
     play_stats_wait(1);
-    if (host_fixed_clock()) host_virt_to_tick(); /* on the real clock VI's retrace paces the game, as on the console */
+    if (host_fixed_clock()) {
+        /* The original kit advanced the host time by one VI per XFB even
+         * when the game waited twice. Keep its native replay clock. */
+        if (gc_sim_hz() == 30u) {
+            u64 step = VIRT_HZ / 60u;
+            host_virt_restore((*host_virt_ptr() / step + 1u) * step);
+        } else host_virt_to_tick();
+    }
     play_stats_wait(0);
+    if (g_perf_on | g_perf_frames) {
+        /* Headless and fixed-clock runs normally disable play_stats. */
+        if (g_play_stats < 0) g_perf_tick++;
+        if (g_perf_frames) s_tick_start = perf_now_us();
+    }
     gc_rewind_tick();
 }
 
@@ -192,6 +211,15 @@ int port_main(int argc, char **argv)
     host_set_args(argc, argv), gc_telemetry_begin();
     for (int i = 1, used; i < argc; i += used) {
         const char *o = argv[i], *v = i + 1 < argc ? argv[i + 1] : NULL;
+        if (!strcmp(o, "--gx-xf")) {
+            if (!v || (strcmp(v, "cpu") && strcmp(v, "gpu"))) {
+                fputs("--gx-xf expects cpu or gpu\n", stderr);
+                return 2;
+            }
+            gx_xf_gpu = !strcmp(v, "gpu");
+            used = 2;
+            continue;
+        }
         used = gc_snapshot_option(o, v);
         if (!used) used = qa_export_option(o, v);
         if (used < 0) return 2;
@@ -206,13 +234,14 @@ int port_main(int argc, char **argv)
 #endif
         if ((used = save_state_test_option(o, v)) != 0) { gc_state_test = 1; continue; }
         used = audio_stems_option(o, v);
+        if (!used) used = gc_sim_option(o, v);
         if (!used) used = gc_display_option(o, v, i <= argc - original);
         if (used < 0) return 2;
         if (used || (used = port_menu_pick_option(o, v)) != 0) continue;
         if ((used = input_live_option(o, v)) != 0) continue;
         if ((used = kit_option(o, v, &run)) == 0 && (used = input_option(o, v)) == 0 && (used = session_option(o, v)) == 0 &&
             (used = scene_dump_option(o, v)) == 0 && (used = game_log_option(o, v)) == 0 && (used = play_stats_option(o, v)) == 0 &&
-            (used = host_window_option(o, v)) == 0 && (used = pace_option(o, v)) == 0 && (used = gx_interp_option(o, v)) == 0 &&
+            (used = host_window_option(o, v)) == 0 && (used = pace_option(o, v)) == 0 &&
             (used = cpu_present_option(o, v)) == 0)
             used = 1;
     }
@@ -252,7 +281,10 @@ int port_main(int argc, char **argv)
     int allow_display = !check && !run.hashes && !session_replaying() &&
                     ((play && !input_scripted()) || (g_gfx.headless && run.shots));
     gc_display_allow(allow_display, !play && run.shots);
-    gx_interp_allow(play && !g_gfx.headless && !input_scripted() && !session_replaying());
+#ifdef GC_NATIVE_C /* the game's own C, already in the call table (tools/gc_native_c.py) */
+    port_log("native_c: %u compiled native functions\n", GC_NATIVE_C);
+    gc_native_c_init();
+#endif
     port_addons_init(play);
 #ifdef GC_LUA_MODS
     reload_allowed = play && !g_gfx.headless && !input_scripted() && !session_replaying() && mod_profile();
@@ -266,6 +298,8 @@ int port_main(int argc, char **argv)
             return 2;
         }
     }
+    if (gc_sim_hz() > 30u) play_stats_cadence(gc_sim_hz());
+    if (gc_sim_hz() > 30u) port_log("sim: %u ticks a second, %u retraces\n", gc_sim_hz(), gc_sim_vi_hz());
     port_log("addons: active %08x, guest hooks %u\n", port_addons_active_mask(), gc_hook_count);
     if (run.rewind_test < 0 || (run.rewind_test && (check || !gc_rewind_init()))) {
         port_log("gc rewind: unavailable or invalid --rewind-test FROM->TO (30-frame boundaries, up to the selected window)\n");
@@ -280,6 +314,13 @@ int port_main(int argc, char **argv)
     memset(&a, 0, sizeof a);
     gc_sp = gc_stack_top;
     port_log("start %08x on stack %08x: %u functions in the tables\n", gc_entry, gc_sp, gc_fn_count);
+    if (g_perf_on | g_perf_frames) {
+        static const char *const parts[] = {"guest_gx", "frame_end"};
+        gc_perf_init();
+        perf_parts(parts, (int)_countof(parts));
+        perf_thread(PERF_GAME);
+        if (g_perf_frames) s_tick_start = perf_now_us();
+    }
     (void)tc_call(gc_entry, &a);
     port_exit("the entry point returned", 0);
     return 0;
@@ -288,4 +329,7 @@ int port_main(int argc, char **argv)
 void gc_state_main(GcState *s)
 {
     GC_FIELD(s_frames);
+#ifdef GC_NATIVE_C
+    if (s->load) gc_native_c_reset(); /* a rewind or a loaded state: native C's own statics are not in it */
+#endif
 }

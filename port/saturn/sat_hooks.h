@@ -45,7 +45,7 @@ typedef struct SatGameHooks {
                                                                       (console_widens) without game.json "widescreen" (Dragon Force) */
     void (*frame)(u32 *px, u32 w, u32 h, u32 ox);                  /* sat_vdp2.c: the picture just composed (w dots a line, h lines,
                                                                       the screen ox dots in from the left: sat_wide.c), each
-                                                                      compose, in-between frames too: the game may draw over it
+                                                                      compose: the game may draw over it
                                                                       (Saturn Bomberman's pause menu) */
     int (*text)(const struct SatTextSprite *s);                    /* sat_text.c, Clearer text on: a textured VDP1 sprite about to
                                                                       be drawn; nonzero (a tag of the game's): it is lettering, shown

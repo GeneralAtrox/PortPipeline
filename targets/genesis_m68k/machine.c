@@ -2,7 +2,8 @@
 #include "gen_cpu.h"
 #include <stdio.h>
 #include <string.h>
-#define port_log(...) ((void)0)
+/* Keep the shared core's recorder arguments type-checked but unevaluated. */
+#define port_log(...) ((void)(0 ? printf(__VA_ARGS__) : 0))
 #include "../../port/saturn/sat_m68k.c"
 #define exception gen_exception
 #include "../../port/saturn/sat_m68k_g0.c"
@@ -18,7 +19,9 @@ static u32 timed_operand(const Ea *e, int sz, u32 op)
     return src;
 }
 #define ea_get(e, sz) timed_operand(e, sz, op)
+#define M68K_EXTERNAL_EOR_TIMING
 #include "../../port/saturn/sat_m68k_g8.c"
+#undef M68K_EXTERNAL_EOR_TIMING
 #undef ea_get
 #undef exception
 
@@ -44,7 +47,10 @@ u8 rom[0x800000], ram[65536], zram[8192], vram[65536], cram[128], vsram[128];
 u8 regs[32];
 static u8 io[32];
 u8 visited[0x200000];
-static u32 length, address, mode, pending, address_hi, frame, line, bus;
+static u32 length, address, mode, pending, address_hi, frame, line;
+#ifndef GEN_AUDIO
+static u32 bus;
+#endif
 u32 native, steps, gen_event_cyc, gen_fast_rom_end;
 static FILE *trace;
 enum { LINE_CYCLES = 488 };
@@ -52,7 +58,9 @@ static u32 line_start, line_cycles = LINE_CYCLES;
 static unsigned virq, vint_due;
 
 static u32 misses[65536], ram_steps;
+#ifndef PLAY
 static int neutral, no_start;
+#endif
 static u32 fill;
 #include <errno.h>
 #ifdef GEN_HOST
@@ -69,6 +77,18 @@ static u32 fill;
 #include "playback.h"
 #endif
 
+#include "gen_rate.h"
+static unsigned selected_hz;
+void gen_set_sim_hz(unsigned hz) { selected_hz = hz; }
+unsigned gen_native_hz(void) { return io[1] & 64 ? 50u : 60u; }
+unsigned gen_sim_hz(void) { return selected_hz ? selected_hz : gen_native_hz(); }
+unsigned gen_sim_subtick(void) { return port_sim_subtick(frame, gen_native_hz(), gen_sim_hz()); }
+int32_t gen_sim_q16_frac(void)
+{
+    int32_t carry = (int32_t)((u64)frame * 65536 * gen_native_hz() % gen_sim_hz());
+    return gen_sim_q16_step(65536, &carry);
+}
+
 #include "timing.h"
 
 #include "bus.h"
@@ -81,9 +101,14 @@ void gen_record(u32 pc)
 
 #include <generated.inc>
 #include "ram_jump.h"
+#ifdef GEN_NATIVE_C
+#include "native_c.h"
+#endif
 #ifdef GEN_HOST
 #include "gen_state.h"
 #endif
+
+#include "schedule.h"
 
 __declspec(dllexport) void probe(M68k *state)
 {
@@ -174,113 +199,23 @@ int main(int argc, char **argv)
 #endif
     m68k_reset();
 #ifdef PLAY
-    u32 frames = 0xffffffffu;
+    frame_limit = 0xffffffffu;
 #else
-    u32 frames = (u32)atoi(argv[4]);
+    frame_limit = (u32)atoi(argv[4]);
 #endif
     line_start = m68k.cyc;
+#ifdef GEN_NATIVE_C
+    native_start();
+#endif
 #ifdef GEN_CAUSAL
     probe_open();
 #endif
-    for (frame = 0; frame < frames; frame++) {
-#ifdef GEN_CAUSAL
-        probe_begin();
+#ifndef PLAY
+    capture_name = argv[2];
 #endif
-#ifdef GEN_HOST
-        gen_audio_mute(board, genesis_begin());
-        unsigned field_w = (regs[12] & 7) == 1 ? gen_wide.width : 0;
-        gen_border_side = gen_border && (regs[12] & 7) == 1 ?
-                          gen_border(genesis_render() ? borders : NULL, vsram) : 0;
-        if (gen_border_side) field_w = 320 + 2*gen_border_side;
-        else if (field_w > 320 && gen_wide_prepare) gen_wide_prepare(vsram);
-#endif
-        active_lines = display_height();
-        unsigned next_res = (regs[12] & 6) == 6;
-        if (next_res != double_res) memset(pixels, 0, sizeof pixels);
-        double_res = next_res;
-        for (line = 0; line < total_lines(); line++) {
-            advance_line();
-            while ((s32)(m68k.cyc - line_start) < (s32)line_cycles) {
-                update_vint();
-                service_interrupt();
-                if (m68k.cyc - line_start >= line_cycles) break;
-                if (m68k.stopped) {
-                    if (!vint_due) { m68k.cyc = line_start + line_cycles; break; }
-                    m68k.cyc = line_start + vint_due;
-                    continue;
-                }
-                u32 pc = m68k.pc & 0xffffff;
-                if ((pc & 1) || (pc >= length && pc < 0xe00000 && !cart_work(pc))) {
-                    fprintf(stderr, "invalid PC %x frame %u\n", pc, frame);
-                    return 5;
-                }
-#ifdef GEN_HOST
-                if (gen_hook_count && pc < length && gen_pc_hooked[pc >> 1] && gen_hook_enter(pc)) continue;
-#endif
-                if (pc < length && !visited[pc/2]) gen_record(pc);
-                steps++;
-#ifdef GEN_CAUSAL
-                probe_visit(pc);
-#endif
-                int fixed = pc < length && !mapped_code(pc);
-                if (fixed ? translated() : pc >= 0xe00000 && ram_jump(pc)) native++;
-                else {
-                    u32 op = m_fetch();
-                    if (pc >= length) ram_steps++;
-                    else misses[op]++;
-                    interpret(op);
-                }
-            }
-            update_vint();
-#ifdef GEN_AUDIO
-            audio_until(3420);
-#endif
-            line_start += line_cycles;
-        }
-        if (!flush_save()) return 9;
-#ifdef GEN_CAUSAL
-        probe_end();
-#endif
-#ifdef GEN_HOST
-        GenAudioStats sound = gen_audio_stats(board);
-        genesis_trace(sound.irq_acks, sound.fm_writes, sound.dac_writes, sound.bank_reads);
-        if (field_w > 320 && !gen_border_side && gen_view.cover && genesis_render()) {
-            /* Keep the output shape fixed. Centre the visible interval as
-               it closes, even at an asymmetric end of the map. */
-            unsigned pillar = (field_w-320)*gen_view.cover/48;
-            int shift = gen_wide.shift_a;
-            if (shift < 0) shift = 0;
-            if (shift > (int)field_w-320) shift = (int)field_w-320;
-            unsigned start = shift*gen_view.cover/24;
-            if (start > 2*pillar) start = 2*pillar;
-            for (unsigned y = 0; y < output_height(); ++y) {
-                u32 *row = wide_pixels[y];
-                memmove(row + pillar, row + start, (field_w-2*pillar)*sizeof *row);
-                memset(row, 0, pillar*sizeof *row);
-                memset(row+field_w-pillar, 0, pillar*sizeof *row);
-            }
-        }
-        if (field_w > 320) genesis_frame(*wide_pixels, GEN_MAX_W, field_w, output_height(), frame+1);
-        else genesis_frame(*pixels, 320, regs[12]&1 ? 320 : 256, output_height(), frame+1);
-#elif defined(PLAY)
-        if (!display()) break;
-#else
-        if (frame % 60 == 59) {
-            u32 hash = 0;
-            for (int i=0; i<65536; i++) hash = hash*33 + vram[i];
-            printf("%u pc=%x sr=%x display=%u vram=%08x steps=%u native=%u\n",
-                   frame+1, m68k.pc, m68k.sr, !!(regs[1]&64), hash, steps, native);
-            char name[512];
-            snprintf(name, sizeof name, "%s.%u", argv[2], frame+1);
-            f = fopen(name, "wb");
-            if (!f) return 6;
-            fwrite(vram, 1, sizeof vram, f);
-            fwrite(cram, 1, sizeof cram, f);
-            fwrite(regs, 1, sizeof regs, f);
-            fwrite(pixels, sizeof pixels[0], output_height(), f);
-            fclose(f);
-        }
-#endif
+    if (frame_limit) {
+        int end = run_fields();
+        if (end) return end;
     }
     if (native) {
         printf("RAM steps=%u\n", ram_steps);
@@ -288,6 +223,9 @@ int main(int argc, char **argv)
             if (misses[op]) printf("ROM fallback %04x=%u\n", op, misses[op]);
     }
     fclose(trace);
+#if defined(GEN_NATIVE_C) && !defined(GEN_HOST)
+    gen_native_report();
+#endif
 #ifdef GEN_CAUSAL
     probe_close();
 #endif
@@ -296,8 +234,9 @@ int main(int argc, char **argv)
     printf("pcm pairs=%llu energy=%llu changes=%llu hash=%08x fm=%llu dac=%llu psg=%llu\n",
            pairs, energy, changes, pcm_hash, stats.fm_writes, stats.dac_writes, stats.psg_writes);
 #ifndef PLAY
-    u64 expected = (u64)frames * (io[1]&64 ? 313 : 262) * 3420 * 48000 /
-                   (io[1]&64 ? 53203424 : 53693175);
+    u64 audio_total = (u64)frame_limit * total_lines() * 3420 * gen_native_hz() / gen_sim_hz();
+    /* The board emits PCM on complete 15-master-clock Z80 ticks. */
+    u64 expected = (audio_total / 15 * 15) * 48000 / (io[1]&64 ? 53203424 : 53693175);
     if (pairs != expected || pairs != stats.samples) return 11;
     if (getenv("GENESIS_CHECK_PCM") && (!energy || !changes)) return 12;
 #endif

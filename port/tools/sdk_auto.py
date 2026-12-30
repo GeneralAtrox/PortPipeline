@@ -27,6 +27,8 @@ game.json "sdk_auto": false adds none of them (the modules a listed one needs st
 "sdk" is never added again or replaced. "sdk_auto": {"fid": "FILE"} also names library functions the registry does not,
 from tools/sdk_classify.py's table of Ghidra Function ID matches (bind_fid), so the modules already chosen take them over.
 
+sdk_auto.exact accepts the module and PC selection from dc_sdk_pack.py. select rechecks it before code generation.
+
 Nearest existing: kit_features.py - lists every module's names for gap reports, chooses nothing; game_config.load -
 reads game.json "sdk" as written (and is at its 400-line cap).
 """
@@ -46,9 +48,15 @@ TYPES_H = "sdk_types.h"
 
 
 def config(value, game_dir, error):
-    """game.json sdk_auto, checked: True (absent), False, or {"fid": the table's path, relative to game.json}."""
+    """Default auto, disabled, a relative fid table, or a SHA-pinned exact module selection."""
     if value is None or isinstance(value, bool):
         return value is not False
+    if isinstance(value, dict) and set(value) == {"exact"}:
+        plan = value["exact"]
+        if (isinstance(plan, dict) and set(plan) == {"sha256", "modules", "functions"}
+                and isinstance(plan["modules"], list) and isinstance(plan["functions"], dict)):
+            return value
+        raise error("game.json sdk_auto.exact requires sha256, modules and functions from dc_sdk_pack.py")
     if isinstance(value, dict) and set(value) == {"fid"} and isinstance(value["fid"], str):
         f = (pathlib.Path(game_dir) / value["fid"]).resolve()
         if f.is_file():
@@ -58,7 +66,7 @@ def config(value, game_dir, error):
 
 def fid_names(cfg):
     """{address: name} of the certain matches in the table game.json sdk_auto "fid" gives; {} without one."""
-    table = cfg["sdk_auto"]["fid"] if isinstance(cfg.get("sdk_auto"), dict) else None
+    table = cfg["sdk_auto"].get("fid") if isinstance(cfg.get("sdk_auto"), dict) else None
     if not table:
         return {}
     with open(table, encoding="utf-8", newline="") as f:
@@ -85,6 +93,16 @@ def bind_fid(cfg, registry, names, log=print):
     return out
 
 
+def guest_initializers(cfg):
+    """Prefer guest setup when available. Native-only ports keep their SDK fallbacks."""
+    names = {"syHwInit2"}  # Shinobi sets up the guest G2 DMA driver.
+    if {"kamui1_misc", "kamui_hw"} <= {p.stem for p in cfg["sdk"]}:
+        # The low-level driver needs the guest to register its interrupt handler.
+        # Kamui 2 has its own display-mode implementation and clock.
+        names.update(("kmInitDevice", "kmSetDisplayMode"))
+    return names
+
+
 def guest_adxt(cfg, names, defined_by_game, log=print):
     """Keep ADXT handles in one implementation while allowing the same module to supply Sofdec."""
     module = next((p for p in cfg["sdk"] if p.stem == "adx_mw"), None)
@@ -98,25 +116,51 @@ def guest_adxt(cfg, names, defined_by_game, log=print):
     return True
 
 
-def bind_rf_jump(cfg, registry, names):
-    """Use the same RF jump match as a fresh library registry when rebuilding an older one."""
-    if not cfg.get("translator_c") or "guest_fiber_jump" in names:
+SHAPE_ROWS = {"fiber_jump": "guest_fiber_jump", "thread switch": "guest_ctx_switch",
+              "thread switch_b": "guest_ctx_switch_b", "thread switch_irq": "guest_ctx_switch_irq"}
+
+
+def bind_rf_jump(cfg, registry, names, log=print):
+    """Bind the RF jump and the thread switches a fresh library registry names by their code (libshape.py), when
+    rebuilding an older one. An address or a name the registry already has is never taken.
+
+    The thread switches share guest_ctx.c's state, so they are bound together or not at all. A registry from before
+    the interrupt switch had a shape leaves that one translated C, which rewrites an interrupt frame the port does not
+    have: it switched nothing, and Lodoss EU's first movie waited for ever (2026-12-26)."""
+    if not cfg.get("translator_c") or set(SHAPE_ROWS.values()) <= names:
         return
     from core import xmatch
     target_tools = str(kit_features.KIT.parent / "targets" / "dreamcast_sh4" / "tools")
     if target_tools not in sys.path:
         sys.path.insert(0, target_tools)
     import libshape
-    for addr, (proto, kind) in libshape.find(xmatch.Image(cfg["decomp"])).items():
-        if kind == "fiber_jump" and addr not in registry.functions:
+    rows = {addr: (proto, SHAPE_ROWS[kind]) for addr, (proto, kind) in libshape.find(xmatch.Image(cfg["decomp"])).items()
+            if kind in SHAPE_ROWS}
+
+    def bound(addr, name):
+        row = registry.functions.get(addr)
+        return row is not None and re.search(rf"\b{name}\s*\(", row["proto"]) is not None
+
+    def free(addr, name):
+        return addr not in registry.functions and name not in names
+
+    threads = {addr: name for addr, (_, name) in rows.items() if name != "guest_fiber_jump"}
+    taken = [addr for addr, name in threads.items() if not bound(addr, name) and not free(addr, name)]
+    if taken:
+        log(f"gen_port: thread switches not bound by shape: the registry names {', '.join(taken)} otherwise, or has "
+            "the kit's name at another address")
+    for addr, (proto, name) in rows.items():
+        if free(addr, name) and not (taken and addr in threads):
             registry.functions[addr] = {"proto": proto, "machine": "dclib", "tier": "shape"}
-            names.add("guest_fiber_jump")
+            names.add(name)
+            log(f"gen_port: {addr} bound by its shape: {name}")
 
 
 def bind_disc_ranges(cfg, registry):
     """Older library matches named these APIs before the kit provided their prototypes."""
     names = {"adxf": ["ADXF_GetFileRange"], "gdfs": ["gdFsOpenRange", "gdFsGetDirInfo", "gdFsEntryRdEndFunc"],
-             "kamui1_misc": ["kmSetWaitVsyncCallback"]}
+             "kamui1_scene": ["kmRenderTexture"],
+             "kamui1_misc": ["kmSetWaitVsyncCallback"], "kamui1_tex": ["njCreateTextureSurface"]}
     replacements = {}
     for module in cfg["sdk"]:
         for name in names.get(module.stem, []):
@@ -240,4 +284,22 @@ def extend(cfg, names, defined_by_game, log=print, kit=kit_features.KIT):
             added.append(x)
             log(f"gen_port: kit SDK module {x} added for {', '.join(hits) if x == m else m} (it needs nothing from the "
                 "game's headers)")
+    return added
+
+
+def bind_pack(registry, native):
+    if native.spec.get("defines", {}).get("DC_SDK_PACK"):
+        from dc_sdk_pack import bind_prototypes
+        bind_prototypes(registry.functions, native)
+
+
+def select(cfg, registry, native, names, defined):
+    if isinstance(cfg["sdk_auto"], dict) and "exact" in cfg["sdk_auto"]:
+        from dc_sdk_exact import apply
+        added = apply(cfg, registry, native, defined)
+    else:
+        added = extend(cfg, names, defined)
+    if native.spec.get("defines", {}).get("DC_SDK_PACK") and "tick_rate" in native.spec:
+        from dc_sdk_pack import check_scene
+        check_scene(native.functions.values(), [p.stem for p in cfg["sdk"]])
     return added

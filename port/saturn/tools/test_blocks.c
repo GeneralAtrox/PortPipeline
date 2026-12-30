@@ -7,15 +7,13 @@
 unsigned long long sat_steps;
 int sat_ist_n[2], sat_ist_base[2];
 static int slave, spins, polls, replace;
-static u8 code[4] = {0, 9, 0, 9};
+u8 sat_wram_h[SAT_WRAM_SIZE], sat_wram_l[SAT_WRAM_SIZE] = {0, 9, 0, 9};
 
-u8 *sat_ram_l(void) { return code; }
-u8 *sat_ram_h(void) { assert(0); return NULL; }
 int sat_cpu_id(void) { return slave; }
 void tc_spin(void)
 {
     spins++;
-    if (replace) code[3] = 11;
+    if (replace) sat_wram_l[3] = 11;
 }
 void sat_busy_poll(void) { polls++; }
 

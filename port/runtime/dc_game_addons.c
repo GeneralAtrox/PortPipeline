@@ -7,6 +7,7 @@
 #include "tx/tx_rt.h"
 #include "netplay.h"
 #include "sh4_context.h"
+#include "dc_native_c.h"
 
 #if defined(g_charSelect) && defined(g_menuPads) && defined(g_playerMasks) && defined(g_buttonActionBits)
 #include "../../targets/dreamcast_sh4/runtime/powerstone2_addons.h"
@@ -45,7 +46,8 @@ int dc_game_register(void)
     int room = boots[0][0] != 0;
     for (unsigned i = 0; room && boots[i][0]; ++i)
         room = !strcmp(boots[i], room_boots[0]) || !strcmp(boots[i], room_boots[1]);
-    if (room) port_hook_call(PORT_IMAGE_BASE + 0x6ebc0u, room_motions, NULL, NULL);
+    /* Native C in place of the call's function has no translated call to hook. */
+    if (room && !dc_native_c_contains(PORT_IMAGE_BASE + 0x6ebc0u)) port_hook_call(PORT_IMAGE_BASE + 0x6ebc0u, room_motions, NULL, NULL);
 #if defined(g_charSelect) && defined(g_menuPads) && defined(g_playerMasks) && defined(g_buttonActionBits)
     if (!strcmp(PORT_GAME_ID, "powerstone2") && !port_game_addons.n) return ps_register();
 #endif

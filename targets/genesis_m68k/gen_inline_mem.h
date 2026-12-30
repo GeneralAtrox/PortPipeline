@@ -7,6 +7,8 @@ extern u8 rom[], ram[], visited[];
 extern u32 gen_event_cyc, gen_fast_rom_end, native, steps;
 extern unsigned sampled_hint;
 void gen_record(u32 pc);
+int gen_native_call(u32 index); /* native_c.h: 0 to interpret the original this once */
+void gen_observer(u32 pc); /* a native C package's, only where it lists observed instructions */
 u32 gen_poll_distance(u32 address, u32 width, u32 read_cycle);
 
 #ifdef GEN_CAUSAL

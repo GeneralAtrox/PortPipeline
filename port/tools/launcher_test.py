@@ -18,6 +18,9 @@ import subprocess
 import sys
 import tempfile
 
+sys.path.append(str(pathlib.Path(__file__).resolve().parents[2] / "tools"))
+import own_stop  # noqa: E402
+
 TIMEOUT = 600  # a setup copies the whole image
 OLD_SAVE = b"SBUP" + bytes(4)  # an empty Saturn backup RAM file (port/saturn/sat_bup.c), where older builds kept it
 
@@ -29,7 +32,7 @@ def run(exe, *args, timeout=TIMEOUT, cwd=None):
         return p.returncode, out, err
     except subprocess.TimeoutExpired:
         # only this run's process and its children: never by image name, which would also kill a port.exe the user has open
-        subprocess.run(["taskkill", "/PID", str(p.pid), "/T", "/F"], capture_output=True, timeout=60)
+        own_stop.tree(p.pid, log=lambda line: None)
         p.communicate()
         return None, "", "timed out"
 

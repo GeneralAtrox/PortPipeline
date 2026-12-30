@@ -47,8 +47,7 @@ static int skip_show(u64 t)
 
 static u64 g_wait_from, g_waited; /* the wait for the blank now going on, and the last one's length */
 
-/* A tick that took more than two vertical blanks: the game itself ran slow there, which in-between frames hide from the
- * shown rate (the counter shows the game's rate beside it, host_counter.cpp). One line a second at most; the ones in
+/* Report ticks longer than two blanks at most once per second. The ones in
  * between are counted into the next. */
 static void tick_gap(u64 ticks)
 {

@@ -13,7 +13,8 @@ static int cart16(u32 a) { return a < 0x1fffff ? rom[a]*256 + rom[a+1] : 0; }
 #include "s3_margin.h"
 #include "s3_animals.h"
 
-static int world, hud, wave, first_group;
+static int world, hud, wave, first_group, stream_bg;
+static u32 strip_table;
 static int level(void)
 {
     int mode = ram[0xf600] & 127;
@@ -182,6 +183,7 @@ static int init(void)
     gen_wide_prepare = prepare_field;
     gen_border = border;
     gen_side_tile = side_tile;
+    gen_wide_keep = &animal_keep;
     return 1;
 }
 static void detach(void)
@@ -189,10 +191,11 @@ static void detach(void)
     gen_wide_prepare = NULL;
     gen_border = NULL;
     gen_side_tile = NULL;
+    gen_wide_keep = NULL;
     gen_hook_remove(&sonic3_widescreen);
     reset();
 }
 const PortAddon sonic3_widescreen = {
     "sonic3_widescreen", "16:9 &widescreen", "Widescreen through 21:9 for main zones and Blue Spheres",
-    "Display", 1, PORT_ADDON_LIVE, available, init, detach, reset
+    "Display", 1, PORT_ADDON_LIVE, available, init, detach, reset, NULL
 };

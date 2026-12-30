@@ -299,21 +299,22 @@ void xbp_vsh_push_vertex(const XbpVsh *program, f32x v[16][4], const f32x *matri
 #include "xbp_d3d_vsh_gv.h"
 
 /* n vertices from `first` of the streams (or of `up`, stream 0's data, at up_stride), drawn as prim */
-void xbp_vsh_draw(u32 prim, u32 first, u32 n, const u8 *up, u32 up_stride, const u16 *idx, u32 count)
+void xbp_vsh_draw(XbpIndices ix, u32 first, const u8 *up, u32 up_stride)
 {
+    const u16 *idx = ix.data;
+    u32 prim = ix.prim, count = ix.count, n = ix.hi;
     const XbpVsh *s = find(g_xd.vshader);
     const u8 *base[16] = {0};
     u32 stride[16] = {0};
-    u32 vertices;
-    int viewport;
+    u32 vertices; int viewport;
     f32x v[16][4], out[13][4], wvp[16];
-    if (!s || !n || s->n > INSN_MAX || gv_draw(s, prim, first, n, up, up_stride, idx, count)) return;
+    if (!s || !n || s->n > INSN_MAX || gv_draw(s, ix, first, up, up_stride)) return;
     vertices = idx ? remap_vertices(idx, count, n) : n;
     if (!vertices) return;
     if (vertices > s_out_cap) {
         free(s_out);
         s_out_cap = vertices + 1024u;
-        if (!(s_out = (XbpHv *)malloc(sizeof *s_out * s_out_cap))) {
+        if ((s_out = (XbpHv *)malloc(sizeof *s_out * s_out_cap)) == NULL) {
             s_out_cap = 0;
             return;
         }
@@ -370,7 +371,6 @@ void xbp_vsh_draw(u32 prim, u32 first, u32 n, const u8 *up, u32 up_stride, const
 }
 
 #include "xbp_d3d_vsh_constants.h"
-
 const XbpD3dEntry xbp_vsh_entries[] = {
     {"D3DDevice_GetVertexShaderSize", h_shader_size},
     {"D3DDevice_CreateVertexShader", h_create}, {"D3DDevice_SetVertexShaderConstant1", h_c1},

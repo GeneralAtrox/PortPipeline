@@ -15,7 +15,19 @@
  * the host's registers in every group the draw's shaders read; registers that differ are counted (none is the proof), and so are the registers
  * outside those groups that the cut left different on the host (what the cut saved, not an error). Logged every 100 frames. XB_CONST_CHECK under
  * XB_CONST_USE checks the same groups only */
-#include <intrin.h>   /* __popcnt64, _BitScanForward64 */
+#include <intrin.h>
+
+static inline int xb_next_group(unsigned long *group, unsigned long long mask)
+{
+#ifdef _M_IX86
+    if (_BitScanForward(group, (unsigned long)mask)) return 1;
+    if (!_BitScanForward(group, (unsigned long)(mask >> 32))) return 0;
+    *group += 32;
+    return 1;
+#else
+    return _BitScanForward64(group, mask);
+#endif
+}
 
 static int const_use_on(void)
 {
@@ -50,7 +62,11 @@ static void const_use_check(void)
     unsigned p, k, j;
     for (p = 0; p < 2; p++) {
         const float *gpu = xb_gpu_constants((int)p);
+#ifdef _M_IX86
+        s_cu_groups[p] += __popcnt((unsigned)t_cuse[p]) + __popcnt((unsigned)(t_cuse[p] >> 32));
+#else
         s_cu_groups[p] += __popcnt64(t_cuse[p]);
+#endif
         for (k = 0; k < 256; k++) {
             unsigned bad = 0;
             if (s_snap_mask && !(s_snap_mask[(p * 256 + k) >> 3] >> ((p * 256 + k) & 7) & 1)) continue;   /* a recorded copy sets only its own */

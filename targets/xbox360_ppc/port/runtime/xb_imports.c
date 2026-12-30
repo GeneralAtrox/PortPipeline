@@ -8,6 +8,7 @@
 #include <stdlib.h>
 #include <string.h>
 #include "xb.h"
+#include "xb_rate.h"
 #include "xb_net.h"
 #include "xb_game.h"
 #include "xb_wait_stats.h"   /* XB_WAIT_STATS=1: each thread's waits by the thread it waited on */
@@ -17,37 +18,41 @@
 #define KRNL(imp) (xb_lib_name[(imp)->lib][1] == 'b')
 #define KRNL_LIB(imp) (KRNL(imp) ? 1u : 0u)
 
-/* Measure finite guest waits against the same counter as mftb, including
- * transitions while a long wait is blocked. Keep polls and infinite waits
- * native. Signal exactly once, even when a timeout takes several slices. */
+static __declspec(thread) int t_pacer; /* this thread swaps with XB_SINGLE_PACER */
+
+/* Keep one guest deadline across speed changes.
+ * Signal exactly once, even when a timeout takes several slices. */
 static DWORD guest_wait_body(HANDLE signal, DWORD n, const HANDLE *objects, BOOL all, DWORD ms)
 {
     LARGE_INTEGER f = {0};
     s64 due = 0;
-    DWORD slice = ms;
+    DWORD got;
     if (s_check) return check_guest_wait(signal, n, objects, all, ms);
     if (ms && ms != INFINITE && (ms > 16 || port_speed_rate() > 1u)) {
         QueryPerformanceFrequency(&f);
         due = port_speed_counter() + ms * f.QuadPart / 1000;
     }
     for (;;) {
+        DWORD slice = ms;
         if (due) {
             s64 left = due - port_speed_counter(), hz = f.QuadPart * port_speed_rate();
             slice = left <= 0 ? 0 : left >= hz * 16 / 1000 ? 16 : (DWORD)((left * 1000 + hz - 1) / hz);
         }
-        DWORD got;
         if (!objects) Sleep(slice), got = WAIT_TIMEOUT; /* not the tick: guest KeDelayExecutionThread */
         else if (signal) got = SignalObjectAndWait(signal, *objects, slice, FALSE);
         else if (n == 1) got = WaitForSingleObject(*objects, slice);
         else got = WaitForMultipleObjects(n, objects, all, slice);
-        if (got != WAIT_TIMEOUT || !due || !slice || port_speed_counter() >= due) return got;
+        if (got != WAIT_TIMEOUT || !due || !slice || (due && port_speed_counter() >= due)) break;
         signal = NULL;
     }
+    return got;
 }
 static DWORD guest_wait(HANDLE signal, DWORD n, const HANDLE *objects, BOOL all, DWORD ms);   /* xb_long_wait.h: the body, timed */
 #include "xb_imports_sync.h"
+static int s_wait_fast, s_thread_prio;
 #include "xb_check_clock.h"
 #include "xb_long_wait.h"   /* guest_wait, and a guest wait over 2 s logged with its object */
+#include "xb_wait_fast.h"
 /* Relative kernel timers follow the same virtual counter as timed waits. Rebase
  * only pending deadlines on a speed transition. Absolute FILETIME and already
  * expired one-shots belong to the host. No callback or wait under the handle lock. */
@@ -120,9 +125,6 @@ static u32 new_processor_block(u32 id)
 /* The processor number in a thread's block (+0x10c), from the affinity it was made with or given. The host still places the threads; the
  * number is what the game's code reads to pick per-processor data. Too Human's XMA thread (82a041b8, made for processor 4) meets the audio
  * engine's processors at a barrier (82a04b30) by that byte, and spun there for good when every block said 0: no sound frame was ever made */
-static struct { u32 handle, pcr; } s_thread_pcr[64];
-static unsigned s_thread_pcr_n;
-
 static void set_processor(u32 pcr, u32 mask)
 {
     unsigned p;
@@ -132,11 +134,13 @@ static void set_processor(u32 pcr, u32 mask)
 
 static u32 thread_pcr(u32 handle)
 {
-    unsigned i;
+    u32 i = (handle - HANDLE_BASE) >> 2, pcr;
     if (handle == 0xFFFFFFFEu) return tc_r13;
-    for (i = 0; i < s_thread_pcr_n; i++)
-        if (s_thread_pcr[i].handle == handle) return s_thread_pcr[i].pcr;
-    return 0;
+    if (i >= HANDLE_MAX || (handle & 3u)) return 0;
+    AcquireSRWLockShared(&s_handle_lock);
+    pcr = s_thread_pcr[i];
+    ReleaseSRWLockShared(&s_handle_lock);
+    return pcr;
 }
 
 /* What ObReferenceObjectByHandle hands back for a thread is its thread block (processor block +0x100), the guest memory the console's kernel gives: XAPI's GetExitCodeThread
@@ -150,11 +154,13 @@ static u32 thread_object(u32 handle)
 
 static u32 object_handle(u32 obj)
 {
-    unsigned i;
-    for (i = 0; i < s_thread_pcr_n; i++)
-        if (s_thread_pcr[i].pcr + 0x1000u == obj) return s_thread_pcr[i].handle;
-    if (tc_r13 && rd32(tc_r13 + 0x100u) == obj) return 0xFFFFFFFEu;
-    return obj;   /* a token 272 gave for a handle that is no thread */
+    u32 token = obj;
+    AcquireSRWLockShared(&s_handle_lock);
+    for (u32 i = 0; i < (u32)s_handle_n; i++)
+        if (s_thread_pcr[i] && s_thread_pcr[i] + 0x1000u == obj) { token = HANDLE_BASE + 4u * i; break; }
+    ReleaseSRWLockShared(&s_handle_lock);
+    if (token == obj && tc_r13 && rd32(tc_r13 + 0x100u) == obj) return 0xFFFFFFFEu;
+    return token;
 }
 
 /* The console's audio output: one client, whose routine is called on the real clock for each frame (256 samples at 48 kHz) and which submits
@@ -186,7 +192,7 @@ static void clock_wait(s64 due, s64 freq)
 static DWORD WINAPI audio_clock(LPVOID p)
 {
     LARGE_INTEGER f, next = {0};
-    u32 generation = 0;
+    u32 generation = 0, carry = 0;
     TcArgs a;
     xb_serial_attach((int)(INT_PTR)p);
     xb_databp_thread();
@@ -201,7 +207,7 @@ static DWORD WINAPI audio_clock(LPVOID p)
             serial_cv_wait(&s_audio_changed, &s_audio_lock);
         u32 routine = s_audio_routine;
         if (generation != s_audio_generation) {
-            generation = s_audio_generation;
+            generation = s_audio_generation, carry = 0;
             wr32(a.sp[0] + 0x80u, s_audio_context);   /* 82282ad8 takes the address of the context word */
             next.QuadPart = s_check ? check_now() : port_speed_counter();
         }
@@ -213,7 +219,7 @@ static DWORD WINAPI audio_clock(LPVOID p)
         s_audio_busy = 0;
         if (!s_audio_routine) WakeAllConditionVariable(&s_audio_changed);
         ReleaseSRWLockExclusive(&s_audio_lock);
-        next.QuadPart += f.QuadPart * 256 / 48000;
+        next.QuadPart += (s64)xb_period((u64)f.QuadPart * 256, 48000, &carry);
         clock_wait(next.QuadPart, f.QuadPart); /* not the tick: the game's audio routine's own clock, on its own thread */
     }
 }
@@ -258,7 +264,7 @@ static u32 audio_unregister(u32 driver)
 }
 
 #ifdef XB_VBLANK_CALLBACK
-/* The console's vertical blank, 60 times a second on the guest clock, on its own guest thread as the kernel's interrupt would run it. The host
+/* The console's vertical blank, at the selected rate on the guest clock, on its own guest thread as the kernel's interrupt would run it. The host
  * does what Too Human's library handler 8274f528 (device) does: count the blank (device +0x40a4) and call the game's callback, the word at
  * device + XB_VBLANK_CALLBACK, with {blanks, swaps (+0x40b8), flags 0}. Its swap queue (+0x413c) stays empty: the host presents at Swap.
  * Too Human's main thread waits on an event the callback sets whenever a frame took less than a 60th of a second */
@@ -268,7 +274,7 @@ static DWORD WINAPI vblank_clock(LPVOID p)
 {
     LARGE_INTEGER f, next;
     TcArgs a;
-    u32 dev = s_vblank_device, cb, data;
+    u32 dev = s_vblank_device, cb, data, carry = 0;
     xb_serial_attach((int)(INT_PTR)p);
     s_interrupt = 1;
     xb_databp_thread();
@@ -280,11 +286,11 @@ static DWORD WINAPI vblank_clock(LPVOID p)
     if (s_check) f.QuadPart = VIRT_HZ;
     next.QuadPart = s_check ? check_now() : port_speed_counter();
     for (;;) {
-        next.QuadPart += f.QuadPart / 60;
+        next.QuadPart += (s64)xb_period((u64)f.QuadPart, xb_target_hz(), &carry);
         clock_wait(next.QuadPart, f.QuadPart); /* not the tick: the console's display clock */
         wr32(dev + 0x40a4u, rd32(dev + 0x40a4u) + 1u);
         xb_gpu_callbacks_run(&a);   /* InsertCallback's callbacks since the last blank (XB_GPU_CB_DEFER), here as the GPU's interrupt would run them */
-        if (!(cb = rd32(dev + XB_VBLANK_CALLBACK))) continue;
+        if ((cb = rd32(dev + XB_VBLANK_CALLBACK)) == 0) continue;
         wr32(data, rd32(dev + 0x40a4u));
         wr32(data + 4u, rd32(dev + 0x40b8u));
         wr32(data + 8u, 0);
@@ -300,7 +306,7 @@ void xb_vblank_start(u32 device)
     if (s_vblank_device) return;
     s_vblank_device = device;
     CreateThread(NULL, 16u << 20, vblank_clock, (LPVOID)(INT_PTR)serial_reserve(0), STACK_SIZE_PARAM_IS_A_RESERVATION, NULL);
-    port_log("vblank: 60 a second, the callback at device %08x + %x\n", device, XB_VBLANK_CALLBACK);
+    port_log("vblank: %u a second, the callback at device %08x + %x\n", xb_target_hz(), device, XB_VBLANK_CALLBACK);
 #else
     (void)device;
 #endif

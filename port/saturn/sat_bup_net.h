@@ -61,7 +61,9 @@ int sat_net_backup_load(const SaveStateIn *in)
             memcpy(f->dir, p, DIR_SIZE);
             memcpy(&f->size, p+DIR_SIZE, 4);
             p += DIR_SIZE + 4, len -= DIR_SIZE + 4;
-            if (f->size > len || f->size > d->total * d->block || !(f->data = malloc(f->size ? f->size : 1))) goto bad;
+            if (f->size > len || f->size > d->total * d->block) goto bad;
+            f->data = malloc(f->size ? f->size : 1);
+            if (!f->data) goto bad;
             memcpy(f->data, p, f->size);
             p += f->size, len -= f->size;
         }

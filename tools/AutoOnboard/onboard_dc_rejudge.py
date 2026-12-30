@@ -61,9 +61,13 @@ import json
 import math
 import os
 import pathlib
+import sys
 import time
 
+import onboard_room
 import onboard_stages as S
+sys.path.append(str(pathlib.Path(__file__).resolve().parents[1]))
+import tool_fault  # noqa: E402  (tools/)
 
 STAMP = "boot_judge_stamp.txt"
 FILES = ("targets/dreamcast_sh4/translator/sh4translate/*.py", "targets/dreamcast_sh4/translator/tools/dp_judge.py",
@@ -321,6 +325,13 @@ def settle(ctx, txd, rc, tail, only=None):
     stamp recorded when it ended whole; a StageError when it stopped on an error (not its bound, 124), naming its last
     lines, so no build is made from rows it did not write."""
     merge_coverage(txd, only)
+    fault, note = tool_fault.boot(results(txd), txd) if rc in (0, 124) and results(txd) else (None, None)
+    if fault:
+        raise S.StageError(f"the port-form judge gave no verdict to build from: {fault}; no build tried",
+                           ["test tools that work here"], onboard_room.problem(ctx.project, "dreamcast") or
+                           f"fix that error, then press it again (these functions are judged again); {S.log_path(ctx, 'boot')}")
+    if note:
+        ctx.boot_cuts = [*getattr(ctx, "boot_cuts", []), note]
     if rc == 0:
         record(ctx.tool, txd)
     elif rc != 124:

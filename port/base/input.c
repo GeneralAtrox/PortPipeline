@@ -24,10 +24,9 @@
  *                                (P5..P8 when the cap is that high).
  *   A joystick SDL has no gamepad mapping for is read with a generic layout: buttons 0-3 = A/B/X/Y, 4/5 = L/R
  *   fully pressed, 9 (7 on pads with fewer than 10 buttons) = Start, the first hat = the d-pad, axes 0/1 = the stick.
- * The devices themselves (opening, dropping, rumble) are input_device.c.
  * Headless runs (no SDL video) read only the script. Every player and the right sticks are recorded and replayed
  * (session.c: player 1's pad, then session_pad_other for players 2..8 and the right sticks).
- * Only discovery runs off the reader thread. */
+ * Device sampling, discovery and rumble run on input_poll.c's worker. */
 #include <stdlib.h>
 #include <string.h>
 #include <SDL3/SDL.h>
@@ -43,35 +42,11 @@
 #include "play_hitch.h"
 
 #define DIRS (HOST_PAD_UP | HOST_PAD_DOWN | HOST_PAD_LEFT | HOST_PAD_RIGHT)
-#define STICK_DEAD 12  /* of 128: a worn host stick's centring noise (the Dreamcast pad reports raw values) */
-#define RS_ON 64 /* of 128: the right stick counts as a direction pressed */
 #define TRIGGER_USED 64 /* of 255: a trigger pressed this far claims a player */
-
-static u32 g_script_players = 1u; /* bit p: the script names player p + 1 (player 1 is always connected) */
-
-typedef struct PadState {
-    u32 b;
-    int x, y, l, r;
-    int rx, ry; /* the right stick */
-} PadState;
 
 static s8 g_right[HOST_PADS][2]; /* the last host_pads_read's right sticks, recorded or the replay's */
 static HostPad g_pads[HOST_PADS]; /* the last host_pads_read's pads, for port_pad_player */
 static u32 g_pads_on = 1u;        /* and who had a controller */
-
-static const struct {
-    SDL_GamepadButton button;
-    u32 bit;
-} g_pad_map[] = {
-    {SDL_GAMEPAD_BUTTON_SOUTH, HOST_PAD_A},       {SDL_GAMEPAD_BUTTON_EAST, HOST_PAD_B},
-    {SDL_GAMEPAD_BUTTON_WEST, HOST_PAD_X},        {SDL_GAMEPAD_BUTTON_NORTH, HOST_PAD_Y},
-    {SDL_GAMEPAD_BUTTON_START, HOST_PAD_START},   {SDL_GAMEPAD_BUTTON_DPAD_UP, HOST_PAD_UP},
-    {SDL_GAMEPAD_BUTTON_DPAD_DOWN, HOST_PAD_DOWN}, {SDL_GAMEPAD_BUTTON_DPAD_LEFT, HOST_PAD_LEFT},
-    {SDL_GAMEPAD_BUTTON_DPAD_RIGHT, HOST_PAD_RIGHT}, {SDL_GAMEPAD_BUTTON_MISC1, HOST_PAD_SHARE},
-    {SDL_GAMEPAD_BUTTON_LEFT_SHOULDER, HOST_PAD_LB}, {SDL_GAMEPAD_BUTTON_RIGHT_SHOULDER, HOST_PAD_RB},
-    {SDL_GAMEPAD_BUTTON_LEFT_STICK, HOST_PAD_L3},  {SDL_GAMEPAD_BUTTON_RIGHT_STICK, HOST_PAD_R3},
-    {SDL_GAMEPAD_BUTTON_BACK, HOST_PAD_BACK},      {SDL_GAMEPAD_BUTTON_GUIDE, HOST_PAD_GUIDE},
-};
 
 /* A key's code by name: SDL's names, and short ones for the keys a layout names most. */
 int input_key_code(const char *name)
@@ -122,57 +97,7 @@ int input_option(const char *arg, const char *value)
     return port_twin_option(arg, value) || pad_virtual_option(arg, value) ? 2 : input_script_option(arg, value); /* pad_twin.c, pad_virtual.c */
 }
 
-static int stick(Sint16 v)
-{
-    int s = v / 256; /* -128..127 */
-    return abs(s) < STICK_DEAD ? 0 : s;
-}
-
-static int trigger(Sint16 v) { return v <= 0 ? 0 : (v * 255 + 16383) / 32767; }
-
 static int further(int a, int b) { return abs(b) > abs(a) ? b : a; }
-
-static int joy_button(SDL_Joystick *j, int n, int i) { return i < n && SDL_GetJoystickButton(j, i); }
-
-/* One device's state now. */
-static PadState read_device(const HostDevice *d)
-{
-    PadState s = {0};
-    if (d->pad) {
-        for (size_t i = 0; i < sizeof g_pad_map / sizeof g_pad_map[0]; i++)
-            if (SDL_GetGamepadButton(d->pad, g_pad_map[i].button)) s.b |= g_pad_map[i].bit;
-        s.x = stick(SDL_GetGamepadAxis(d->pad, SDL_GAMEPAD_AXIS_LEFTX));
-        s.y = stick(SDL_GetGamepadAxis(d->pad, SDL_GAMEPAD_AXIS_LEFTY));
-        {
-            int rx = stick(SDL_GetGamepadAxis(d->pad, SDL_GAMEPAD_AXIS_RIGHTX)), ry = stick(SDL_GetGamepadAxis(d->pad, SDL_GAMEPAD_AXIS_RIGHTY));
-            s.rx = rx;
-            s.ry = ry;
-            if (rx < -RS_ON) s.b |= HOST_PAD_RS_LEFT;
-            if (rx > RS_ON) s.b |= HOST_PAD_RS_RIGHT;
-            if (ry < -RS_ON) s.b |= HOST_PAD_RS_UP;
-            if (ry > RS_ON) s.b |= HOST_PAD_RS_DOWN;
-        }
-        s.l = trigger(SDL_GetGamepadAxis(d->pad, SDL_GAMEPAD_AXIS_LEFT_TRIGGER));
-        s.r = trigger(SDL_GetGamepadAxis(d->pad, SDL_GAMEPAD_AXIS_RIGHT_TRIGGER));
-    } else {
-        static const u32 face[] = {HOST_PAD_A, HOST_PAD_B, HOST_PAD_X, HOST_PAD_Y};
-        SDL_Joystick *j = d->joy;
-        int nb = SDL_GetNumJoystickButtons(j), axes = SDL_GetNumJoystickAxes(j);
-        for (int i = 0; i < 4; i++)
-            if (joy_button(j, nb, i)) s.b |= face[i];
-        if (joy_button(j, nb, nb >= 10 ? 9 : 7)) s.b |= HOST_PAD_START;
-        if (SDL_GetNumJoystickHats(j) > 0) {
-            Uint8 h = SDL_GetJoystickHat(j, 0);
-            s.b |= (h & SDL_HAT_UP ? HOST_PAD_UP : 0u) | (h & SDL_HAT_DOWN ? HOST_PAD_DOWN : 0u) |
-                   (h & SDL_HAT_LEFT ? HOST_PAD_LEFT : 0u) | (h & SDL_HAT_RIGHT ? HOST_PAD_RIGHT : 0u);
-        }
-        s.x = axes >= 2 ? stick(SDL_GetJoystickAxis(j, 0)) : 0;
-        s.y = axes >= 2 ? stick(SDL_GetJoystickAxis(j, 1)) : 0;
-        s.l = joy_button(j, nb, 4) ? 255 : 0;
-        s.r = joy_button(j, nb, 5) ? 255 : 0;
-    }
-    return s;
-}
 
 /* A device that reports buttons held from its very first read (this laptop's XInput device holds Start, A, Down, Left,
  * Right, L and R) is a virtual pad nobody uses: it counts from the first time its state changes. */
@@ -183,12 +108,12 @@ static int device_in_use(HostDevice *d, const PadState *s)
         d->seen = 1;
         d->first.b = s->b, d->first.x = s->x, d->first.y = s->y, d->first.l = s->l, d->first.r = s->r;
         if (!s->b && !s->x && !s->y && s->l < TRIGGER_USED && s->r < TRIGGER_USED) d->live = 1; /* resting: a real pad */
-        else port_log("input: device %u reports buttons held from the start: ignored until its state changes\n", (unsigned)d->id);
+        else port_log("input: device %u reports buttons held from the start: ignored until its state changes\n", (unsigned)d->sample.id);
         return d->live;
     }
     if (s->b != d->first.b || s->x != d->first.x || s->y != d->first.y || s->l != d->first.l || s->r != d->first.r) {
         d->live = 1;
-        port_log("input: device %u changed state: it counts from here\n", (unsigned)d->id);
+        port_log("input: device %u changed state: it counts from here\n", (unsigned)d->sample.id);
     }
     return d->live;
 }
@@ -215,7 +140,7 @@ static void claim_player(HostDevice *d, const PadState *s)
     for (int p = 0, cap = port_pads_max(); p < cap; p++)
         if (!(taken & (1u << p))) {
             d->player = p;
-            port_log("input: device %u is player %d\n", (unsigned)d->id, p + 1);
+            port_log("input: device %u is player %d\n", (unsigned)d->sample.id, p + 1);
             return;
         }
 }
@@ -265,14 +190,12 @@ static void make_pad(u32 p, const PadState *s, const KbmPad *k, HostPad *pad)
     pad->buttons = b & ~(SCRIPT_L | SCRIPT_R | SCRIPT_LS);
 }
 
-/* The game's text, mouse and menu picks (native_game.h), taken at the tick's pad read only (never in an in-between
- * frame, which leaves them for the next tick) and recorded with it (session_events.c); a replay's come from the file. */
+/* Record text, mouse and menu picks with the tick's pad read (session_events.c). */
 static void events_read(void)
 {
     static int said;
     SessionEvents ev;
     int tag, index;
-    if (port_extra_drawing()) return;
     memset(&ev, 0, sizeof ev);
     ev.text_n = host_text_drain(ev.text, SESSION_TEXT_MAX);
     ev.mouse_on = input_kbm_game_mouse(&ev.mouse);
@@ -284,7 +207,7 @@ static void events_read(void)
 
 u32 host_pads_read(HostPad pad[HOST_PADS])
 {
-    u64 started = hitch_begin();
+    u64 started = hitch_begin(), phase = started;
     PadState s[HOST_PADS] = {0};
     const int cap = port_pads_max(); /* --pads, else the game's count (port_game_max_pads) */
     const u32 n = cap > HOST_GAME_PADS ? (u32)cap : (u32)HOST_GAME_PADS; /* players 1..4, or as many as the cap */
@@ -293,16 +216,19 @@ u32 host_pads_read(HostPad pad[HOST_PADS])
     int human = 0; /* a device or the keyboard was used this tick (live_agent_pads' human pause) */
     pad_style_tick();
     if (input_live() && input_sdl_ready()) {
-        pad_virtual_tick(); /* --virtual-pad: a test driver's SDL gamepad, pressed before the devices are read */
+        hitch_input_end(HI_PADS, phase);
+        phase = hitch_begin();
+        input_scan_devices(cap), console_pads_changed();
+        hitch_input_end(HI_SCAN, phase);
+        phase = hitch_begin();
         read_keyboard(SDL_GetKeyboardState(NULL), &kbm);
         if (kbm.any) pad_style_used(0u), human = 1;
-        input_scan_devices(cap), console_pads_changed();
         for (int i = 0; i < g_dev_n; i++) {
-            PadState one = read_device(&g_dev[i]);
+            PadState one = g_dev[i].sample.state;
             if (!device_in_use(&g_dev[i], &one)) one = (PadState){0};
             claim_player(&g_dev[i], &one);
             if (g_dev[i].player == NO_PLAYER) continue;
-            if (one.b || abs(one.x) >= RS_ON || abs(one.y) >= RS_ON || one.l >= TRIGGER_USED || one.r >= TRIGGER_USED) pad_style_used(g_dev[i].id), human = 1;
+            if (one.b || abs(one.x) >= RS_ON || abs(one.y) >= RS_ON || one.l >= TRIGGER_USED || one.r >= TRIGGER_USED) pad_style_used(g_dev[i].sample.id), human = 1;
             merge(&s[g_dev[i].player], &one);
             connected |= 1u << g_dev[i].player;
         }
@@ -340,6 +266,8 @@ u32 host_pads_read(HostPad pad[HOST_PADS])
     port_twin_apply(pad);
     connected |= qa_step_pads(pad, n, g_right); /* --step-ipc: a step's pads, players 1.. */
     connected |= live_agent_pads(pad, n, g_right, human); /* --agent-tools: leased virtual seats, recorded below */
+    hitch_input_end(HI_PADS, phase);
+    phase = hitch_begin();
     if (!session_inputs_deferred()) {
         session_pad(&pad[0]); /* recorded, or the replay's */
         for (u32 p = 0; p < n; p++) /* players 2..8 and the right sticks too, so a game several play replays */
@@ -350,10 +278,13 @@ u32 host_pads_read(HostPad pad[HOST_PADS])
     port_pad_stick_apply(pad);
     input_ex_note(pad);
     connected &= (1u << cap) - 1u;
+    hitch_input_end(HI_SESSION, phase);
+    phase = hitch_begin();
     game_log_pads(pad, connected);
+    hitch_input_end(HI_GAMELOG, phase);
     memcpy(g_pads, pad, sizeof g_pads);
     g_pads_on = connected;
-    hitch_end(HT_INPUT, started);
+    hitch_input_done(started);
     return connected;
 }
 

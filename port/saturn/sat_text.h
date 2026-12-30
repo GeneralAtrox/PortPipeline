@@ -56,8 +56,6 @@ void sat_text_end(void);                     /* sat_vdp1_list.c: after the list:
 void sat_text_dirty(const u8 *guest, int cpu); /* sat_vdp.c: the CPU wrote into a framebuffer (cpu 1), or it was erased */
 int sat_text_cpu_shown(void);                /* the framebuffer shown now has the CPU's writes since its list (a game's frame hook) */
 int sat_text_wanted(void);                   /* Clearer text is on in this run and the game has a text hook */
-void sat_text_save(const u8 *guest);         /* sat_inb.c: an in-between frame is drawn into guest; and back */
-void sat_text_restore(const u8 *guest);
 const u8 *sat_text_spr(const u8 *fb, const u16 **mask, u32 frame_w); /* sat_vdp2.c: the sprite layer to compose */
 extern u32 sat_text_with[]; /* sat_vdp2.c: at a masked dot, the picture's colour with the lettering */
 u32 sat_text_spans(u16 *xa, u16 *xb, u32 pw, u32 ph, u32 pox); /* sat_vdp2.c (--vdp2 gpu): per line the dots sat_text_frame reads */
@@ -68,7 +66,6 @@ void sat_text_job(void (*fn)(void *), void *arg); /* a game: fn(arg) on the thre
 void sat_text_first_now(int (*fn)(int tag)); /* a game: these tags' first sight of a shape made at once, not stood in for */
 void sat_text_wait(void);                          /* every image asked for is made (tests) */
 void sat_text_put(float x, float y, float w, float h, const u32 *argb, int kw, int kh, u64 key); /* a game's own picture over this one */
-void sat_text_held(const u32 *held);         /* sat_inb.c: the picture was kept back to be shown a blank later */
 void sat_text_post(const u32 *px);           /* sat_wide.c: px is posted: its pictures to the presenter */
 int sat_text_scale(void);                    /* the times the native size images are made at */
 unsigned sat_text_mark(void);                /* a game's frame hook: the pictures put over this one so far */

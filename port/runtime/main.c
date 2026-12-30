@@ -18,8 +18,7 @@
  *            [--flash FILE]       (the console's 128 KB flash ROM image, sdk/fm_mng.c; default a stock console's)
  *            [--audio on|off] [--audio-dump FILE.wav]   (the sound device, off by default in --headless and
  *                                  --fixed-clock runs; the mix as a WAV file, gfx/gfx_audio.c)
- *            [--present tick|interp] [--interp-frames N] [--interp-verify 1] [--fps N]   (in-between frames,
- *                                  frame_extra.c)
+ *            [--present tick|auto] [--fps N]
  *            [--thunks on|off]    (calls through guest pointers jump straight to the host function, dispatch.c)
  *            [--replay FILE.ptrec] [--record off]   (the session recording from boot, session.c)
  *            [--state-save VB:SLOT] [--state-load VB:SLOT|VB:FILE]   (save states, replayed from boot: dc_state.c)
@@ -51,11 +50,12 @@
 #include "lockstep.h"
 #include "prof.h"
 #include "play_stats.h"
-#include "frame_cost.h"
 #include "work_count.h"
 #include "survey.h"
 #include "aica.h"
 #include "dc_addons.h"
+#include "dc_rate.h"
+#include "dc_host.h"
 #include "dc_net.h"
 #include "audio_stems.h"
 #include "qa_export.h"
@@ -160,18 +160,16 @@ void port_exit(const char *why, int code)
     dispatch_report();
     guest_p4_report();
     port_stub_report();
-    port_extra_report();
-    xcost_report();
     pvr_oit_report();
     pvr_tex_report();
     dc_wait_report(); /* the nativiser's wait_loops: nothing when no loop was passed */
     prof_report();
-    if (code != PORT_EXIT_WATCHDOG) dc_net_shutdown();
+    if (code != PORT_EXIT_WATCHDOG) (dc_host.shutdown ? dc_host.shutdown : dc_net_shutdown)();
     port_addons_shutdown();
     lockstep_close();
     port_log_flush();
     host_stopped(why, code, !strcmp(why, "the entry function returned") ? HOST_STOPPED_ENTRY : HOST_STOPPED_AUTO);
-    ExitProcess((UINT)code);
+    game_log_exit(code);
 }
 
 #ifdef PORT_CHECKED
@@ -203,7 +201,6 @@ static DWORD WINAPI watchdog(void *arg)
     port_exit("watchdog", PORT_EXIT_WATCHDOG);
     return 0;
 }
-
 /* 0 when the boot file is loaded, else the exit code: PORT_EXIT_DISC the disc is missing or unreadable,
  * PORT_EXIT_OTHER_GAME it has no boot file. */
 static u8 *g_boot_image;
@@ -253,7 +250,6 @@ static int load_boot(const char *image, const char *dump)
     g_boot_size = size;
     return 0;
 }
-
 /* The boot file as the disc holds it, before any thunk was written over it: code a kit module reads (guest_ctx.c). */
 const u8 *port_boot_image(u32 *size)
 {
@@ -336,16 +332,20 @@ static int start_main(int argc, char **argv)
         else if (!strcmp(a, "--save-dir") && v) host_set_save_dir(v);
         else if (!strcmp(a, "--thunks") && v) g_thunks = strcmp(v, "off") != 0;
         else if (!strcmp(a, "--wait-loops") && v) dc_wait_option(v); /* the nativiser's wait_loops (dc_wait.c) */
+        else if (v && !strcmp(a, "--fps")) extra_set_fps((unsigned)atoi(v));
+        else if (v && !strcmp(a, "--present")) used = 2;
         else if ((used = input_option(a, v)) == 0 && (used = audio_option(a, v)) == 0 && (used = gfx_option(a, v)) == 0
-                 && (used = extra_option(a, v)) == 0 && (used = session_option(a, v)) == 0 &&
+                 && (used = session_option(a, v)) == 0 &&
                  (used = scene_dump_option(a, v)) == 0 && (used = game_log_option(a, v)) == 0 &&
                  (used = lockstep_option(a, v)) == 0 && (used = diag_option(a, v)) == 0 &&
-                 (used = prof_option(a, v)) == 0 && (used = xcost_option(a, v)) == 0 && (used = play_stats_option(a, v)) == 0 && (used = work_count_option(a, v)) == 0 &&
+                 (used = prof_option(a, v)) == 0 && (used = play_stats_option(a, v)) == 0 && (used = work_count_option(a, v)) == 0 &&
                  (used = pace_option(a, v)) == 0 && (used = survey_option(a, v)) == 0)
             used = 1; /* unknown: skipped */
     }
     if (audio_stems_finish() || port_addons_list_requested()) return 0;
     port_log_open(log);
+    if (!dc_rate_start(&port_native_c)) return PORT_EXIT_FAILED;
+    dc_host_register();
     game_log_start();
     dc_state_start();
     port_speed_allow(1);
@@ -366,13 +366,9 @@ static int start_main(int argc, char **argv)
     /* Start Phangrade volume thread after fixed guest/extra RAM views are mapped (0x08000000). */
     host_phangrade_start();
     if (!dc_addons_start()) return PORT_EXIT_FAILED;
-    /* An explicit retail comparison for a game with registered add-ons must
-     * also bypass the optional guest-code dispatch accelerator. Indirect
-     * calls use the normal non-executable RAM handler instead. */
-    if (retail && port_game_addons.n) {
-        g_thunks = 0;
-        gfx_option("--texture-pack", "off");
-    }
+    /* The registry suppresses add-on init, including hook binding. Use
+     * --thunks off separately when comparing untouched guest boot bytes. */
+    if (retail && port_game_addons.n) gfx_option("--texture-pack", "off");
     int boot = load_boot(image, dump);
     if (boot) return boot;
     dc_net_init();
@@ -391,6 +387,7 @@ static int start_main(int argc, char **argv)
     port_log_flush();
     sh4_rt_set_fpu_mode();
     if (dc_snapshot_requested) dc_snapshot_vblank(0);
+    dc_native_c_start();
     port_game_entry();
     port_exit("the entry function returned", PORT_EXIT_OK);
     return 0;

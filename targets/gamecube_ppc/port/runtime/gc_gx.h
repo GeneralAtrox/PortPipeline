@@ -49,6 +49,7 @@ typedef struct GxVtx {
 /* gc_gx_state.c */
 void gx_cp_write(u32 reg, u32 v);
 void gx_xf_write(u32 addr, u32 v);
+void gx_xf_load(u32 addr, const u8 *p, u32 n);
 void gx_bp_write(u32 v);
 void gx_load_indx(u32 which, u32 v); /* LOAD_INDX_A..D: XF words from array 12 + which */
 u32 gx_vertex_size(u32 vat);         /* bytes of one vertex in the current descriptor and attribute table vat (0..7) */
@@ -58,6 +59,7 @@ void gx_state_report(void);
 /* gc_gx_vtx.c: the draw's count vertices from data into in[] */
 void gx_vtx_decode(u32 vat, u32 count, const u8 *data, GxIn *in);
 /* gc_gx_xf.c: one vertex through XF */
+double gx_xf_light_unit(f32 *v); /* normalise a light vector and return its original length */
 void gx_xf_vertex(const GxIn *in, GxVtx *out);
 void gx_xf_snap(GxVtx *v, f32 x0, f32 y0, f32 width, f32 height); /* onto Flipper's 1/16 pixel grid, in a viewport */
 f32 gx_xf_f(u32 addr); /* an XF word as a float */

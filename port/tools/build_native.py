@@ -26,7 +26,9 @@ PIPELINE = HERE.parent.parent
 BASE = HERE.parent / "base"
 KIT = HERE.parent / "native"
 sys.path[:0] = [str(HERE), str(PIPELINE)]
+sys.path.append(str(PIPELINE / "tools"))
 import build_saturn  # noqa: E402
+import own_stop  # noqa: E402
 from core import toolcfg  # noqa: E402
 
 
@@ -48,7 +50,7 @@ def bounded(bat, timeout):
         out, _ = p.communicate(timeout=timeout)
         return p.returncode, out
     except subprocess.TimeoutExpired:
-        subprocess.run(["taskkill", "/PID", str(p.pid), "/T", "/F"], capture_output=True, timeout=60)
+        own_stop.tree(p.pid)
         return None, "timed out"
 
 

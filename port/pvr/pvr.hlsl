@@ -18,7 +18,8 @@ cbuffer Frame : register(b0)
     float4 wide;         // x, y: 1 / port_widescreen(), 1 / port_tallscreen(): the screen's share of the frame's width, height
 };
 
-struct Batch { uint isp, tsp, tcw, flags; };
+// uv_lim: the texture coordinates sampled, low then high (pvr_uv_clamp.c); without a limit the whole float range
+struct Batch { uint isp, tsp, tcw, flags; float4 uv_lim; };
 StructuredBuffer<Batch> batches : register(t1);
 Texture2D tex : register(t0);
 SamplerState smp : register(s0);
@@ -61,36 +62,6 @@ PSIn vs_main(VSIn i)
     return o;
 }
 
-// An in-between frame blended on the GPU (pvr_blend_gpu.c, --interp-gpu on): each vertex t of the way from where the
-// scene before had it (stream 1, pvr_blend_from) to where it is now, as the CPU's pvr_blend_vertices puts it.
-cbuffer Blend : register(b1)
-{
-    float4 blend_t; // x: t; y: 1 to blend positions in (x w, y w, w), w = 1/z (--interp-parts, pvr_parts_blend)
-};
-
-struct VSFrom
-{
-    float3 pos : POSITION1;
-    float2 uv : TEXCOORD1;
-    float4 base : COLOR2;
-    float4 off : COLOR3;
-};
-
-PSIn vs_blend(VSIn i, VSFrom f)
-{
-    float t = blend_t.x;
-    if (blend_t.y != 0.0) {
-        float3 a = float3(f.pos.xy, 1.0) / f.pos.z, b = float3(i.pos.xy, 1.0) / i.pos.z, h = lerp(a, b, t);
-        i.pos = float3(h.xy / h.z, 1.0 / h.z);
-    } else {
-        i.pos = lerp(f.pos, i.pos, t);
-    }
-    i.uv = lerp(f.uv, i.uv, t);
-    i.base = lerp(f.base, i.base, t);
-    i.off = lerp(f.off, i.off, t);
-    return vs_main(i);
-}
-
 // The table's entry for 1/w * density: its float exponent picks 16 entries, the top mantissa bits one of them, and
 // the rest of the mantissa blends towards the next.
 float fog_lookup(float invw)
@@ -101,6 +72,11 @@ float fog_lookup(float invw)
     uint idx = (uint)(e * 16.0 + floor(m));
     uint entry = fog_table[idx >> 2][idx & 3u];
     return lerp((float)(entry >> 8) / 255.0, (float)(entry & 255u) / 255.0, frac(m));
+}
+
+float4 texel(float2 uv, Batch b)
+{
+    return tex.Sample(smp, clamp(uv, b.uv_lim.xy, b.uv_lim.zw));
 }
 
 // The batch's colour for one pixel, before the punch-through test and the blend. scale: the cheap shadow's intensity
@@ -116,7 +92,7 @@ float4 shade_scaled(PSIn i, Batch b, float scale)
     c = fog == 3u ? float4(fog_color.rgb, fog_lookup(i.invw)) : col;
     col = c;
     if (b.flags & BF_TEXTURE) {
-        float4 t = tex.Sample(smp, i.uv);
+        float4 t = texel(i.uv, b);
         uint instr = (b.tsp >> 6) & 3u;
         if (b.tsp & TSP_IGNORE_TEX_ALPHA)
             t.a = 1.0;
@@ -156,7 +132,7 @@ cbuffer Chan : register(b2)
 float3 chan_tap(PSIn i, Batch b, float4 c)
 {
     uint fog = (b.tsp >> 22) & 3u;
-    float3 t = tex.Sample(smp, i.uv).rgb;
+    float3 t = texel(i.uv, b).rgb;
     if (chan_mode == 2u) return (b.flags & BF_TEXTURE) ? t : float3(1.0, 1.0, 1.0);
     if (chan_mode == 3u) return i.base.rgb;
     if (chan_mode == 4u) return i.off.rgb;

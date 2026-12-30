@@ -1,5 +1,6 @@
 /* Saturn backup devices. Network snapshots carry isolated guest data,
  * never host paths. Local disk saves retain their original layout. */
+#include "save_trace.h"
 #include "sat_net.h"
 #include "save_state.h"
 #include <stdio.h>
@@ -229,6 +230,7 @@ static u32 b_write(u32 dev, u32 dir, u32 data, u32 mode)
     {
         File *e = &m->file[m->n++];
         for (u32 i = 0; i < DIR_SIZE; i++) e->dir[i] = rd8(dir + i);
+        SAVE_TRACE("saturn", "write", (const char *)e->dir, 11, data, 0, size, "\"dev\":%u,\"dir\":%u", dev, dir);
         put32(e->dir + 28, size);
         e->dir[32] = (u8)(blocks_of(m, size) >> 8), e->dir[33] = (u8)blocks_of(m, size);
         e->size = size;
@@ -247,6 +249,7 @@ static u32 b_read(u32 dev, u32 name, u32 data, u32 d)
     if (!m) return NON;
     at = find(m, name);
     if (at < 0) return NOT_FOUND;
+    SAVE_TRACE("saturn", "read", (const char *)m->file[at].dir, 11, data, 0, m->file[at].size, "\"dev\":%u,\"dir\":%u", dev, name);
     for (u32 i = 0; i < m->file[at].size; i++) wr8(data + i, m->file[at].data[i]);
     if (sat_heads_on && dev == DEV_INT && !sat_net_remote() && !sat_net_silent()) sat_game_heads_bup(name, 0);
     return OK;
@@ -289,6 +292,7 @@ static u32 b_verify(u32 dev, u32 name, u32 data, u32 d)
     if (!m) return NON;
     at = find(m, name);
     if (at < 0) return NOT_FOUND;
+    SAVE_TRACE("saturn", "verify", (const char *)m->file[at].dir, 11, data, 0, m->file[at].size, "\"dev\":%u,\"dir\":%u", dev, name);
     {
         u32 first = 0, bad = 0;
         for (u32 i = 0; i < m->file[at].size; i++)

@@ -4,6 +4,7 @@
 #ifndef SAT_BLOCKS_H
 #define SAT_BLOCKS_H
 #include "sat_cpu.h"
+#include "sat_wram.h"
 
 typedef struct {
     u32 R[16], pr, mach, macl, next, tgt;
@@ -17,7 +18,7 @@ typedef struct {
 
 static inline u32 sat_block_word(u32 pc)
 {
-    const u8 *ram = (pc >> 24 == 6u ? sat_ram_h() : sat_ram_l()) + (pc & (SAT_WRAM_SIZE - 2u));
+    const u8 *ram = (pc >> 24 == 6u ? sat_wram_h : sat_wram_l) + (pc & (SAT_WRAM_SIZE - 2u));
     return (u32)ram[0] << 8 | ram[1];
 }
 

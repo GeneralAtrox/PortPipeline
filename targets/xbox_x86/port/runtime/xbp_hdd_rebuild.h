@@ -82,7 +82,7 @@ static HANDLE replay_open(const char *full, const char *path, DWORD at, DWORD ho
     s_own[slot] = NULL;
     if (!m && (!fresh || !rebuilds(full))) return open_file(path, OPEN_EXISTING);
     if (!s_made) replay_folder_open();
-    if (!m && !(m = made_add(path, MADE_FILE))) return INVALID_HANDLE_VALUE;
+    if (!m && (m = made_add(path, MADE_FILE)) == NULL) return INVALID_HANDLE_VALUE;
     replay_file(m, "tmp", name, sizeof name);
     HANDLE f = open_file(name, fresh ? CREATE_ALWAYS : OPEN_EXISTING);
     if (f == INVALID_HANDLE_VALUE) s_lost = 1;

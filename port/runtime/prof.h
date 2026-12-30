@@ -17,8 +17,6 @@ enum {
     PROF_D3D,        /* the renderer's Direct3D calls bar the TA parse (pvr_render) */
     PROF_DONE,       /* gfx_frame_done: movie, frame capture, game log, scene dump */
     PROF_PRESENT,    /* gfx_show: the swap chain present */
-    PROF_X_COPY,     /* in-between frames: guest RAM and state copied before and after */
-    PROF_X_DRAW,     /* in-between frames: the game's draw function (its code, bar TA parse and D3D) */
     PROF_READ,       /* a frame buffer or pixel read back from the GPU (pvr_read.c) */
     PROF_N
 };
@@ -50,7 +48,6 @@ extern u64 g_prof_sections;                          /* prof_enter calls since t
 int prof_tc_wanted(void);                            /* --tick-cost on, or auto in a real-time play run */
 int prof_tc_option(const char *arg, const char *value);
 void prof_tc_begin(void);                            /* on the game thread */
-void prof_tc_note_present(void);                     /* from the present thread: its CPU time */
 void prof_tc_blank(const u64 *us, u64 work);         /* a blank's microseconds by row (PROF_N + 1) and its work */
 void prof_tc_report_due(void);                       /* off the lock: the line when 10 s have passed */
 void prof_tc_flush(void);                            /* at exit */

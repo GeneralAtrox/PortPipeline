@@ -43,6 +43,7 @@ extern const int port_noverlays;
 
 /* NULL if addr is in no unit's range; else the loaded unit's function there, or a row that returns 0 (logged) */
 const PortDispatch *overlay_find(u32 addr);
+int overlay_outside(u32 addr); /* whether addr is in no unit's range: overlay_find's NULL, without the lookup */
 PortFn port_guest_target(u32 addr); /* what a call to guest addr runs (overlay trampolines) */
 /* tc_call's glue (fn: a tx_rt.h PortTcGlue) for the function at addr of the unit loaded there, NULL if that function
  * has none (readable C, a stub) or no loaded unit has one */

@@ -119,6 +119,10 @@ After a rescued animal crosses a retail edge and its slot clears, the
 renderer carries its cached poses through the side margin. Floor sampling,
 motion and animation read the cartridge and level layout without running
 guest code. The sprite clip excludes every pixel in the retail viewport.
+While an animal is followed, a state also holds a `margin` block
+(`s3_animal_state.h`, through `gen_hook.h`'s `GenWideKeep`), so a load, rewind
+or F6 shows it again. A state without the block, or with a bad one, loads
+with the margin animals cleared.
 
 File > Restart keeps cartridge progress, including visited special rings.
 File > Restart without saving (fresh game) starts with blank volatile RAM.
@@ -159,6 +163,39 @@ at 2747. The slot clears at field 2815. Sample 2802 through 2880 to see
 the full exit at all three widths. For a retail animation reference hold
 Left+A until 2800 instead. This keeps the animal on screen through the
 bounce so the same world pixels can be compared after camera alignment.
+
+### Native C in the place of routines
+
+`--native-c on|off` and `--native-c-manifest PATH` (repeatable, one per cartridge revision, picked by its
+sha256) work in build.py and build_host.py. Without either, `port/native_c/manifest.json` in the build
+directory is used if it is there. gen_native_c.py documents the clock and extent defines each routine
+needs, gen_native.h what its C may use. The routine's instructions leave the dispatch table and its entry
+calls the C, which is charged the manifest's clocks. If an interrupt or the field's end could fall inside,
+the interpreter runs the original this once, so it lands on the same clock. The end of a run logs how often.
+A hook inside a native routine is refused, at the build and at run time.
+
+A routine whose manifest gives NONLEAF may call the game's own code with `gen_call`. The called code runs on the normal
+schedule, native or not, until it returns. Everything the routine needs afterwards stays in the guest's registers and
+RAM, so a state saved inside the call is an ordinary one that any build can load, and loading one drops the native
+callers. Such a routine works in runs, `gen_run(from, to, clocks)`: where an interrupt or the field's end could fall
+inside a run, the interpreter does that run alone. Clocks are bounded per run, and over the whole routine apart from
+what it calls. LOOPS leaves the whole unbounded. ENTRY_n and SPAN_n give further entries and extents.
+`gen_observe(pc)` in the C, and OBSERVE_n in the manifest for an instruction outside it, tell the package's
+`gen_observer`, so a package can do an add-on's work with no hook. `/DGEN_NATIVE_CHECK` has the interpreter do every
+piece again from the same state and stops with exit 14 at the first difference. A broken clock bound is exit 13.
+
+`native_c/sonic3/` is the Sonic 3 package: the 11 routines the widescreen add-on hooks, and its wide view. There is one
+manifest per cartridge revision. The images differ only in the region byte at 0x1F0. Build it with
+
+    py build_host.py --addons off --native-c on --native-c-manifest native_c/sonic3/manifest_usa.json
+        --native-c-manifest native_c/sonic3/manifest_europe.json --native-c-manifest native_c/sonic3/manifest_japan.json ...
+
+on one line. The picture's shape then turns the wide view on, and at 4:3 the package draws nothing of its own.
+
+With native C or `--addons off`, and no add-on bundled, the instruction hook test is compiled out and
+`--version` also prints `hook_count: 0`. Native C cannot change the game's tick rate.
+
+Test from an x64 MSVC prompt, with no cartridge needed: `py -3.12 tests/test_native_c.py`
 
 ## Genesis CPU follow-up on Laptop2, 2026-12-12
 

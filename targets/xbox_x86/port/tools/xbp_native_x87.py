@@ -22,6 +22,7 @@ import json
 import re
 
 import xbp_native_lib as nlib
+from xbp_flow import GOTO, LABEL
 
 MODES = {"off": 0, "on": 1, "check": 2}
 MIN_X87 = 4
@@ -36,11 +37,12 @@ SUBS = [s for s in nlib.SUBS if "XB_TICK" not in s[0].pattern and "fpop" not in 
 ]
 ALLOWED = {"if", "while", "for", "switch", "sizeof", "NXR_TICK", "xbp_mimg8", "xbp_mimg16", "xbp_mimg32", "xb_par",
            "xb_bsf", "xb_bsr"}
-LABEL = re.compile(r"^(L_[0-9a-f]{8}|xb_out):\s*$")
-GOTO = re.compile(r"\bgoto (L_[0-9a-f]{8}|xb_out);")
 FUNC = re.compile(r"^void xb_fn_([0-9a-f]{8})\(XbCpu \*c\)\n\{\n(.*?)^\}\n", re.M | re.S)
 ADDR = re.compile(r"^    /\* ([0-9a-f]{8}) ")
 ENTER = "    XB_ENTER(c);"
+# clang-cl ignores MSVC's 4102 and 4189 pragmas: the same two exceptions by its own names
+CLANG_UNUSED = ("#ifdef __clang__\n" + "".join(f'#pragma clang diagnostic ignored "-Wunused-{w}"\n'
+                                               for w in ("label", "variable", "but-set-variable")) + "#endif\n")
 
 
 def parse(v):
@@ -53,7 +55,7 @@ def parse(v):
 def classify(line):
     """('label', name), ('ins', native text or None, x87 count) or ('other',)."""
     m = LABEL.match(line)
-    if m:
+    if m and line[m.end():].strip() in ("", ";"):
         return ("label", m[1])
     if not line.startswith("    /* "):
         return ("other",)
@@ -127,8 +129,9 @@ def copy(lines, kinds, s, e, k, prefix, stub):
             out.append(f"{prefix}{k}_{kinds[i][1]}:")
             continue
         t = kinds[i][1] if prefix == "N" else lines[i]
-        t = t.replace("NXR_TICK()", f"{{ if (++xnx_->ticks >= xnx_->room || xnx_->bad) goto N{k}_ab; }}")
-        out.append(GOTO.sub(jump, t))
+        # Redirect guest jumps before inserting the native-only abort edge.
+        t = GOTO.sub(jump, t)
+        out.append(t.replace("NXR_TICK()", f"{{ if (++xnx_->ticks >= xnx_->room || xnx_->bad) goto N{k}_ab; }}"))
     exits[0] += 1
     out.append("    " + stub(exits[0], f"R{k}_e"))
     return out
@@ -146,7 +149,7 @@ def rewrite_function(fn, body, mode):
         first = kinds[s][1] if kinds[s][0] == "label" else None
         addr = next((ADDR.match(lines[i])[1] for i in range(s, e) if ADDR.match(lines[i])), fn)
         st, tick = f"snr{k}_", int(any("XB_TICK()" in lines[i] for i in range(s, e)))
-        statics.append(f'    static XbpNxStat {st} = {{0x{addr}u, 0, "region {k} of {fn}"}};')
+        statics.append(f'    static XbpNxStat {st} = {{.addr = 0x{addr}u, .name = "region {k} of {fn}"}};')
 
         def nat(j, target, k=k, st=st):
             return (f"{{ if (!xbp_nx_end(xnx_, c)) goto N{k}_ab; {st}.native++; if (pnx_ != NXR_NATIVE) {{ "
@@ -174,7 +177,7 @@ def rewrite_function(fn, body, mode):
         at = e
     out += lines[at:]
     i = out.index(ENTER) + 1
-    out[i:i] = ["    Nx xr_; Nx *const xnx_ = &xr_; XbCpu svr_, ckr_; u64 tnx_ = 0; u32 pnx_ = NXR_TX;"] + statics
+    out[i:i] = ["    Nx xr_; Nx *const xnx_ = &xr_; NxRegs svr_, ckr_; u64 tnx_ = 0; u32 pnx_ = NXR_TX;"] + statics
     ops = sum(kinds[i][2] for s, e in found for i in range(s, e) if kinds[i][0] == "ins")
     return "\n".join(out), len(found), ops
 
@@ -200,7 +203,7 @@ def rewrite(text, mode, skip, only=frozenset()):
         at, nreg, nops = m.end(2), nreg + r, nops + ops
     if not nreg:
         return None, (0, 0, total)
-    head = '#pragma warning(disable: 4102 4702 4189)\n#include "xbp_nxr.h"\n'
+    head = '#pragma warning(disable: 4102 4702 4189)\n' + CLANG_UNUSED + '#include "xbp_nxr.h"\n'
     return head + "".join(parts) + text[at:], (nreg, nops, total)
 
 

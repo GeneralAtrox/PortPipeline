@@ -22,6 +22,8 @@
 #include "controls.hpp"
 #include "audio_stems.h"
 #include "play_hitch.h"
+#include "input_priv.h"
+void (*host_game_key)(int, int);
 namespace host { bool pause_locked(); }
 extern "C" void gfx_present_resume(void);
 namespace {
@@ -30,11 +32,14 @@ int base_h() { return port_console.native_w && port_console.native_h ? static_ca
 SDL_Window *g_window;
 std::string g_title;
 bool g_windowed, g_fit, g_paused, g_manual, g_focus;
-unsigned g_axis_hz, g_axes, g_received;
-Uint64 g_axis_start;
-int g_scale;          // --window Nx (0: not used)
-int g_win_w, g_win_h; // --window WxH: the client size asked for (0: fit or Nx)
-host::Prefs g_prefs;
+int g_scale, g_win_w, g_win_h; // --window Nx or WxH (zero for fit)
+host::Prefs g_prefs = [] { // Launcher defaults precede host_window_option's command-line overrides.
+    host::Prefs prefs;
+    char v[6]{};
+    if (GetEnvironmentVariableA("PHANGRADE_FPS_COUNTER", v, sizeof v) < sizeof v && *v)
+        prefs.fps_counter = std::strcmp(v, "0") && _stricmp(v, "off") && _stricmp(v, "false");
+    return prefs;
+}();
 unsigned g_frames, g_count_blanks; // frames shown and port_vblank_count() since g_count_start (frame_counter)
 Uint64 g_count_start;
 bool parse_size(const char *v, int *w, int *h)
@@ -116,7 +121,6 @@ volatile LONG g_extra_at, g_extra_gen;
 LONG g_extra_shown, g_speed_shown; // and fast forward's label's (speed.c port_speed_gen)
 volatile DWORD g_pump_thread; // the window's thread, the one in gfx_pump
 const char *title_extra(void) { return g_extra[g_extra_at]; }
-
 // Focus returning must never cancel a pause requested through App.
 void sync_pause()
 {
@@ -129,10 +133,13 @@ void sync_pause()
     set_title(on ? "paused" : title_extra());
     port_log("host: %s\n", on ? "paused" : "resumed");
 }
-
-void handle(const SDL_Event &e)
-{
+void handle(const SDL_Event &e) {
     if (controls::event(e)) return;
+    if (host_game_key && (e.type == SDL_EVENT_WINDOW_FOCUS_LOST || e.type == SDL_EVENT_WINDOW_FOCUS_GAINED))
+        host_game_key(0, e.type == SDL_EVENT_WINDOW_FOCUS_GAINED);
+    if (host_game_key && (e.type == SDL_EVENT_KEY_DOWN || e.type == SDL_EVENT_KEY_UP) && e.key.scancode &&
+        !e.key.repeat && !host_scene_paused() && !input_kbm_menu_is_open() && !host_text_active() && !host::controls_wanted())
+        host_game_key(e.key.scancode, e.type == SDL_EVENT_KEY_DOWN);
     switch (e.type) {
     case SDL_EVENT_QUIT:
     case SDL_EVENT_WINDOW_CLOSE_REQUESTED:
@@ -182,7 +189,6 @@ void handle(const SDL_Event &e)
 }
 bool on_off(const char *value) { return std::strcmp(value, "off") != 0 && std::strcmp(value, "0") != 0; }
 } // namespace
-
 namespace host {
 bool manual_pause() { return g_manual; }
 void toggle_pause()
@@ -225,11 +231,7 @@ void mouse_capture_sync()
 } // namespace host
 extern "C" int host_window_option(const char *arg, const char *value)
 {
-    if (!std::strcmp(arg, "--axis-hz") && value) {
-        unsigned hz = static_cast<unsigned>(std::strtoul(value, nullptr, 10));
-        g_axis_hz = hz <= 1000 ? hz : 0;
-        return 2;
-    }
+    if (int n = input_axis_option(arg, value)) return n;
     if (int n = controls::option(arg, value)) return n;
     if (int n = level_edit_option(arg, value)) return n; // --level-edit-* (level_edit.cpp)
     if (int n = host::window_options(arg, value)) return n; // --menu-bar (host_bar.cpp), --fullscreen-mode (host_resolution.cpp)
@@ -256,6 +258,8 @@ extern "C" int host_window_open(const char *title, unsigned *w, unsigned *h, int
     host_app_identity(title); // the game's name for the taskbar and the window class (host_app_name.cpp)
     // Automated runs neither take focus nor read background input.
     const bool take_focus = input_live() != 0;
+    SDL_SetHintWithPriority(SDL_HINT_AUTO_UPDATE_JOYSTICKS, "0", SDL_HINT_OVERRIDE);
+    SDL_SetHintWithPriority(SDL_HINT_AUTO_UPDATE_SENSORS, "0", SDL_HINT_OVERRIDE);
     SDL_SetHint(SDL_HINT_JOYSTICK_ALLOW_BACKGROUND_EVENTS, take_focus ? "1" : "0");
     SDL_SetHint(SDL_HINT_WINDOW_ACTIVATE_WHEN_SHOWN, take_focus ? "1" : "0");
     if (!SDL_Init(SDL_INIT_VIDEO)) {
@@ -324,30 +328,27 @@ extern "C" void host_window_title_extra(const char *extra)
 }
 static void pump_events()
 {
-    if (g_axis_hz) {
-        if (!g_axis_start) g_axis_start = SDL_GetTicksNS();
-        Uint64 due = (SDL_GetTicksNS() - g_axis_start) * g_axis_hz / 1000000000 + 1;
-        for (; g_axes < due; ++g_axes) {
-            SDL_Event axis{};
-            axis.type = SDL_EVENT_GAMEPAD_AXIS_MOTION;
-            axis.gaxis.value = static_cast<Sint16>(g_axes * 997);
-            if (!SDL_PushEvent(&axis)) break;
-        }
-    }
+    input_axis_push();
     u64 started = hitch_begin();
+    SDL_PumpEvents();
+    hitch_input_end(HI_POLL, started);
+    u64 events = hitch_begin();
     SDL_Event e;
-    while (SDL_PollEvent(&e)) {
-        if (g_axis_hz && e.type == SDL_EVENT_GAMEPAD_AXIS_MOTION && !e.gaxis.which && ++g_received % g_axis_hz == 0)
-            port_log("input stress: axis event %u\n", g_received);
+    // Even with a backlog of motion events, close requests take effect this tick.
+    int budget = 256;
+    for (auto type : {SDL_EVENT_QUIT, SDL_EVENT_WINDOW_CLOSE_REQUESTED})
+        if (SDL_PeepEvents(&e, 1, SDL_GETEVENT, type, type) > 0) --budget, handle(e);
+    while (budget-- && SDL_PeepEvents(&e, 1, SDL_GETEVENT, SDL_EVENT_FIRST, SDL_EVENT_LAST) > 0) {
+        input_axis_event(&e);
         if (rewind_live_event(&e) || np_ui_event(&e)) continue;
         host::bar_event(&e);
         handle(e);
     }
-    hitch_end(HT_INPUT, started);
+    hitch_input_end(HI_EVENTS, events);
+    hitch_input_done(started);
     controls::tick();
     if (g_window && !np_ui_wanted()) host::bar_poll();
 }
-
 enum class Overlay { Scrub, Editor, Controls, Online };
 static unsigned overlay_depth;
 extern "C" int host_scene_paused(void) { return g_paused || overlay_depth != 0; }
@@ -358,12 +359,12 @@ static void run_modal(Overlay mode, const char *shot = nullptr)
     gfx_lock();
     gfx_present_resume(); // retire a deferred flip or pending retry before the modal owns the back buffer
     controls::release();
-    ++overlay_depth;
+    if (!overlay_depth++) input_poll_modal(1);
     if (mode == Overlay::Controls) host::controls_run(g_window, event);
     else if (mode == Overlay::Scrub) rewind_ui(g_window, event, shot);
     else if (mode == Overlay::Online) np_ui_run(g_window, event, shot);
     else level_edit_run(g_window, event);
-    --overlay_depth;
+    if (!--overlay_depth) input_poll_modal(0);
     if (g_manual) host::redraw_paused();
     gfx_unlock();
     if (audio_stem_preview() < 0) audio_hold(AUDIO_OVERLAY, 0);
@@ -373,11 +374,10 @@ extern "C" void rewind_modal(const char *shot) {
     if (!shot && rewind_online()) rewind_live_open();
     else run_modal(Overlay::Scrub, shot);
 }
-
 extern "C" void gfx_pump(void)
 {
     if (gfx_batch_pump_later()) return;
-    if (!g_window) { if (g_axis_hz) pump_events(); return; }
+    if (!g_window) { if (input_axis_active()) pump_events(); return; }
     g_pump_thread = GetCurrentThreadId();
     if (!g_paused && (g_extra_gen != g_extra_shown || port_speed_gen() != g_speed_shown))
         g_extra_shown = g_extra_gen, g_speed_shown = port_speed_gen(), set_title(title_extra());

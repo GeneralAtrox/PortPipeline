@@ -6,6 +6,7 @@ static u32 first, last, count;
 static char save_path[MAX_PATH], temp_path[MAX_PATH];
 static int dirty, split_serial;
 static unsigned save_control;
+#include "../../port/base/save_trace.h"
 #include "eeprom.h"
 
 static u32 header_long(int i)

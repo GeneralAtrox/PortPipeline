@@ -151,6 +151,20 @@ class UnifiedTest(unittest.TestCase):
             self.assertEqual(command[command.index('--ctx-size') + 1], '6144' if extras else '16384')
             self.assertEqual('--image-min-tokens' in command, not extras)
 
+    def test_six_slot_preset(self):
+        from local_agent_session import arguments
+        from local_scheduler import PRESETS
+
+        def command(preset):
+            return json.loads(self.cli('qa/vlm_server.py', '--preset', preset, '--print-command'))
+
+        default = arguments(['--attach-pid', '1']).preset
+        self.assertEqual(default, 'rtx5080-6slot')
+        self.assertIn(default, PRESETS)
+        public = command(default)
+        self.assertEqual(public[public.index('--parallel') + 1], '6')
+        self.assertEqual(public[public.index('--spec-ngram-simple-size-n') + 1], '3')
+
     def test_legacy_n64(self):
         route = bp.resolve_route({'launch': {'args': ['--old'], 'rom': 'ignored.z64'}})
         profile = route['_profile']

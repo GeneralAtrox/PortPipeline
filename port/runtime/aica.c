@@ -48,6 +48,7 @@ static int g_limit_mix;
 static AicaKeyLog g_key_log;
 static u32 g_next_frames = 735u;
 static AicaEnvFn g_env;
+static AicaEnvRunFn g_env_run;
 static void (*g_end)(u32);
 static AicaSliceFn g_slice;
 static u32 g_slice_frames;
@@ -88,7 +89,8 @@ void aica_key_log_off(u32 v)
     if (g_key_log && v < AICA_VOICES) g_key_log(v, g_mixed, 0, 0, 0, 0, 0);
 }
 
-void aica_envelope_hook(AicaEnvFn fn, void (*end)(u32)) { g_env = fn; g_end = end; }
+void aica_envelope_hook(AicaEnvFn fn, void (*end)(u32)) { g_env = fn; g_env_run = NULL; g_end = end; }
+void aica_envelope_run(AicaEnvRunFn fn) { g_env_run = fn; }
 
 void aica_voice_envelope(u32 v, int own)
 {
@@ -131,64 +133,7 @@ static void pan_gains(u32 level, u32 dipan, float *l, float *r)
     *r = dipan & 16u ? side : g;
 }
 
-static s32 pcm(const Voice *v, u32 i)
-{
-    if (v->format == AICA_PCM16) {
-        u32 a = v->addr + 2u * i;
-        return (s16)(g_ram[a & RAM_MASK] | g_ram[(a + 1u) & RAM_MASK] << 8);
-    }
-    return (s32)(s8)g_ram[(v->addr + i) & RAM_MASK] * 256;
-}
-
-static s32 adpcm_step(Voice *v)
-{
-    static const s32 diff[8] = {1, 3, 5, 7, 9, 11, 13, 15};
-    static const s32 scale[8] = {0xe6, 0xe6, 0xe6, 0xe6, 0x133, 0x199, 0x200, 0x266};
-    u8 b = g_ram[(v->addr + v->dpos / 2u) & RAM_MASK];
-    u32 n = v->dpos & 1u ? (u32)b >> 4 : b & 15u;
-    s32 d = v->quant * diff[n & 7u] / 8;
-    v->signal += n & 8u ? -d : d;
-    v->signal = v->signal < -32768 ? -32768 : v->signal > 32767 ? 32767 : v->signal;
-    v->quant = v->quant * scale[n & 7u] >> 8;
-    v->quant = v->quant < 0x7f ? 0x7f : v->quant > 0x6000 ? 0x6000 : v->quant;
-    v->dpos++;
-    return v->signal;
-}
-
-/* The sample at frame i. ADPCM decodes in order: a jump restarts the decoder from frame 0, except a ring's (the
- * stream form's) wrap to its loop start, where the decoder runs on. A plain loop's wrap gives the same state every
- * time, so the first wrap keeps it: decoding from frame 0 at each wrap was most of the mix in a scene with short loops
- * late in long samples. */
-static s32 fetch(Voice *v, u32 i, int wrapped)
-{
-    if (v->format < AICA_ADPCM) return pcm(v, i);
-    if (i != v->dpos) {
-        if (wrapped && v->format == AICA_ADPCM_STREAM) {
-            v->dpos = i;
-        } else if (wrapped && v->loop_kept) {
-            v->dpos = i;
-            v->signal = v->loop_signal;
-            v->quant = v->loop_quant;
-        } else {
-            v->dpos = 0;
-            v->signal = 0;
-            v->quant = 0x7f;
-            while (v->dpos < i) adpcm_step(v);
-        }
-    }
-    if (wrapped && !v->loop_kept) {
-        v->loop_kept = 1;
-        v->loop_signal = v->signal;
-        v->loop_quant = v->quant;
-    }
-    return adpcm_step(v);
-}
-
-static s32 following(Voice *v)
-{
-    if (v->pos + 1u < v->end) return fetch(v, v->pos + 1u, 0);
-    return v->loop ? fetch(v, v->loop_start, 1) : 0;
-}
+#include "aica_mix.h" /* the voices' samples and voice_mix */
 
 void aica_voice_sample(u32 v, u32 addr, u32 frames, u32 format)
 {
@@ -287,7 +232,7 @@ u32 aica_voice_position(u32 v, u32 phase)
     const Voice *p = &g_voice[v];
     u32 out = catch_up(frames_at(phase));
     if (!p->playing || out <= p->delay) return p->pos;
-    u64 pos = p->pos + (((u64)(out - p->delay) * p->step + p->frac) >> 16); /* as voice_mix moves it */
+    u64 pos = p->pos + (((u64)(out - p->delay) * p->step + p->frac) >> 16); /* as aica_mix.h moves it */
     if (pos < p->end) return (u32)pos;
     return p->loop ? p->loop_start + (u32)((pos - p->end) % (p->end - p->loop_start)) : p->end;
 }
@@ -312,46 +257,6 @@ void aica_cd_pan(u32 left, u32 right)
 }
 
 void aica_cd_mute(int mute) { g_cd_muted = mute; }
-
-/* Adds one voice into the accumulators, advancing it by n output frames. */
-static void voice_mix(Voice *p, float *acc, u32 n)
-{
-    u32 i = p->delay < n ? p->delay : n;
-    p->delay -= i;
-    for (; i < n && p->playing; i++) {
-        float s = (float)p->cur + (float)(p->next - p->cur) * (float)p->frac * (1.0f / FRAC_ONE);
-        if (p->own_env) {
-            if (!g_env((u32)(p - g_voice), &p->gain_l, &p->gain_r)) { /* the envelope's release has ended */
-                p->playing = 0;
-                break;
-            }
-        } else if (p->release) {
-            s *= p->env;
-            p->env *= RELEASE_STEP;
-            if (--p->release == 0) {
-                p->playing = 0;
-                break;
-            }
-        }
-        if (p->stem != 1.0f) s *= p->stem;
-        acc[2 * i] += s * p->gain_l;
-        acc[2 * i + 1] += s * p->gain_r;
-        for (p->frac += p->step; p->frac >= FRAC_ONE && p->playing; p->frac -= FRAC_ONE) {
-            if (++p->pos >= p->end) {
-                p->looped = 1;
-                if (!p->loop) {
-                    p->playing = 0;
-                    p->pos = p->end;
-                    if (p->own_env && g_end) g_end((u32)(p - g_voice));
-                    break;
-                }
-                p->pos = p->loop_start;
-            }
-            p->cur = p->next;
-            p->next = following(p);
-        }
-    }
-}
 
 void aica_mix(s16 *stereo, u32 frames)
 {

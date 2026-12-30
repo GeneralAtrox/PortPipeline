@@ -78,6 +78,16 @@ f64 tc_lastf(void);  /* the last call's f1 (0 before any call) */
 f64 tc_lastf2(void); /* the last call's f2: a second float result, such as a cosine beside its sine (0 in the judge) */
 
 /* PowerPC instruction helpers, bit-exact with the reference model (the oracle). */
+#if defined(TC_GC_PORT) && !defined(TC_PPC_API)
+#ifdef _MSC_VER
+#define TC_PPC_API static __forceinline
+#else
+#define TC_PPC_API static inline
+#endif
+#include "tc_ppc.c"
+#include "tc_ppc_simd.h"
+#undef TC_PPC_API
+#else
 s32 ppc_fctiwz(f64 x);               /* fctiwz: toward zero, saturating (NaN and < -2^31 -> 0x80000000) */
 s32 ppc_fctiw(f64 x);                /* fctiw: to nearest even, saturating */
 u32 ppc_single_bits(f64 x);          /* the word stfs stores from a register holding x */
@@ -99,4 +109,30 @@ u32 ppc_divwu(u32 a, u32 b);         /* divwu */
 u32 ppc_mulhw(s32 a, s32 b);         /* mulhw: the high word of the 64-bit product */
 u32 ppc_mulhwu(u32 a, u32 b);        /* mulhwu */
 
+#endif
+
+/* GQR's signed six-bit scale. Keep constant storage in the runtime:
+ * translated judge functions cannot define static data. */
+static inline f64 ppc_qscale(u32 sc)
+{
+    static const f64 k_px_qscale[64] = {
+        1.0, 2.0, 4.0, 8.0,
+        16.0, 32.0, 64.0, 128.0,
+        256.0, 512.0, 1024.0, 2048.0,
+        4096.0, 8192.0, 16384.0, 32768.0,
+        65536.0, 131072.0, 262144.0, 524288.0,
+        1048576.0, 2097152.0, 4194304.0, 8388608.0,
+        16777216.0, 33554432.0, 67108864.0, 134217728.0,
+        268435456.0, 536870912.0, 1073741824.0, 2147483648.0,
+        2.3283064365386963e-10, 4.656612873077393e-10, 9.313225746154785e-10, 1.862645149230957e-09,
+        3.725290298461914e-09, 7.450580596923828e-09, 1.4901161193847656e-08, 2.9802322387695312e-08,
+        5.960464477539063e-08, 1.1920928955078125e-07, 2.384185791015625e-07, 4.76837158203125e-07,
+        9.5367431640625e-07, 1.9073486328125e-06, 3.814697265625e-06, 7.62939453125e-06,
+        1.52587890625e-05, 3.0517578125e-05, 6.103515625e-05, 0.0001220703125,
+        0.000244140625, 0.00048828125, 0.0009765625, 0.001953125,
+        0.00390625, 0.0078125, 0.015625, 0.03125,
+        0.0625, 0.125, 0.25, 0.5
+    };
+    return k_px_qscale[sc & 63u];
+}
 #endif

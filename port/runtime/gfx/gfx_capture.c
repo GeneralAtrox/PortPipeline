@@ -9,8 +9,6 @@
  *   --dump-hash-v 2            hash version 2 (default 1): hashed straight from the mapped rows, no copy; "2:" tags it
  *   --dump-watch ADDR,..       guest u32 words logged with each dump (e.g. a demo clock, to pair emulator frames)
  *   --dump-ram 1               also frame_NNNNNN.ram, the 16 MB of guest RAM (to diff against an emulator's)
- *   --dump-extra N             also the first N in-between frames (--present interp) after each dumped frame, as
- *                              frame_NNNNNN_eK.png (K from 1)
  * Each dump is frame_NNNNNN.png at the frame's size and, when that is not 640x480, frame_NNNNNN_ref.png scaled to
  * the console's 640x480 (WIC's Fant filter), the size the reference captures are compared at. No alpha. */
 #include <share.h>
@@ -31,7 +29,6 @@ static u32 g_listed[MAX_LISTED];
 static u32 g_listed_count, g_every;
 static u32 g_watch[MAX_WATCH], g_watch_count;
 static int g_ram;
-static u32 g_extra, g_extra_left, g_extra_of, g_extra_k; /* --dump-extra */
 static const char *g_dir = "frames";
 static FILE *g_hashes; /* --dump-hashes */
 static int g_hash_v = 1; /* --dump-hash-v */
@@ -76,10 +73,6 @@ int gfx_capture_option(const char *arg, const char *value)
     }
     if (!strcmp(arg, "--dump-hash-v")) {
         g_hash_v = atoi(value) == 2 ? 2 : 1;
-        return 2;
-    }
-    if (!strcmp(arg, "--dump-extra")) {
-        g_extra = (u32)strtoul(value, NULL, 10);
         return 2;
     }
     if (!strcmp(arg, "--dump-ram")) {
@@ -330,16 +323,7 @@ static int capture_bmp_locked(const char *path)
     return ok;
 }
 
-void gfx_capture_extra(void)
-{
-    char name[32];
-    if (!g_extra_left || !g_gfx.frame) return;
-    g_extra_left--;
-    snprintf(name, sizeof name, "frame_%06u_e%u", g_extra_of, ++g_extra_k);
-    dump(name);
-}
-
-int gfx_capture_asked(void) { return g_listed_count || g_every || g_extra; }
+int gfx_capture_asked(void) { return g_listed_count || g_every; }
 
 void gfx_capture_frame(u32 frame)
 {
@@ -347,9 +331,6 @@ void gfx_capture_frame(u32 frame)
     if (!wanted(frame) || !g_gfx.frame) return;
     snprintf(path, sizeof path, "frame_%06u", frame);
     dump(path);
-    g_extra_left = g_extra;
-    g_extra_of = frame;
-    g_extra_k = 0;
     port_log("gfx: frame %u dumped (vblank %u)", frame, port_vblank_count());
     for (u32 i = 0; i < g_watch_count; i++) {
         u32 a = guest_fold(g_watch[i] & ~3u);

@@ -23,6 +23,7 @@ static const char *const resolutions[] = {
 };
 static const char *const samples[] = {"1x", "2x", "4x"};
 static const char *const aspects[] = {"auto", "4:3", "16:9", "16:10", "21:9", "32:9"};
+static const char *const aspect_labels[] = {"Fit window", "4:3", "16:9", "16:10", "21:9", "32:9"};
 #define LENGTH(a) (sizeof(a) / sizeof((a)[0]))
 
 static int find_word(const char *value, const char *const *words, unsigned count)
@@ -147,11 +148,11 @@ static void set_shape(int n) { gfx_set_aspect(n ? aspects[n] : "fit"); }
 
 static const PortAddon render = {
     "xbox_render", "Enhanced rendering", "Internal resolution and MSAA", "Display",
-    1, 0, NULL, start_render, stop_render, NULL
+    1, 0, NULL, start_render, stop_render, NULL, NULL
 };
 static const PortAddon wide = {
     "xbox_widescreen", "Hor+ widescreen", "Expand the scene and preserve 4:3 UI", "Display",
-    1, 0, NULL, start_wide, stop_wide, NULL
+    1, 0, NULL, start_wide, stop_wide, NULL, NULL
 };
 static const PortMenuItem settings[] = {
     {"Display", "Internal resolution (next start)", PORT_MENU_CHOICE, "internal-res", get_res, set_res,
@@ -159,7 +160,7 @@ static const PortMenuItem settings[] = {
     {"Display", "MSAA (next start)", PORT_MENU_CHOICE, "msaa", get_ms, set_ms,
      samples, samples, LENGTH(samples), NULL, 0},
     {"Display", "Xbox aspect", PORT_MENU_CHOICE, "aspect", get_shape, set_shape,
-     aspects, aspects, LENGTH(aspects), NULL, 0},
+     aspect_labels, aspects, LENGTH(aspects), NULL, 0},
     {"Display", "Native Xbox 16:9 (next start)", PORT_MENU_CHECK, "xbox-native-wide",
      get_native, set_native, NULL, NULL, 0, NULL, 0}
 };

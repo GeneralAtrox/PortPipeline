@@ -32,7 +32,7 @@ menu is up, so the pointer stays shown. All of it is presses of player 1's pad b
 nothing; `--kbm-inject MOUSEPOS=X:Y@V` puts the pointer there in a test. A game that never calls it is unchanged.
 
 Text, the game's mouse and its menu commands (`native_game.h`, contract 2.17.0). All of it is taken at the tick's pad
-read only, never in an in-between frame, and recorded in the session's sixth section EVENTS (`base/session_events.c`);
+read only, and recorded in the session's sixth section EVENTS (`base/session_events.c`);
 a replay gives the recording's and ignores the window's, and its game log says "replay uses text/mouse events".
 - Text: `pg_native_text(1)` while the game's own field is open. SDL's text input is on, and what is typed comes from
   `pg_native_text_take` as UTF-8, with `\b`, `\n`, `\t` and 0x1b for Backspace, Enter, Tab and Esc. Ctrl+V and

@@ -7,6 +7,7 @@ import struct
 import subprocess
 from translate import CartInsn, decode
 from gen_nativise import passes
+from gen_native_c import NativeC, arguments, check_trace, select
 
 
 @cache
@@ -42,16 +43,23 @@ def compile_shards(flags):
     return ["@"+str(rsp)]
 
 
-def generate(cases, data, nativise="off", leaders=()):
+def generate(cases, data, nativise="off", leaders=(), native=None):
+    native = native or NativeC()
+    native.refuse_hooks(leaders)
     source = Path("generated.inc").resolve()
     digest = 2166136261
     for byte in data:
         digest = ((digest ^ byte) * 16777619) & 0xffffffff
-    cases = list(cases)
+    cases = native.keep(cases)
     passes(nativise)
-    if cases:
+    if cases or native.routines:
         from block_emit import generate_blocks
-        generate_blocks(cases, nativise, leaders)
+        generate_blocks(cases, nativise, leaders, native.cases())
+        if native.routines:
+            Path("native_table.inc").write_text(native.table())
+            with Path("gen_sources.txt").open("a") as shards:
+                shards.write("".join(name + "\n" for name in native.units()))
+            print(f"native_c: {len(native)} routines, {native.digest.hex()}", flush=True)
         source.write_text("#define GEN_NATIVE 1\nint translated(void);\n")
         return source, digest
     Path("gen_sources.txt").write_text("")
@@ -59,11 +67,12 @@ def generate(cases, data, nativise="off", leaders=()):
     return source, digest
 
 
-def build(cases, name, dll=False, data=b"", play=None, nativise="off"):
-    source, digest = generate(cases, data, nativise)
+def build(cases, name, dll=False, data=b"", play=None, nativise="off", native=None):
+    source, digest = generate(cases, data, nativise, native=native)
+    native = native or NativeC()
     shards = compile_shards(["/nologo", "/O2", "/MT", "/W4", "/WX", "/std:c11",
                              *(["/DPLAY"] if play is not None else [])])
-    flags = ["/nologo", "/O2", "/W4", "/WX", "/MT", "/D_CRT_SECURE_NO_WARNINGS"]
+    flags = ["/nologo", "/O2", "/W4", "/WX", "/MT", "/D_CRT_SECURE_NO_WARNINGS", *native.flags()]
     libraries = []
     if play is not None:
         subprocess.run(["cl", *flags, "/c", "/EHsc", "/std:c++17",
@@ -97,10 +106,12 @@ def lift(data, *paths):
             yield ins
 
 
-def replay(rom, prefix, region, runs, nativise="off"):
-    """Each run supplies a trace prefix, frame count and input environment."""
+def replay(rom, prefix, region, runs, nativise="off", native=("off", None)):
+    """Each run supplies a trace prefix, frame count and input environment.
+    native: gen_native_c.select's mode and manifests. The recording is always the original."""
     passes(nativise)
     data = rom.read_bytes()
+    package = select(*native, data)
     traces = [Path(name + ".pcs") for name, _, _ in runs]
     env = os.environ.copy()
     for key in ("GENESIS_NO_START", "GENESIS_NEUTRAL", "GENESIS_SAVE_DIR"):
@@ -111,7 +122,7 @@ def replay(rom, prefix, region, runs, nativise="off"):
         cases = [] if stage == "record" else list(lift(data, *traces))
         print(stage, len(cases), flush=True)
         exe = Path(prefix + stage + ".exe").resolve()
-        build(cases, str(exe), data=data, nativise=nativise)
+        build(cases, str(exe), data=data, nativise=nativise, native=package if stage == "native" else None)
         for name, frames, inputs in runs:
             output = name + (".pcs" if stage == "record" else ".native")
             print(output, flush=True)
@@ -125,7 +136,7 @@ def replay(rom, prefix, region, runs, nativise="off"):
             result.check_returncode()
             if stage == "native":
                 recorded = Path(name + ".pcs")
-                if recorded.read_bytes() != Path(output).read_bytes():
+                if not check_trace(recorded.read_bytes(), Path(output).read_bytes(), package):
                     raise RuntimeError(f"PC trace regression in {name}")
                 for frame in range(60, frames+1, 60):
                     if Path(f"{recorded}.{frame}").read_bytes() != Path(f"{output}.{frame}").read_bytes():
@@ -134,7 +145,7 @@ def replay(rom, prefix, region, runs, nativise="off"):
                 summary = [line for line in result.stdout.splitlines() if line.startswith("pcm ")]
                 if len(summary) != 1 or reference.setdefault(name, summary) != summary:
                     raise RuntimeError(f"PCM regression in {name}: {summary}")
-    build(cases, prefix+"play.exe", data=data, play=region, nativise=nativise)
+    build(cases, prefix+"play.exe", data=data, play=region, nativise=nativise, native=package)
 
 
 if __name__ == "__main__":
@@ -144,6 +155,8 @@ if __name__ == "__main__":
     parser.add_argument("region", choices=["USA", "Europe", "Japan"])
     parser.add_argument("--frames", type=int, default=720)
     parser.add_argument("--nativise", default="off")
+    arguments(parser)
     args = parser.parse_args()
     region = {"USA":128, "Europe":192, "Japan":0}[args.region]
-    replay(args.rom, args.prefix, region, [(args.prefix, args.frames, {})], args.nativise)
+    replay(args.rom, args.prefix, region, [(args.prefix, args.frames, {})], args.nativise,
+           (args.native_c, args.native_c_manifest))

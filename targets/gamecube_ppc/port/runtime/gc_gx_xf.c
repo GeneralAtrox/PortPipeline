@@ -7,12 +7,12 @@
  * (0x101a..0x101f) is the device side's (gc_gx_d3d.c).
  *
  * Nearest existing: none in the kits (the Xbox 360's vertex shaders run on the GPU as the game wrote them). */
+#include "host_libm.h"
 #include <float.h>
 #include <math.h>
 #include <emmintrin.h>
 #include <string.h>
 #include "gc_gx_fcap.h"
-#include "gc_gx_interp.h"
 #include "gc_gx_display.h"
 
 f32 gx_xf_f(u32 addr)
@@ -44,7 +44,7 @@ static f32 dot3(const f32 *a, const f32 *b) { return a[0] * b[0] + a[1] * b[1] +
 
 /* XF uses the direction as the spot axis or specular half vector. Keep zero directions
  * zero (point lights) and avoid overflow when normalizing large directional vectors. */
-static double light_unit(f32 *v)
+double gx_xf_light_unit(f32 *v)
 {
     /* The squared length is nonnegative. Use the x64 scalar square root
      * directly, keeping double precision through the reciprocal. */
@@ -67,7 +67,7 @@ static f32 light_factor(u32 at, u32 ctrl, const f32 *pos, const f32 *normal)
     if (!diffuse && !(attenuation & 1u)) return 1.0f;
 
     for (u32 i = 0; i < 3; i++) l[i] = gx_xf_f(at + 10u + i) - pos[i];
-    double distance = light_unit(l);
+    double distance = gx_xf_light_unit(l);
     if (distance == 0.0 && !(attenuation & 1u)) memcpy(l, normal, sizeof l);
     lambert = dot3(l, normal);
 
@@ -77,11 +77,11 @@ static f32 light_factor(u32 at, u32 ctrl, const f32 *pos, const f32 *normal)
             direction[i] = gx_xf_f(at + 13u + i);
             coeff[i] = gx_xf_f(at + 7u + i);
         }
-        light_unit(direction);
+        gx_xf_light_unit(direction);
         if (attenuation == 1u) { /* specular: both polynomials use the half-angle cosine */
             angle = lambert >= 0.0f ? fmaxf(0.0f, dot3(direction, normal)) : 0.0f;
             distance = angle;
-            if (diffuse) light_unit(coeff);
+            if (diffuse) gx_xf_light_unit(coeff);
         } else {
             angle = fmaxf(0.0f, dot3(l, direction));
         }
@@ -136,11 +136,13 @@ static void channel(const GxIn *in, u32 c, const f32 *pos, const f32 *n, u8 *out
 /* Emboss (type 1): the source generator's coordinates moved by the light's direction in the vertex's tangent space,
  * (dot(L, T), dot(L, B), 0): L the unit vector from the view-space position to the light (bits 15..17), T and B the
  * vertex's NBT second and third vectors through the normal matrix (nm) */
-static void emboss(const GxIn *in, const GxVtx *out, u32 info, const f32 *pos, u32 nm, f32 *uv)
+static void emboss(const GxIn *in, const GxVtx *out, u32 info, u32 channel_index, const f32 *pos, u32 nm, f32 *uv)
 {
     u32 at = 0x600u + 16u * (info >> 15 & 7u);
     f32 l[3], t[3], b[3], len;
-    memcpy(uv, out->uv[info >> 12 & 7u], sizeof out->uv[0]);
+    u32 source = info >> 12 & 7u;
+    if (source < channel_index) memcpy(uv, out->uv[source], sizeof out->uv[0]);
+    else memset(uv, 0, sizeof out->uv[0]); /* a self/forward reference reads zero */
     if (!(in->has & 8u)) return;
     for (u32 i = 0; i < 3; i++) l[i] = gx_xf_f(at + 10u + i) - pos[i];
     len = sqrtf(dot3(l, l));
@@ -160,7 +162,7 @@ static void texgen(const GxIn *in, const GxVtx *out, u32 t, u32 type, f32 *uv, c
     u32 m = in->texmtx[t] * 4u;
     f32 v[4] = {0.0f, 0.0f, 1.0f, 1.0f}, s, tt, q = 1.0f;
     if (type == 1) {
-        emboss(in, out, info, pos, nm, uv);
+        emboss(in, out, info, t, pos, nm, uv);
         return;
     }
     if (type == 2 || type == 3) { /* lit colour 0 or 1's red and green */
@@ -212,8 +214,11 @@ void gx_xf_vertex(const GxIn *in, GxVtx *o)
         if (len > 0.0f) n[0] /= len, n[1] /= len, n[2] /= len;
     }
     for (u32 c = 0; c < nchan && c < 2; c++) channel(in, c, v, n, o->col[c]);
-    memset(o->uv, 0, sizeof o->uv);
-    for (u32 t = 0; t < ntex && t < 8; t++) {
+    /* TEV projects all eight channels and reads t7.z for sprite bounds.
+     * Texgen fully writes each active channel, including emboss above. */
+    if (ntex > 8u) ntex = 8u;
+    if (ntex < 8u) memset(o->uv + ntex, 0, (8u - ntex) * sizeof o->uv[0]);
+    for (u32 t = 0; t < ntex; t++) {
         u32 type = g_gx.xf[0x1040u + t] >> 4 & 7u;
         if ((type == 2u || type == 3u) && type - 2u >= nchan) channel(in, type - 2u, v, n, o->col[type - 2u]);
         texgen(in, o, t, type, o->uv[t], v, nm);
@@ -242,8 +247,7 @@ void gx_xf_snap(GxVtx *v, f32 x0, f32 y0, f32 width, f32 height)
  * across the eye plane, and only when the scissor excludes the viewport
  * guard band. Use the final snapped coordinates, including viewport flips.
  * With a display picture they must miss its plane too, two pixels further out:
- * Hor+ shows more on the left and right, and its scissor is rounded.
- * Further still while in-between frames are made (gx_interp_slack). */
+ * Hor+ shows more on the left and right, and its scissor is rounded. */
 int gx_outside(const GxVtx *vertices, u32 count, const D3D11_VIEWPORT *vp, const D3D11_RECT *sc)
 {
     if ((f32)sc->left < vp->TopLeftX || (f32)sc->right > vp->TopLeftX + vp->Width ||
@@ -255,7 +259,7 @@ int gx_outside(const GxVtx *vertices, u32 count, const D3D11_VIEWPORT *vp, const
                 (p[1] > p[3]) << 3 | (p[2] < 0) << 4 | (p[2] > p[3]) << 5;
     }
     if (!mask || !gx_display_rt) return mask != 0;
-    f32 scale = 1, shift = 0, slack = gx_interp_slack(), mx = 1 + slack / vp->Width, my = 1 + slack / vp->Height;
+    f32 scale = 1, shift = 0, slack = 4.0f, mx = 1 + slack / vp->Width, my = 1 + slack / vp->Height;
     if (gx_proj_hook && g_gfx.wide_k > 1 && !g_gx.xf[0x1026]) { /* gx_xf_display with gx_hor_plus */
         scale = 1 / g_gfx.wide_k;
         shift = -gx_xf_f(0x1021) * (1 - scale);
@@ -269,20 +273,17 @@ int gx_outside(const GxVtx *vertices, u32 count, const D3D11_VIEWPORT *vp, const
     return mask != 0;
 }
 
+#include "gc_gx_xf_sprites.h"
+
 /* A linear filter on a magnified sprite can reach across a repeat seam
  * or into the adjacent atlas cell. Carry the cell limits in unused
  * texgens so that only edge samples clamp, with the interior and its
  * mip derivatives unchanged. These are expanded display triangles. */
 static void sprite_bounds(GxVtx *v, u32 n)
 {
-    if (n != 6 || gx_display_span || gx_scene_edit || (g_gx.xf[0x103f] & 15u) != 1 ||
-        (g_gx.bp[0] & 0x3c00u) || (g_gx.bp[0x28] & 0x7fu) != 0x40u ||
-        gx_display_maps[0] || !(g_gx.bp[0x41] & 1u) || (g_gx.bp[0x40] & 16u)) return;
-    /* Perspective HUD strips often use several Z layers. Require a
-     * LEQUAL or ALWAYS depth test and a screen-aligned rectangle there. */
+    if (n != 6 || !sprite_state()) return;
+    /* Perspective HUD strips also require a screen-aligned rectangle. */
     if (!g_gx.xf[0x1026]) {
-        u32 z = g_gx.bp[0x40] & 15u;
-        if ((z & 1u) && z != 7 && z != 15) return;
         for (u32 a = 0; a < 2; ++a) {
             f32 edge = v[0].pos[a];
             for (u32 i = 1; i < n; ++i) if (v[i].pos[a] != v[0].pos[a]) {
@@ -325,22 +326,29 @@ static void sprite_bounds(GxVtx *v, u32 n)
     }
 }
 
-/* Apply a horizontal projection change to a copy of the transformed vertices.
- * For perspective W=-Z, for ortho W=1. No writes to XF or guest-visible EFB. */
-void gx_xf_display(GxVtx *out, const GxVtx *in, u32 n)
+/* Shared post-snap transform. Perspective W=-Z, ortho W=1. */
+int gx_xf_projection(f32 *scale, f32 *shift)
 {
     f32 k[6], display[6];
     u32 ortho = g_gx.xf[0x1026];
-    if (out != in) memcpy(out, in, n * sizeof *out);
-    if (gx_scene_edit) gx_scene_edit(out, n);
-    if (n == 6) sprite_bounds(out, n);
-    if (!gx_proj_hook || gx_display_span || (ortho && gx_proj_hook == gx_hor_plus) || g_gfx.wide_k <= 1) return;
+    if (!gx_proj_hook || gx_display_span || (ortho && gx_proj_hook == gx_hor_plus) || g_gfx.wide_k <= 1) return 0;
     memcpy(k, g_gx.xf + 0x1020, sizeof k);
     memcpy(display, k, sizeof k);
     gx_proj_hook(k, ortho, display);
-    if (k[0] == 0) return;
-    f32 scale = display[0] / k[0];
-    f32 shift = (display[1] - scale * k[1]) * (ortho ? 1.0f : -1.0f);
-    if (gx_xf_f(0x101a) < 0) shift = -shift;
+    if (k[0] == 0) return 0;
+    *scale = display[0] / k[0];
+    *shift = (display[1] - *scale * k[1]) * (ortho ? 1.0f : -1.0f);
+    if (gx_xf_f(0x101a) < 0) *shift = -*shift;
+    return 1;
+}
+
+void gx_xf_display(GxVtx *out, const GxVtx *in, u32 n)
+{
+    f32 scale, shift;
+    if (out != in) memcpy(out, in, n * sizeof *out);
+    if (gx_scene_edit) gx_scene_edit(out, n);
+    if (n == 6) sprite_bounds(out, n);
+    else if (n) sprite_row(out, n);
+    if (!gx_xf_projection(&scale, &shift)) return;
     for (u32 i = 0; i < n; i++) out[i].pos[0] = out[i].pos[0] * scale + out[i].pos[3] * shift;
 }

@@ -75,16 +75,17 @@ static const char scrub_pick_hlsl_stats[] =
 
 /* The overlay: the frame, with the hovered draw's silhouette in cyan and each selected draw's in amber (a fill and an
  * outline), or with mode 1 the draw-id map in false colour. Every layer at a pixel counts: a draw shows where it is the
- * opaque writer or one of the stacked draws, so a draw behind glass is still outlined. */
+ * opaque writer, the covered opaque writer, or one of the stacked draws. */
 static const char scrub_pick_hlsl_overlay[] =
     "Texture2D<float4> t_color : register(t0);\n"
     "Texture2D<uint> t_opaque : register(t1);\n"
     "Texture2D<uint> t_count : register(t2);\n"
     "Texture2DArray<uint> t_stack : register(t3);\n"
+    "Texture2D<uint> t_prev : register(t4);\n"
     "cbuffer OV : register(b0) {\n"
     "    float4 view;  // x, y, w, h: the canvas's rectangle in the frame\n"
     "    uint4 dims;   // canvas w, h, mode, hover\n"
-    "    uint4 sel[2]; // up to 8 selected draw ids\n"
+    "    uint4 sel_bits[128]; // one bit per draw id\n"
     "};\n"
     "float4 vs_main(uint v : SV_VertexID) : SV_Position\n"
     "{\n"
@@ -94,7 +95,7 @@ static const char scrub_pick_hlsl_overlay[] =
     "bool has(int2 c, uint id)\n"
     "{\n"
     "    if (any(c < 0) || any(c >= (int2)dims.xy)) return false;\n"
-    "    if ((t_opaque[c] & 0xffffu) == id) return true;\n"
+    "    if ((t_opaque[c] & 0x7fffu) == id || (t_prev[c] & 0x7fffu) == id) return true;\n"
     "    uint n = min(t_count[c], 7u);\n"
     "    for (uint k = 0; k < n; k++) if ((t_stack.Load(int4(c, k, 0)) & 0x7fffu) == id) return true;\n"
     "    return false;\n"
@@ -130,7 +131,14 @@ static const char scrub_pick_hlsl_overlay[] =
     "        return float4(col, 1);\n"
     "    }\n"
     "    o = mark(o, c, e, dims.w, float3(0.25, 0.95, 0.95));\n"
-    "    for (uint i = 0; i < 8; i++) o = mark(o, c, e, sel[i >> 2][i & 3u], float3(1.0, 0.68, 0.1));\n"
+    "    if (any(c < 0) || any(c >= (int2)dims.xy)) return o;\n"
+    "    uint layers = min(t_count[c], 7u);\n"
+    "    for (uint i = 0; i < layers + 2u; i++) {\n"
+    "        uint token = i == 0 ? t_opaque[c] : i == 1 ? t_prev[c] : t_stack.Load(int4(c, i - 2u, 0));\n"
+    "        uint id = token & 0x7fffu;\n"
+    "        uint word = sel_bits[id >> 7][(id >> 5) & 3u];\n"
+    "        if (word & (1u << (id & 31u))) o = mark(o, c, e, id, float3(1.0, 0.68, 0.1));\n"
+    "    }\n"
     "    return o;\n"
     "}\n";
 #endif

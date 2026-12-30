@@ -289,7 +289,7 @@ class C(unittest.TestCase):
         self.assertEqual(len({fipr_core(p) for p in SIDES}), 1)
         for h in (SH4 / "runtime" / "tc_rt.h", SH4 / "runtime_rd" / "rd_rt.h"):
             self.assertIn("f32 sh4_fipr(const f32 a[4], const f32 b[4]);", text(h))
-        self.assertIn("x->fr[vn + 3] = U(sh4_fipr(a, b));", text(SH4 / "xemu" / "xe_fpu.c"))
+        self.assertIn("x->fr[vn + 3] = QN(sh4_fipr(a, b));", text(SH4 / "xemu" / "xe_fpu.c"))
         self.assertIn("out[row] = sh4_fipr(m, v);", text(SH4 / "xemu" / "xe_fpu.c"))
 
     def test_exact(self):

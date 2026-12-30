@@ -8,10 +8,14 @@ exits non-zero at the end; finished rows are kept.
 Nearest existing: nativiser_judge.py - the same code, moved out because that file is at the 400-line limit.
 """
 import json
+import pathlib
 import shutil
 import subprocess
 import sys
 import time
+
+sys.path.append(str(pathlib.Path(__file__).resolve().parents[2] / "tools"))
+import own_stop  # noqa: E402
 
 RAW_S = {}  # addr: seconds the raw C judge took it this run (judge_s; shown in judge.json, in no key)
 SLOW_S = 10  # a function slower than this is named in the pass's slowest line
@@ -30,10 +34,7 @@ def run(cmd, out, timeout, tag, addrs=()):
         try:
             rc = p.wait(timeout=timeout)
         except subprocess.TimeoutExpired:
-            if sys.platform == "win32":
-                subprocess.run(["taskkill", "/PID", str(p.pid), "/T", "/F"], capture_output=True, timeout=120)
-            else:
-                p.kill()
+            own_stop.tree(p.pid)
             p.wait(120)
             rc = "timeout"
     res = sorted(out.glob("results_*.json"), key=lambda q: q.stat().st_mtime_ns)

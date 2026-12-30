@@ -120,7 +120,10 @@ class _Vdp1:
 
     def sample(self, size, steps, i):
         if self.scaled and steps > size > 0:
-            return ((2 * i + 1) * size - 1) // (2 * steps)
+            # Endpoint interpolation. Halfway dots use the earlier texel.
+            return (2 * i * (size - 1) + steps - 2) // (2 * (steps - 1))
+        if self.scaled:
+            return ((2 * i + 1) * size) // (2 * steps)
         return _step(0, size, steps, i)
 
     # ---- lines ----
@@ -160,7 +163,7 @@ class _Vdp1:
 
     def quad(self, p, gs, textured):
         n = max(max(abs(p[3][0] - p[0][0]), abs(p[3][1] - p[0][1])), max(abs(p[2][0] - p[1][0]), abs(p[2][1] - p[1][1]))) + 1
-        steps = max(n, self.th) if textured else n
+        steps = max(n, self.th) if textured and not self.scaled else n
         sc = steps - 1 if steps > 1 else 1
         half = 0 if textured else sc // 2
         for i in range(steps):

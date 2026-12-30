@@ -2,6 +2,9 @@
 #include <stdlib.h>
 #include "xbp.h"
 #include "xbp_hook.h"
+#if __has_include("xbp_native_c.h")
+#include "xbp_native_c.h"
+#endif
 
 typedef struct Hook {
     u32 owner, index;
@@ -35,6 +38,12 @@ int xbp_tex_hook_add(u32 owner, XbpTexFn fn)
 
 int xbp_hook_add(u32 owner, u32 addr, XbpPreFn pre, XbpPostFn post, XbpAroundFn around, void *ctx)
 {
+#ifdef XBP_NATIVE_C
+    if (xbp_is_native(addr)) return 0;
+#endif
+#ifdef XBP_SDK
+    if (xbp_is_sdk(addr)) return 0;
+#endif
     if (!owner || (!pre && !post && !around) || xbp_hook_count == _countof(hooks)) return 0;
     for (u32 i = 0; i < xbp_fn_count; i++) {
         const XbpFn *f = &xbp_fn_table[i];

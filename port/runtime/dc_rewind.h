@@ -8,6 +8,7 @@ typedef struct DcClock { u64 pos, ticks; } DcClock;
 u32 dc_sound_phase(void);
 void dc_clock_capture(DcClock *c);
 void dc_clock_restore(const DcClock *c);
+void dc_clock_discard(void);
 typedef struct DcStacks DcStacks;
 int dc_coro_init(void);
 void dc_coro_park(void);
@@ -22,8 +23,9 @@ int dc_rewind_test(const char *value);
 void dc_rewind_barrier(void);
 void dc_rewind_save(int slot, u64 key);
 int dc_rewind_load(u64 key);
-enum { DC_TALKS = 8 };
-u8 *dc_talk_region(u32 i, u32 *bytes);
+struct MediaTalkBank;
+int dc_talk_save(struct MediaTalkBank **bank);
+void dc_talk_restore(const struct MediaTalkBank *bank);
 /* dc_rewind_preview.c, on the manager's stack: checkpoints apart from the history, which stays as it is */
 void *dc_preview_capture(int anchor); /* anchor: only if it fits the budget */
 void dc_preview_restore(void *state);

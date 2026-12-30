@@ -34,7 +34,6 @@ const u32 scene_log_every = 0;
 const char scene_root[] = "";
 
 u32 port_vblank_count(void) { return gba_machine.frames; }
-int port_extra_drawing(void) { return 0; }
 const u8 *console_guest_ptr(u32 addr, u32 size) { return gba_guest_ptr(&gba_machine, addr, size); }
 static unsigned io16(unsigned at) { return gba_le16(gba_machine.io + at); }
 void console_scene_extra(struct Json *j)
@@ -152,7 +151,6 @@ void console_present_release(void)
     s_texture = NULL;
 }
 int console_widens(void) { return 0; }
-int extra_interp(void) { return 0; }
 void extra_set_fps(unsigned fps) { cpu_present_set_fps(fps); }
 unsigned extra_fps(void) { return cpu_present_fps(); }
 

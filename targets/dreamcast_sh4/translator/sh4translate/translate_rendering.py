@@ -1,6 +1,7 @@
 """SH-4 FunctionTranslator methods, Rendering."""
 from __future__ import annotations
 
+from .translate_control import pr_switches
 from .translate_model import (
     MASK_CMP, SELF_CMP, SQ_HELPERS, STATE, TranslateError, _mask_cmp, fill_call_args, h, re, regkey,
     saved_only, sink_steps, sq_callee_helpers, writes
@@ -113,15 +114,17 @@ class Rendering:
                         frs = sorted(frs + ["fr0"], key=regkey)
                     body.append(ind + "fr0 = u2f(r0);")
             elif y.startswith("@RETURN:"):
-                regs_ = [r for r in self.dirty_at(int(y[8:-1])) if r in state]
-                if sig.fr0_result and "fr0" not in self.state:
-                    regs_.append("fr0")         # fr0 is compared at exit too (DP's fr0_results.txt)
-                if regs_:
-                    body.append(ind + " ".join(put(r) for r in regs_))
-                if self.fpul_use()[1]:
-                    body.append(ind + "sh4_set_fpul(fpul);")  # FPUL as this body leaves it, for its caller (fpul_use)
-                if int(y[8:-1]) not in self.direct_rets:
-                    body += [ind + x for x in self.pr_dispatch()]
+                a = int(y[8:-1])
+                regs_ = [r for r in self.dirty_at(a) if r in state]
+                fr0 = ["fr0"] if sig.fr0_result and "fr0" not in self.state else []  # compared at exit too (DP's fr0_results.txt)
+                # FPUL as this body leaves it, for its caller (fpul_use)
+                fpul = [ind + "sh4_set_fpul(fpul);"] if self.fpul_use()[1] else []
+                back = [] if a in self.direct_rets else [ind + x for x in self.pr_dispatch()]
+                puts = [ind + " ".join(put(r) for r in regs_)] if regs_ else []
+                if back and self.returns_first(a):  # the state is handed over only where the function is left
+                    body += [ind + put(r) for r in fr0] + fpul + back + puts
+                else:
+                    body += ([ind + " ".join(put(r) for r in regs_ + fr0)] if regs_ or fr0 else []) + fpul + back
                 if keep_out:
                     body.append(ind + " ".join(keep_out))
                 body.append(ind + ret)
@@ -223,10 +226,12 @@ class Rendering:
         if "struct" in self.simplify and not self.instrument:
             from . import structure as _st
             _st.CURRENT = f"{self.entry:08x}"     # names the function in SH4_CFG_LOG / SH4_CFG_DUMP diagnostics
-            body = _st.structure(body)
+            # Repeated layout searches across size-fitting passes can dominate large, branch-heavy functions.
+            if len(self.primary) <= 4096 or len(self.leaders) <= 512:
+                body = _st.structure(body)
             # a saved T, a switch target, the flag of a jump out of nested loops, a computed call target (only when the body names them)
             decl += ["ct_", "sw_", "fl_", "jt_"]
-        body = sink_steps(body)
+        body = pr_switches(sink_steps(body))
         if self.simplify:   # only the variables the simplified body still names
             import re as _re
             named = set(_re.findall(r"\w+", "\n".join(x for x in body if not x.strip().startswith("/*"))))

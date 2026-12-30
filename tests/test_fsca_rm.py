@@ -17,6 +17,7 @@ The oracle's callbacks themselves need Ghidra: their wiring is pinned by text. S
 Run: python -W error tests/test_fsca_rm.py
 """
 import hashlib
+import json
 import os
 import pathlib
 import re
@@ -214,9 +215,9 @@ class PrepareHeals(Prepare):
         self.assertEqual(ghidra._cause("INFO  x\njava.io.IOException: disk full\n\tat X.y(X.java:1)"),
                          "java.io.IOException: disk full")
         self.assertTrue(ghidra._cause("INFO  nothing\n").startswith("no script error"))
-        src = text(ROOT / "core" / "ghidra.py")
+        src = text(ROOT / "core" / "ghidra_prepare.py")
         ensure = src.index("    if cfg.get(\"fsca_table\"):  # TcPrepare refuses")
-        self.assertLess(ensure, src.index("    if ghidra_server.serves(cfg, slot_index, staging):"))  # served too
+        self.assertLess(ensure, src.index("if ghidra_server.serves(cfg, slot_index, staging):"))  # served too
 
 
 del Prepare  # imported for subclassing only: its tests run from test_prepare_timing
@@ -288,7 +289,9 @@ class Wiring(unittest.TestCase):
     def test_readers(self):
         tc = text(TC_RT)
         self.assertIn("static u32 g_fsca[2][65536][2];", tc)
-        self.assertIn("if (!tab || size != (long)sizeof g_fsca) {\n        fprintf(stderr, \"fsca table %s:", tc)
+        runner = text(TC_RT.with_name("tc_runner_state.h"))
+        self.assertIn("size = read_into(fsca_table, g_fsca, (long)sizeof g_fsca);", runner)
+        self.assertIn("if (size != (long)sizeof g_fsca) {\n        fprintf(stderr, \"fsca table %s:", runner)
         prep = text(SCRIPTS / "TcPrepare.java")
         self.assertIn("if (tb.length != 2 * 65536 * 8)\n            throw new IllegalStateException(", prep)
         self.assertIn("fscaSin[t][i] = bb.getInt();", prep)
@@ -324,7 +327,8 @@ class Oracle(unittest.TestCase):
         work = ROOT / "tests" / ".work"
         work.mkdir(parents=True, exist_ok=True)
         with tempfile.TemporaryDirectory(prefix="fscarm_", dir=work) as out:
-            src = os.pathsep.join(str(SH4 / d) for d in ("ghidra_scripts", "template"))
+            shared = json.loads((SH4 / "target.json").read_text(encoding="utf-8")).get("shared_scripts") or []
+            src = os.pathsep.join([*(str(SH4 / d) for d in ("ghidra_scripts", "template")), *(str(ROOT / "core" / "ghidra_shared" / s) for s in shared)])
             r = subprocess.run([jdk("javac"), "-nowarn", "-proc:none", "-d", out, "-cp", CP, "-sourcepath", src,
                                 str(ROOT / "tests" / "java" / "TcFscaStub.java")], capture_output=True, text=True,
                                timeout=300)

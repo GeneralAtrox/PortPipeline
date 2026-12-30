@@ -170,7 +170,7 @@ static void texture_json(const void *srv, char *out, size_t cap)
     if (!srv || !g_xd.tex[0] || !xbp_tex_info(g_xd.tex[0], &t)) return;
     n = xbp_tex_bytes(&t);
     u32 zero = 1;
-    if (!(b = xbp_ram(XBP_KSEG | t.data, n)) || !xbp_sha256(b, n, sha)) return;
+    if ((b = xbp_ram(XBP_KSEG | t.data, n)) == NULL || !xbp_sha256(b, n, sha)) return;
     for (u32 i = 0; i < n && zero; i++) zero = !b[i];
     sprintf_s(out, cap, "{\"slot\":0,\"fmt\":\"nv2a_0x%02x\",\"w\":%u,\"h\":%u,\"mips\":%u,\"wrap\":[\"%s\",\"%s\"],"
               "\"filter\":\"linear\",\"sha256\":\"%s\",\"zero\":%s}", t.fmt, t.w, t.h, t.levels ? t.levels : 1u,

@@ -3,7 +3,7 @@
 The stock SuperH4 SLEIGH files are left untouched; this adds new files beside them:
   SuperH4_tc.sinc, SuperH4_tc_le.slaspec, SuperH4_tc_le.sla, SuperH4_tc.ldefs
 
-Fixes (all five make Ghidra's emulator and decompiler disagree with real SH-4 code):
+Fixes (these make Ghidra's emulator and decompiler disagree with real SH-4 code):
   1. fschg toggled FPSCR but not the FPSCR_SZ flag every fmov actually tests, so
      paired 64-bit moves after fschg were emulated as 32-bit moves.
   2. frchg toggled an FPSCR_FR flag that nothing reads. Real hardware swaps the
@@ -17,6 +17,7 @@ Fixes (all five make Ghidra's emulator and decompiler disagree with real SH-4 co
      raw offset, so FV0 was read as (fr1, fr0, fr3, fr2) and fipr's result landed
      in FR[n+2]. Real SH-4 defines FVn = FRn..FRn+3 logically. The patched
      fipr/ftrv map element i to offset (i ^ 1) * 4.
+  6. mov.b/w/l Rm,@-Rn must store the old Rm when the registers alias.
 
 Usage: python install_lang.py <ghidra_home>
 """
@@ -122,6 +123,25 @@ def patch_bsr(text):
     return replace_once(text, BSR_OLD, BSR_NEW, "bsr")
 
 
+PREDEC_RE = re.compile(
+    r"(:mov\.([bwl])\s+M_0t,N_0t_at_neg\b[^\n]*\{[ \t]*\r?\n)"
+    r"(?:[ \t]*\r?\n)?[ \t]*N_0t_at_neg = N_0t_at_neg - ([124]);[ \t]*\r?\n"
+    r"[ \t]*\*:([124]) \(\s*N_0t_at_neg\s*\) = (M_0t(?::[12])?);[ \t]*\r?\n"
+    r"[ \t]*\}")
+
+
+def patch_predec(text):
+    """Fix 6: mov.b, mov.w and mov.l Rm,@-Rn store Rm before Rn is decremented (it matters when m == n). All three
+    stock constructors must be found, else the install fails."""
+    def new(m):
+        return (f"{m.group(1)}\tlocal predec:4 = N_0t_at_neg - {m.group(3)};\n"
+                f"\t*:{m.group(4)} ( predec ) = {m.group(5)};\n\tN_0t_at_neg = predec;\n}}")
+    out, n = PREDEC_RE.subn(new, text)
+    if n != 3:
+        sys.exit(f"install_lang: expected the 3 stock mov.b/w/l Rm,@-Rn blocks, found {n}")
+    return out
+
+
 def run_sleigh(sleigh, slaspec):
     """Compile with sleigh. Output is read as bytes and decoded with errors replaced: sleigh.bat's German 'pause'
     line holds byte 0x81, which cp1252 cannot decode. stdin is closed so that pause cannot wait for a key."""
@@ -142,12 +162,14 @@ def main():
     sinc = replace_once(sinc, FSCHG_OLD, FSCHG_NEW, "fschg")
     sinc = replace_once(sinc, FPCHG_OLD, FPCHG_NEW, "fpchg")
     sinc = patch_bsr(sinc)
+    sinc = patch_predec(sinc)
     sinc = fv_logical(sinc, "fipr")
     sinc = fv_logical(sinc, "ftrv")
     sinc = replace_once(sinc, MACW_OLD, MACW_NEW, "mac.w product")
-    (lang / "SuperH4_tc.sinc").write_text(sinc, encoding="utf-8")
-    (lang / "SuperH4_tc_le.slaspec").write_text(SLASPEC, encoding="utf-8")
-    (lang / "SuperH4_tc.ldefs").write_text(LDEFS, encoding="utf-8")
+    # CRLF on every machine: the oracle stamp hashes these files' bytes, and the existing (Windows) installs have CRLF.
+    # A Linux server that wrote LF made each of its harnesses look stale at home (2026-12-28).
+    for name, text in (("SuperH4_tc.sinc", sinc), ("SuperH4_tc_le.slaspec", SLASPEC), ("SuperH4_tc.ldefs", LDEFS)):
+        (lang / name).write_text(text, encoding="utf-8", newline="\r\n")
     sleigh = home / "support" / ("sleigh.bat" if sys.platform == "win32" else "sleigh")
     code = run_sleigh(sleigh, lang / "SuperH4_tc_le.slaspec")
     if code != 0 or not (lang / "SuperH4_tc_le.sla").exists():

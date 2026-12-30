@@ -31,6 +31,7 @@
 #include "sat_cpu.h"
 #include "save_state.h"
 #include "sat_net.h"
+#include "sat_stack_clean.h"
 
 enum { CTXS = 64, BUFS = 256, R_PR = 16, R_MACH = 17, R_MACL = 18, NREG = 19, SPECIAL_R4 = 19 };
 typedef struct SjFrame {
@@ -257,6 +258,7 @@ static void ctx_switch(Ctx *to)
 static VOID CALLBACK task_proc(PVOID p)
 {
     Ctx *x = (Ctx *)p;
+    sat_stack_clean(1);
     for (int n = 0;; n++) {
         if (n == 1) port_log("task: the context started at %08x returned; it starts over (its pr is its entry)\n", x->entry);
         sat_call(x->sp0, x->entry, x->a0, 0, 0, 0);
@@ -279,6 +281,7 @@ u32 sat_task_run(const SatFn *f, u32 top, const TcArgs *a)
     }
     x->top = &fr;
     if (setjmp(fr.jb)) { /* resumed by a longjmp: the frames above are gone; run the function again from its start */
+        sat_stack_clean(0);
         c = cpu_now();
         x = ctx_cur();
         x->top = p;

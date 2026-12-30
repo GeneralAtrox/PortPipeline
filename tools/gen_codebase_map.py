@@ -163,7 +163,7 @@ def generate():
     lines = [
         "# Codebase map", "",
         "Start with the entry files below. Parentheses give file length in lines. Section counts include unlisted files.",
-        "Use these commands to search the tracked first-party sources, including files omitted here.", "",
+        "",
         "```text",
         "py -3.12 tools/gen_codebase_map.py --find audio_out_steer",
         "py -3.12 tools/gen_codebase_map.py --list port/base",
@@ -190,7 +190,7 @@ def generate():
                 if path in selected:
                     rows.append(describe(path, source, short=True))
         count = f"{total} file" + ("s" if total != 1 else "")
-        lines.extend(["", f"## {section or 'Pipeline commands'} ({count})", "",
+        lines.extend(["", f"## {section or 'Pipeline commands'} ({count})",
                       f"<!-- {digest.hexdigest()[:16]} -->", *rows])
     return "\n".join(lines) + "\n"
 

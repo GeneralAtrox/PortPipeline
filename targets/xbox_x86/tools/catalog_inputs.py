@@ -19,6 +19,7 @@ import sys
 
 sys.path.insert(0, str(pathlib.Path(__file__).resolve().parents[1] / "translator"))
 sys.path.insert(0, str(pathlib.Path(__file__).resolve().parent))
+sys.path.insert(0, str(pathlib.Path(__file__).resolve().parents[2] / "x86_core" / "tools"))
 from xbx86 import mapfile, xbe  # noqa: E402
 import census_starts  # noqa: E402
 import kit_catalog  # noqa: E402

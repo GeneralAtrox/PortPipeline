@@ -6,13 +6,13 @@
  * frame is written as a pack again (a round trip). Built and run by targets/xbox_x86/port/tools/xbp_gpu_oracle.py.
  *
  * Nearest existing: port/pvr/pvr_gpu_replay.c - draws the Dreamcast's TA lists through the PowerVR renderer, not D3D8 calls. */
+#include "xbp_d3d.h"
 #ifdef XBP_GPU_REPLAY
 #include <windows.h>
 #include <ctype.h>
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
-#include "xbp_d3d.h"
 #include "xbp_display.h"
 #include "frame_capture.h"
 #include "base.h"
@@ -21,7 +21,8 @@
 int xbp_replay_device(int warp);
 
 /* gpu_pack_v1 snapshots are also read by xbp_gpu_ref.py. */
-_Static_assert(sizeof(XbpD3d) == 8748u && offsetof(XbpD3d, presentation_interval) == 8720u &&
+_Static_assert(sizeof(XbpD3d) == 8916u && offsetof(XbpD3d, point) == 8884u &&
+               offsetof(XbpD3d, scissor_count) == 8748u && offsetof(XbpD3d, presentation_interval) == 8720u &&
                 offsetof(XbpD3d, color_vertex) == 8704u &&
                offsetof(XbpD3d, switched) == 8656u && offsetof(XbpD3d, lighting) == 2824u &&
                offsetof(XbpD3d, material) == 1912u && offsetof(XbpD3d, ps_const) == 1876u &&
@@ -36,7 +37,7 @@ static u8 *read_file(const char *dir, const char *leaf, size_t *n)
     u8 *data = NULL;
     long len;
     sprintf_s(path, sizeof path, "%s\\%s", dir, leaf);
-    if (!(f = port_fopen(path, "rb"))) return NULL;
+    if ((f = port_fopen(path, "rb")) == NULL) return NULL;
     if (!fseek(f, 0, SEEK_END) && (len = ftell(f)) >= 0 && !fseek(f, 0, SEEK_SET) && (data = (u8 *)malloc((size_t)len + 1u)) != NULL) {
         *n = fread(data, 1, (size_t)len, f);
         data[*n] = 0;
@@ -68,12 +69,12 @@ static int load_blobs(const char *dir, const char *m)
         size_t n = 0;
         u8 *data, *ram;
         u32 a, len;
-        if (!(end = strchr(at, '}')) || !field(at, end, "\"name\"", name, sizeof name) || !field(at, end, "\"addr\"", addr, sizeof addr) ||
+        if ((end = strchr(at, '}')) == NULL || !field(at, end, "\"name\"", name, sizeof name) || !field(at, end, "\"addr\"", addr, sizeof addr) ||
             !field(at, end, "\"size\"", size, sizeof size) || !field(at, end, "\"sha256\"", sha, sizeof sha) || strncmp(name, "mem/", 4) ||
             strstr(name, "..") || strchr(name, ':') || strchr(name, '\\'))
             return 0;
         a = (u32)strtoul(addr, NULL, 16), len = (u32)strtoul(size, NULL, 10);
-        if (!(data = read_file(dir, name, &n))) return 0;
+        if ((data = read_file(dir, name, &n)) == NULL) return 0;
         ram = n == len && a < XBP_RAM_SIZE && len <= XBP_RAM_SIZE - a ? xbp_ram(XBP_KSEG | a, len) : NULL;
         if (ram) memcpy(ram, data, len);
         free(data);
@@ -97,7 +98,8 @@ static int take(Cur *c, void *out, size_t n)
 
 static int restore(Cur *c, const u32 *h)
 {
-    if (h[6] && h[6] != sizeof g_xd && h[6] != offsetof(XbpD3d, presentation_interval) &&
+    if (h[6] && h[6] != sizeof g_xd && h[6] != offsetof(XbpD3d, point) &&
+        h[6] != offsetof(XbpD3d, scissor_count) && h[6] != offsetof(XbpD3d, presentation_interval) &&
         h[6] != offsetof(XbpD3d, color_vertex) &&
         h[6] != offsetof(XbpD3d, switched) && h[6] != offsetof(XbpD3d, lighting) &&
         h[6] != offsetof(XbpD3d, ambient_guest) && h[6] != offsetof(XbpD3d, material) && h[6] != offsetof(XbpD3d, ps_const) && h[6] != offsetof(XbpD3d, tss_guest) &&
@@ -113,7 +115,7 @@ static int restore(Cur *c, const u32 *h)
     if (h[7] == ~0u) return 1;
     if (h[7] > VSH_MAX || !take(c, g_xbp_vc, sizeof g_xbp_vc)) return 0;
     for (u32 i = 0; i < h[7]; i++)
-        if (!(g_xbp_vsh[i] = (XbpVsh *)malloc(sizeof(XbpVsh))) || !take(c, g_xbp_vsh[i], sizeof(XbpVsh))) return 0;
+        if ((g_xbp_vsh[i] = (XbpVsh *)malloc(sizeof(XbpVsh))) == NULL || !take(c, g_xbp_vsh[i], sizeof(XbpVsh))) return 0;
     g_xbp_nvsh = h[7];
     return 1;
 }
@@ -132,7 +134,7 @@ static int calls(Cur *c, u32 count)
             u32 pa[2];
             u8 *ram;
             if (!take(c, pa, 8) || pa[0] >= XBP_RAM_SIZE || pa[1] > XBP_RAM_SIZE - pa[0] || (size_t)(c->end - c->p) < pa[1]) return 0;
-            if (!(ram = xbp_ram(XBP_KSEG | pa[0], pa[1])) || !take(c, ram, pa[1])) return 0;
+            if ((ram = xbp_ram(XBP_KSEG | pa[0], pa[1])) == NULL || !take(c, ram, pa[1])) return 0;
         }
         /* The capture already contains the bytes read by later calls. Reissuing
          * these output-only queries can overwrite unrelated guest stack data. */
@@ -160,7 +162,7 @@ static int write_summary(const char *out, double ms)
     if (!s || !n || s[n - 1u] != '}') return free(s), 0;
     s[n - 1u] = 0;
     sprintf_s(path, sizeof path, "%s\\summary.json", out);
-    if (!(f = port_fopen(path, "wb"))) return free(s), 0;
+    if ((f = port_fopen(path, "wb")) == NULL) return free(s), 0;
     ok = fprintf(f, "%s,\n  \"render_ms\": %.3f\n}\n", (const char *)s, ms) > 0;
     free(s);
     return (fclose(f) == 0) & ok;
@@ -177,7 +179,7 @@ static int replay(const char *pack, const char *out, int warp)
     int ok = 0;
     if (!xbp_mem_init() || !m || !strstr((char *)m, "\"gpu_pack_v1\"") || !strstr((char *)m, "\"xbox\"") ||
         !field((char *)m, (char *)m + mn, "\"stream\"", stream, sizeof stream) || strchr(stream, '/') || strchr(stream, '\\') ||
-        !(s = read_file(pack, stream, &sn)) || !load_blobs(pack, (char *)m))
+        (s = read_file(pack, stream, &sn)) == NULL || !load_blobs(pack, (char *)m))
         goto done;
     c.p = s, c.end = s + sn;
     if (!take(&c, h, sizeof h) || h[0] != 0x50474258u || h[1] != 0x00003155u || h[2] != 1u || !restore(&c, h)) goto done;

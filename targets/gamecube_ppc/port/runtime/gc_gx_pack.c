@@ -149,8 +149,8 @@ void gx_pack_start(void)
     if (!s_frame || gc_gx_frames() != s_frame - 1u) return;
     sprintf_s(mem, sizeof mem, "%s/mem", s_dir);
     s_pages = VirtualAlloc(NULL, GC_MEM1_SIZE, MEM_RESERVE | MEM_COMMIT, PAGE_READWRITE);
-    if (!scene_make_dir(mem) || !s_pages || !(s_stream = open_pack("stream.bin")) ||
-        !(s_manifest = open_pack("manifest.json.tmp"))) {
+    if (!scene_make_dir(mem) || !s_pages || (s_stream = open_pack("stream.bin")) == NULL ||
+        (s_manifest = open_pack("manifest.json.tmp")) == NULL) {
         end(s_frame);
         return;
     }

@@ -31,6 +31,7 @@
 #include "sat_cpu.h"
 #include "sat_sys.h"
 #include "sat_vdp.h"
+#include "sat_wram.h"
 #include "session.h"
 
 enum { CK_BLANK = 1, CK_VBOUT = 5, CK_TIMER0 = 6 };
@@ -133,7 +134,7 @@ void sat_blank_poll(long long now, u32 polls)
     u32 want = 0;
     int counted;
     if (!g_pending) return;
-    if (!port_extra_drawing()) g_polls++;
+    g_polls++;
     counted = session_clock_replay(CK_VBOUT);
     if (counted ? !session_clock_peek(CK_VBOUT, 0, 0, &want) || g_polls < want : now < g_at) return;
     if (sat_sys_clock_kept(CK_VBOUT)) session_clock(CK_VBOUT, g_polls, 0);
@@ -218,6 +219,7 @@ SatTimeTrace sat_tt; /* sat_call.c counts the polls and spins */
 void sat_time_trace_option(const char *v)
 {
     sat_tt.on = v && (!strcmp(v, "on") || !strncmp(v, "calls:", 6));
+    if (sat_tt.on) sat_rd_mask = 0; /* every read in the ring: the trace names the last one */
     sat_tt.calls_vb = v && !strncmp(v, "calls:", 6) ? (u32)strtoul(v + 6, NULL, 10) : 0u;
 }
 /* the master's running function (0) and its caller (1): where the clock's safe point that brought a blank was */

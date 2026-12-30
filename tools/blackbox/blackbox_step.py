@@ -10,9 +10,13 @@ from contextlib import nullcontext
 import os
 import struct
 import subprocess
+import sys
 import threading
 import time
 from pathlib import Path
+
+sys.path.append(str(Path(__file__).resolve().parents[1]))
+import own_stop  # noqa: E402
 
 HOST_BITS = dict(C=0x1, B=0x2, A=0x4, START=0x8, UP=0x10, DOWN=0x20, LEFT=0x40, RIGHT=0x80,
                  Z=0x100, Y=0x200, X=0x400, LB=0x10000, RB=0x20000, L3=0x40000, R3=0x80000,
@@ -156,8 +160,7 @@ class StepGame:
 
     def _kill(self):
         if self.proc and self.proc.poll() is None:
-            subprocess.run(['taskkill', '/PID', str(self.proc.pid), '/T', '/F'], capture_output=True,
-                           creationflags=NO_WINDOW)
+            own_stop.tree(self.proc.pid)
 
     def _read(self, size):
         data = bytearray()

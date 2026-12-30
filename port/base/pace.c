@@ -2,9 +2,8 @@
  * Saturn kit keeps its own grid of deadlines (saturn/sat_sys.c: a late blank keeps the grid) and waits in pace_wait_us.
  *
  * Sleep(1) wakes on the system timer's tick (15.6 ms unless something raised its resolution), so a vertical blank would
- * come 0 to 16 ms late. A game that times its step from a timer then moves unevenly from tick to tick (a judder that
- * in-between frames show). A high-resolution waitable timer wakes within about half a millisecond, and the rest spins.
- * With in-between frames it naps 1 ms at most, so they are still tried through the wait.
+ * come 0 to 16 ms late. A high-resolution waitable timer wakes within about
+ * half a millisecond, and the rest spins.
  *
  * Game speed (speed.c port_game_speed): both waits are on the game's clock, in microseconds at N % of the real one's pace
  * (port_speed_clock keeps the remainder). At 100 %, never moved off it, that clock is host_ticks itself and a wait is the
@@ -25,7 +24,7 @@
 #define NAP_MAX_US 1000u
 #define SPIN_US 500u
 /* About us on the real clock on a high-resolution timer, the calling thread's own (the tick's thread and the
- * present thread, runtime/frame_thread.c, each have one); before Windows 10 1803, Sleep(1). */
+ * present thread each have one); before Windows 10 1803, Sleep(1). */
 void pace_sleep_us(u64 us)
 {
     static __declspec(thread) HANDLE timer;

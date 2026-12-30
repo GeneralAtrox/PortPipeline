@@ -87,7 +87,7 @@ static void constants_from_device(void)
             unsigned long long use = t_cuse[p];   /* XB_CONST_USE: the groups of four the draw's shaders read, every one outside a draw (xb_d3d_cuse.h) */
             unsigned long grp;
             dirty[p] = const_dirty_on() && have_raw && !s_snap_mask && t_epoch[p] == xb_gpu_const_epoch((int)p);
-            while (_BitScanForward64(&grp, use)) {
+            while (xb_next_group(&grp, use)) {
                 use &= use - 1u, k = 4u * grp;
                 if (have_raw) {   /* four registers at one compare, most of them unchanged; in a recorded copy's draws too */
                     const __m128i *s4 = (const __m128i *)(src + 16u * k), *r4 = (const __m128i *)&raw[p][16u * k];
@@ -127,7 +127,7 @@ static void constants_from_device(void)
                     u64 bits;
                     unsigned long bit;
                     memcpy(&bits, s_snap_mask + p * 32u + block * 8u, 8);
-                    while (_BitScanForward64(&bit, bits)) {   /* a run of set registers the draw reads at one call */
+                    while (xb_next_group(&bit, bits)) {   /* a run of set registers the draw reads at one call */
                         unsigned end = bit;
                         k = block * 64u + bit;
                         while (end < 64u && (bits >> end & 1u) && cuse_reads(p, block * 64u + end)) end++;

@@ -8,10 +8,16 @@
 #include <string.h>
 #include <stdlib.h>
 #include "gc.h"
+#include "gc_wgp.h"
 
-u8 gc_dirty_pages[GC_PAGES];
+u8 gc_dirty_pages[GC_PAGES], gc_traced_pages[GC_PAGES];
 static u8 s_pinned[GC_PAGES]; /* host code may still hold a pointer into it: changed whenever it is asked about */
 static u64 s_changed[GC_PAGES], s_now = 1;
+
+void gc_pages_trace(u32 first, u32 end)
+{
+    for (u32 p = first; p < end; p++) gc_traced_pages[p] = gc_efb_pages[p] || (gc_mem_watch_word != 1u && p == gc_mem_watch_word >> GC_PAGE_BITS);
+}
 
 void gc_pages_mark(u32 offset, u32 n)
 {

@@ -11,6 +11,7 @@
 #include "xbp_d3d.h"
 #include "xbp_late.h"
 #include "frame_capture.h"
+#include "frame_diag.h"
 #include "console.h"
 #include "region_guard.h"
 #include "scene_json.h"
@@ -19,14 +20,15 @@
 #include "port_addon.h"
 #include "native_game.h"
 
-const PortConsole port_console = {"xbox", "Xbox", xbp_game_name, "xbox kit 0", 640u, 480u, 60u,
+#include "xbp_native_c.h"
+#include "xbp_rate.h"
+const PortConsole port_console = {"xbox", "Xbox", xbp_game_name, "xbox kit 0" XBP_COUNTS, 640u, 480u, 60u,
                                   PORT_CONSOLE_FCAP | PORT_CONSOLE_SPEED | PORT_CONSOLE_STATE_REPLAY | PORT_CONSOLE_FPSCAP, 2u,
-                                  "the kit has no fixed-clock replay yet"};
+                                  "the kit has no fixed-clock replay yet", XBP_DIGEST, xbp_sim_rates};
 /* port_console_options: the generated tables.c defines it for a title with a tick_rate setting (xbp_rate.h); else the
  * base's empty table stands in (game_options.c). */
 
 u32 port_vblank_count(void) { return xbp_frame_number(); }
-int port_extra_drawing(void) { return 0; }
 
 /* guest RAM is little-endian, as the host: handed over in place */
 const u8 *console_guest_ptr(u32 addr, u32 size) { return size ? xbp_ram(addr, size) : NULL; }
@@ -113,6 +115,7 @@ int console_poke(u32 addr, u8 value)
 {
     u8 *p = xbp_ram(addr, 1);
     if (!p) return 0;
+    xbp_dirty(p, 1);
     *p = value;
     return 1;
 }
@@ -183,13 +186,14 @@ int console_present_option(const char *arg, const char *value)
 {
     return fcap_option(arg, value);
 }
-void console_present_over(void *back_buffer) { (void)back_buffer; }
+void console_present_over(void *back_buffer)
+{
+    (void)back_buffer;
+}
 void console_present_release(void) {}
 /* A play run's frame follows the window (Fit) while Hor+ widescreen (xbp_display.c, on by default) is on: the scene
  * widens and 4:3 UI stays centred. Checks stay 4:3 (present_aspect.c: headless or fixed clock); a chosen shape wins. */
 int console_widens(void) { return port_addon_enabled("xbox_widescreen"); }
-void extra_set_interp(int on) { (void)on; }
-int extra_interp(void) { return 0; }
 /* Display > Frame-rate cap: the base's presenter holds it (--fps, the launcher passes 144; none chosen: 144); 0 uncapped.
  * A waiting Swap shows its picture again at this rate while F7 has the title on its original tick rate (xbp_rate_toggle.h). */
 void cpu_present_set_fps(unsigned fps);

@@ -214,6 +214,31 @@ int gc_verify_dols(const char *detected)
     return verify_dol(gc_dol_offset, gc_dol_size, gc_dol_hash, detected);
 }
 
+/* Translated frames can keep spills in host locals. Give untouched guest words
+ * nonzero, pointer-shaped residue instead of making a missing output look like
+ * ID zero. Only seed the linker's initial stack, before any guest code runs.
+ * OSCreateThread stacks are guest-owned and may already contain live data. */
+static void init_boot_stack(const u8 *dol, u32 top, u32 bi2)
+{
+    u32 lo = 0x80003100u, arena = rd32(0x80000030u);
+    /* ArenaLo zero selects the linker's layout (arena above stack). BI2
+     * immediately precedes the FST. Reject an inconsistent stack outright. */
+    if (top <= lo || (top & 3u) || top > bi2 || bi2 > 0x80000000u + GC_MEM1_SIZE ||
+        (arena && top > arena)) return;
+    for (u32 k = 0; k < 19; k++) {
+        /* 7 text, 11 data, then the BSS pair. Resolve MEM1 aliases as load() does. */
+        u32 addr = be32(dol + (k == 18 ? 0xD8 : 0x48 + 4 * k));
+        u32 size = be32(dol + (k == 18 ? 0xDC : 0x90 + 4 * k));
+        if (!size) continue;
+        const u8 *p = gc_ram_read(addr, size);
+        if (!p) return;
+        u32 end = 0x80000000u + (u32)(p - gc_mem1) + size;
+        if (end > lo) lo = end;
+    }
+    if (top - 0x10000u > lo) lo = top - 0x10000u;
+    for (u32 a = (lo + 3u) & ~3u; a < top; a += 4u) gc_put32(a, 0x80000001u);
+}
+
 int gc_dvd_boot(void)
 {
     u8 dol[0x100];
@@ -225,6 +250,7 @@ int gc_dvd_boot(void)
         u32 off = be32(dol + 4 * k), addr = be32(dol + 0x48 + 4 * k), size = be32(dol + 0x90 + 4 * k);
         if (size && gc_dol_size && (off > gc_dol_size || size > gc_dol_size - off)) return 0;
         if (size && !load(addr, (u64)dol_off + off, size)) return 0;
+        if (k < 7u) gc_perf_dol(k, addr, size);
     }
     if (be32(dol + 0xE0) != gc_entry) {
         port_log("boot: the disc's DOL enters at %08x, the build's at %08x: another build of the game\n", be32(dol + 0xE0), gc_entry);
@@ -236,6 +262,7 @@ int gc_dvd_boot(void)
     if (!load(fst_addr, fst_off, fst_size) || !load(bi2, 0x440u, 0x2000u)) return 0;
     fst_redirect(fst_addr, fst_size);
     gc_boot_block(fst_addr, fst_max, bi2, bi2);
+    init_boot_stack(dol, gc_stack_top, bi2);
     port_log("boot: %.6s, DOL at %08x enters %08x; FST %u bytes at %08x, bi2 at %08x\n", (const char *)s_header, dol_off, gc_entry,
              fst_size, fst_addr, bi2);
     return 1;

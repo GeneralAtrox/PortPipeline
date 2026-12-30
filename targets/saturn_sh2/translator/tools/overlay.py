@@ -101,7 +101,8 @@ def main():
                        help="mark calls in a static function catalogue without rediscovering shared overlay branches")
     ap.add_argument("--count-steps", action="store_true",
                     help="count the SH-2 instructions run, as the kit's interpreter does (tc_steps points, translate.py "
-                         "count_steps): for code the port ran interpreted before (overlays); not for judged C")
+                         "count_steps): for code the port ran interpreted before (overlays); not for judged C, nor for "
+                         "code it already runs translated, whose clock that changes")
     args = ap.parse_args()
     if args.static_call_sites and (not args.bodies or args.discover or args.pointers):
         ap.error("--static-call-sites requires a fixed --bodies catalogue")

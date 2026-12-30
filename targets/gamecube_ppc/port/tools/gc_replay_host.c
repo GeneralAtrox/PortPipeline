@@ -5,6 +5,7 @@
 #include <stdarg.h>
 #include <stdlib.h>
 #include "gc_gx_fcap.h"
+#include "gc_gx_display.h"
 #include "scene_host.h"
 #include "gx_blit_vs.h"
 #include "gx_blit_ps.h"
@@ -30,6 +31,7 @@ u8 *gc_ram(u32 a, u32 n)
 /* A pack's blobs, and the display checks, write through kept pointers: no range ever counts as unchanged */
 const u8 *gc_ram_read(u32 a, u32 n) { return gc_ram(a, n); }
 u64 gc_pages_stamp(u32 offset, u32 n) { static u64 now; (void)offset; (void)n; return ++now; }
+void gc_pages_trace(u32 first, u32 end) { (void)first; (void)end; }
 int gc_pages_check(void) { return 0; }
 
 void port_log(const char *fmt, ...)
@@ -44,6 +46,12 @@ const char *port_log_path(void) { return ""; }
 void gfx_lock(void) {}
 void gfx_unlock(void) {}
 void gfx_resolve(void) {}
+/* Standalone replay owns a fixed, windowless target. */
+int g_wide_check;
+void gc_wide_check(const GxVtx *v, u32 n, u32 vat) { (void)v; (void)n; (void)vat; }
+int host_fixed_clock(void) { return 1; }
+int console_widens(void) { return 0; }
+int gfx_resize(unsigned w, unsigned h) { return w == g_gfx.out_w && h == g_gfx.out_h; }
 int gfx_window_pending(void) { return 0; }
 int gfx_open_window(void) { return 0; }
 void present_show(void) {}

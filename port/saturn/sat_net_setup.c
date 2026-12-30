@@ -8,6 +8,7 @@
 #define SAT_NET_INTERNAL
 #include "sat.h"
 #include "sat_sys.h"
+#include "sat_rate.h"
 #include "sat_cd.h"
 #include "sat_part.h"
 #include "sat_game.h"
@@ -83,46 +84,32 @@ void sat_net_plant(u32 f) /* --net-test-desync: this side only */
 void sat_net_pace(void) /* the host: the game's own rate on the real clock (the --det timeline has none) */
 {
     LARGE_INTEGER c, fq;
+    static unsigned phase;
     LONGLONG t, per;
     QueryPerformanceCounter(&c), QueryPerformanceFrequency(&fq);
-    t = c.QuadPart, per = fq.QuadPart / (LONGLONG)SAT_FRAME_HZ;
-    if (!g_deadline || t > g_deadline + 6 * per) g_deadline = t; /* far behind: start again from now */
+    t = c.QuadPart, per = fq.QuadPart / sat_sys_hz();
+    if (!g_deadline || t > g_deadline + 6 * per) g_deadline = t, phase = 0; /* far behind: start again from now */
     sat_net_idle(g_deadline);
-    g_deadline += per;
+    g_deadline += sat_rate_step(fq.QuadPart, sat_sys_hz(), &phase);
 }
 
-/* Online play waits on the --det timeline, outside sat_spin, so the in-between frames (sat_inb.c) that come due are drawn
- * here as sat_spin's wait does on the real clock: until `until` (the host's pace), or with until 0 one slice of a wait for
- * the other copy (the window's events, then up to 2 ms or until a frame is due, and that frame). The waiting is not the
- * game's work (sat_perf.c); a frame drawn keeps its own time. */
+/* Wait for the host deadline or service the window and one network wait. */
 void sat_net_idle(LONGLONG until)
 {
     LARGE_INTEGER c, fq;
-    LONGLONG due;
     QueryPerformanceFrequency(&fq);
     if (!until) {
-        u32 wait = 2;
         sat_perf_wait_begin();
         if (!sat_video_headless()) gfx_pump();
-        QueryPerformanceCounter(&c);
-        if ((due = sat_inb_due()) != 0) wait = c.QuadPart >= due ? 0u : (u32)((due - c.QuadPart) * 1000 / fq.QuadPart);
-        if (wait) np_wait(S.s, wait < 2u ? wait : 2u);
+        np_wait(S.s, 2u);
         sat_perf_wait_end();
-        QueryPerformanceCounter(&c);
-        sat_inb_poll(c.QuadPart, sat_net_next());
         return;
     }
     for (;;) {
-        LONGLONG to = until;
         QueryPerformanceCounter(&c);
-        if ((due = sat_inb_due()) != 0 && c.QuadPart >= due) { /* drawn, or skipped when there is no time: either moves on */
-            sat_inb_poll(c.QuadPart, until);
-            continue;
-        }
         if (c.QuadPart >= until) return;
-        if (due && due < to) to = due;
         sat_perf_wait_begin();
-        pace_wait_us((u64)((to - c.QuadPart) * 1000000 / fq.QuadPart));
+        pace_wait_us((u64)((until - c.QuadPart) * 1000000 / fq.QuadPart));
         sat_perf_wait_end();
     }
 }

@@ -76,7 +76,29 @@ static float target_clamp_mode(void)
     return f == 0 || f == 1 || f == 2 ? 1.0f : f == 4 || f == 5 ? 3.0f : 0.0f;
 }
 void xb_gpu_bind_depth(XbHostTex *t) { s_depth = t; }
-void xb_gpu_bind_texture(unsigned i, XbHostTex *t, u32 guest) { s_tex[i] = t; s_tex_guest[i] = guest; }
+/* The submission path has just resolved this slot, including a possible reuse of a
+ * texture header with a new view. Track decoded inputs even on texture memo hits. */
+static u32 s_dirty_tex, s_dirty_sampler, s_dirty_kit, s_stacked;
+static ID3D11ShaderResourceView *s_view_seen[XB_TEX_SLOTS];
+static u32 s_fetch_seen[XB_TEX_SLOTS][3], s_channels[XB_TEX_SLOTS];
+void xb_gpu_bind_texture(unsigned i, XbHostTex *t, u32 guest)
+{
+    u32 bit = 1u << i;
+    u32 channels = t ? (xb_tex_gamma[i] & 15u) | ((xb_tex_bias[i] & 15u) << 4) : 0;
+    ID3D11ShaderResourceView *view = t ? t->srv : NULL;
+    if (s_view_seen[i] != view || s_tex[i] != t || (t && t->stack) || (s_stacked & bit)) {
+        s_dirty_tex |= bit, s_view_seen[i] = view;
+        if (t && t->stack) s_stacked |= bit;
+        else s_stacked &= ~bit;
+    }
+    if ((s_tex[i] == NULL) != (t == NULL) || (t && memcmp(s_fetch_seen[i], xb_slot_fetch_w05[i], sizeof s_fetch_seen[i]))) {
+        memcpy(s_fetch_seen[i], xb_slot_fetch_w05[i], sizeof s_fetch_seen[i]);
+        s_dirty_sampler |= bit;
+    }
+    if (channels != s_channels[i]) s_channels[i] = channels, s_dirty_kit |= bit;
+    s_tex[i] = t;
+    s_tex_guest[i] = guest;
+}
 
 /* rr[2i] = red base, red delta, green base, green delta of entry i; rr[2i + 1] = blue base, blue delta (10-bit, as floats) */
 void xb_gpu_gamma_ramp(const u32 *pairs)

@@ -120,7 +120,7 @@ static int nbg_dot(Band *b, const Nbg *g, u32 px, u32 py, u32 *rgb, u32 *sf)
     }
     switch (g->cc) {
     case 0: if (dot == 0 && !g->tpon) return 0; idx = ((pal & 0x7fu) << 4) | dot; break;
-    case 1: if (dot == 0 && !g->tpon) return 0; idx = ((pal & 0x70u) << 4) | dot; if (g == &g_n[1]) b->hist[(idx + (u32)g->craoff) & 0x7ffu]++; break;
+    case 1: if (dot == 0 && !g->tpon) return 0; idx = ((pal & 0x70u) << 4) | dot; if (g == g_hist_of) b->hist[(idx + (u32)g->craoff) & 0x7ffu]++; break;
     case 2: if ((dot & 0x7ffu) == 0 && !g->tpon) return 0; idx = dot & 0x7ffu; break;
     case 3: if (!(dot & 0x8000u) && !g->tpon) return 0; *rgb = sat_rgb555(dot); *sf = chsf | (dot >> 12 & 8u); return 1;
     default: if (!(dot & 0x80000000u) && !g->tpon) return 0; *rgb = ((dot & 0xffu) << 16) | (dot & 0xff00u) | ((dot >> 16) & 0xffu); *sf = chsf | (dot >> 28 & 8u); return 1;

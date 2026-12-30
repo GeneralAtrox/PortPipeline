@@ -33,6 +33,7 @@ void port_log(const char *fmt, ...);
 void port_log_early(const char *fmt, ...); /* port_log, and again at the top of every log opened later: for lines
                                               written before the game's log is open (settings.txt's) */
 void port_log_flush(void);
+u64 port_log_offset(void);
 const char *port_log_path(void); /* the log file, "" if none */
 void port_exit(const char *why, int code); /* the console's (it stops its own threads), calls base_exit_report first */
 
@@ -51,7 +52,7 @@ u32 host_fast_until(void);
 void host_fast_begin(void); /* frames the player does not see run on the virtual clock, without waiting ... */
 void host_fast_end(void);   /* ... then real time again from the time reached (both nothing under --fixed-clock) */
 /* A console's pacing loop (its wait for the next tick) moves the virtual clock through these. */
-u64 *host_virt_ptr(void);        /* the virtual time (port_extra_state saves it around an in-between frame) */
+u64 *host_virt_ptr(void);
 void host_virt_to_tick(void);    /* --fixed-clock: to the next tick boundary */
 void host_virt_restore(u64 virt); /* --fixed-clock: back to a checkpoint's time (base/qa_step.c) */
 void host_tick_real(void);       /* real time: the tick boundary just reached is now */
@@ -127,7 +128,7 @@ int port_pads_max(void);
  * port_pad_player then (a device is a player from its first use, a script's players from the start); returned and kept
  * for those slots until the next claim that asks about them. claimed: 1 for a slot so held. read: each tick after the
  * game's pad read, 1 and a claimed seat's pad; 0 and nothing held for a computer's slot or a pad unplugged since. All
- * from the frame's host_pads_read, so a replay gets its recording's seats; not inside an in-between frame. */
+ * from the frame's host_pads_read, so a replay gets its recording's seats. */
 #define PORT_SEAT_TRIGGER_DOWN 128u /* a trigger is down as a button from half its travel (as sdk/maple_pad.c's ports) */
 typedef struct PortSeat {
     HostPad pad;       /* the frame's pad: the buttons, the stick and the analog triggers */
@@ -224,7 +225,7 @@ void port_twin_apply(HostPad pad[HOST_PADS]); /* input_binds_apply only */
 int port_twin_option(const char *arg, const char *value); /* --twin-stick on|off; 0 if not ours */
 /* pad_virtual.c: --virtual-pad NAME, a test driver's SDL virtual gamepad pressed through shared memory (tests only). */
 int pad_virtual_option(const char *arg, const char *value); /* 0 if not ours */
-void pad_virtual_tick(void); /* host_pads_read only, in a live run */
+void pad_virtual_tick(void); /* poll worker, once per virtual pad request */
 int port_twin_available(void);  /* the game names a fight (the menu entry) */
 int port_twin_get(void);        /* the setting, for the menu */
 void port_twin_set(int on);
@@ -284,12 +285,11 @@ const char *port_settings_file(void);
 const char *port_settings_legacy(void);
 /* session.c: a value a game reads at a fixed point of play that changes how it plays (co-op on or off, the right
  * stick's mode, read as a level begins): the recording keeps it there, and a replay gets the recorded value at the
- * same point (live, for a recording made before the game read it). name: up to 23 characters. Inside an in-between
- * frame nothing is kept: read it from the tick. */
+ * same point (live, for a recording made before the game read it). name: up to 23 characters. */
 int port_play_option(const char *name, int live);
 void host_pad_rumble(u32 player, u32 strength, u32 ms); /* player 0..7's motors, 0..65535 for ms; 0 stops */
-/* host_menu.cpp: Display > Full screen and Display > Frame-rate counter, for a game whose own options screen shows them
- * (a native game's): the same as choosing the menu entry, kept the same way. */
+/* host_menu_extra.cpp: fullscreen follows the menu setting. The global Phangrade FPS counter
+ * defaults on (PHANGRADE_FPS_COUNTER, then --fps-counter). Its setter affects this process only. */
 int port_fullscreen(void);
 void port_set_fullscreen(int on);
 int port_fps_counter(void);

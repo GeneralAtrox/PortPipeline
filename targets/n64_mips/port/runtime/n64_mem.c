@@ -1,3 +1,4 @@
+#include "save_trace.h"
 #include "n64.h"
 #include "cart.h"
 #include "region_guard.h"
@@ -116,6 +117,7 @@ static u8 *slow(Cpu *c,u32 *a,u32 n,int store) {
     *a=tc_translate(c,*a,store);
     if (c->fault) return NULL;
     if (cart_storage==SRAM_BYTES && *a>=0x08000000 && *a-0x08000000<=SRAM_BYTES-n) {
+        if (store) SAVE_TRACE("n64", "write", "sram", 4, *a, *a-0x08000000, n, "\"guest_pc\":%u", c->pc);
         if (store) m.dirty|=4;
         return m.storage+(*a-0x08000000);
     }

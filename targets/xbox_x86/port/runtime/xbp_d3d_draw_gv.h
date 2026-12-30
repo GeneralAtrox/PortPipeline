@@ -23,7 +23,7 @@ static void fvf_input(XbpVsh *d, u32 k, u32 offset, u32 type, u32 *end)
 }
 
 /* 1 when the GPU drew it; 0 with g_xbp_vertex_path set: the CPU path */
-static int draw_gv(u32 prim, const u8 *src, u32 nsrc, const Layout *l, const u16 *idx, u32 count)
+static int draw_gv(XbpIndices ix, const u8 *src, const Layout *l)
 {
     static XbpVsh d;
     u32 end = 0, off = l->tex;
@@ -44,5 +44,5 @@ static int draw_gv(u32 prim, const u8 *src, u32 nsrc, const Layout *l, const u16
     if (end > l->stride) return g_xbp_vertex_path = VP_UNSUPPORTED, 0;
     s_ref_layout = l;
     xbp_d3d_wvp(s_ref_wvp);
-    return xbp_gv_fvf(&d, prim, src, nsrc, l->stride, idx, count, fvf_reference);
+    return xbp_gv_fvf(&d, ix, src, l->stride, fvf_reference);
 }

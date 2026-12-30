@@ -49,16 +49,6 @@ void *xbp_gv_vs(void *shader, int *pending)
     return e->vs;
 }
 
-static int gv_buffer(UINT bytes, UINT bind, UINT misc, ID3D11Buffer **b)
-{
-    D3D11_BUFFER_DESC d = {0};
-    d.ByteWidth = bytes, d.Usage = D3D11_USAGE_DYNAMIC, d.BindFlags = bind, d.CPUAccessFlags = D3D11_CPU_ACCESS_WRITE, d.MiscFlags = misc;
-    u64 xt = xl_begin();
-    HRESULT hr = ID3D11Device_CreateBuffer(g_gfx.dev, &d, NULL, b);
-    xl_end(XL_BUFFER, xt);
-    return SUCCEEDED(hr);
-}
-
 #include "xbp_d3d_gv_ring.h"
 
 static int gv_table(void)
@@ -141,83 +131,6 @@ int xbp_gv_ready(void)
     return s_gv_state = 1;
 }
 
-/* The draw's raw vertices (each stream's span once, or the gathered vertices), its indices less lo, record, constants
- * (xbp_d3d_gv_ring.h) */
-static int gv_buffers(const u32 *idx, u32 ni, const XbpTexInfo *ti, u32 slots, int keep_uv, int wide, int pre, u32 *ibase)
-{
-    const XbpGvDraw *g = g_xbp_gv;
-    GvRecord *r = g->record;
-    const u8 *gb[16];
-    u32 gs[16], ge[16], gp[16], gn[16], ga[16], group[16], ng = 0, total = 0, n = g->gather ? g->gathered : g->span;
-    u32 tables = g->fixed ? (u32)(sizeof r->tex + r->flags[3] * sizeof r->light[0]) : 0;
-    u32 rest = ((tables + 15u) & ~15u) + (s_gv_raw_index ? (ni * 4u + 15u) & ~15u : 0);
-    u8 *p;
-    for (u32 k = 0; k < 16u; k++) {
-        u32 j = 0, end;
-        if (!(r->in[k][3] & 0x10000u)) continue;
-        while (j < ng && (gb[j] != g->base[k] || gs[j] != g->stride[k])) j++;
-        if (j == ng) gb[j] = g->base[k], gs[j] = g->stride[k], ge[j] = 0, ng++;
-        end = r->in[k][2] + xbp_vsh_type_bytes(r->in[k][3] & 255u);
-        ge[j] = end > ge[j] ? end : ge[j];
-        group[k] = j;
-    }
-    for (u32 j = 0; j < ng; j++) { /* gn: its bytes; ga: where its copy still is in the ring, or GV_COPY */
-        gp[j] = g->gather ? (ge[j] + 3u) & ~3u : gs[j];
-        gn[j] = g->gather ? gp[j] * n : (n - 1u) * gs[j] + ge[j];
-        ga[j] = g->gather ? GV_COPY : gv_keep_find(gb[j], gn[j]);
-        if (ga[j] == GV_COPY) total += (gn[j] + 15u) & ~15u;
-    }
-    if (!s_gv_raw_pos || s_gv_raw_pos + total + rest > GV_RAW) { /* this draw starts a lap: earlier copies are gone */
-        s_gv_raw_pos = 0, s_gv_lap++, total = 0;
-        for (u32 j = 0; j < ng; j++) ga[j] = GV_COPY, total += (gn[j] + 15u) & ~15u;
-        if (total + rest > GV_RAW) return 0;
-    }
-    if (total + rest) {
-        u32 at = 0;
-        if ((p = (u8 *)map(s_gv_raw, &s_gv_raw_pos, total + rest, GV_RAW)) == NULL) return 0;
-        p += s_gv_raw_pos;
-        for (u32 j = 0; j < ng; j++) {
-            if (ga[j] != GV_COPY) continue;
-            ga[j] = s_gv_raw_pos + at;
-            if (g->gather) gv_gather(p + at, gp[j], gb[j], gs[j], g->gather, n, ge[j]);
-            else memcpy(p + at, gb[j], gn[j]), gv_keep_put(gb[j], gn[j], ga[j]);
-            at += (gn[j] + 15u) & ~15u;
-        }
-        if (tables) {
-            memcpy(p + at, r->tex, sizeof r->tex), memcpy(p + at + sizeof r->tex, r->light, r->flags[3] * sizeof r->light[0]);
-            r->pad_head[0] = s_gv_raw_pos + at;
-            at += (tables + 15u) & ~15u;
-        }
-        if (s_gv_raw_index) gv_indices((u32 *)(p + at), idx, ni, g->lo), *ibase = (s_gv_raw_pos + at) / 4u;
-        ID3D11DeviceContext_Unmap(g_gfx.ctx, (ID3D11Resource *)s_gv_raw, 0);
-        s_gv_raw_pos += total + rest;
-    }
-    for (u32 k = 0; k < 16u; k++)
-        if (r->in[k][3] & 0x10000u) r->in[k][0] = ga[group[k]] + r->in[k][2], r->in[k][1] = gp[group[k]];
-    r->pad_head[1] = wide != 0;
-    if (wide) { /* xbp_d3d_scale.h widen_projection's terms, by its operations */
-        float ratio = view_ratio(), sx = ratio > 1 ? 1 / ratio : 1, sy = ratio < 1 ? ratio : 1, cx = 0, cy = 0, kx, ky;
-        if (pre && g_xd.vp[2] > 0 && g_xd.vp[3] > 0) {
-            cx = (2 * g_xd.vp[0] + g_xd.vp[2]) / (float)s_w - 1;
-            cy = 1 - (2 * g_xd.vp[1] + g_xd.vp[3]) / (float)s_h;
-        }
-        kx = cx * (1 - sx), ky = cy * (1 - sy);
-        memcpy(&r->pad_head[2], &sx, 4), memcpy(&r->pad_head[3], &sy, 4), memcpy(&r->pad_head[4], &kx, 4), memcpy(&r->pad_head[5], &ky, 4);
-    }
-    for (u32 i = 0; i < 4u; i++) {
-        int scale = i < slots && !keep_uv && ti[i].w;
-        r->uvdiv[i][0] = scale ? (f32x)ti[i].w : 0, r->uvdiv[i][1] = scale ? (f32x)ti[i].h : 0;
-    }
-    if (!s_gv_raw_index) {
-        if ((p = (u8 *)map(s_ib, &s_ipos, ni, RING_I)) == NULL) return 0;
-        *ibase = s_ipos;
-        gv_indices((u32 *)p + s_ipos, idx, ni, g->lo);
-        ID3D11DeviceContext_Unmap(g_gfx.ctx, (ID3D11Resource *)s_ib, 0);
-        s_ipos += ni;
-    }
-    return gv_constants(r, g->fixed);
-}
-
 /* After the pipeline's binds: the draw's vertex shader and index buffer, and for a GPU-vertex draw its ring, record
  * and constants */
 static void gv_bind(ID3D11DeviceContext *c)
@@ -231,8 +144,8 @@ static void gv_bind(ID3D11DeviceContext *c)
     if (!s_gv_bound) ID3D11DeviceContext_VSSetShaderResources(c, 8, 2, s_gv_srv), s_gv_bound = 1, s_gv_vc_bound = 0;
     UINT first = s_gv_rec_at / 16u, count = s_gv_rec_bytes / 16u;
     ID3D11DeviceContext1_VSSetConstantBuffers1(s_ctx1, 2, 1, &s_gv_cb, &first, &count);
-    if (!g->fixed && s_gv_vc_bound != s_gv_vc_at + 1u) {
-        UINT vfirst = s_gv_vc_at / 16u, vcount = GV_VC_SLOT / 16u;
+    if (g->vc_hi && s_gv_vc_bound != s_gv_vc_at + 1u) {
+        UINT vfirst = s_gv_vc_at / 16u, vcount = ((s_gv_vc_bytes + 255u) & ~255u) / 16u;
         ID3D11DeviceContext1_VSSetConstantBuffers1(s_ctx1, 3, 1, &s_gv_cb, &vfirst, &vcount);
         s_gv_vc_bound = s_gv_vc_at + 1u;
     }

@@ -25,8 +25,8 @@ static int number(const char **p, double *v)
     return 1;
 }
 
-/* "fit" (0: follow the output's shape), "4:3", "16:9", "21:9", any "W:H" or a decimal ("1.6"); 0 if it is none of
- * those or out of range. */
+/* "fit" (0: follow the output's shape), "4:3", "16:9", "16:10", "21:9", any "W:H" or a decimal ("1.6"); 0 if it is
+ * none of those or out of range. */
 int gfx_aspect_parse(const char *text, f32 *ratio)
 {
     const char *p = text;
@@ -48,12 +48,13 @@ int gfx_aspect_parse(const char *text, f32 *ratio)
 
 static int is(f32 ratio, double w, double h) { return fabs((double)ratio - w / h) < 1.0e-3; }
 
-/* The setting's words: "fit", "4:3", "16:9", "21:9" or the decimal. */
+/* The setting's words: "fit", "4:3", "16:9", "16:10", "21:9" or the decimal. */
 const char *gfx_aspect_name(f32 ratio, char buf[16])
 {
     if (ratio <= 0.0f) return "fit";
     if (is(ratio, 4, 3)) return "4:3";
     if (is(ratio, 16, 9)) return "16:9";
+    if (is(ratio, 16, 10)) return "16:10";
     if (is(ratio, 21, 9)) return "21:9";
     snprintf(buf, 16, "%.4g", (double)ratio);
     return buf;

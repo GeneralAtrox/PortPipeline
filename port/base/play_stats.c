@@ -160,7 +160,7 @@ void play_stats_tick_slow(double ms)
     finish_tick((u64)(ms * (double)g_freq / 1000.0), now());
 }
 
-/* The draw behind a shown frame is the outermost span only: pvr_render runs inside an in-between frame's draw. A span
+/* The draw behind a shown frame is the outermost span only. A span
  * the game's thread draws outside the wait is inside a tick, whose work already holds it: left out of the make time. */
 static void draw_span(int enter, int native)
 {

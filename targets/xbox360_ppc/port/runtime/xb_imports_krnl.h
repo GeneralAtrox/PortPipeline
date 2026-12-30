@@ -178,8 +178,11 @@ static int krnl_call(const XbImp *imp, const TcArgs *a, u64 *r3, f64 *f1)
     case 207:     /* NtClose(handle), one that is not a file (xb_file.c takes those): first stop 821b7cc0 under 820919c0, an empty content list's token */
         *r3 = XB_STATUS(handle_close((u32)a->r[0]));
         return 1;
+    case 153:     /* KeSetBasePriorityThread(object, relative priority) */
+        thread_priority((u32)a->r[0], (s32)a->r[1]);
+        *r3 = 0;
+        return 1;
     case 261:     /* ObDereferenceObject(object): the pair of 272; a token holds no reference */
-    case 153:     /* KeSetBasePriorityThread(object, priority): 821b9500, the same shape. The host schedules; the result is not used */
     case 133:     /* KeRaiseIrqlToDpcLevel(): first stop 82a10228 under the XMA driver, 82a0f2c8. It masks only this processor's DPCs, and the port has none; other processors never
                    * waited on it, so it protects nothing the host threads need. Old level 0 */
     case 179:     /* KfLowerIrql(old): the pair of 133 */
@@ -191,7 +194,8 @@ static int krnl_call(const XbImp *imp, const TcArgs *a, u64 *r3, f64 *f1)
     case 77:      /* KeAcquireSpinLockAtRaisedIrql(lock): first stop 82a10228 under the XMA driver, r3 8337e878, right after 133. A real lock between processors, so a real one here, on the
                    * guest word. A host thread holding it can be preempted, which a raised console one cannot: the waiter yields */
     case 177:     /* KfAcquireSpinLock(lock): the same, answering the old level */
-        while (InterlockedCompareExchange((volatile LONG *)(tc_base + (u32)a->r[0]), 1, 0)) if (!serial_spin()) SwitchToThread();
+        if (s_wait_fast) spin_acquire((volatile LONG *)(tc_base + (u32)a->r[0]));
+        else while (InterlockedCompareExchange((volatile LONG *)(tc_base + (u32)a->r[0]), 1, 0)) if (!serial_spin()) SwitchToThread();
         t_cs_depth++;
         *r3 = 0;
         return 1;
@@ -201,7 +205,7 @@ static int krnl_call(const XbImp *imp, const TcArgs *a, u64 *r3, f64 *f1)
         return 1;
     case 137:     /* KeReleaseSpinLockFromRaisedIrql(lock): the pair of 77 */
     case 180:     /* KfReleaseSpinLock(lock, old): the pair of 177 */
-        InterlockedExchange((volatile LONG *)(tc_base + (u32)a->r[0]), 0);
+        spin_release((volatile LONG *)(tc_base + (u32)a->r[0]));
         spin_leave_guest();
         *r3 = 0;
         return 1;
@@ -233,7 +237,7 @@ static int krnl_call(const XbImp *imp, const TcArgs *a, u64 *r3, f64 *f1)
     case 176: {   /* KeWaitForSingleObject(object, reason, mode, alertable, s64 *timeout): first stop 8227fbc0 (thunk 82329844) on the first guest thread,
                    * r3 2001abf4 inside a game object, r4 3, r5 1, r6 0. The object is an event the game set up in place */
         if ((u32)a->r[3] && xb_apc_run(a)) { *r3 = STATUS_USER_APC_; return 1; }
-        *r3 = wait_host(kevent_of((u32)a->r[0]), (u32)a->r[4]);
+        *r3 = wait_host(kevent_entry((u32)a->r[0]), (u32)a->r[4]);
         return 1;
     }
     case 175: {   /* KeWaitForMultipleObjects(count, object pointers, wait type, reason, mode, alertable, s64 *timeout, wait blocks): first stop 82329bb4
@@ -363,12 +367,11 @@ static int krnl_call(const XbImp *imp, const TcArgs *a, u64 *r3, f64 *f1)
         *r3 = 0;
         return 1;
     case 157:     /* KeSetEvent(event, increment, wait): the event of 176 */
-        WS_SIGNAL(kevent_of((u32)a->r[0]));
-        SetEvent(kevent_of((u32)a->r[0]));
+        kevent_signal(kevent_entry((u32)a->r[0]), 0);
         *r3 = 0;
         return 1;
     case 143:     /* KeResetEvent(event): the event of 176 */
-        ResetEvent(kevent_of((u32)a->r[0]));
+        kevent_reset(kevent_entry((u32)a->r[0]));
         *r3 = 0;
         return 1;
     case 21:      /* ExRegisterTitleTerminateNotification(struct *, register): first stop at thunk 823296d4, r3 824bb568 (a static: the routine to

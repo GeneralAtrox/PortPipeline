@@ -8,6 +8,7 @@ import pathlib
 import re
 
 from xbp_libc_ops import HOST_ALWAYS, LAUNCH, SETJMP, libc_ops, plain  # noqa: F401
+from xbp_bound_ltcg import check_library_sections  # noqa: F401
 from xbp_bound_ltcg import boundary_complete, ltcg_roles, misnamed_thunks, ram_only_helper, sdk_leaf, xinput_close  # noqa: F401
 
 ROLE_IDS = {"d3d": 1, "d3d_create": 2, "present": 3, "dsound": 4, "dsound_create": 5, "xin_init": 6, "xin_devices": 7,

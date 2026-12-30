@@ -38,6 +38,10 @@ void pop_show(bool) {}
 }
 
 namespace host {
+void agent_menu_append(void *) {}
+void agent_menu_sync() {}
+bool agent_menu_command(unsigned) { return false; }
+int agent_pill(wchar_t *, unsigned) { return 0; }
 const PortMenuItem *menu_extras(unsigned *n) { *n = 5; return items; }
 const char *menu_description(unsigned) { return nullptr; }
 void *menu_tagged_popup(unsigned) { return nullptr; }

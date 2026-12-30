@@ -31,12 +31,12 @@ KIT_KINDS = (
     (r"^sat_interp", "CPU interpreter (fallback)"),
     (r"^sat_(call|mem|prof)", "translated-code runtime (memory, calls, FPU)"),
     (r"^(sat_|scu|smpc|scsp)", "console hardware"),
-    (r"^(frame_|interp|present)", "in-between frames and present"),
+    (r"^(frame_|present)", "frame capture and presentation"),
 )
 SYSTEM_LIBS = re.compile(r"^(msvcrt|ucrt|libucrt|vcruntime|libvcruntime|msvcprt|libcmt|libcpmt|oldnames|kernel32|user32|"
                          r"gdi32|sdl\d*|d3d\w*|dxgi|dxguid|winmm|ole32|shell32|advapi32|ws2_32|xinput\w*|zstd\w*|uuid)$", re.I)
 ADDR_IN_OBJ = re.compile(r"(?:^|[_\\/])(?:tx_|fn_)?([0-9a-f]{8})(?:\.c)?\.obj$", re.I)
-ADDR_IN_SYM = re.compile(r"^_?(?:fn|sub|tx|xg)_([0-9a-f]{8})(?:_[A-Za-z]\w*)?$", re.I)  # Saturn: fn_ADDR_OVERLAY
+ADDR_IN_SYM = re.compile(r"^_?(?:fn|sub|tx|xg|body|txj|txdf?)_([0-9a-f]{8})(?:_[A-Za-z]\w*)?$", re.I)  # Saturn: fn_ADDR_OVERLAY; body_ADDR ..: tx_shard.py
 OWN_OBJECT = re.compile(r"^fn_[0-9a-f]{8}\.obj$", re.I)  # the Xbox 360 kit: one object per translated function, no library
 
 
@@ -71,11 +71,17 @@ class Map:
             self = cls._memo[key] = super().__new__(cls)
         return self
 
+    @staticmethod
+    def shard_names(path):
+        """{symbol: guest address} of the functions compiled 80 to a unit (tx_shard.py): CMakeLists.txt puts their list beside the map."""
+        f = pathlib.Path(path).with_name("tx_shards.txt")
+        return dict(ln.split()[::-1] for ln in f.read_text(encoding="utf-8").splitlines()) if f.is_file() else {}
+
     def __init__(self, path, port=PORT):
         if hasattr(self, "rows"):
             return  # the memoised Map, already parsed
         syms = load_map(str(path), objects=True)
-        self.kit = kit_index(port)
+        self.kit, self.shards = kit_index(port), self.shard_names(path)
         self.rvas = []
         self.rows = []      # per distinct rva: the entry dict
         by_rva = {}
@@ -96,8 +102,9 @@ class Map:
         lib, _, fname = (obj or "").rpartition(":")
         name = sym.lstrip("_") if not sym.startswith("?") else sym
         m = ADDR_IN_OBJ.search(fname) or ADDR_IN_SYM.match(sym)
-        addr = int(m.group(1), 16) if m else None
         stem = re.sub(r"\.obj$", "", fname, flags=re.I).lower()
+        found = m.group(1) if m else self.shards.get(name) if stem.startswith("txchunk_") else None
+        addr = int(found, 16) if found else None
         if lib == "txc" or lib.endswith("_tx") or OWN_OBJECT.match(fname) or stem.startswith("txchunk_"):  # Saturn: chunks
             tier, layer, kind = RAW, "game logic", "translated function"
         elif lib == "natc":  # tools/nativiser.py's judged copies of translated functions (CMakeLists natc)

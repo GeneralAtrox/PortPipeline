@@ -7,7 +7,34 @@
 #define XBP_D3D_H
 #include "xbp.h"
 
+#ifndef XBP_GPU_REPLAY
+#include "play_stats.h"
+#define XBP_DRAW_TIME(enter) play_stats_draw(enter)
+#else
+#define XBP_DRAW_TIME(enter) ((void)0)
+#endif
+typedef struct XbpArgs {
+    const XbCpu *cpu;
+    u32 esp, word[8];
+} XbpArgs;
+extern XbpArgs xbp_args[64];
+extern u32 xbp_thread_slot;
+#if defined(XBP_PORT) && !defined(XBP_GPU_REPLAY)
+static __forceinline const u32 *xbp_arg_words(const XbCpu *cpu)
+{
+    const XbpArgs *a = xbp_args + xbp_thread_slot;
+    return a->cpu == cpu && a->esp == cpu->esp ? a->word : NULL;
+}
+static __forceinline u32 xbp_d3_arg(const XbCpu *cpu, u32 index)
+{
+    const u32 *args = xbp_arg_words(cpu);
+    return args && index < 8 ? args[index] : rd32(cpu->esp + 4u + 4u * index);
+}
+#define D3A(i) xbp_d3_arg(c, (u32)(i))
+#else
 #define D3A(i) rd32(c->esp + 4u + 4u * (u32)(i))
+#endif
+#include "xbp_d3d_ops.h"
 typedef float f32x;
 typedef int (*XbpD3dHandler)(XbCpu *c, u32 *ret);
 typedef struct XbpD3dEntry {
@@ -110,7 +137,7 @@ extern XbpVertexPath g_xbp_vertex_path;
 void xbp_gv_report(void);
 u32 xbp_d3d_object(u32 size);
 /* xbp_d3d_res.c */
-int xbp_d3d_res_call(const char *name, XbCpu *c, u32 *ret);
+extern const XbpD3dEntry xbp_res_entries[];
 u32 xbp_cube_stride(const XbpTexInfo *t);
 u32 xbp_level_offset(const XbpTexInfo *t, u32 level);
 u32 xbp_res_type(u32 res);
@@ -128,18 +155,18 @@ u32 xbp_surface_new(u32 w, u32 h, u32 fmt);
 /* --xbox-rt-viewport keep: SetRenderTarget leaves the viewport alone (the kit before 2026-12-15); the default resets it to
  * the new target as the XDK does */
 extern int xbp_viewport_keep;
-int xbp_d3d_state_call(const char *name, XbCpu *c, u32 *ret);
+int xbp_d3d_state_call(XbpOp op, XbCpu *c, u32 *ret);
 void xbp_d3d_state_init(void);
 void xbp_d3d_tss_sync(void);
 void xbp_restore_transforms(void);
 f32x xbp_fog_coordinate(const f32x *pos, f32x spec_alpha, f32x fog_coord);
 int xbp_d3d_simple_state(u32 method, u32 value);
-int xbp_query_call(const char *name, XbCpu *c, u32 *ret);
+int xbp_query_call(XbpOp op, XbCpu *c, u32 *ret);
 int xbp_query_method(u32 method, u32 value);
 void xbp_query_poll(void);
 void xbp_query_draw(double samples_per_pixel);
 int xbp_query_counting(void);       /* 1 between a visibility test's Begin and End */
-int xbp_block_call(const char *name, XbCpu *c, u32 *ret);
+int xbp_block_call(XbpOp op, XbCpu *c, u32 *ret);
 void xbp_block_sync_recording(void);
 void xbp_block_mark(const void *field, size_t size);
 void xbp_block_mark_constant(u32 at);
@@ -148,7 +175,7 @@ void xbp_d3d_sync_indices(void);
 /* xbp_d3d_push.c: guest CDevice command ring */
 void xbp_push_init(void);
 void xbp_push_flush(void);
-int xbp_push_call(const char *name, XbCpu *c, u32 *ret);
+int xbp_push_call(XbpOp op, XbCpu *c, u32 *ret);
 void xbp_push_report(void);
 int xbp_push_vertex_method(u32 method, u32 value);
 /* xbp_d3d_draw.c: the draw calls, vertices turned into host vertices (clip space, texture 0, colour) */
@@ -168,6 +195,12 @@ typedef struct XbpHv {
 void xbp_pace_fvf(const u8 *src, u32 stride, const XbpHv *hv, u32 n);
 #endif
 enum { XG_POINTS, XG_LINES, XG_TRIS };
+/* hi is exclusive, including incomplete primitive tails. at is a verified raw-ring offset or ~0u. */
+typedef struct XbpIndices {
+    const u16 *data;
+    u32 prim, count, lo, hi, at;
+} XbpIndices;
+XbpIndices xbp_index_bounds(u32 prim, const u16 *data, u32 count);
 /* Optional synchronous vertex producer. Stream pointers live until submit
  * returns. Capture, tracing and projection adjustment use materialized data. */
 typedef struct XbpVshBatch {
@@ -182,12 +215,12 @@ int xbp_d3d_draw_call(const char *name, XbCpu *c, u32 *ret);
 /* xbp_d3d_gpu.c */
 int xbp_gpu_init(u32 bb_w, u32 bb_h);
 void xbp_gpu_clear(u32 flags, u32 argb, f32x z, u32 stencil);
-void xbp_gpu_draw(int topo, const XbpHv *v, u32 nv, const u32 *idx, u32 ni, int pretransformed, const XbpVshBatch *job);
+void xbp_gpu_draw(const XbpIndices *ix, const XbpHv *v, u32 nv, int pretransformed, const XbpVshBatch *job);
 void xbp_d3d_submit(u32 prim, const XbpHv *hv, u32 nv, const u16 *idx, u32 count, int pre, const XbpVshBatch *job);
 void xbp_d3d_wvp(f32x *o);                                                         /* World x View x Projection */
 int xbp_d3d_vsh_call(const char *name, XbCpu *c, u32 *ret);                        /* xbp_d3d_vsh.c */
 int xbp_vsh_known(u32 handle);
-void xbp_vsh_draw(u32 prim, u32 first, u32 n, const u8 *up, u32 up_stride, const u16 *idx, u32 count);
+void xbp_vsh_draw(XbpIndices ix, u32 first, const u8 *up, u32 up_stride);
 void xbp_gpu_present(void);
 /* xbp_d3d_scissor.c: the guest's scissors as host bands; the draw (ctx: ID3D11DeviceContext*) once per band */
 u32 xbp_scissor_bands(s32 out[][4], u32 cap, u32 w, u32 h);
@@ -237,11 +270,12 @@ void xbp_pick_present(const u32 r[4]);
 #endif
 int xbp_gpu_copy_rects(u32 source, u32 rects, u32 count, u32 dest, u32 points);
 /* xbp_d3d_overlay.c */
-int xbp_overlay_call(const char *name, XbCpu *c, u32 *ret);
+int xbp_overlay_call(XbpOp op, XbCpu *c, u32 *ret);
 void *xbp_overlay_view(u32 box[4], u32 src[4]); /* the shown overlay surface (an SRV), or NULL */
 extern int xbp_d3d_copy_swap; /* Swap shows a frame on COPY or BYPASSCOPY, not FINISH */
 void xbp_overlay_report(void);
 int xbp_gpu_ready(void);
+void xbp_gv_forget(void); /* device reset or restore: discard draw bindings and uploaded spans */
 /* xbp_d3d_tex.c */
 void *xbp_tex_srv(u32 res, u32 stage); /* ID3D11ShaderResourceView* of a texture, made or found; NULL if not drawable */
 void *xbp_tex_view(const XbpTexHead *h, u32 stage); /* the same for a header the caller has just read */
@@ -267,7 +301,7 @@ u32 xbp_vsh_type_bytes(u32 type);
 void xbp_vsh_fetch(u32 type, const u8 *data, f32x *result);
 /* --xbox-gpu-vertex: an FVF draw as the fixed-function declaration d (xbp_d3d_draw_gv.h); ref: the CPU path's vertex,
  * for the XBP_GV_CHECK measurement. 1 when the GPU drew it; 0: the CPU path, g_xbp_vertex_path says why */
-int xbp_gv_fvf(const XbpVsh *d, u32 prim, const u8 *src, u32 n, u32 stride, const u16 *idx, u32 count,
+int xbp_gv_fvf(const XbpVsh *d, XbpIndices ix, const u8 *src, u32 stride,
                void (*ref)(const u8 *v, XbpHv *o));
 void xbp_vsh_push_vertex(const XbpVsh *program, f32x v[16][4], const f32x *matrix, int composite, XbpHv *out);
 extern XbpVsh *g_xbp_vsh[VSH_MAX];
@@ -293,6 +327,9 @@ int xbp_display_surface(u32 surface);
 void xbp_gpu_readback(u32 surface, u32 address, u32 pitch);
 void *xbp_gpu_target(void); /* xbp_d3d_gpu.c: the back buffer's ID3D11Texture2D */
 float xbp_d3d_scene_widen(void); /* Hor+ factor for full-screen scenes, 1 when off */
+float xbp_d3d_view_ratio(void); /* the frame's shape over the title's 4:3 picture: above 1 wider, below 1 taller, 1 when Hor+ is off */
+int xbp_d3d_drawn_view(float view[6]); /* the last draw's: x, y, width, height, and the size of the picture they are in; 0: it went elsewhere */
+void xbp_d3d_title_view(int on); /* native title code: its draws are for the whole frame until this is 0 again */
 /* xbp_d3d_pack.c: XBP_WRITE_GPUPACK=DIR (XBP_GPUPACK_FRAME=N, default 60) writes frame N as a gpu_pack_v1 */
 extern int g_xbp_pack_on, g_xbp_pack_armed;
 extern char g_xbp_pack_game[64];

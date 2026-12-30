@@ -222,11 +222,19 @@ static u32 k_terminate_thread(XbCpu *c) /* PsTerminateSystemThread(status): ETHR
     xbp_thread_exit();
 }
 
+/* The kernel switches from a running thread only to one of a higher priority; equals wait for the slice's end. CRI ADX
+ * locks its streams that way: raise the own priority to the top, resume a helper. A switch to an equal there lets two
+ * threads into the lock (Phantom Crash freed a stream its server was reading). At raised IRQL the switch comes later. */
+static void dispatch(const XbCpu *c)
+{
+    if (!c->irq_disabled) xbp_thread_preempt();
+}
+
 static u32 k_resume(XbCpu *c)
 {
     u32 prev = xbp_thread_resume(KARG(0));
     if (KARG(1)) wr32(KARG(1), prev);
-    xbp_thread_yield(XBP_Y_YIELD, 0, 0); /* the console preempts for a resumed thread: it runs until it waits */
+    dispatch(c);
     return 0;
 }
 
@@ -237,7 +245,12 @@ static u32 k_suspend(XbCpu *c) /* NtSuspendThread(h, *previous) */
     return 0;
 }
 
-static u32 k_set_prio(XbCpu *c) { return (u32)xbp_thread_priority(KARG(0), (s32)KARG(1), 1); } /* KeSetBasePriorityThread */
+static u32 k_set_prio(XbCpu *c) /* KeSetBasePriorityThread: a thread that lowers itself gives way at once */
+{
+    u32 prev = (u32)xbp_thread_priority(KARG(0), (s32)KARG(1), 1);
+    dispatch(c);
+    return prev;
+}
 static u32 k_query_prio(XbCpu *c) { return (u32)xbp_thread_priority(KARG(0), 0, 0); }        /* KeQueryBasePriorityThread */
 
 static u32 k_ref_object(XbCpu *c)

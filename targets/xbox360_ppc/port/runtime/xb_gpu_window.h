@@ -4,6 +4,9 @@
  * made in slices there were never entered before the first frame (0 looks, 2026-11-11) and were taken out. The base times its own start-up
  * (present_device.c, "gfx: start-up took") and the first frame shown is timed here, to find where that time goes */
 #include <time.h>
+#ifndef XB_GPU_REPLAY
+#include "xb_rate.h"
+#endif
 
 /* XB_RESIZE_AT="<vertical blank>,<w>x<h>", a test: the output changes size once at that vertical blank, as when the player maximises the window
  * (gfx_resize, which a window's size message calls). A headless run can then show what a resize does to the picture (the maximise zoom, 2026-11-09) */

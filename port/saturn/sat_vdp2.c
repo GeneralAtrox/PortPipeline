@@ -12,6 +12,7 @@
 #include "sat_sys.h"
 #include "sat_vdp.h"
 #include "sat_vdp2_name.h"
+#include "sat_vdp2_math.h"
 #include "work_count.h"
 #include "bands.h"
 #include "sat_gpu.h"
@@ -26,8 +27,11 @@ enum { L_SPR, L_NBG0, L_NBG1, L_NBG2, L_NBG3, L_RBG0, L_BACK, NLAYERS };
 typedef SatPlane Nbg;
 static Nbg g_n[5]; /* NBG0..NBG3, RBG0 */
 u32 sat_v2_hist[2048]; /* NBG1 colour indexes drawn (a test aid; sat_vdp2_win.c reports them) */
+int sat_v2_hist_on;
+static const Nbg *g_hist_of; /* the plane counted in this compose: NBG1, or NULL while no shot is to come */
 static u32 g_spctl, g_ccctl, g_clofen, g_clofsl, g_ramctl, g_tvmd;
 static int g_off[2][3]; /* colour offsets A and B: r, g, b */
+static SatV2Offset g_offp[2]; /* and packed for the sums (sat_vdp2_math.h) */
 u32 sat_cram[2048], sat_cram_mask; /* colour memory as RGB, made once a frame: it cannot change while the picture is composed */
 static u8 g_cram_msb[2048];          /* and each colour's MSB (a sprite's colour calculation condition 3 reads it) */
 /* each band of the picture's own scratch (bands.h): the name last read from a layer's map, so the rest of that cell's
@@ -170,13 +174,6 @@ static int spr_dot(const u8 *fb, u32 x, u32 y, u32 *rgb, int *prio, int *ccen, i
     }
     return 1;
 }
-static u32 blend(u32 a, u32 b, int ratio) /* a over b, a's weight (31 - ratio) / 32 */
-{ u32 out = 0; for (int s = 0; s <= 16; s += 8) out |= ((((a >> s) & 0xffu) * (u32)(31 - ratio) + ((b >> s) & 0xffu) * (u32)(ratio + 1)) / 32u) << s; return out; }
-static u32 add_sat(u32 a, u32 b) /* CCCTL's CCMD: a plus b, each channel held at 255 */
-{ u32 out = 0; for (int s = 0; s <= 16; s += 8) { u32 v = ((a >> s) & 0xffu) + ((b >> s) & 0xffu); out |= (v > 255u ? 255u : v) << s; } return out; }
-static u32 offset_color(u32 c, int sel)
-{ u32 out = 0; for (int i = 0; i < 3; i++) { int s = 16 - 8 * i, v = (int)((c >> s) & 0xffu) + g_off[sel][i]; out |= (u32)(v < 0 ? 0 : v > 255 ? 255 : v) << s; } return out; }
-
 /* the top two layers at a dot, as they come in layer order: a later one wins only with a higher priority */
 typedef struct { int best, second, pb, ps, cce, rat; u32 cb, cs; } Top;
 static __inline void top(Top *t, int l, int p, u32 c, int cce, int rat)
@@ -186,14 +183,15 @@ static __inline void top(Top *t, int l, int p, u32 c, int cce, int rat)
 }
 static u32 pick(const Top *t, u32 back) /* the dot's colour: the top layer's, its colour calculation with the second, the offset */
 {
-    u32 rgb = t->best < 0 ? back : !t->cce ? t->cb : (g_ccctl & 0x100u) ? add_sat(t->cb, t->second >= 0 ? t->cs : back) : blend(t->cb, t->second >= 0 ? t->cs : back, t->rat);
+    u32 rgb = t->best < 0 ? back : !t->cce ? t->cb : (g_ccctl & 0x100u) ? sat_v2_add(t->cb, t->second >= 0 ? t->cs : back) : sat_v2_blend(t->cb, t->second >= 0 ? t->cs : back, t->rat);
     int l = t->best < 0 ? 5 : t->best == L_SPR ? 6 : t->best - 1;
-    return (g_clofen >> l) & 1u ? offset_color(rgb, (int)((g_clofsl >> l) & 1u)) : rgb;
+    return (g_clofen >> l) & 1u ? sat_v2_offset(rgb, g_offp[(g_clofsl >> l) & 1u]) : rgb;
 }
 
 static void load_offsets(void)
 {
     for (int k = 0; k < 6; k++) g_off[k / 3][k % 3] = (int)(R(0x114u + 6u * (u32)(k / 3) + 2u * (u32)(k % 3)) & 0x1ffu) ^ 0x100, g_off[k / 3][k % 3] -= 0x100;
+    for (int i = 0; i < 2; i++) g_offp[i] = sat_v2_offset_pack(g_off[i]);
 }
 
 /* the GPU's compose (sat_gpu.h): the colour without a sprite, the top plane's (the back screen's), the word that places the sprite */
@@ -213,7 +211,7 @@ static void rows(void *ctx, unsigned band, unsigned bands)
     (void)ctx;
     for (int n = 0; n < 5; n++) b->cell[n].key = 0xffffffffu;
     b->rot.line = 0xffffffffu;
-    memset(b->hist, 0, sizeof b->hist);
+    if (g_hist_of) memset(b->hist, 0, sizeof b->hist);
     for (u32 y = h * band / bands; y < y1; y++) {
         u32 back = ((R(0xac) & 7u) << 16 | R(0xae)) * 2u, *out = g_out + y * g_ww, xa = g_part ? g_xa[y] : 0u, xe = g_part ? g_xb[y] : g_ww;
         int act[5], each[6], na = 0, spr;
@@ -336,7 +334,7 @@ void sat_compose(void)
     sat_win_setup();
     if (sat_vwatch_lo == 0x25f80000u && sat_vblank_count() == sat_vwatch_vb) sat_v2_dump_regs();
     g_w = w;
-    g_h = h, g_pan = sat_panel_frame();
+    g_h = h, g_pan = sat_panel_frame(), g_hist_of = sat_v2_hist_on ? &g_n[1] : NULL;
     g_bklines = (R(0xac) & 0x8000u) ? 1u : 0u; /* BKCLMD; TVMD bit 8 is the border's mode, not this */
     g_spr_src = g_spr_fb, g_spr_fb = sat_text_spr(g_spr_src, &g_tmask, w);
     g_v2on = sat_text_v2_scan(g_n, g_act, g_nact, w, h, g_ww, g_ox);
@@ -346,8 +344,8 @@ void sat_compose(void)
     if (how & 4) g_gpu = 1, bands_run(rows, NULL); /* --vdp2 check: the CPU's stack first, to compare the GPU's with */
     if (how != 2) { /* the CPU's planes (with the sprite, or for the GPU to place it: how 1) */
         g_gpu = how == 1, bands_run(rows, NULL);
-        memset(sat_v2_hist, 0, sizeof sat_v2_hist);
-        for (unsigned b = 0; b < bands_count(); b++)
+        if (g_hist_of) memset(sat_v2_hist, 0, sizeof sat_v2_hist);
+        for (unsigned b = 0; g_hist_of && b < bands_count(); b++)
             for (u32 i = 0; i < 2048u; i++) sat_v2_hist[i] += g_band[b].hist[i];
     }
     if (how == 1) sat_v2g_end(&f);

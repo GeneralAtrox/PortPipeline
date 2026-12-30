@@ -46,8 +46,9 @@ from lockstep_frames import (build_frames, draws_path, drive_file, iter_frames, 
 from lockstep_watch import exit_line, report_hits, watch_arg
 from game_config import PIPELINE, load as load_game, oplog
 from ta_digest import check as check_lists, has_digests
-
 TOOLS = pathlib.Path(__file__).resolve().parent
+sys.path.append(str(TOOLS.parents[1] / "tools"))
+import own_stop  # noqa: E402
 BUTTONS = {"C": 0x1, "B": 0x2, "A": 0x4, "START": 0x8, "UP": 0x10, "DOWN": 0x20, "LEFT": 0x40, "RIGHT": 0x80,
            "Y": 0x200, "X": 0x400}
 TRIGGERS = {"R": 255}
@@ -55,8 +56,7 @@ FLOAT_REL, FLOAT_ABS = 1e-4, 1e-6        # float words this close are rounding, 
 PRESS = 10                               # vertical blanks a press without +N lasts (the port's base/input.c)
 LOAD_VBLANKS = 4                         # an emulator frame longer than this is a load: sampled mid-work
 SET_APART_MAX = 0.05                     # more compared frames set apart than this: the check is blind (fails)
-# The console Flycast plays: a VGA box, as the port is (sdk/sy_sys.c syCblCheck). Flycast's default is a TV cable,
-# and a game sizes its screen margins by the cable (one game's HUD sat 14 and 30 px further in).
+# Flycast plays a VGA box, as the port is (sdk/sy_sys.c syCblCheck): a game sizes its margins by the cable (default: TV).
 CONSOLE = ["config:Dreamcast.Cable=0"]
 
 
@@ -178,7 +178,7 @@ def port_run(game, build_dir, spec, drive, trace, seconds, extra=(), rdir=None):
     try:
         rc = proc.wait(timeout=seconds + 60)
     except subprocess.TimeoutExpired:
-        subprocess.run(["taskkill", "/PID", str(proc.pid), "/T", "/F"], capture_output=True, timeout=60)
+        own_stop.tree(proc.pid)
         rc = -1
     return rc, time.monotonic() - t0, rdir / "port.log"
 

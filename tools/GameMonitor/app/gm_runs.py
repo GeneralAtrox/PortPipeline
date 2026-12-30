@@ -126,7 +126,7 @@ def save_state(rid, st):
 
 
 def stop(gid):
-    """Ends the running run of this game: its runner's PID and that PID's tree (taskkill /PID n /T /F), nothing by name.
+    """Ends the running run of this game: its runner's PID and that PID's tree (tools/own_stop.py), nothing by name.
     A remote run: the same on its machine (gm_remote.stop)."""
     with LOCK:
         r = active(gid)
@@ -137,7 +137,7 @@ def stop(gid):
             gm_remote.stop(r)
             (DATA / (r["id"] + ".stopped")).write_text(str(time.time()))
             return status(r)
-        subprocess.run(["taskkill", "/PID", str(r["pid"]), "/T", "/F"], capture_output=True, timeout=60)
+        own_stop.tree(r["pid"], names=r["id"])  # its command line names this run's state file: still that runner
         (DATA / (r["id"] + ".stopped")).write_text(str(time.time()))
         import gm_probe
         gm_probe.kill(r)  # a press that works over ssh: its job on that machine too (by PID), else it would carry on unseen

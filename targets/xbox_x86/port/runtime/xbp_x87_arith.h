@@ -6,8 +6,20 @@
 #include "xb_rt.h"
 #include <math.h>
 #include <string.h>
-unsigned __int64 _umul128(unsigned __int64, unsigned __int64, unsigned __int64 *);
-#pragma intrinsic(_umul128)
+#include <intrin.h>
+#ifdef _M_IX86
+/* The 32-bit compiler lacks _umul128. Carry the middle limbs separately. */
+static inline u64 xbp_mul_wide(u64 a, u64 b, u64 *high)
+{
+    u64 ll = (u64)(u32)a * (u32)b, lh = (u64)(u32)a * (b >> 32);
+    u64 hl = (a >> 32) * (u32)b, hh = (a >> 32) * (b >> 32);
+    u64 middle = (ll >> 32) + (u32)lh + (u32)hl;
+    *high = hh + (lh >> 32) + (hl >> 32) + (middle >> 32);
+    return (middle << 32) | (u32)ll;
+}
+#else
+#define xbp_mul_wide _umul128
+#endif
 
 /* xbp_x87_wide.c: precision control 24 with operands beyond binary32
  * (binary64 and integer loads, exponents outside binary32's range) and the
@@ -44,7 +56,7 @@ static __forceinline XbF80 xbp_normal(double x)
  * 11 trailing zeros, so normalizing the 128-bit product loses no bits. */
 static __forceinline void xbp_residual(XbCpu *c, XbF80 q, XbF80 b, XbF80 a)
 {
-    u64 hi, lo = _umul128(q.sig, b.sig, &hi);
+    u64 hi, lo = xbp_mul_wide(q.sig, b.sig, &hi);
     u32 e = (q.se & 0x7fffu) + (b.se & 0x7fffu) - 16382u;
     if (!(hi >> 63)) {
         hi = (hi << 1) | (lo >> 63);
@@ -136,6 +148,36 @@ static __forceinline int xbp_arith24(XbCpu *c, u32 op, XbF80 *p, XbF80 b)
     return xbp_round24(c, p, r, error);
 }
 
+/* The next instruction overwrites C1. PE is sticky, so only skip
+ * residuals after it has already been set. Normal ranges leave enough
+ * headroom for cancellation, division and multiplication. */
+static __forceinline int xbp_noc1(XbCpu *c, u32 op, XbF80 *p, XbF80 b)
+{
+    XbF80 a = *p;
+    int single = (c->fcw & 0xf3fu) == 0x3fu;
+    if (!(c->fsw & XF_PE) || (!single && (c->fcw & 0xf3fu) != 0x23fu)) return 0;
+    if (single) {
+        if (!xbp_float24(a) || !xbp_float24(b)) return 0;
+    } else if (((a.sig | b.sig) & 2047u) || !((a.sig & b.sig) >> 63) ||
+               (a.se & 0x7fffu) - 15883u > 1000u || (b.se & 0x7fffu) - 15883u > 1000u) return 0;
+    double x = xbp_double(a), y = xbp_double(b), z;
+    switch (op) {
+    case XB_FADD: z = x + y; break;
+    case XB_FSUB: z = x - y; break;
+    case XB_FSUBR: z = y - x; break;
+    case XB_FMUL: z = x * y; break;
+    case XB_FDIV: z = x / y; break;
+    case XB_FDIVR: z = y / x; break;
+    default: return 0;
+    }
+    if (single) {
+        if (!xbp_range24(z)) return 0;
+        z = (float)z;
+    } else if (!z) return 0;
+    *p = xbp_normal(z);
+    return 1;
+}
+
 /* Only round-to-nearest, 53-bit operands. A nonzero extended exponent with
  * the integer bit clear is not a normal and must go to the full decoder.
  * PC 24 operands outside binary32's normal range, binary64 or integer
@@ -184,7 +226,7 @@ static __forceinline int xbp_arithmetic(XbCpu *c, u32 op, XbF80 *p, XbF80 b)
     if (ea - 1u >= 0x7ffeu || eb - 1u >= 0x7ffeu) return 0;
     /* One native wide multiply supplies the exact rounding direction for C1.
      * Even a product of two binary32 inputs can exceed binary32's range. */
-    u64 hi, lo = _umul128(a.sig, b.sig, &hi);
+    u64 hi, lo = xbp_mul_wide(a.sig, b.sig, &hi);
     u32 exp = ea + eb - 16382u;
     if (!(hi >> 63)) { hi <<= 1; exp--; }
     if (exp - 1u >= 0x7ffdu) return 0;

@@ -11,7 +11,8 @@ helper("xv_h2f", """
 static u32 xv_h2f(u32 h)
 {
     u32 sg = (h & 0x8000u) << 16, e = (h >> 10) & 31u, m = h & 1023u;
-    if (e == 31u) return sg | 0x7f800000u | (m << 13);
+    /* Float.float16ToFloat quiets signalling NaNs. Preserve sign and payload. */
+    if (e == 31u) return sg | (m ? 0x7fc00000u : 0x7f800000u) | (m << 13);
     if (e == 0u) {
         if (m == 0u) return sg;
         e = 1u;

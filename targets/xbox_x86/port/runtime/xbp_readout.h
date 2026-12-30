@@ -20,7 +20,7 @@ static int s_ro_on = -1, s_keys;
 static u32 s_ro_ticks;
 static u64 s_ro_last, s_ro_t0;
 
-static u32 rate_hz_now(void) { return xbp_rate_hz ? (s_rate_on ? xbp_rate_hz : xbp_rate_hz / 2u) : s_rate_on ? 60u : 0u; }
+static u32 rate_hz_now(void) { return xbp_rate_hz || s_rate_on ? xbp_sim_hz() : 0u; }
 static double rate_bar(void) { u32 hz = rate_hz_now(); return 1000.0 / (hz ? hz : 60u); }
 
 static void mode_label(char *out, size_t cap)

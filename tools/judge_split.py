@@ -27,6 +27,17 @@ import threading
 import time
 
 import rows_check
+import tool_fault
+
+
+JOBS_EACH = 8  # threads one judge process keeps busy before its interpreter lock holds them (the docstring's 360 a minute)
+
+
+def procs(cfg, jobs):
+    """How many judge processes: config "judge_procs", and past JOBS_EACH jobs a process more of them, so a 128-thread server gets
+    16 while every machine of 32 threads or fewer keeps the configured 4. 1 (one process) is kept as it is."""
+    n = int(cfg.get("judge_procs") or 1)
+    return n if n <= 1 else max(n, -(-jobs // JOBS_EACH))
 
 
 def shares(jobs, n):
@@ -53,11 +64,13 @@ def run(a, tb, paths, translate_stage, addrs):
 
     def pump(p):  # the children's output is only log text: their rows travel in files (forward)
         for line in p.stdout:
+            if tool_fault.STOPPED in line:
+                faults.append(line.strip())
             with sink:
                 sys.stdout.write(line)
                 sys.stdout.flush()
 
-    offs = [0] * n
+    offs, faults = [0] * n, []  # faults: a child's "stopped by a tool fault" line, said again as this run's own end
 
     def forward():  # each child's --rows file, whole lines only, to the run's --rows file under the cross-process lock
         for i, f in enumerate(child_rows):
@@ -120,8 +133,11 @@ def run(a, tb, paths, translate_stage, addrs):
         rows += json.loads(f.read_text(encoding="utf-8"))["rows"] if f.is_file() else []
     shutil.rmtree(tmp, ignore_errors=True)
     bad = [(i, rc) for i, rc in enumerate(rcs) if rc != 0]
+    if bad and faults:
+        sys.exit(faults[0])
     if bad:
         sys.exit(f"translate_backlog: judge process(es) {bad} (index, exit code) failed; see their lines above")
+    tool_fault.end(rows)  # too few in each part to stop it, enough together
     seen, twice = set(), []
     for r in rows:
         if r["addr"] in seen:

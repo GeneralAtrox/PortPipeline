@@ -19,12 +19,17 @@ static u32 s_kcount[XBP_KORD_MAX], s_kdata[XBP_KORD_MAX], s_kdata_next = XBP_K_D
 void xbp_k_set(u32 ordinal, XbpK h) { s_k[ordinal] = h; }
 u32 xbp_kernel_data(u32 o) { return o < XBP_KORD_MAX ? s_kdata[o] : 0; }
 
+static __forceinline u32 k_cs_enter(XbCpu *c);
+static __forceinline u32 k_cs_leave(XbCpu *c);
+
 void xb_kernel_call(XbCpu *c, u32 ordinal, const char *name, u32 purge)
 {
     u32 r;
     if (ordinal >= XBP_KORD_MAX || !s_k[ordinal]) xbp_stop("kernel", name, ordinal);
     if (!s_kcount[ordinal]++) port_log("kernel: first %s\n", name);
-    r = s_k[ordinal](c);
+    if (ordinal == 277u && s_k[ordinal] == k_cs_enter) r = k_cs_enter(c);
+    else if (ordinal == 294u && s_k[ordinal] == k_cs_leave) r = k_cs_leave(c);
+    else r = s_k[ordinal](c);
     c->eax = r;
     c->esp += 4u + purge;
 }
@@ -218,7 +223,7 @@ static u32 k_cs_init(XbCpu *c)
     return 0;
 }
 
-static int cs_take(u32 cs, u32 me)
+static __forceinline int cs_take(u32 cs, u32 me)
 {
     u32 owner = rd32(cs + 0x18u);
     if (owner && owner != me) return 0;
@@ -228,7 +233,7 @@ static int cs_take(u32 cs, u32 me)
     return 1;
 }
 
-static u32 k_cs_enter(XbCpu *c)
+static __forceinline u32 k_cs_enter(XbCpu *c)
 {
     u32 cs = KARG(0), me = cur_kthread();
     while (!cs_take(cs, me)) xbp_thread_yield(XBP_Y_YIELD, 0, 0);
@@ -237,7 +242,7 @@ static u32 k_cs_enter(XbCpu *c)
 
 static u32 k_cs_try(XbCpu *c) { return (u32)cs_take(KARG(0), cur_kthread()); }
 
-static u32 k_cs_leave(XbCpu *c)
+static __forceinline u32 k_cs_leave(XbCpu *c)
 {
     u32 cs = KARG(0), r = rd32(cs + 0x14u);
     wr32(cs + 0x14u, r ? r - 1u : 0);
@@ -271,7 +276,7 @@ static u32 k_query_setting(XbCpu *c)
         if (KARG(4)) wr32(KARG(4), 0x60u);
         if (KARG(3) < 0x60u) return 0xC0000023u; /* STATUS_BUFFER_TOO_SMALL */
         if (!block) return 0xC000000Du;
-        memset(block, 0, 0x60u);
+        xbp_dirty(block, 0x60u); memset(block, 0, 0x60u);
         wr32(dest + 0x30u, 1);       /* English */
         wr32(dest + 0x34u, video);
         wr32(dest + 0x58u, 2);       /* UTC with daylight saving disabled */

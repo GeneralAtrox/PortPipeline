@@ -11,6 +11,7 @@ import struct
 import sys
 from pathlib import Path
 
+import save_layers
 from save_sweep_seal import mirror, seal
 
 ROOT = Path(__file__).resolve().parents[1]
@@ -159,11 +160,11 @@ def verify_disc_files(schema, directory, iso):
 class Grammar:
     def __init__(self, schema, directory):
         self.schema = schema
-        require(schema["schema_version"] == 1, "unsupported schema version")
         self.format = schema["save_format"]
         self.tables = schema.get("tables", {})
         self.fields = self.format.get("fields", {})
         self.checksums = schema.get("checksums", [schema.get("checksum", {"algorithm": "none"})])
+        save_layers.validate(self)
         self.directory = directory
         self.game_dir = directory
         self.is_json = self.format["container"] == "json_file"
@@ -205,6 +206,8 @@ class Grammar:
         else:
             value = format_ascii(rule, value)
             old = binary_field(data, rule, value)
+        if self.schema["schema_version"] == 2 and "values" in rule:
+            require((old if value is None else value) in rule["values"], f"{name} outside declared values")
         value_allowed(old if value is None else value, rule, self.tables)
         return old
 
@@ -333,6 +336,21 @@ class Grammar:
         return self.encode(normalized)
 
 
+def validate_draft(schema, directory):
+    """Check unbound discovery fields without passing the live donor gate."""
+    grammar = Grammar(schema, directory)
+    require(schema.get("draft") is True and not schema.get("base_saves"), "expected an unbound draft")
+    require(not grammar.is_json and not schema.get("mutations") and not grammar.checksums,
+            "draft must be binary with no active checksums or mutations")
+    relative_path(grammar.format["relative_path"])
+    for name, rule in grammar.fields.items():
+        require(ID.fullmatch(name), "invalid draft field")
+        layout, _ = numeric_layout(rule["type"])
+        end = offset(rule["offset"]) + struct.calcsize(layout)
+        require(end <= grammar.format.get("byte_size", end), "draft field exceeds save")
+    return grammar
+
+
 def read_inputs(path, game_dir, iso, overrides, *, diverse=False, seed=None, max_cases=None):
     raw = path.read_bytes()
     schema = json.loads(raw)
@@ -351,17 +369,16 @@ def read_inputs(path, game_dir, iso, overrides, *, diverse=False, seed=None, max
     for name, location in sources.items():
         require(ID.fullmatch(name), f"unsafe donor ID {name!r}")
         try:
-            saved = location.read_bytes()
+            saved, hashes[name] = save_layers.load(grammar, name, location)
             bases[name] = (grammar.validate_base(saved), saved)
-            hashes[name] = digest(saved)
         except (ValueError, OSError, struct.error) as exc:
             raise ValueError(f"{name}: {exc}") from exc
     verify_disc_files(schema, directory, iso)
     extra = {}
     require(isinstance(schema.get("diverse_plan", {}), dict), "diverse_plan must be an object")
     if diverse or ("diverse_plan" in schema and schema["diverse_plan"].get("enabled", True)):
-        from save_sweep_diverse import generate
-        schema["mutations"], extra["diverse_plan"] = generate(grammar, bases, seed, max_cases)
+        from save_sweep_diverse import scene_plan
+        schema["mutations"], extra["diverse_plan"] = scene_plan(grammar, bases, seed, max_cases)
     else:
         require(seed is None and max_cases is None, "--seed and --max-cases require diverse generation")
     for case in schema.get("mutations", []):

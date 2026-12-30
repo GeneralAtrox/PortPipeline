@@ -22,7 +22,6 @@ static const ConsoleRewindOps xbox_history = {.safe = rewind_safe, .step_back = 
                                               .seek = rw_seek, .clock_ms = rw_clock_ms};
 #endif
 #include "play_stats.h"
-#include "pace.h"
 #include "present.h"
 #include "present_cpu.h"
 #include "host.h"
@@ -39,17 +38,18 @@ static const ConsoleRewindOps xbox_history = {.safe = rewind_safe, .step_back = 
 #include "xbp_display.h"
 #include "xbp_net.h"
 #include "xbp_pace_kit.h"
+#ifdef XBP_PGO_GEN
+int __llvm_profile_write_file(void);
+#endif
 char xbp_disc_digest[65];
 void (*xbp_addons_ready)(void);
 void (*xbp_nx_report_hook)(void), (*xbp_nm_report_hook)(void); /* set by xbp_nx.c, xbp_nm.c when built */
-
 static u32 s_frames;
 static u64 clock_offset, system_offset;
 static DWORD s_t0;
 static u32 s_swap_blanks; /* zero until the picture is ready */
 int xbp_deterministic_clock;
 u32 xbp_frame_number(void) { return s_frames; }
-
 /* The machine's clock in ms: the computer's, ahead or behind by fast forward and Game speed (as fast as it goes: 16x) */
 u64 rw_clock_ms(void) { return rw_clock_us() / 1000u; }
 u64 rw_clock_us(void) /* xbp_now_us (xbp_rate_toggle.h); its whole ms are rw_clock_ms's exactly */
@@ -65,7 +65,6 @@ u64 rw_clock_us(void) /* xbp_now_us (xbp_rate_toggle.h); its whole ms are rw_clo
     us = t.QuadPart / hz.QuadPart * 1000000 + t.QuadPart % hz.QuadPart * 1000000 / hz.QuadPart;
     return (u64)port_speed_clock(&clk, us, speed == PORT_SPEED_FREE ? 16u : speed) - clock_offset * 1000u;
 }
-
 u64 rw_clock_system(void)
 {
     FILETIME time;
@@ -74,20 +73,17 @@ u64 rw_clock_system(void)
     GetSystemTimeAsFileTime(&time);
     return ((u64)time.dwHighDateTime << 32 | time.dwLowDateTime) - system_offset;
 }
-
 u64 xbp_now_ms(void)
 {
     u64 ms = rw_clock_ms();
     return xbp_state_active > 0 && !xbp_deterministic_clock ? xbp_state_ms(ms) : ms;
 }
-
 u64 xbp_system_time(void)
 {
     u64 t = rw_clock_system();
     if (xbp_state_active > 0 && !xbp_deterministic_clock) xbp_state_event(&t, sizeof t);
     return t;
 }
-
 void xbp_state_resume(u64 ms, u64 system)
 {
     if (!xbp_deterministic_clock) {
@@ -95,7 +91,6 @@ void xbp_state_resume(u64 ms, u64 system)
         system_offset += rw_clock_system() - system;
     }
 }
-
 /* The title's id as a GPU pack's game (a slug: letters, digits, - and _) */
 static void pack_game(void)
 {
@@ -135,6 +130,9 @@ void port_exit(const char *why, int code)
     play_stats_report();
     pg_native_split_report();
     game_log_end(!strcmp(why, "the window was closed") ? "the window was closed by the user" : why, code, code != 0);
+#ifdef XBP_PGO_GEN
+    if (!code && __llvm_profile_write_file()) port_log("profile write failed\n");
+#endif
     port_log_flush();
     game_log_exit(code);
 }
@@ -190,7 +188,7 @@ static void pace_swap(void)
     u32 interval = g_xd.presentation_interval & 0x7FFFFFFFu;
     u32 blanks = xbp_rate_blanks(interval == 2u ? 2u : interval == 4u ? 3u : interval == 8u ? 4u : 1u);
     s_swap_blanks = blanks;
-    play_stats_cadence(60u * xbp_pace_div / blanks);
+    play_stats_cadence(xbp_pace_hz / blanks);
     if (!host_fixed_clock() && !xbp_net_active()) xbp_pace_guest(blanks);
     else xbp_pace_guest_det(blanks);
     if (host_fixed_clock() || xbp_state_loading || xbp_net_active()) {
@@ -198,15 +196,16 @@ static void pace_swap(void)
         if (!g_gfx.headless && !xbp_state_loading && xbp_net_seat() == 0) xbp_net_pace(blanks);
         return;
     }
+    u64 span = xbp_span(s_frames, 1000000u, xbp_pace_hz, blanks);
     for (;;) {
         u32 speed = port_speed();
         if (speed == PORT_SPEED_FREE) { s_last_swap = 0; return; }
         u64 now = (u64)port_speed_clock(&clock, (s64)host_ticks(1000000u), speed);
-        u64 due = s_last_swap + (1000000u * blanks + 60u * xbp_pace_div - 1u) / (60u * xbp_pace_div);
-        if (!s_last_swap || now >= due) { s_last_swap = now; return; }
+        u64 due = s_last_swap + span;
+        if (!s_last_swap || now >= due) { s_last_swap = !s_last_swap || now - due >= span ? now : due; return; }
         u32 pct = speed > 1u ? speed * 100u : port_game_speed_paced();
         u64 wait = (due - now) * 100u / (pct ? pct : 1u);
-        xbp_swap_nap(now, due, (1000000u * blanks + 60u * xbp_pace_div - 1u) / (60u * xbp_pace_div), wait > 10000u ? 10000u : wait);
+        xbp_swap_nap(now, due, span, wait > 10000u ? 10000u : wait);
     }
 }
 void xbp_make_end(void)
@@ -219,6 +218,7 @@ void xbp_make_end(void)
 void xbp_tick_end(void)
 {
     u32 frame = ++s_frames;
+    if (!xbp_state_active && !xbp_deterministic_clock) xds_pump();
     if (!s_swap_blanks) xbp_make_end();
     u32 blanks = s_swap_blanks;
     s_swap_blanks = 0;
@@ -238,7 +238,7 @@ void xbp_tick_end(void)
         fcap_poll_frame(frame);
         host_boundary(0);
     }
-    if (host_fixed_clock() && !xbp_pace_tick_det(blanks))
+    if (host_fixed_clock() && !xbp_pace_tick_det(blanks) && !xbp_pace_tick_passed())
         for (u32 i = 0; i < blanks; i++) host_virt_to_tick();
     xbp_net_poll();
     if (!xbp_net_active() && !xbp_state_tick() && history) xbp_rewind_tick();
@@ -291,6 +291,7 @@ static int boot(u8 *xbe, u32 size)
     ok = xbp_xbe_load(xbe, size);
     if (ok <= 0) return port_media_fail(5, "Cannot load default.xbe for %s.", xbp_game_name);
     xbp_kernel_tls(xbp_xbe.tls);
+    xbp_hle_bind();
     return 0;
 }
 
@@ -315,7 +316,7 @@ int port_main(int argc, char **argv)
         if (!used) used = port_addons_option(o, v);
         if (used < 0) return 2;
         if (used || (used = port_menu_pick_option(o, v)) != 0) continue;
-        if ((used = pad_style_option(o, v)) != 0 || (used = xbp_pace_option(o, v)) != 0) continue;
+        if ((used = pad_style_option(o, v)) != 0 || (used = xbp_pace_option(o, v)) != 0) { if (used < 0) return port_startup_error() ? 1 : 2; continue; }
         if ((used = input_live_option(o, v)) != 0) continue;
         if ((used = kit_option(o, v, &run)) == 0 && (used = input_option(o, v)) == 0 && (used = session_option(o, v)) == 0 &&
             (used = scene_dump_option(o, v)) == 0 && (used = game_log_option(o, v)) == 0 && (used = play_stats_option(o, v)) == 0 &&
@@ -353,7 +354,7 @@ int port_main(int argc, char **argv)
     if (run.audio_pcm && !xds_pcm_open(run.audio_pcm)) return port_log("cannot open %s for PCM capture\n", run.audio_pcm), 2;
     if (!qa_export_begin(QA_XBOX, run.media, xbp_mem, XBP_RAM_SIZE, NULL)) return 2;
     pack_game(), xbp_menu_hide_start();
-    xbp_rate_start();
+    xbp_rate_start(), native_c_start();
     /* --no-window is a silent play run. Check runs must also suppress explicit
      * CLI enables and recorded menu picks, which take priority over defaults. */
     if (audit && (check || !g_gfx.headless || !xbp_deterministic_clock || session_replaying())) return 2;
@@ -381,7 +382,6 @@ int port_main(int argc, char **argv)
 
 void rw_main(RwState *s)
 {
-    /* A title relaunch keeps the same input stream and frame timeline. */
     if (xbp_relaunching) return;
     u64 now = rw_clock_ms(), system = rw_clock_system();
     xbp_state_cursor(s);
@@ -395,6 +395,6 @@ void rw_main(RwState *s)
         frame_diag_truncate(s_frames);
     }
 #endif
-    if (xbp_deterministic_clock) RW(*host_virt_ptr());
+    if (xbp_deterministic_clock) rw_virt(s);
     else if (s->load) xbp_state_resume(now, system);
 }

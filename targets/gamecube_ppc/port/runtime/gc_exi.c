@@ -3,6 +3,7 @@
  * SRAM with a valid retail image (stereo, English); its IPL ROM and clock read zero.
  *
  * Nearest existing: port/base/clock.c supplies atomic, replay-aware save files. */
+#include "save_trace.h"
 #include "gc_rewind_internal.h"
 #include <string.h>
 #include "gc.h"
@@ -226,6 +227,34 @@ static void exi_irq(int defer)
     else gc_irq_level(GC_PI_EXI, on);
 }
 
+/* Keep physical offsets even before a newly created GCI has a directory
+ * entry. Bound the BAT walk since a partially written card may contain loops. */
+static u32 trace_word(const u8 *p) { return (u32)p[0] << 8 | p[1]; }
+
+static void trace_card(const char *op, u32 buf, u32 length)
+{
+    u32 block = s_card.address / CARD_SECTOR;
+    if (block >= 5u) {
+        const u8 *dir = s_card.data + CARD_SECTOR, *bat = dir + 2u * CARD_SECTOR;
+        if ((s16)(trace_word(dir + CARD_SECTOR + 0x1ffa) - trace_word(dir + 0x1ffa)) > 0) dir += CARD_SECTOR;
+        if ((s16)(trace_word(bat + CARD_SECTOR + 4) - trace_word(bat + 4)) > 0) bat += CARD_SECTOR;
+        for (u32 i = 0; i < 127u; i++) {
+            const u8 *entry = dir + i * 64u;
+            u32 at = trace_word(entry + 54);
+            if (*entry == 0xff) continue;
+            for (u32 j = 0; j < GC_CARD_SIZE / CARD_SECTOR && at >= 5u && at < GC_CARD_SIZE / CARD_SECTOR; j++) {
+                if (at == block) {
+                    SAVE_TRACE("gamecube", op, (const char *)entry + 8, 32, buf, s_card.address, length,
+                               "\"gci_offset\":%u", 64u + j * CARD_SECTOR + s_card.address % CARD_SECTOR);
+                    return;
+                }
+                at = trace_word(bat + at * 2u);
+            }
+        }
+    }
+    SAVE_TRACE("gamecube", op, "MemoryCardA.raw", 32, buf, s_card.address, length, "");
+}
+
 static void exi_transfer(u32 base, u32 control)
 {
     const u32 rw = (control >> 2) & 3u;
@@ -237,10 +266,12 @@ static void exi_transfer(u32 base, u32 control)
         s_dma_bytes += length;
         if (!p) return;
         if (card && s_card.command == CARD_READ_ARRAY && s_card.position >= 5u && rw == 0u) {
+            if (port_save_trace) trace_card("read", gc_reg(base + 4u, 4), length);
             for (u32 i = 0; i < length; i++) p[i] = s_card.data[(s_card.address + i) & (GC_CARD_SIZE - 1u)];
             s_card.address = (s_card.address + length) & (GC_CARD_SIZE - 1u);
             gc_mem_dma(gc_reg(base + 4u, 4), length, "exi card");
         } else if (card && s_card.command == CARD_PROGRAM && s_card.position >= 5u && rw == 1u) {
+            if (port_save_trace) trace_card("write", gc_reg(base + 4u, 4), length);
             for (u32 i = 0; i < length; i++) card_program(p[i]);
         } else if (ipl && s_ipl.position >= 4u) {
             for (u32 i = 0; i < length; i++) {

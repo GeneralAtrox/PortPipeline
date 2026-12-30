@@ -7,7 +7,7 @@
 static int texture_hash(const PvrBatch *b, u32 addr, u32 w, u32 h, char hash[65])
 {
     u32 first = 0, entries = 0, start = addr & (PVRX_VRAM_SIZE - 1u);
-    u32 n = pvr_texture_bytes(b->tcw, w, h, g_pvr_drawn->stride);
+    u32 n = pvr_texture_bytes(b->tcw, w, h, g_pvr.stride);
     u32 available = PVRX_VRAM_SIZE - start;
     u8 *wrapped;
     int ok;

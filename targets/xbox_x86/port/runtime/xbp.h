@@ -44,7 +44,8 @@ enum { XBP_ROLE_NONE, XBP_ROLE_D3D, XBP_ROLE_D3D_CREATE, XBP_ROLE_PRESENT, XBP_R
 enum { XBP_LIBC_NONE, XBP_LIBC_MEMMOVE, XBP_LIBC_STRCPY, XBP_LIBC_STRSTR, XBP_LIBC_ALLDIV, XBP_LIBC_ALLREM,
        XBP_LIBC_AULLDIV, XBP_LIBC_AULLREM, XBP_LIBC_AULLDVRM, XBP_LIBC_AULLSHR, XBP_LIBC_ALLSHR, XBP_LIBC_QPC,
        XBP_LIBC_DEBUGSTR, XBP_LIBC_OUTPUT, XBP_LIBC_WOUTPUT, XBP_LIBC_SETJMP, XBP_LIBC_LONGJMP, XBP_LIBC_LSTRCPYNA,
-       XBP_LIBC_LAUNCH, XBP_LIBC_COUNT }; /* XBP_ROLE_LIBC's operation, in its purge field */
+       XBP_LIBC_LAUNCH, XBP_LIBC_MEMSET, XBP_LIBC_MEMCMP, XBP_LIBC_STRLEN, XBP_LIBC_STRCMP,
+       XBP_LIBC_STRNCMP, XBP_LIBC_COUNT }; /* XBP_ROLE_LIBC's operation, in its purge field */
 
 /* gen/tables.c (gen_xbox_x86.py) */
 extern const XbpFn xbp_fn_table[];
@@ -60,6 +61,18 @@ extern const u32 xbp_entry, xbp_xbe_timestamp, xbp_image_base, xbp_image_size;
 /* ---- xbp_mem.c ---- */
 int xbp_mem_init(void);
 u8 *xbp_ram(u32 addr, u32 len); /* host bytes at a title or kernel address; NULL if not all in RAM */
+static __forceinline u8 *xbp_ram_write(u32 addr, u32 len)
+{
+    u8 *p = xbp_ram(addr, len);
+    if (p) xbp_dirty(p, len);
+    return p;
+}
+/* Legacy external code borrows a mutable pointer without telling the kit
+ * when it writes. In those units only, invalidate on borrow. Scalar reads
+ * and kit-owned read-only spans never take this conservative path. */
+#if XBP_TRACK_RAM && defined(XBP_MUTABLE_BORROW)
+#define xbp_ram xbp_ram_write
+#endif
 void xbp_mem_report(void);
 
 /* ---- xbp_call.c ---- */
@@ -121,6 +134,7 @@ typedef struct XbpDiscEnt {
     u32 sector, size, dir;
 } XbpDiscEnt;
 int xbp_disc_open(const char *iso); /* 0 open, 4 unreadable, 5 wrong format */
+int xbp_disc_root(const char *dir, char *out, u32 cap); /* xbp_disc_root.c: the folder below dir that holds default.xbe */
 int xbp_verified_xbe(const char *iso, u8 **file, u32 *size);
 int xbp_disc_find(const char *path, XbpDiscEnt *e); /* path below the disc's root ("media\\x.bin"; "" the root) */
 int xbp_disc_entry(const XbpDiscEnt *d, u32 index, char *name, u32 cap, XbpDiscEnt *out); /* a folder's index-th entry */
@@ -183,6 +197,7 @@ void xbp_hdd_report(void);
 
 /* ---- xbp_hle.c: the cut libraries ---- */
 int xbp_role_cut(u32 role);
+void xbp_hle_bind(void);
 void xbp_role(const XbpFn *f, XbCpu *c);
 void xbp_libc(const XbpFn *f, XbCpu *c);
 void xbp_libc_report(void);

@@ -49,7 +49,7 @@ import traceback
 
 HERE = pathlib.Path(__file__).resolve().parent
 sys.path[:0] = [str(HERE), str(HERE.parent), str(HERE.parents[1])]  # adapters, tools/ and core/
-import onboard_remote, onboard_share, onboard_user, onboard_window  # noqa: E402,E401
+import onboard_remote, onboard_room, onboard_share, onboard_user, onboard_window  # noqa: E402,E401
 import onboard_stages as S  # noqa: E402
 from core.filelock import locked, write_atomic  # noqa: E402
 
@@ -267,6 +267,9 @@ def bring_build(ctx, a, v):
 # command still goes from the disc to the launcher. Saturn Bomberman, 2026-11-19: 28 seeds from the start check's runs,
 # the whole image translated again with them, and round 2 would have passed the bound.
 PARTIAL_AGAIN = 3
+# A --host press runs under a hard wrapper (bounded.py at --seconds), so there a repeat keeps the press's clock, and one with
+# less than this left goes back to the --host side, which starts it as a new press. TAIL_S (480) of it is wrap-up.
+AGAIN_MIN_S = 1200
 # --partial-again 0 (the Game Monitor's press: one translate slice a press, gm_chain.py starts the next): once translate
 # has worked longer than LEAVE_S in this press, the press ends there and the stages after it get the next press, with a
 # fresh bound. A remote press ran under bounded.py 2900 with a 2700 s slice, so a Dreamcast boot after it had 200 s.
@@ -280,6 +283,14 @@ def leave_rest(a, n, v, t0, again_max, rest=()):
     print(f"onboard: translate: {v['status']} after {round(time.time() - t0)} s in this press; the stages after it wait "
           "for the next press (a fresh time bound)", flush=True)
     return True
+
+
+def again_here(ctx):
+    """True when a partial stage runs again in this process. Its clock starts afresh, except inside a --host press."""
+    if os.environ.get("DP_ONBOARD_REMOTE_PRESS") != "1":
+        ctx.t0 = time.time()
+        return True
+    return ctx.t0 + ctx.seconds - time.time() >= AGAIN_MIN_S
 
 
 def partial_at(names, lo, hi, verdicts):
@@ -501,6 +512,7 @@ def main(argv=None):
     ap.add_argument("--fresh-here", action="store_true")  # onboard_here.py: build the workspace here although another machine made it
     ap.add_argument("--coverage", action="store_true")  # translator coverage only: no window, boot, launcher entry or estimate (onboard_coverage.py)
     a = onboard_user.parse(ap, argv)  # adds and checks --user-started
+    onboard_room.threads(S.TOOL)  # this kit copy's own thread list, when it has one: every child inherits it
     if a.host and not a.remote_project:
         ap.error("--host needs --remote-project (the project's folder on that machine)")
     project = pathlib.Path(a.project).resolve()
@@ -519,13 +531,18 @@ def main(argv=None):
         fail = f"{project} was onboarded as {rec['console']}, not {console}"
     elif os.environ.get("DP_HELPER_SANDBOX") == "1" and "integrations" in {p.lower() for p in project.parts} and ".work" not in {p.lower() for p in project.parts}:
         fail = f"DP_HELPER_SANDBOX=1 forbids mutating real game folder {project}; use a .work/ sandbox copy"
+    room = None if fail else (onboard_room.problem(project, console) or
+                              a.host and onboard_room.problem(a.remote_project, console, f" on {a.host}"))
+    fail = fail or room
     ctx = Ctx(a, project, console, name)
     if fail:
         print(f"onboard: {fail}", file=sys.stderr)
         if a.dry_run:
             return 2
-        save(project, verdict(ctx, "project", "error", fail, missing=["a console with a DP translator target"],
-                              supply="--console " + "|".join(S.CONSOLES)))
+        stage = a.only or a.from_ if room and rec.get("status") in DONE else "project"  # a scaffold that is done stays done
+        if stage:
+            save(project, verdict(ctx, stage, "error", fail, missing=["a shorter folder" if room else "a console with a DP translator target"],
+                                  supply="move the game to a shorter folder" if room else "--console " + "|".join(S.CONSOLES)))
         print(overview(project, load(project), a))
         return 2
     import onboard_paths  # the kit's tool folders for this console, once, before any stage (a stage run alone with --only has them too)
@@ -599,9 +616,12 @@ def main(argv=None):
             rc = 2  # its verdict says what to set; the stages that do not need it still run (disc, extract)
             continue
         if v["status"] == "partial" and again < again_max:
+            if not again_here(ctx):
+                print(f"onboard: {n}: partial, too little of this press is left to run it again; the next press goes on", flush=True)
+                rc = 2
+                break
             again += 1
             print(f"onboard: {n}: partial, running it again ({again} of {again_max})", flush=True)
-            ctx.t0 = time.time()  # a fresh time bound for the stage
             i -= 1
             continue
         if v["status"] not in DONE:

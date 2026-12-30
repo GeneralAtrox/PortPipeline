@@ -7,6 +7,11 @@
  * timestamp queries, the GPU's time from pg_native_frame to the present and of the present's own work (read back without
  * waiting, a ring of 8 frames: a frame not back by then is dropped and counted); outside: the end of the cap's wait to
  * the next pg_native_frame; frame: pg_native_frame to the next.
+ * PG_DRAW_SPLIT_FRAMES=FILE turns the same timing on and writes a CSV at exit, a row a frame (the first 262144): vblank
+ * (as --play-frames), gpu_us and gpu_present_us (empty: no answer, or the GPU's clock changed) and gpu_wait_us. Then a
+ * frame not back after 8 is waited for instead of dropped. gpu_wait_us is that wait, inside the row's own frame: take it
+ * out of the frame's CPU time. gpu_us runs from the frame's first command to its last, so it holds any time the GPU
+ * waited for the CPU between them: the most the frame's own work can have taken.
  * native_frame.c calls these only when g_draw_split > 0, after draw_split_on() decided it at the first frame. */
 #ifndef DRAW_SPLIT_H
 #define DRAW_SPLIT_H

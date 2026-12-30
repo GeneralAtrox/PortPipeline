@@ -58,7 +58,12 @@ static int xbp_add_int(XbCpu *c, u32 op, XbF80 *p, XbF80 b, u32 shift)
             c->fsw &= ~XF_C1;
             return 1;
         }
+#ifdef _M_IX86
+        if (_BitScanReverse(&top, (u32)(z >> 32))) top += 32;
+        else _BitScanReverse(&top, (u32)z);
+#else
         _BitScanReverse64(&top, z);
+#endif
         z <<= 63 - top;
         exp -= (s32)(63 - top);
     }
@@ -130,7 +135,7 @@ int xbp_arith_wide(XbCpu *c, u32 op, XbF80 *p, XbF80 b)
     if (ea - 1u >= 0x7ffeu || eb - 1u >= 0x7ffeu) return 0;
     /* One native wide multiply supplies the exact rounding direction for C1.
      * Even a product of two binary32 inputs can exceed binary32's range. */
-    u64 hi, lo = _umul128(a.sig, b.sig, &hi), mask = (1ull << shift) - 1u;
+    u64 hi, lo = xbp_mul_wide(a.sig, b.sig, &hi), mask = (1ull << shift) - 1u;
     u32 exp = ea + eb - 16382u;
     if (!(hi >> 63)) { hi = (hi << 1) | (lo >> 63); lo <<= 1; exp--; }
     if (exp - 1u >= 0x7ffdu) return 0;

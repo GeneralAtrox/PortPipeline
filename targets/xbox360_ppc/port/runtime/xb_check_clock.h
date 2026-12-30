@@ -9,6 +9,7 @@
  * Too Human started its movie player over and over in frame 2 until guest memory ran out, 6 runs in 8.
  * XB_CHECK_CLOCK=0 is that old route, to compare with. A run with a window still takes it: this clock is not proven there. */
 #include "present.h"
+#include "xb_serial_watch.h"   /* a check run that stands still stops, and says where */
 
 static SRWLOCK s_check_lock = SRWLOCK_INIT;
 static CONDITION_VARIABLE s_check_changed = CONDITION_VARIABLE_INIT;
@@ -16,6 +17,9 @@ static CONDITION_VARIABLE s_check_changed = CONDITION_VARIABLE_INIT;
 void xb_check_begin(void)
 {
     const char *e = getenv("XB_CHECK_CLOCK");
+    const char *wait = getenv("XB_WAIT_FAST"), *prio = getenv("XB_THREAD_PRIO");
+    s_wait_fast = !host_fixed_clock() && !(wait && wait[0] == '0');
+    s_thread_prio = !host_fixed_clock() && !(prio && prio[0] == '0');
     s_check = g_gfx.headless && host_fixed_clock() && !(e && !strcmp(e, "0"));
     if (s_check) {
         t_guest = 1;
@@ -24,7 +28,7 @@ void xb_check_begin(void)
         InterlockedIncrement(&xb_suspends);
     }
     if (s_check) port_log("check clock: guest deadlines on base virtual time\n");
-    if (s_check) serial_begin();
+    if (s_check) serial_begin(), stall_watch_begin();
 }
 
 static s64 check_now(void)

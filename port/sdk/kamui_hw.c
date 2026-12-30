@@ -29,6 +29,7 @@
 #include "game.h"
 #include "platform.h"
 #include "port.h"
+#include "dc_rate.h"
 #include "pvr.h"
 #include "sh4_context.h"
 
@@ -129,4 +130,8 @@ u32 kmiWriteRegister(s32 reg, u32 value)
     return 1;
 }
 
-void kmiWaitVlank(void) { port_wait_vblank(); }
+void kmiWaitVlank(void)
+{
+    if (dc_rate_flip(1u)) port_wait_vblank();
+    dc_rate_space();
+}

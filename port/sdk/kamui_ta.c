@@ -15,11 +15,12 @@
 #include <stdlib.h>
 #include <string.h>
 #include "platform.h"
+#include "dc_devices.h"
 #include "port.h"
-#include "pvr.h"
+#include "pvr_rtt.h"
+#include "dc_host.h"
 #include "dc_rewind_memory.h"
 #include "dc_rewind_region.h" /* the device state rewinds with the guest (game.h brought it before) */
-
 #define R(phys) (((phys) - 0x005f0000u) / 4u)
 #define SB_C2DSTAT R(0x005f6800u)
 #define SB_C2DLEN R(0x005f6804u)
@@ -51,8 +52,7 @@
 #define AREA_MASK 0x1fffffffu
 #define CALLS_A_FRAME 100000u
 #define ROUNDS 16
-#define SPRITE_TYPE 15u
-#define MODVOL_TYPE 17u
+enum { SPRITE_TYPE = 15, MODVOL_TYPE = 17 };
 #include "kamui_background.h"
 static void (*sdk_raise)(u32);
 void holly_ta_raise(u32 bits);
@@ -71,37 +71,37 @@ static u32 g_vtype, g_left, g_pending, g_calls, g_vb, g_scenes, g_dmas, g_time_f
 
 /* "Inside the model" (no nested poll), per host coroutine: a guest thread library (guest_ctx.c) can switch threads
  * inside the kit's vertical-blank wait, and the thread switched to must still have its DMAs and renders seen (PenPen:
- * Sofdec's decoder thread was preempted in that wait; the main thread then waited forever on a YUV DMA). */
+ * Sofdec's decoder thread was preempted in that wait; the main thread then waited forever on a YUV DMA). busy_drop: a
+ * thread deleted in that wait, or the next coroutine at its address would start out busy. */
 #define BUSY_SLOTS 8
 static struct { HostCoro *c; int n; } g_busy[BUSY_SLOTS];
 static int g_busy_n;
-static int busy(void)
+static int busy_slot(const HostCoro *c)
 {
-    if (!g_busy_n) return 0;
-    HostCoro *c = host_coro_running();
     for (int i = 0; i < BUSY_SLOTS; i++)
-        if (g_busy[i].n && g_busy[i].c == c) return 1;
-    return 0;
+        if (g_busy[i].n && g_busy[i].c == c) return i;
+    return -1;
 }
+static int busy(void) { return g_busy_n && busy_slot(host_coro_running()) >= 0; }
 static void busy_enter(void)
 {
-    HostCoro *c = host_coro_running();
-    int free_slot = -1;
-    for (int i = 0; i < BUSY_SLOTS; i++) {
-        if (g_busy[i].n && g_busy[i].c == c) {
-            g_busy[i].n++;
-            return;
-        }
-        if (!g_busy[i].n && free_slot < 0) free_slot = i;
+    int i = busy_slot(host_coro_running());
+    if (i < 0) {
+        for (i = 0; i < BUSY_SLOTS && g_busy[i].n; i++) {}
+        if (i == BUSY_SLOTS) port_exit("kamui_ta: more coroutines inside the model than it keeps", 1);
+        g_busy[i].c = host_coro_running(), g_busy_n++;
     }
-    if (free_slot < 0) port_exit("kamui_ta: more coroutines inside the model than it keeps", 1);
-    g_busy[free_slot].c = c, g_busy[free_slot].n = 1, g_busy_n++;
+    g_busy[i].n++;
 }
 static void busy_leave(void)
 {
-    HostCoro *c = host_coro_running();
-    for (int i = 0; i < BUSY_SLOTS; i++)
-        if (g_busy[i].n && g_busy[i].c == c && !--g_busy[i].n) g_busy_n--;
+    int i = busy_slot(host_coro_running());
+    if (i >= 0 && !--g_busy[i].n) g_busy_n--;
+}
+static void busy_drop(HostCoro *c)
+{
+    int i = busy_slot(c);
+    if (i >= 0) g_busy[i].n = 0, g_busy_n--;
 }
 
 static void append(List *l, const u32 *w, u32 n)
@@ -231,12 +231,11 @@ static void list_init(void)
     g_pre.n = 0;
     g_open = -1, g_left = 0, g_end = 0;
 }
-
 static void render(volatile u32 *r)
 {
+    PvrTarget target = pvr_fb_target(r + R(0x005f8000u));
     List *src = g_have_ready ? g_ready : g_list;
-    PvrPass pass;
-    memset(&pass, 0, sizeof pass);
+    PvrPass pass = {0};
     for (u32 l = 0; l < PVRX_LISTS; l++) {
         pass.start[l] = (u32)(uintptr_t)dc_ta_words(src[l].slot, 0);
         pass.end[l] = pass.start[l] + src[l].n * 4u;
@@ -256,12 +255,14 @@ static void render(volatile u32 *r)
     pvr_set_palette_format(r[PAL_RAM_CTRL]); /* palette RAM as Kamui left it (each changes only what differs) */
     pvr_set_palette(0, (const u32 *)&r[PAL_RAM], PAL_ENTRIES);
     pvr_set_stride((r[TEXT_CONTROL] & 31u) * 32u); /* stride textures' row width (Sofdec's movie frames) */
-    pvr_render(&pass, 1u);
-    /* Count the scene once. Let the presenter space its interpolated frames. */
-    if (!port_extra_flip(1u)) gfx_present();
+    if (target.sof & PVR_FB_TEXTURE) {
+        if (!pvr_render_texture(&pass, &target)) port_exit("TA texture render failed", 1);
+    } else {
+        (dc_host.render ? dc_host.render : pvr_render)(&pass, 1u);
+        gfx_present();
+    }
     if (g_scenes <= 3u) port_log("kamui_ta: scene %u drawn at vblank %u\n", g_scenes - 1u, port_vblank_count());
 }
-
 /* Check for direct register use even if no library registered an interrupt handler. */
 void kamui_ta_vblank(void)
 {
@@ -335,9 +336,8 @@ void kamui_ta_poll(void)
     busy_leave();
 }
 
-static void any_call(u32 target, void *arg)
+void kamui_ta_step(void)
 {
-    (void)target, (void)arg;
     if (busy()) return;
     u32 vb = port_vblank_count();
     if (vb != g_vb) {
@@ -353,7 +353,6 @@ static void any_call(u32 target, void *arg)
     }
     kamui_ta_poll();
 }
-
 /* A store-queue send to area 4 (guest_mem.c port_sq_away): the 32 bytes at phys, the TA's or texture memory's. */
 static void sq_sent(u32 phys, const u32 *block)
 {
@@ -381,7 +380,8 @@ void kamui_ta_start(void (*raise_irq)(u32))
     }
     g_pre.slot = 2 * PVRX_LISTS;
     port_sq_set_ta(sq_sent);
-    port_hook_call(0u, any_call, NULL, NULL);
+    host_coro_deleted = busy_drop;
+    dc_device_start(DC_TA);
     port_log("kamui_ta: the TA's DMA input, list ends and render start are looked at before each guest call (bring-up)\n");
 }
 

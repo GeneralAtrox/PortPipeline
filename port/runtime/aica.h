@@ -71,6 +71,10 @@ void aica_key_log_off(u32 v); /* a key off the caller fades itself (an own envel
 typedef int (*AicaEnvFn)(u32 v, float *left, float *right);
 typedef void (*AicaSliceFn)(u32 frames);
 void aica_envelope_hook(AicaEnvFn fn, void (*end)(u32));
+/* The same envelope for the voice's next n samples at once, set after the hook (which clears it): the samples before the
+ * one fn would have returned zero for. n never goes past the voice's end. */
+typedef u32 (*AicaEnvRunFn)(u32 v, float *left, float *right, u32 n);
+void aica_envelope_run(AicaEnvRunFn fn);
 void aica_voice_envelope(u32 v, int own);
 void aica_slice_hook(AicaSliceFn fn, u32 frames);
 void aica_voice_step(u32 v, u32 step);

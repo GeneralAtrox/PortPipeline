@@ -31,6 +31,11 @@ const u8 *gc_ram_read(u32 addr, u32 len);
 #define GC_PAGE_BITS 12u
 #define GC_PAGES (GC_MEM1_SIZE >> GC_PAGE_BITS)
 extern u8 gc_dirty_pages[GC_PAGES]; /* a store sets its page's byte */
+extern u8 gc_traced_pages[GC_PAGES]; /* a kept EFB copy overlaps the page or GC_WATCH is in it: its stores go through wr* */
+typedef struct GcDirtyGroup { u32 gen, tiles; } GcDirtyGroup;
+extern GcDirtyGroup gc_efb_marked[GC_MEM1_SIZE >> 10];
+extern u32 gc_efb_gen;
+void gc_pages_trace(u32 first, u32 end); /* gc_efb_pages changed for the pages [first, end) */
 void gc_pages_mark(u32 offset, u32 len);
 void gc_pages_pin(u32 offset, u32 len);
 u64 gc_pages_stamp(u32 offset, u32 len); /* the same stamp again: not a byte of the range was written since */
@@ -40,6 +45,8 @@ void gc_mem_report(void);
 
 /* ---- gc_call.c ---- */
 int gc_call_init(void);
+void gc_perf_dol(u32 section, u32 start, u32 size);
+void gc_perf_init(void);
 void gc_stop(const char *kind, const char *detail, u32 value);
 void gc_trace_dump(void);
 void gc_call_report(void);

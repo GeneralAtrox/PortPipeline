@@ -1,9 +1,6 @@
 /* Work split across cores in bands (bands.h): one helper thread for each band after the first, idle on its own event
  * until a bands_run, and a countdown the last one to finish signals. Helpers start when a count first asks for them.
- * One thread runs the bands (the console's).
- *
- * Nearest existing: runtime/frame_copy.c, the Dreamcast's helpers that copy guest RAM in slices: the same helpers and
- * countdown, but they run only that copy; these run any band function, for any console. */
+ * One thread runs the bands (the console's). */
 #include <stdint.h>
 #include <stdlib.h>
 #include <string.h>

@@ -243,7 +243,7 @@ static ID3D11ShaderResourceView *upload(TexEnt *e, const XbpTexInfo *t, const u8
         }
         if (need > s_rgba_cap) {
             free(s_rgba);
-            if (!(s_rgba = (u8 *)malloc(need))) return s_rgba_cap = 0, NULL;
+            if ((s_rgba = (u8 *)malloc(need)) == NULL) return s_rgba_cap = 0, NULL;
             s_rgba_cap = need;
         }
     }
@@ -307,14 +307,17 @@ void *xbp_tex_view(const XbpTexHead *head, u32 stage)
     }
     bytes = e ? e->bytes : xbp_tex_bytes(&t);
     if (!bytes || bytes > XBP_RAM_SIZE - t.data) return NULL;
-    if (!(src = xbp_ram(XBP_KSEG | t.data, bytes))) return NULL;
+    if ((src = xbp_ram(XBP_KSEG | t.data, bytes)) == NULL) return NULL;
     /* A title can stream successive pictures into a single allocation
      * between draws. A frame number is only an eviction hint. So every
      * bind proves its bytes: unwritten since they last matched, or equal
      * to the snapshot, or hashed again. */
     u32 now = xbp_written_gen();
     int watched = bytes >= WW_MIN_BYTES && xbp_watch_on();
-    int clean = e && watched && e->src == src && e->pal_src == pal &&
+    /* Repeated small binds share one OS check per harvest interval. Match every byte, including
+     * a palette if present. Streaming into the same address never relies on a frame-number hint. */
+    int repeat = e && watched && s_coalesce && e->seen == now && e->snapshot && bytes <= WW_MIRROR_MAX;
+    int clean = !repeat && e && watched && e->src == src && e->pal_src == pal &&
                 !xbp_written(src, bytes, e->seen) && (!pal || !xbp_written(pal, 1024u, e->seen));
     if (clean || (e && snapshot_same(e, src, bytes, pal))) h = e->hash;
     else {
@@ -330,9 +333,9 @@ void *xbp_tex_view(const XbpTexHead *head, u32 stage)
     }
 #endif
     if (e && e->hash == h) {
-        /* A watched texture gets one only when frame after frame its pages are written and it is not (it shares one
-         * with live data); a load dirties it once and a streamed picture is replaced first. */
-        if (!clean && !e->snapshot && (!watched || (e->seen < now && ++e->false_dirty > 2u))) texture_snapshot(e, src, bytes, pal);
+        /* Mirror a small texture only after reuse. Also keep the existing false-dirty fallback. */
+        if (!e->snapshot && ((watched && s_coalesce && bytes <= WW_MIRROR_MAX && e->seen == now) ||
+            (!clean && (!watched || (e->seen < now && ++e->false_dirty > 2u))))) texture_snapshot(e, src, bytes, pal);
         e->frame = g_xd.frames, e->seen = now, e->src = src, e->pal_src = pal;
         return e->srv;
     }
@@ -364,7 +367,7 @@ u64 xbp_tex_key(const XbpTexHead *head, u32 stage, const void *srv, int *replace
         if (s_cache[i].srv && s_cache[i].srv == srv) return s_cache[i].hash;
     *replaced = 1;
     bytes = head->ok ? xbp_tex_bytes(t) : 0;
-    if (!bytes || bytes > XBP_RAM_SIZE - t->data || !(src = xbp_ram(XBP_KSEG | t->data, bytes))) return 0;
+    if (!bytes || bytes > XBP_RAM_SIZE - t->data || (src = xbp_ram(XBP_KSEG | t->data, bytes)) == NULL) return 0;
     if (t->fmt == 0x0B && g_xd.pal[stage & 3u]) pal = xbp_ram(XBP_KSEG | (rd32(g_xd.pal[stage & 3u] + 4u) & XBP_RAM_MASK), 1024u);
     h = hash_bytes(src, bytes, 0xCBF29CE484222325ull);
     return pal ? hash_bytes(pal, 1024u, h) : h;

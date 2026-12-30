@@ -33,12 +33,6 @@ const char *xbp_chan_source(int program) { return program ? k_chan_program : k_c
 #undef XBP_DRAW_PICK
 const char *xbp_pick_source(int program) { return program ? k_pick_program : k_pick_main; }
 
-static const char k_blit[] =
-    "Texture2D t0 : register(t0); SamplerState s0 : register(s0);\n"
-    "struct P { float4 p : SV_Position; float2 uv : TEXCOORD0; };\n"
-    "P vs_main(uint id : SV_VertexID) { P o; o.uv = float2((id << 1) & 2, id & 2); o.p = float4(o.uv * float2(2, -2) + float2(-1, 1), 0, 1); return o; }\n"
-    "float4 ps_main(P i) : SV_Target { return float4(t0.Sample(s0, i.uv).rgb, 1); }\n";
-
 /* Six-stage detail blend using four projected textures. Match every
  * instruction, output, texture mode and final combiner. Constants remain
  * dynamic. Stage 2 selects C0 alpha for all four channels (0xD1).

@@ -2,6 +2,7 @@
 
 Nearest existing: port/tools/texture_pack.py - seals PNG chunks, without save checksum layers.
 """
+import binascii
 import hashlib
 import hmac
 import importlib.util
@@ -11,13 +12,19 @@ import zlib
 from functools import reduce
 
 
+def crc16_ccitt(payload):
+    """CRC-16/CCITT, unreflected, initial value zero (VMU)."""
+    return binascii.crc_hqx(payload, 0)
+
+
 def additive(payload, check, bits):
     endian = {"be": "big", "le": "little"}[check.get("byte_order", "be")]
     size = check.get("word_size", bits // 8)
     if size not in (1, 2, 4) or len(payload) % size:
         raise ValueError("unaligned additive checksum range")
     mask = (1 << bits) - 1
-    total = sum(int.from_bytes(payload[i:i + size], endian) for i in range(0, len(payload), size))
+    fmt = ("<" if endian == "little" else ">") + {1: "B", 2: "H", 4: "I"}[size]
+    total = sum(payload) if size == 1 else sum(map(operator.itemgetter(0), struct.iter_unpack(fmt, payload)))
     value = {"none": total, "ones": ~total, "twos": -total}[check.get("complement", "none")] & mask
     return value.to_bytes(bits // 8, endian), (value ^ mask).to_bytes(bits // 8, endian)
 
@@ -40,12 +47,19 @@ def seal(data, check, offset, directory):
     if not (start <= end <= len(data)):
         raise ValueError("checksum range exceeds save")
     payload = data[start:end]
-    if algorithm == "xor32_be":
-        value = struct.pack(">I", reduce(operator.xor, (word for word, in struct.iter_unpack(">I", payload)), 0))
+    if algorithm in {"xor32_be", "xor32_le", "xor16_be", "xor16_le"}:
+        fmt = (">" if algorithm.endswith("be") else "<") + ("I" if "32" in algorithm else "H")
+        value = struct.pack(fmt, reduce(operator.xor, (word for word, in struct.iter_unpack(fmt, payload)), 0))
+    elif algorithm in {"crc16_ccitt", "dc_vms_crc16_ccitt"}:
+        endian = {"be": "big", "le": "little"}[check.get("byte_order", "le")]
+        if start <= target and target + 2 <= end:
+            payload = bytearray(payload)
+            payload[target - start:target - start + 2] = bytes(2)
+        value = crc16_ccitt(payload).to_bytes(2, endian)
     elif algorithm == "crc32":
         endian = {"be": ">", "le": "<"}[check.get("byte_order", "be")]
         value = struct.pack(endian + "I", zlib.crc32(payload))
-    elif algorithm in {"sum16", "sum32"}:
+    elif algorithm in {"sum8", "sum16", "sum32"}:
         value, inverse = additive(payload, check, int(algorithm[3:]))
         if "dual_inv_offset" in check:
             dest = offset(check["dual_inv_offset"])

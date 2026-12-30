@@ -315,18 +315,18 @@ their result's low word is r4, and the translator's return kinds stop at 32 bits
 | `runtime/gc_gx_fifo.c` | the write-gather pipe: decode linked GX writes, record unlinked writes into guest display lists, track PI and CP FIFO pointers; `gc_gx_dlcache.c` keeps where an unchanged list's commands start |
 | `runtime/gc_gx_state.c` | CP, XF and BP state; vertex sizes; indexed XF loads; draw-done, tokens; the TEV colour and konstant registers |
 | `runtime/gc_gx_vtx.c` | a draw's vertices from the descriptor and attribute tables: direct and 8/16-bit indexed, every component and colour format |
-| `runtime/gc_gx_xf.c` | XF on the CPU: position matrix, projection (GX depth to Direct3D's), RGB and alpha lighting, texgens, dual-texture post matrices |
+| `runtime/gc_gx_xf.c`, `gc_gx_xf_gpu.c`, `gc_gx_xf_table.c`, `gc_gx_xf_cull.c` | `--gx-xf gpu` (default) transforms the native EFB and display mirror in the vertex shader. Each draw's matrices, lights and registers are rows of a table, so draws that differ only in those share one D3D draw. Draws outside both pictures are dropped, and the display draws wait in the display pass, as with CPU XF. A host without `MapNoOverwriteOnDynamicBufferSRV` uses CPU XF. Use `--gx-xf cpu` for comparison. Capture, vertex observers, sprite edits, line expansion and unsupported XF modes use CPU vertices. |
 | `runtime/gc_gx_tex.c` | texture formats into RGBA8 (I4, I8, IA4, IA8, RGB565, RGB5A3, RGBA8, C4, C8, C14X2, CMPR); TLUT loads into TMEM |
 | `runtime/gc_gx_texcache.c` | the textures each map names, kept by address, format, size and palette bytes, checked against memory once a frame if their pages were written; samplers; EFB copies kept as textures |
 | `runtime/gc_gx_texstore.c` | the table of decoded textures (8192, the least recently drawn given up first) and the pooled surfaces they and the EFB copies are drawn from |
 | `runtime/gc_gx_tev.c` | TEV as one generic pixel shader over the stages' BP words: inputs, compare modes, swap tables, konstants, alpha test |
-| `runtime/gc_gx_d3d.c` | draws on the base's Direct3D 11 device into a 640x528 EFB: viewport, scissor, face culling, depth and blend modes; `gc_gx_shader.c` the TEV entries, `gc_gx_submit.c` batches, `gc_gx_pass.c` the display EFB's passes; `gc_gx_interp.c` keeps two scenes, `gc_gx_pair.c` pairs them `gc_gx_blend.c` draws the frames between and `gc_gx_present.c` shows them on a thread of its own (`--present interp`, `--fps`, `--present-thread`) |
+| `runtime/gc_gx_d3d.c` | draws on the base's Direct3D 11 device into a 640x528 EFB: viewport, scissor, face culling, depth and blend modes; `gc_gx_shader.c` the TEV entries, `gc_gx_submit.c` batches, `gc_gx_pass.c` the display EFB's passes |
 | `runtime/gc_gx_efb.c` | EFB copies: to the XFB the frame (scaled into the base's frame target, shown, the frame's work ends), to a texture a GPU copy; clears |
 | `runtime/gc_gx_shot.c` | `--shot-frames N,N,...`: frames as `shots/frame_NNNN.png` beside the log, with how much is not black; `console_capture_bmp` |
 | `runtime/gc_gx_trace.c` | `GC_GX_TRACE=N`: frame N's draws logged with their state and its EFB copies in place (debugging) |
 | `runtime/gc_snd.c` | `musyx: cut`: MusyX's entries (from outside its range) as host roles that answer 0 and log |
-| `runtime/gc_main.c` | `port_main`: boot, entry, watchdog, the run's report |
-| `runtime/console_gc.c` | the base's console interface |
+| `runtime/gc_main.c`, `console_gc.c` | `port_main`: boot, entry, watchdog, the run's report; the base's console interface |
+| `tools/gc_native_c.py` | `PORT_DIR/native_c/manifest.json` (its keys are listed at the top of the tool): the game's own C compiled in the place of the functions it lists, as their rows of the call table and the targets of direct calls. Their translated C is not generated and no hook is used, so an add-on can still hook them. On when the manifest is there, `--native-c off` builds all of it translated |
 
 ## The run's log
 

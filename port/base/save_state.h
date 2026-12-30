@@ -62,6 +62,7 @@ void save_state_provider(const SaveStateProvider *p);
 int save_state_block(SaveStateOut *o, const char *tag, u32 version, const void *data, u32 len);
 int save_state_begin(SaveStateOut *o, const char *tag, u32 version);
 int save_state_put(SaveStateOut *o, const void *data, u32 len);
+u8 *save_state_space(SaveStateOut *o, u32 len); /* room in the open block, all to be written before the next call; or NULL */
 int save_state_end(SaveStateOut *o);
 /* Reading: the block with this tag, or NULL if there is none or its version differs (*len: its length). */
 const u8 *save_state_find(const SaveStateIn *in, const char *tag, u32 version, u32 *len);

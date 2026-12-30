@@ -34,6 +34,8 @@ import time
 
 
 TOOLS = pathlib.Path(__file__).resolve().parent
+sys.path.append(str(TOOLS.parents[1] / "tools"))
+import own_stop  # noqa: E402
 # Saturn pad buttons: BizHawk's Saturnus names (P1 ...) and the port's base pad bits (base/base.h HOST_PAD_*, the
 # default host button of each action, saturn/sat_input.c k_actions with game.json "controller": "saturn").
 PAD = {"UP": ("Up", 0x10), "DOWN": ("Down", 0x20), "LEFT": ("Left", 0x40), "RIGHT": ("Right", 0x80),
@@ -61,7 +63,7 @@ def held(inputs, vb):
 
 
 def kill_tree(proc):
-    subprocess.run(["taskkill", "/PID", str(proc.pid), "/T", "/F"], capture_output=True, timeout=60)
+    own_stop.tree(proc.pid)
 
 
 def emu_run(spec, disc, exe, out, frames, inputs, anchor, seconds, config=None, find=None):

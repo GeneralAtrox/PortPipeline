@@ -31,7 +31,7 @@ import onboard_stages as S
 from onboard_estimate import SLOTS  # a measured pace with no estimate file
 
 TX_BOUND_S, TX_CHUNK, TX_FILL = 2700, 100, 0.66  # a run under the 50-minute wait; default chunk; a chunk's share of a run
-# The bound: what --seconds leaves after the stages before it (T0: the stage table imports this first) and TAIL_S of wrap-up (Dynamite Cop,
+# The bound: what --seconds leaves after the stages before it (ctx.t0, which a repeat sets again; else T0) and TAIL_S of wrap-up (Dynamite Cop,
 # laptop2, 2026-12-07: 196 s after a 2,700 s slice left 3.5 s of the 2,900 s press wrapper; the next slice was killed with no verdict).
 T0, TAIL_S = time.time(), 480
 REUSE_NEXT = ("Before the agent step (tools/wave.py run --game WS, no --stop-after) a person decides harness_reuse: no "
@@ -231,7 +231,7 @@ class Translate(S.Built):
 
     def bound(self, ctx):
         s = getattr(ctx, "seconds", None)  # no --seconds: no wrapper outside, the plain bound
-        return max(300, min(TX_BOUND_S, int(s - (time.time() - T0) - TAIL_S))) if s else TX_BOUND_S
+        return max(300, min(TX_BOUND_S, int(s - (time.time() - getattr(ctx, "t0", T0)) - TAIL_S))) if s else TX_BOUND_S
 
     @staticmethod
     def late(ctx):

@@ -86,6 +86,8 @@ static void draw_line(int y)
 #endif
     unsigned row = viewport_row(y);
     if (row >= output_height()) return;
+#ifdef GEN_HOST
+#endif
     for (int i=0; i<64; i++) load_color(i);
     int cell = 8 << double_res;
     int py = (y << double_res) | (int)field_bit();

@@ -5,6 +5,8 @@
 
 #define XBP_RAM_SIZE 0x04000000u
 extern u8 *xbp_mem;
+#include <stddef.h>
+#include "xbp_dirty.h"
 #ifndef XBP_GPU_REPLAY
 extern u32 xbp_vm_alias[];
 #endif

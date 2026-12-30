@@ -86,7 +86,7 @@ bytes are zero. A game's loop calls `np_tick` once per tick with its own input a
 | Input | opaque, `input_size` bytes | its own record layout (Saturn: one pad word; Deathrow: its 41-byte control record) |
 | Delay | `NpConfig.delay` ticks (host's; joiners take it) | game.json or its own option |
 | Desync check | `hash_every` ticks, host compares every copy | `NpGame.hash`, its own state hash; 0 turns it off |
-| Waiting | `np_wait` 2 ms | `NpGame.idle`: pump the window, draw in-between frames, give up after a while |
+| Waiting | `np_wait` 2 ms | `NpGame.idle`: pump the window, give up after a while |
 | Who may join | any copy with the same digest, lowest free seat | the digest it gives (`NpConfig.digest`: content + build) |
 | Setup | none | `np_set_setup` blob: settings, a save; the joiner applies it before tick 1 |
 | Late join | replay from tick 1, then play from the tick it caught up | — (lockstep needs it; rollback games may snapshot instead) |
@@ -174,8 +174,7 @@ copies over real UDP on loopback:
 ## Migration
 
 1. **Robo Pit, done on branch `netplay-framework`.**
-   - `sat_net.c` is now the Saturn kit's adapter: a pad word as a 2-byte record, work RAM as the hash, in-between frames
-     as idle.
+   - `sat_net.c` is now the Saturn kit's adapter: a pad word as a 2-byte record, work RAM as the hash.
    - `sat_net_setup.c` puts the host's settings and save in the setup blob.
    - `sat_online.c` leaves with `np_leave`.
    - Robo Pit's `sat_lobby.c` knocks through `sat_net_knock`.

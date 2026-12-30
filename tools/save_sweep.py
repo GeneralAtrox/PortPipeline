@@ -14,8 +14,9 @@ import sys
 import tempfile
 from pathlib import Path
 
+import save_sweep_auto as auto
 from save_sweep_report import load_results, publish, republish
-from save_sweep_schema import ROOT, digest, read_inputs, relative_path, require
+from save_sweep_schema import ROOT, digest, relative_path, require
 from save_sweep_telemetry import case_criteria, classify, execute, gather, write_json
 
 sys.path.insert(0, str(ROOT))
@@ -24,12 +25,15 @@ from core.filelock import LockTimeout, locked
 
 def args_for(argv):
     parser = argparse.ArgumentParser(description=__doc__.splitlines()[0],
-        epilog="Use validate --generate-diverse --dry-run to print the ordered plan. "
-               "See save_sweep_diverse.py for primary, dimensions and constraints examples.")
-    parser.add_argument("command", choices=("validate", "synthesize", "run", "report", "all"))
-    parser.add_argument("--schema", type=Path)
+        epilog="plan verifies packed saves offline. With --out it writes plan/ and, for automatic discovery, "
+               "discovery/schema.json. Cold start: plan --auto-discover --game-dir GAME --exe PORT --iso MEDIA "
+               "--out NEW. Reuse the bound schema for run or gate-checked synthesize.")
+    parser.add_argument("command", choices=("validate", "plan", "synthesize", "run", "report", "all"))
+    auto.options(parser)
+    parser.add_argument("--schema", type=Path, help="v1/v2 JSON, optional field and replay rules in auto mode")
     parser.add_argument("--game-dir", type=Path)
-    parser.add_argument("--base-save", action="append", default=[], metavar="NAME=PATH")
+    parser.add_argument("--base-save", action="append", default=[], metavar="NAME=PATH",
+                        help="override a named donor and skip cold capture (repeatable)")
     parser.add_argument("--exe", type=Path)
     parser.add_argument("--iso", type=Path)
     parser.add_argument("--out", type=Path)
@@ -80,7 +84,8 @@ def mutation_cases(grammar, bases):
         case["field"] = scene_label(grammar, data)
         if case["field"] is None and "dimensions" in row:
             case["field"] = next(iter(row["dimensions"].values()))
-        yield case, grammar.encode(data)
+        raw = grammar.encode(data)
+        yield case, grammar.layers[row["base"]].outer(raw) if grammar.layers else raw
 
 
 def selected_cases(grammar, bases, only):
@@ -116,7 +121,10 @@ def command_args(schema, case, exe, iso, run_dir):
                "save_dir": str(mount_root), "frames": frames, "shot_frames": shot_frames,
                "perf_from_frame": perf, "timeout_seconds": timeout, "input_script": script,
                "log_path": str(run_dir / "run.log"), "mount_flag": schema["save_format"].get("mount_flag", "")}
-    cmd = [s.format_map(context) for s in schema["exe_cmd"]]
+    template = schema["exe_cmd"]
+    if schema.get("bootstrap", {}).get("default_replay") and iso and "{iso}" not in template:
+        template = auto.boot.command(schema["console"], iso)
+    cmd = [s.format_map(context) for s in template]
     require(cmd and cmd[0] == str(exe), "exe_cmd must start with {exe}")
     if "--perf-from" in cmd and "--play-frames" not in cmd:
         start = cmd[cmd.index("--perf-from") + 1]
@@ -133,7 +141,8 @@ def mount_paths(fmt, folder):
     default = "mutated.gci" if mode == "cli_card_arg" else "save/profile.json"
     save = folder / relative_path(fmt.get("relative_path", default))
     root = folder / relative_path(fmt["mount_root"]) if "mount_root" in fmt else save.parent
-    companions = [folder / f"companion_{i:02d}.gci" for i, _ in enumerate(fmt.get("companion_saves", []), 1)]
+    count = len(fmt.get("companion_saves", [])) + len(fmt.get("bootstrap_cards", []))
+    companions = [folder / f"companion_{i:02d}.gci" for i in range(1, count + 1)]
     require(not companions or mode == "cli_card_arg", "companion saves require a card mount")
     return save, root, companions
 
@@ -160,13 +169,21 @@ def copy_seed(source, destination, link):
         shutil.copyfile(source, destination)
 
 
-def prepare_save(grammar, folder, data):
+def prepare_save(grammar, folder, data, base=None):
     fmt = grammar.format
     save, root, companions = mount_paths(fmt, folder)
-    seeds = [(dst, src, False) for dst, src in zip(companions, fmt.get("companion_saves", []))]
+    cards = list(fmt.get("companion_saves", []))
+    cards.extend(grammar.directory / relative_path(src) for src in fmt.get("bootstrap_cards", []))
+    seeds = [(dst, src, False) for dst, src in zip(companions, cards)]
     for key, link in (("seed_files", False), ("seed_readonly_links", True)):
         seeds.extend((folder / relative_path(dst), src, link) for dst, src in fmt.get(key, {}).items())
+    if grammar.layers:
+        seeds.extend((folder / relative_path(dst), grammar.directory / relative_path(src), False)
+                     for dst, src in fmt.get("bootstrap_files", {}).items())
     paths = [save, *(folder / name for name in ("run.log", "process.log", "play.frames.csv", "shots"))]
+    if grammar.layers:
+        paths.extend(save.parent / relative_path(x["relative_path"])
+                     for x in grammar.schema["container"].get("companions", []))
     for dst, _, link in seeds:
         require(all(dst != p and dst not in p.parents and p not in dst.parents for p in paths),
                 f"overlapping save or seed destination {dst}")
@@ -174,10 +191,14 @@ def prepare_save(grammar, folder, data):
                 f"read-only seed destination covers the mount root {dst}")
         paths.append(dst)
     for dst, src, link in seeds:
-        copy_seed(grammar.game_dir / relative_path(src), dst, link)
+        copy_seed(src if isinstance(src, Path) else grammar.game_dir / relative_path(src), dst, link)
     root.mkdir(parents=True, exist_ok=True)
     save.parent.mkdir(parents=True, exist_ok=True)
-    save.write_bytes(data)
+    if grammar.layers:
+        import save_layers
+        save_layers.write(grammar, base, save, data)
+    else:
+        save.write_bytes(data)
 
 
 def run_case(grammar, case, data, args, exe, *, donor=None, perf_mode="serial", group="runs"):
@@ -186,7 +207,12 @@ def run_case(grammar, case, data, args, exe, *, donor=None, perf_mode="serial", 
     # A clean attempt directory prevents stale screenshots or sidecars from passing a rerun.
     directory = parent if not any(parent.iterdir()) else Path(tempfile.mkdtemp(prefix="retry-", dir=parent))
     cmd, timeout, script = command_args(grammar.schema, case, exe, args.iso, directory)
-    prepare_save(grammar, directory, data)
+    prepare_save(grammar, directory, data, case["base"])
+    if grammar.layers and grammar.layers[case["base"]].kind == "con":
+        import save_layers
+        save, root, _ = mount_paths(grammar.format, directory)
+        save_layers.stage_package(save, root)
+    (directory / "shots").mkdir(exist_ok=True)
     (directory / "command.txt").write_text(subprocess.list2cmdline(cmd) + "\n", encoding="utf-8")
     process = execute(cmd, directory, timeout, args.asan, perf_mode)
     row = gather(directory, args.out, case, process, grammar.schema, args.asan, donor=donor, perf_mode=perf_mode)
@@ -203,7 +229,8 @@ def checked_proof(out, frame):
 
 
 def reusable(out, meta, schema):
-    if any(schema["save_format"].get(key) for key in ("seed_files", "seed_readonly_links", "companion_saves")):
+    seeds = ("seed_files", "seed_readonly_links", "companion_saves", "bootstrap_files", "bootstrap_cards")
+    if schema.get("container", {}).get("companions") or any(schema["save_format"].get(key) for key in seeds):
         return []
     if not (out / "coverage.json").is_file():
         return []
@@ -292,54 +319,76 @@ def synthesize(grammar, bases, fingerprints, args):
         folder = args.out / "saves" / case["id"]
         folder.mkdir(parents=True, exist_ok=True)
         has_seeds = any(grammar.format.get(key) for key in ("seed_files", "seed_readonly_links", "companion_saves"))
-        directory = Path(tempfile.mkdtemp(prefix="retry-", dir=folder)) if has_seeds and any(folder.iterdir()) else folder
-        prepare_save(grammar, directory, raw)
+        directory = Path(tempfile.mkdtemp(prefix="retry-", dir=folder)) if (has_seeds or grammar.layers) and any(folder.iterdir()) else folder
+        prepare_save(grammar, directory, raw, case["base"])
     return 0
 
 
 def main(argv=None):
     args = args_for(argv)
     try:
-        if args.command != "validate":
+        if args.auto_discover:
+            require(args.command != "report", "report cannot discover saves")
+        else:
+            require(not (args.fresh_save or args.trace or args.bootstrap_input or args.member or args.xbox_layout or
+                         args.profile), "discovery options require --auto-discover")
+        if args.command not in ("validate", "plan"):
             require(args.out, "--out is required")
+        if args.out:
             args.out = args.out.resolve()
         if args.command == "report":
             with locked(args.out / "coverage.json", wait=0):
                 republish(args.out)
             return 0
-        require(args.schema, "--schema is required")
+        require(args.schema or args.auto_discover, "supply --schema or --auto-discover")
         if args.iso:
             args.iso = args.iso.resolve()
-        grammar, bases, fingerprints = read_inputs(args.schema.resolve(), args.game_dir, args.iso, args.base_save,
-                                                   diverse=args.generate_diverse, seed=args.seed, max_cases=args.max_cases)
-        if "diverse_plan" in fingerprints:
-            from save_sweep_diverse import coverage
-            plan = fingerprints["diverse_plan"]
-            cases = grammar.schema["mutations"]
-            if args.only:
-                ids = {i.strip() for i in args.only.split(",")}
-                cases = [case for case in cases if case["id"] in ids]
-                require(len(cases) == len(ids), "unknown generated mutation ID")
-            if args.only_baseline:
-                cases = []
-            plan["covered"] = coverage(cases, plan["dimensions"])
-            print(json.dumps(plan), flush=True)
-            if args.dry_run:
-                for case in cases:
-                    print(json.dumps(case))
-        print(f"Gate 0A passed: {len(bases)} donors, {len(grammar.schema.get('mutations', []))} validated mutations",
-              flush=True)
-        if args.command == "validate":
-            return 0
-        if args.dry_run and args.command != "synthesize":
-            return run(grammar, bases, fingerprints, args)
-        with locked(args.out / "coverage.json", wait=0):
-            if args.command == "synthesize":
-                return synthesize(grammar, bases, fingerprints, args)
-            return run(grammar, bases, fingerprints, args)
-    except (OSError, ValueError, KeyError, IndexError, TypeError, struct.error, subprocess.SubprocessError, LockTimeout) as exc:
+        if args.command == "validate" and not (args.auto_discover or args.base_save or args.generate_diverse):
+            schema = json.loads(args.schema.read_bytes())
+            if schema.get("draft") is True and not schema.get("base_saves"):
+                from save_sweep_schema import validate_draft
+                validate_draft(schema, args.schema.parent)
+                print("Draft schema valid. Gate 0A requires a fresh save.")
+                return 0
+        with tempfile.TemporaryDirectory() as work:
+            return sweep(args, *auto.load(args, Path(work)))
+    except (OSError, ValueError, LookupError, TypeError, AttributeError, OverflowError, struct.error, subprocess.SubprocessError, LockTimeout) as exc:
         print(f"save sweep: {exc}", file=sys.stderr)
         return 2
+
+
+def sweep(args, grammar, bases, fingerprints):
+    if "diverse_plan" in fingerprints:
+        from save_sweep_diverse import coverage
+        plan = fingerprints["diverse_plan"]
+        cases = grammar.schema["mutations"]
+        if args.only:
+            ids = {i.strip() for i in args.only.split(",")}
+            cases = [case for case in cases if case["id"] in ids]
+            require(len(cases) == len(ids), "unknown generated mutation ID")
+        if args.only_baseline:
+            cases = []
+        scenes = [c for c in cases if "dimensions" in c]
+        plan["covered"] = coverage(scenes + plan.get("baseline_scenes", []), plan["dimensions"])
+        print(json.dumps(plan), flush=True)
+        if args.dry_run and args.command != "plan":
+            for case in cases:
+                print(json.dumps(case))
+    print(f"Gate 0A passed: {len(bases)} donors, {len(grammar.schema.get('mutations', []))} validated mutations",
+          flush=True)
+    if args.command == "plan" or (args.command == "validate" and grammar.layers):
+        cases = [(c, grammar.baseline(*bases[c["base"]])) for c in baseline_cases(grammar, bases)]
+        if not args.only_baseline:
+            cases.extend(selected_cases(grammar, bases, args.only))
+        auto.offline_plan(args, grammar, cases, prepare_save, mount_paths)
+    if args.command in ("validate", "plan"):
+        return 0
+    if args.dry_run and args.command != "synthesize":
+        return run(grammar, bases, fingerprints, args)
+    with locked(args.out / "coverage.json", wait=0):
+        if args.command == "synthesize":
+            return synthesize(grammar, bases, fingerprints, args)
+        return run(grammar, bases, fingerprints, args)
 
 
 if __name__ == "__main__":

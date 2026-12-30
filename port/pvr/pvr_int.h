@@ -24,6 +24,8 @@ typedef struct PvrState {
 } PvrState;
 
 extern PvrState g_pvr;
+extern int g_pvr_rtt; /* guest pixel coordinates, no display-only adjustments */
+int pvr_draw_texture_scene(const PvrPass *pass);
 
 /* --pvr-debug nocull,nofog,nodepth: switch a stage off to see what it hides */
 #define PVR_DBG_NOCULL 1u
@@ -46,6 +48,8 @@ typedef struct PvrVtx {
 #define PVR_UVO_U 1u /* PvrBatch.uv_out: a u outside 0..1 (the texture repeats or mirrors there) */
 #define PVR_UVO_V 2u
 #define PVR_BF_SHADOW 8u  /* PCW shadow bit: modifier volumes act on it (it marks stencil bit 0x80) */
+#define PVR_BF_OPENVOL 16u /* modifier volume triangles that each close a volume of their own (pvr_modvol.c) */
+#define ISP_VOLUME_SHIFT 29 /* a modifier volume's ISP word: the volume instruction */
 
 /* A run of triangles with one render state. */
 typedef struct PvrBatch {
@@ -76,10 +80,6 @@ typedef struct PvrScene {
     PvrVtx strip[2];
     u32 strip_n;
     int open; /* a batch is open (the last one), so polygons with the same state join it */
-    u32 *seq, seq_cap; /* --interp-parts: each vertex's polygon vertex in pvr_parts.c (1-based, 0 none) */
-    f32 (*from)[3];    /* --interp-parts: where each vertex was a tick before (x, y, 1/w), when has_from */
-    u32 from_cap;
-    int has_from;
 } PvrScene;
 
 /* The depth buffer's scale: 1/w divided by the largest drawn, so it fits 0..1. A game can draw sprites at any 1/w
@@ -105,86 +105,21 @@ void tb_letterbox(PvrScene *s); /* the scene is parsed: a letterbox's bars reach
 PvrVtx *tb_extend(PvrScene *s, u32 batch, u32 more); /* pvr_game_wide: room for more vertices in a batch */
 void tb_tri(PvrScene *s, const PvrVtx v[3]);  /* a modifier volume triangle */
 
-/* pvr_blend.c: in-between frames from the scene before this one (--interp-scene) */
-/* The registers the drawing reads: g_pvr, or for an in-between frame the ones its scene was drawn with. */
-extern const PvrState *g_pvr_drawn;
-void pvr_blend_keep(const PvrScene *s);
-void pvr_blend_new_scene(void);
-int pvr_blend_have(void);
-const PvrVtx *pvr_blend_vertices(const PvrScene *cur, f32 t, u32 *blended);
 /* pvr_wide.c: a pack's wide= images, on a scene whose textures are decoded and whose vertices are not uploaded yet */
 void pvr_wide_scene(PvrScene *s);
 void pvr_wide_check(const PvrScene *s, const PvrBatch *b, u32 index); /* pvr_wide_check.c, --wide-check */
-u32 pvr_blend_scene(void); /* changes with the scene: the blend at t = 0 changes only with it */
-/* pvr_blend_gpu.c: --interp-gpu, in-between frames blended by the GPU */
-int pvr_blend_gpu_option(const char *value);
-int pvr_blend_gpu_ready(const PvrScene *cur, f32 t); /* 1: this frame blends on the GPU; 0: on the CPU */
-void pvr_blend_gpu_bind(ID3D11DeviceContext *cx, ID3D11Buffer *scene_vb);
-int pvr_buffer_ensure(ID3D11Buffer **b, u32 *cap, u32 bytes, UINT bind, u32 stride); /* dynamic, recreated larger */
-int pvr_buffer_upload(ID3D11Buffer *b, const void *data, u32 bytes);                /* map (discard), copy, unmap */
 
 /* The renderer's named timers (base/perf.h, a kit's range): a sample of a thread busy in the graphics driver cannot name
  * its caller, so these steps are measured. pvr_draw.c names them. */
 enum { PVR_T_TEX = PERF_T_KIT, PVR_T_UPLOAD, PVR_T_VERTS, PVR_T_CLEAR, PVR_T_BIND, PVR_T_STATES, PVR_T_DRAW, PVR_T_PASSES,
        PVR_T_LOCK, PVR_T_SEEN, PVR_T_END };
-/* pvr_blend_early.c: --interp-early, the next scene parsed and paired before the renderer's lock (pvr_blend.c pairs) */
-int pvr_blend_early_option(const char *value);
-int pvr_blend_option(const char *arg, const char *value); /* pvr_blend_opt.c: the --interp-* options of scene blending */
-/* pvr_parts.c (game.json part_draw): --interp-parts-log; for ta_parse.c, the part (1-based, 0 none) that wrote a vertex */
-int pvr_parts_option(const char *value);
-u32 pvr_parts_vertex(u32 list, u32 addr);
-extern int g_parts_blend; /* --interp-parts on */
-int pvr_parts_blend_option(const char *value);
-u32 pvr_parts_seq(void);           /* ta_parse.c vertex: the polygon vertex just tagged (1-based, 0 none) */
-void pvr_parts_from(PvrScene *s);  /* ta_parse.c, a scene parsed: where its vertices were a tick before */
-const PvrVtx *pvr_parts_blend(const PvrScene *cur, f32 t, u32 *blended); /* pvr_blend_vertices, has_from */
-void pvr_parts_follow(f32 from[3], const PvrVtx *v, const f32 raw[3]);
-/* pvr_parts_fit.c: a part's 3x4 map from one tick to another, fitted from vertex pairs (index arrays, NULL in order) */
-typedef struct PartMap {
-    double mean[3], scale, c[3][4];
-    int wz;  /* w = z (else 1/z) */
-    f32 lim; /* pvr_parts_map_places: how far (pixels) a vertex it maps may move; under 0, no map */
-} PartMap;
-int pvr_parts_fit(const f32 (*a)[3], const f32 (*b)[3], const u32 *ia, const u32 *ib, u32 n, int wz, PartMap *m);
-int pvr_parts_map(const PartMap *m, const f32 v[3], f32 out[3]);
-double pvr_parts_fit_worst(const PartMap *m, const f32 (*a)[3], const f32 (*b)[3], const u32 *ia, const u32 *ib, u32 n,
-                           u32 *off);
-u32 pvr_parts_match(const u32 *ka, u32 na, const u32 *kb, u32 nb, u32 *ia, u32 *ib, u32 cap);
-u32 pvr_parts_map_places(const f32 (*a)[3], const f32 (*b)[3], const u32 *ka, u32 na, const u32 *kb, u32 nb, f32 clamp,
-                         u32 min, u32 *ia, u32 *ib, u32 cap, PartMap *m, u32 *oa, u32 *ob);
-f32 pvr_parts_near(const PvrVtx *v, u32 n); /* the game's near clamp (a 1/w), 0 until seen */
-int pvr_parts_map_part(const f32 (*a)[3], const f32 (*b)[3], const u32 *ka, u32 na, const u32 *kb, u32 nb, f32 clamp,
-                       u32 min, u32 *ia, u32 *ib, u32 cap, PartMap *m, u32 *oa, u32 *ob, u32 *nown);
-int pvr_parts_in_order(const f32 (*a)[3], const f32 (*b)[3], u32 n, f32 clamp, u32 *ia, u32 *ib);
-int pvr_parts_hold_frame(void); /* the scene just parsed gets no in-between frames; _holds: some parts are held */
-int pvr_parts_holds(void);
-int pvr_blend_truth_skip(void);
-f32 pvr_blend_truth_t(f32 t);
-extern int g_blend_persp; /* --interp-persp on */
-int pvr_blend_early_parse(const PvrScene *cur, const PvrPass *passes, u32 count);
-void pvr_blend_early_take(PvrScene *cur);
-void pvr_blend_pair_next(const PvrScene *cur, const PvrScene *next);
-void pvr_blend_take(const PvrScene *old);
 /* pvr_screen.c: a screen coordinate of the 640x480 screen in the draw target (full: the clip spans that axis) */
 LONG pvr_draw_x(u32 x, int full);
 LONG pvr_draw_y(u32 y, int full);
 void pvr_argb_float(u32 argb, f32 out[4]); /* a packed colour as 0..1 floats: r, g, b, a */
 f32 pvr_fog_density(u32 reg);              /* FOG_DENSITY's mantissa and exponent as a number */
 
-/* pvr_blend_hold.c: the frame's slots, one per render (a split screen's views, pvr_render_part), and what an in-between
- * frame keeps of each scene drawn last (its textures, registers and passes, the target outside the clip) */
-#define PVR_SLOTS 8u /* a 4-view split screen is 5 renders, and its first frames draw a spare view */
-void pvr_slot_begin(void);  /* pvr_render, holding gfx_lock: this render's slot */
-int pvr_slot_alone(void);   /* the next render is a frame on its own, as the last frame was */
-u32 pvr_slot(void);         /* the render's slot, 0 the frame's first */
-u32 pvr_slots(void);        /* the renders of the last whole frame (over PVR_SLOTS: no in-between frames) */
 int pvr_slot_partial(void); /* the frame is not whole: its last render is to come */
-int pvr_slot_keeps(u32 slot);
-void pvr_retain(ID3D11ShaderResourceView *const *srv, u32 n, const PvrPass *passes, u32 count);
-const PvrState *pvr_retained(u32 slot, ID3D11ShaderResourceView ***srv, u32 *n, const PvrPass **passes, int *keep);
-void pvr_hold_reset(void);
-void pvr_hold_begin(void);
-
 /* pvr_pack_bundled.c: packs/ beside port.exe. Paths are UTF-8. pack_read_choices: the Texture pack entry's choices (off,
  * on if has_game, then the folders but game_folder), read once; their number. */
 #define PVR_PACK_PATH 1024
@@ -293,7 +228,7 @@ extern u32 g_ta_batches[PVRX_LISTS]; /* ta_parse.c: the last scene's batches in 
 int pvr_tex_option(const char *arg, const char *value); /* --tex-recheck on|off */
 
 /* pvr_states.c: D3D11 state objects, created once per distinct state */
-ID3D11BlendState *pvr_blend_state(u32 list, u32 tsp);
+ID3D11BlendState *pvr_alpha_state(u32 list, u32 tsp);
 u32 pvr_depth_mode(u32 list, u32 isp, int autosort);
 ID3D11DepthStencilState *pvr_depth_state(u32 list, u32 isp, u32 mode);
 ID3D11SamplerState *pvr_sampler_state(u32 tsp, u32 uv_out, u32 pack); /* PvrBatch.uv_out, pvr_tex_pack_mode */
@@ -327,8 +262,8 @@ void pvr_take_keep(void);
 void pvr_frame_bars(void); /* after a render (pvr_render): one that keeps the frame keeps the bars its first render set */
 extern int g_pvr_keep;
 
-/* pvr_read.c: after each render, keeps a game frame (not an in-between one) for pvr_read_frame */
-void pvr_keep_frame(void);
-void pvr_restore_tick(void);
+/* pvr_scanout.c: a static picture submitted again over late uploads */
+int pvr_same_bytes(const void *pa, const void *pb, size_t n);
+int pvr_scanout_same(const PvrScene *s, const PvrScene *drawn, const PvrLateUpload *uploads, u32 n);
 
 #endif

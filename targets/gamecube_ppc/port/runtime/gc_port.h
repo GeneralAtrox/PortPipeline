@@ -80,4 +80,6 @@ extern const unsigned gc_rel_section_count;
 u32 gc_rel_addr(u32 address);
 u32 gc_rel_entry(u32 address);
 
+#include "gc_call_state.h"
+
 #endif

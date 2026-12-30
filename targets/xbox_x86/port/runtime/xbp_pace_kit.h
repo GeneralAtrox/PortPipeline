@@ -34,6 +34,7 @@
 #include "xbp_pace.h"
 #include "xbp_hook.h"
 #include "rate_census.h"
+#include "xbp_native_c.h" /* generated beside the objects (tools/xbp_native_c.py) */
 
 int xbp_det_pace, xbp_sixty;
 u64 xbp_pace_ms;
@@ -64,6 +65,10 @@ static void carry_install(void)
     u32 n = 0;
     if (done++) return;
     for (u32 i = 0; i < xbp_rate_carry_n; i++)
+#ifdef XBP_NATIVE_C
+        if (!xbp_rate_carry[i].fn) port_log("xbox: ms carry: compiled in (%s)\n", xbp_rate_carry[i].why);
+        else
+#endif
         if (xbp_hook_add(0x43415259u, xbp_rate_carry[i].fn, NULL, carry_post, NULL, (void *)&xbp_rate_carry[i])) n++;
     port_log("xbox: ms carry: %u step%s carried%s\n", n, n == 1 ? "" : "s", n ? "" : " (none in game.json tick_rate)");
 }
@@ -82,6 +87,18 @@ static void sixty_pre(XbCpu *c, u32 addr, void *ctx)
     else wr32(at, p->value);
 }
 
+#ifdef XBP_NATIVE_C
+/* xbp_rate.h: sixty_pre for a native function. The byte itself is written, since other code of the title reads it too. */
+void xbp_rate_poke(u32 row, u32 at)
+{
+    const SixtyPoke *p = &xbp_rate_pokes[row];
+    if (row >= xbp_rate_pokes_n) xbp_stop("tick rate", "native C names a poke row that game.json does not have", row);
+    if ((!xbp_rate_hz && s_rate_force < 0) || xbp_frame_number() < s_sixty_from || !rate_seen(p, at)) return;
+    if (p->size == 1u) wr8(at, (u8)p->value);
+    else wr32(at, p->value);
+}
+#endif
+
 static void sixty_install(void)
 {
     static int done;
@@ -89,6 +106,9 @@ static void sixty_install(void)
     if (done++) return;
     for (u32 i = 0; i < xbp_rate_pokes_n; i++) {
         const SixtyPoke *p = &xbp_rate_pokes[i];
+#ifdef XBP_NATIVE_C
+        if (!p->fn) continue; /* native C writes it itself */
+#endif
         if (xbp_hook_add(0x53495854u, p->fn, sixty_pre, NULL, NULL, (void *)p)) n++;
         else port_log("xbox: tick rate: cannot hook %08x (%s)\n", p->fn, p->why);
     }
@@ -214,9 +234,15 @@ static void xbp_pace_frame(u32 frame)
 
 static void xbp_pace_guest(u32 blanks) /* real clock: other guest threads run until one millisecond before the slot */
 {
-    u64 now = xbp_now_ms(), wake = xbp_pace_ms + (1000u * blanks) / (60u * xbp_pace_div) - 1u;
+    u64 now = xbp_now_ms(), wake = xbp_pace_ms + xbp_span(xbp_frame_number(), 1000u, xbp_pace_hz, blanks) - 1u;
     if (xbp_pace_ms && now < wake) xbp_thread_pace(wake);
     xbp_pace_ms = xbp_now_ms();
+}
+
+static u64 det_boundary(u32 blanks)
+{
+    u32 hz = port_sim_hz();
+    return xbp_boundary(xbp_slot(s_det_base, VIRT_HZ, hz) + blanks, VIRT_HZ, hz);
 }
 
 /* --xbox-det-pace: the same wait on the virtual clock. A load's replay waits too: the wait lets other guest threads run
@@ -224,20 +250,46 @@ static void xbp_pace_guest(u32 blanks) /* real clock: other guest threads run un
 static void xbp_pace_guest_det(u32 blanks)
 {
     if (!xbp_det_pace || !xbp_deterministic_clock || xbp_net_active() || !s_det_base) return;
-    u64 wake = (s_det_base + (u64)blanks * (VIRT_HZ / 60u / xbp_pace_div)) / (VIRT_HZ / 1000u) - 1u;
+    u64 wake = det_boundary(blanks) / (VIRT_HZ / 1000u) - 1u;
     if (xbp_now_ms() < wake) xbp_thread_pace(wake);
 }
 
 static int xbp_pace_tick_det(u32 blanks) /* the frame's ticks end at its slot; a late frame ends at the next boundary */
 {
     if (!xbp_det_pace || !xbp_deterministic_clock) return 0;
-    u64 *virt = host_virt_ptr(), end = s_det_base + (u64)blanks * (VIRT_HZ / 60u / xbp_pace_div);
+    u64 *virt = host_virt_ptr(), end = det_boundary(blanks);
     if (!s_det_base) for (u32 i = 0; i < blanks; i++) host_virt_to_tick();
-    else if (xbp_pace_div > 1u) *virt = *virt >= end ? *virt + VIRT_HZ / 60u / xbp_pace_div : end; /* half-blank slots */
     else if (*virt >= end) host_virt_to_tick();
     else while (*virt < end) host_virt_to_tick();
     s_det_base = *virt;
     return 1;
+}
+
+/* A title that waits for the blank itself has passed this picture's slot before it swaps. The replay clock then stays, as
+ * Swap does not wait on the real clock either; going on to the next slot gave such a picture two. The original rate keeps
+ * the old steps, so its recordings stay the same. */
+static int xbp_pace_tick_passed(void)
+{
+    if (!s_rate_on && xbp_pace_hz == 60u) return 0;
+    if (host_tick_phase(0) < 65536u) return 0;
+    host_virt_restore(*host_virt_ptr());
+    return 1;
+}
+
+#ifdef XBP_NATIVE_C
+static void native_c_start(void) /* the title's own C, already in the call table: before its first guest call */
+{
+    port_log("native_c: %u compiled native functions\n", XBP_NATIVE_C);
+    xbp_native_c_init();
+}
+#else
+#define native_c_start() ((void)0)
+#endif
+
+static void rw_virt(RwState *s) /* with the last blank, which xbp_pace_tick_passed reads */
+{
+    RW(*host_virt_ptr());
+    if (s->load) host_virt_restore(*host_virt_ptr());
 }
 
 static void rw_pace(RwState *s)

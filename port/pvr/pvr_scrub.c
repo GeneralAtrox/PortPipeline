@@ -24,7 +24,7 @@ static u64 pack_key(u32 tcw, u32 w, u32 h)
     u64 key;
     for (u32 i = 0; i < g_keys; i++)
         if (g_key[i].tcw == tcw && g_key[i].w == w && g_key[i].h == h) return g_key[i].key;
-    key = pvr_pack_key(pvr_vram(), tcw, w, h, g_pvr_drawn->stride);
+    key = pvr_pack_key(pvr_vram(), tcw, w, h, g_pvr.stride);
     if (g_keys < KEYS) g_key[g_keys].tcw = tcw, g_key[g_keys].w = w, g_key[g_keys].h = h, g_key[g_keys++].key = key;
     return key;
 }

@@ -27,7 +27,6 @@ static const u8 *block(const SaveStateIn *in,const char *tag,u32 n) {
     return len==n?data:NULL;
 }
 void state_reset_host(void) {
-    gbi_reset();
     audio_clear();
     *host_virt_ptr()=(u64)m.vi*VI_PERIOD;
 }

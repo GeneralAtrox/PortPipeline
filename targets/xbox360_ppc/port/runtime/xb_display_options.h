@@ -75,17 +75,22 @@ int xb_display_register(void)
 {
     static const PortAddon resolution = {
         "x360_resolution", "Internal resolution override", "Set host render target size with --internal-res auto|1x..4x|WxH",
-        "Display", 1, 0, NULL, resolution_start, NULL, NULL
+        "Display", 1, 0, NULL, resolution_start, NULL, NULL, NULL
     };
     static const PortAddon aspect = {
         "x360_aspect", "Widen 3D view", "Fit the scene to --aspect auto|W:H and preserve HUD proportions",
-        "Display", 1, 0, NULL, aspect_start, NULL, NULL
+        "Display", 1, 0, NULL, aspect_start, NULL, NULL, NULL
     };
     return port_addon_register(&resolution) && port_addon_register(&aspect);
 }
 
 int xb_display_option(const char *a, const char *v)
 {
+    if (!strcmp(a, "--present")) return v ? 2 : -1;
+    if (!strcmp(a, "--fps") && v) {
+        extra_set_fps((unsigned)atoi(v));
+        return 2;
+    }
     if (!strcmp(a, "--internal-res")) {
         if (!parse_size(v)) return -1;
         requested_size = 1;
@@ -113,5 +118,5 @@ static void display_init(int argc, char **argv)
             if (!strcmp(argv[i], "--addon")) port_addons_option("--addon", argv[++i]);
     }
     port_addons_init(!check);
-    port_log("addons: active %08x, guest hooks 0\n", port_addons_active_mask());
+    port_log("addons: active %08x\n", port_addons_active_mask());
 }

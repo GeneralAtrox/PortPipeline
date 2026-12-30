@@ -5,9 +5,35 @@ frame the parts past the old edge go missing. Each wrapper calls its function wi
 grown by the frame's share for the call (port_wide_cull_begin and _end, base/present_wide.c), and gen_port wraps the address
 as game.json wrap would. At 4:3, or with a view off centre (a split screen, a picture-in-picture), the call is unchanged.
 
+wide_cull "sdk" names SDK functions the kit finds and widens by itself: dc_wide_sdk.py.
+
 Nearest existing: gen_port.py - writes the game's generated files and takes game.json wrap, but it sits at the 400-line cap.
 """
-import part_draw
+import dc_wide_sdk
+
+
+def config(raw, addr, taken, err):
+    """game.json wide_cull, checked: {"wide_cull": the listed functions that cull against a viewport (four floats W, H, X, Y
+    at one guest address) or None, "wide_cull_sdk": the SDK functions (dc_wide_sdk.SDK)}. addr: game_config's reader of a
+    guest address; taken: the addresses in wrap and hardware."""
+    if raw is None:
+        return {"wide_cull": None, "wide_cull_sdk": []}
+    listed = set(raw) - {"sdk"} if isinstance(raw, dict) else set()
+    if (not isinstance(raw, dict) or not raw or listed and not {"viewport", "functions"} <= listed <= {
+            "viewport", "functions", "search"} or listed and (not isinstance(raw["functions"], list) or not raw["functions"])):
+        raise err('game.json wide_cull: {"viewport": the guest address of its four floats W, H, X, Y, '
+                  '"functions": [the guest addresses of the functions that cull against them]}, '
+                  '{"sdk": [SDK functions that cull]}, or both')
+    sdk = dc_wide_sdk.config(raw["sdk"], err) if "sdk" in raw else []
+    if not listed:
+        return {"wide_cull": None, "wide_cull_sdk": sdk}
+    functions = sorted({addr(a, "wide_cull.functions") for a in raw["functions"]})
+    both = sorted(set(functions) & taken)
+    if both:
+        raise err(f"game.json wide_cull: {', '.join(both)} also in wrap or hardware")
+    return {"wide_cull": {"viewport": addr(raw["viewport"], "wide_cull.viewport"), "functions": functions,
+                          "search": bool(raw.get("search"))},  # wide_cull_search.py's build: each one switchable
+            "wide_cull_sdk": sdk}
 
 
 def c_text(readable, wide_cull, protos, wrapper_proto):
@@ -38,8 +64,7 @@ def c_text(readable, wide_cull, protos, wrapper_proto):
 
 
 def write(out, readable, cfg, protos, wrapper_proto, write_if_changed):
-    """game.json wrap and sources with the wrappers added: out/wide_cull.c is written, or removed when none is asked; then
-    part_draw.py's wrapper (gen_port.py sits at the 400-line cap, so the generated wrappers are added here)."""
+    """Return the updated wrapper map and sources after generating wide_cull.c."""
     wrap, sources = dict(cfg["wrap"]), list(cfg["sources"])
     got = c_text(readable, cfg.get("wide_cull"), protos, wrapper_proto)
     if got:
@@ -48,4 +73,4 @@ def write(out, readable, cfg, protos, wrapper_proto, write_if_changed):
         sources.append(out / "wide_cull.c")
     elif (out / "wide_cull.c").exists():
         (out / "wide_cull.c").unlink()
-    return part_draw.write(out, readable, cfg, protos, wrapper_proto, write_if_changed, wrap, sources)  # game.json part_draw
+    return wrap, sources

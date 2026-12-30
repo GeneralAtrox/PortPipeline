@@ -27,7 +27,7 @@
 
 /* KMSURFACEDESC: 0x28 bytes */
 typedef struct K1Surface {
-    u32 surface_type; /* 0 frame buffer, 1 texture */
+    u32 surface_type; /* low word: 0 frame buffer, 2 texture, 3 small VQ. High word: Ninja texture type. */
     u32 bit_depth;
     u32 pixel_format;
     u32 width, height;

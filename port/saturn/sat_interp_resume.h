@@ -167,7 +167,7 @@ u32 sat_interp_resume(u32 r0, u32 pc, u32 csp)
                 }
             }
             if (translated(tgt)) {
-                resume_call(&x, tgt, k, RESUME_BLOCK);
+                resume_call(&x, tgt, k, quiet_row(sat_find_fn(tgt & 0xdfffffffu)) ? RESUME_OVERLAY : RESUME_BLOCK);
                 if (kd == K_CALL) {
                     pc += 4u;
                     continue;

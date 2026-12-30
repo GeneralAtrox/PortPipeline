@@ -30,7 +30,8 @@ typedef struct ScrubPick {
     ID3D11ShaderResourceView *ov_srv;
     u32 ov_w, ov_h;
     ScrubDrawInfo *info;
-    ScrubSel sel[SCRUB_MAX_SELECT];
+    ScrubSel *sel;
+    u32 sel_cap;
 } ScrubPick;
 extern ScrubPick g_sp;
 

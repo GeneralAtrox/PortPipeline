@@ -74,7 +74,7 @@ static HashKept *hash_slot(u32 a, size_t n, int small)
     if (hash_wide_on()) {
         HashKept **t = small ? &t_hs_wide : &t_hk_wide;
         u32 h = a * 0x9e3779b1u ^ (u32)n * 0x85ebca6bu;
-        if (!*t && !(*t = (HashKept *)calloc(65536u, sizeof(HashKept)))) xb_stop("d3d", "no memory for the kept hashes", 65536u);
+        if (!*t && (*t = (HashKept *)calloc(65536u, sizeof(HashKept))) == 0) xb_stop("d3d", "no memory for the kept hashes", 65536u);
         return &(*t)[(h ^ h >> 15) & 65535u];
     }
     return small ? &t_hash_small[((a >> 4) * 2654435761u ^ (u32)n * 40503u) & 4095u] : &t_hash_kept[((a >> 12) * 2654435761u ^ (u32)n * 40503u ^ a) & 4095u];

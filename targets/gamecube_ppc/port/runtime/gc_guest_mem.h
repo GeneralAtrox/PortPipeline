@@ -4,6 +4,10 @@
 #define GC_GUEST_MEM_H
 #include "gc_inline_mem.h"
 
+#ifdef _MSC_VER
+#pragma warning(disable : 4702) /* what follows a call that never returns, such as a game's halt loop */
+#endif
+
 #define rd8 gc_inline_rd8
 #define rd16 gc_inline_rd16
 #define rd32 gc_inline_rd32

@@ -9,13 +9,14 @@
 #include <intrin.h>
 #include <stdlib.h>
 #include <string.h>
-#include "gc.h"
+#include "gc_wgp.h"
 #include "base.h"
 #pragma intrinsic(_byteswap_ushort, _byteswap_ulong, _byteswap_uint64)
 
 u8 *gc_mem1, *gc_aram;
 static u8 s_lc[GC_LC_SIZE];
-static volatile LONG64 s_mmio_reads, s_mmio_writes;
+static volatile LONG64 s_mmio_reads;
+volatile long long gc_mmio_writes;
 u32 gc_mem_watch_word = 1u; /* GC_WATCH=ADDR (hex): log stores to that word with the call stack */
 static u32 s_watch_hits, s_watch_from; /* GC_WATCH_FROM=FRAME: from that frame */
 
@@ -32,8 +33,17 @@ static void watch(u32 a, u32 v)
 static __forceinline void stored(u32 o, u32 n)
 {
     gc_dirty_pages[o >> GC_PAGE_BITS] = 1;
-    gc_dirty_pages[(o + n - 1u) >> GC_PAGE_BITS] = 1;
-    if (gc_efb_pages[o >> 12]) gx_tex_efb_dirty(o, n);
+    if ((o & 4095u) + n > 4096u) {
+        gc_dirty_pages[(o + n - 1u) >> GC_PAGE_BITS] = 1;
+    } else {
+        if (!gc_efb_pages[o >> GC_PAGE_BITS]) return;
+        /* A previous store has claimed this entire tile for every live
+         * copy. A new copy or state restore advances the generation. */
+        const GcDirtyGroup *g = &gc_efb_marked[o >> 10];
+        if ((o & 31u) + n <= 32u && g->gen == gc_efb_gen &&
+            (g->tiles & (1u << ((o >> 5) & 31u)))) return;
+    }
+    gx_tex_efb_dirty(o, n);
 }
 static __forceinline void stored_at(const u8 *p, u32 n)
 {
@@ -46,7 +56,7 @@ void gc_mem_dma(u32 a, u32 n, const char *who)
 {
     const u8 *d = gc_ram(a, n); /* marks every page of the range */
     u32 o = a & 0x3FFFFFFFu;
-    if (d && gc_efb_pages[(u32)(d - gc_mem1) >> 12]) gx_tex_efb_dirty((u32)(d - gc_mem1), n);
+    if (d && n) gx_tex_efb_dirty((u32)(d - gc_mem1), n);
     if (gc_mem_watch_word != 1u && gc_mem_watch_word - o < n && gc_frame_number() >= s_watch_from && s_watch_hits++ < 64) {
         const u8 *p = gc_ram_read(gc_mem_watch_word, 4);
         port_log("watch: %s %08x+%x -> %08x now %08x (frame %u)\n", who, a, n, gc_mem_watch_word,
@@ -68,11 +78,15 @@ int gc_mem_init(void)
     gc_mem1 = guest_pages(GC_MEM1_SIZE);
     gc_aram = guest_pages(GC_ARAM_SIZE);
     {
-        const char *w = getenv("GC_WATCH");
-        if (w) gc_mem_watch_word = (u32)strtoul(w, NULL, 16) & 0x3FFFFFFCu;
+        char *w = NULL;
+        if (!_dupenv_s(&w, NULL, "GC_WATCH") && w) {
+            gc_mem_watch_word = (u32)strtoul(w, NULL, 16) & 0x3FFFFFFCu;
+            free(w);
+        }
         char from[16];
         if (GetEnvironmentVariableA("GC_WATCH_FROM", from, sizeof from)) s_watch_from = (u32)atoi(from);
     }
+    gc_pages_trace(0, GC_PAGES);
     return gc_mem1 && gc_aram;
 }
 
@@ -135,7 +149,7 @@ static void io_write(u32 a, u32 v, int size)
         return;
     }
     if (!mmio(a)) gc_stop("fault", "write outside guest memory", a);
-    ++s_mmio_writes;
+    ++gc_mmio_writes;
     gc_mmio_write(a & 0xFFFFu, v, size);
 }
 
@@ -211,8 +225,8 @@ static __forceinline void store_other(u32 a, u32 v, int size)
 {
     if (a - 0xCC008000u < 0x1000u) {
         WATCH(a, v);
-        ++s_mmio_writes;
-        gc_wgp_write(v, size);
+        ++gc_mmio_writes;
+        if (!gc_wgp_payload(v, (u32)size)) gc_wgp_write(v, size);
     } else write_other(a, v, size);
 }
 
@@ -292,21 +306,15 @@ void wrf64(u32 a, f64 value)
 
 void gc_put32(u32 a, u32 v) { wr32(a, v); }
 
-/* The judge's exit frame and a save helper's entry registers: nothing to compare in a run */
-void tc_xr(u32 k, u32 value) { (void)k, (void)value; }
-void tc_xrf(u32 k, f64 value)
-{
-    if (k == 1u) gc_rf1 = value; /* f1 at exit beside an integer result (gc_port_form.port_form, kind 4) */
-    else if (k == 2u) gc_rf2 = value; /* f2 at exit: a second float result (frames.exit_f2), read by tc_lastf2 */
-}
 void tc_xmsr(u32 value) { (void)value; }
+/* A save helper's entry registers: nothing to compare in a run */
 u32 tc_inr(u32 k) { return k == 11u ? gc_sp : k == 12u ? gc_in_r12 : 0u; }
 f64 tc_inf(u32 k) { (void)k; return 0.0; }
 
 void gc_mem_report(void)
 {
     port_log("hw accesses: %lld register reads, %lld register writes; EFB %lld peeks, %lld pokes (dropped); %lld reads by a "
-             "physical address (first %08x)\n", (long long)s_mmio_reads, (long long)s_mmio_writes, (long long)s_efb_peeks,
+             "physical address (first %08x)\n", (long long)s_mmio_reads, (long long)gc_mmio_writes, (long long)s_efb_peeks,
              (long long)s_efb_pokes, (long long)s_low_reads, s_low_first);
 }
 

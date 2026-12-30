@@ -13,6 +13,14 @@
  * write to one is seen, whenever it comes. XB_HASH_KEPT_CHECK=1 hashes every kept answer again */
 #define WF_HASHED 65536u
 #define WF_BLOCKS 65536u
+/* Physical allocations occupy 0x20000000..0x3fffffff. One bit per 4 KB
+ * page (16 KB total). A set bit forces a fresh hash and can survive Swap
+ * when a hot block was deliberately left uncollected. A clear bit never
+ * certifies cleanliness. Only the live write protection bitmap can do that. */
+#define WF_FIRST 0x20000u
+#define WF_PAGES 0x20000u
+static volatile LONG64 s_wf_bits[WF_PAGES / 64u];
+static int s_wf_bitmap;
 static int s_wf = -1;
 static u32 *s_wf_page, *s_wf_block, *s_wf_cost;   /* per page: the frame it was found written; per block: the frame it was queued, and what it cost since */
 static u32 *s_wf_seen;                            /* per block: frames running it was queued */
@@ -26,6 +34,8 @@ static int wf_on(void)
         const char *e = getenv("XB_WW_FRAME");
         u32 *t = !(e && e[0] == '0') && s_ww ? (u32 *)VirtualAlloc(NULL, ((0x100000000ull >> 12) + 4u * WF_BLOCKS) * 4u, MEM_COMMIT | MEM_RESERVE, PAGE_READWRITE) : NULL;
         if (t) {
+            const char *bitmap = getenv("XB_WW_BITMAP");
+            s_wf_bitmap = !(bitmap && *bitmap == '0');
             s_wf_page = t, t += 0x100000000ull >> 12;
             s_wf_block = t, s_wf_cost = t + WF_BLOCKS, s_wf_seen = t + 2u * WF_BLOCKS, s_wf_queue = t + 3u * WF_BLOCKS;
         }
@@ -44,8 +54,54 @@ static int wf_room(u32 p0, u32 p1, u32 n)   /* whether hashing n more bytes of p
     return (s_wf_cost[b] += n) <= WF_HASHED;
 }
 
+static int wf_found(u32 page, u32 p0, u32 p1, u32 n)   /* write watch named page: 1 when p0..p1 is left for the frame's end */
+{
+    u32 b = page >> 4, f = s_wf_frame;
+    if (!wf_room(p0, p1, n)) return 0;
+    if (s_wf_bitmap && page - WF_FIRST < WF_PAGES) {
+        u32 bit = page - WF_FIRST;
+        if (!WP_BIT(s_wf_bits, bit)) WP_SET(s_wf_bits, bit);
+    } else s_wf_page[page] = f;
+    if ((u32)InterlockedExchange((volatile LONG *)&s_wf_block[b], (LONG)f) != f) {
+        LONG at = InterlockedIncrement(&s_wf_n) - 1;
+        s_wf_cost[b] = b == p0 >> 4 ? n : 0;
+        if (at < (LONG)WF_BLOCKS) s_wf_queue[at] = b;
+    }
+    return 1;
+}
+
+static void wf_clear(u32 p0, u32 p1)
+{
+    if (!s_wf_bitmap || p1 < WF_FIRST || p0 >= WF_FIRST + WF_PAGES) return;
+    p0 = p0 < WF_FIRST ? 0 : p0 - WF_FIRST;
+    p1 = p1 >= WF_FIRST + WF_PAGES ? WF_PAGES - 1 : p1 - WF_FIRST;
+    for (u32 w = p0 >> 6; w <= p1 >> 6; w++) {
+        u64 mask = w == p0 >> 6 ? ~0ull << (p0 & 63u) : ~0ull;
+        if (w == p1 >> 6) mask &= ~0ull >> (63u - (p1 & 63u));
+        if ((u64)s_wf_bits[w] & mask) InterlockedAnd64(&s_wf_bits[w], (LONG64)~mask);
+    }
+}
+
 static int wf_known(u32 p0, u32 p1, u32 n)   /* a page of p0..p1 was found written in this frame, and the range is to be hashed for it */
 {
+    if (n > WF_HASHED || p1 - p0 >= 32u) return 0;
+    if (s_wf_bitmap && p0 >= WF_FIRST && p1 < WF_FIRST + WF_PAGES) {
+        u32 lo = p0 - WF_FIRST, hi = p1 - WF_FIRST;
+        for (u32 w = lo >> 6; w <= hi >> 6; w++) {
+            unsigned long bit;
+            u64 bits = (u64)s_wf_bits[w];
+            if (w == lo >> 6) bits &= ~0ull << (lo & 63u);
+            if (w == hi >> 6) bits &= ~0ull >> (63u - (hi & 63u));
+            if (_BitScanForward64(&bit, bits)) {
+                u32 p = WF_FIRST + w * 64u + bit;
+                if (s_wf_block[p >> 4] != s_wf_frame) return wf_found(p, p0, p1, n);
+                if (!wf_room(p0, p1, n)) return 0;
+                if (s_wp_stats) InterlockedIncrement64(&s_wfs[0]);
+                return 1;
+            }
+        }
+        return 0;
+    }
     for (u32 p = p0; p <= p1; p++)
         if (s_wf_page[p] == s_wf_frame) {
             if (!wf_room(p0, p1, n)) return 0;
@@ -55,22 +111,10 @@ static int wf_known(u32 p0, u32 p1, u32 n)   /* a page of p0..p1 was found writt
     return 0;
 }
 
-static int wf_found(u32 page, u32 p0, u32 p1, u32 n)   /* write watch named page: 1 when p0..p1 is left for the frame's end */
-{
-    u32 b = page >> 4, f = s_wf_frame;
-    if (!wf_room(p0, p1, n)) return 0;
-    s_wf_page[page] = f;
-    if ((u32)InterlockedExchange((volatile LONG *)&s_wf_block[b], (LONG)f) != f) {
-        LONG at = InterlockedIncrement(&s_wf_n) - 1;
-        s_wf_cost[b] = b == p0 >> 4 ? n : 0;
-        if (at < (LONG)WF_BLOCKS) s_wf_queue[at] = b;
-    }
-    return 1;
-}
-
 static void wf_collected(u32 p0, u32 p1)   /* p0..p1 was collected inside the frame: its hashes can be kept again */
 {
     if (s_wf <= 0) return;
+    wf_clear(p0, p1);
     for (u32 p = p0; p <= p1; p++) s_wf_page[p] = 0;
     for (u32 b = p0 >> 4; b <= p1 >> 4; b++) s_wf_cost[b] = 0;
 }
@@ -103,6 +147,7 @@ void xb_mem_frame_end(void)
         DWORD gran;
         for (j = i + 1u; j < k && s_wf_queue[j] == b + (j - i) && j - i < XB_WW_PAGES / 16u; j++) {}
         AcquireSRWLockExclusive(&s_ww_lock);
+        wf_clear(b << 4, ((b + j - i) << 4) - 1u);
         s_gen++;
         if (GetWriteWatch(WRITE_WATCH_FLAG_RESET, tc_base + ((size_t)b << 16), (size_t)(j - i) << 16, s_ww_at, &count, &gran))
             for (u32 p = b << 4; p < (b + (j - i)) << 4; p++) ww_new(p);

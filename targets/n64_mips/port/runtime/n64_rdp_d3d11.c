@@ -26,7 +26,6 @@ static u32 width,height;
 /* The RDP keeps what a list does not redraw. Pokemon Stadium draws a menu's
  * frame once into each of its framebuffers, then only the parts that change,
  * so each guest buffer keeps its own copy of the host target. */
-extern int between;
 static struct { u32 image,used; ID3D11Texture2D *tex; } kept[3];
 static u32 clock_used;
 #define DROP(x) do { if (x) { IUnknown_Release((IUnknown *)(x)); (x)=NULL; } } while (0)
@@ -238,7 +237,7 @@ static void clear_margins(ID3D11DeviceContext *ctx,ID3D11RenderTargetView *targe
     ID3D11DeviceContext1_Release(one);
 }
 static void keep(ID3D11DeviceContext *ctx,u32 image) {
-    if (!image || between) return;
+    if (!image) return;
     int slot=0;
     for (int i=0;i<3;i++) {
         if (kept[i].image==image) { slot=i; break; }

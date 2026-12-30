@@ -1,4 +1,4 @@
-"""Run a command with a hard time limit; on expiry kill its whole process tree (taskkill /T /F on Windows).
+"""Run a command with a hard time limit; on expiry kill its whole process tree (tools/own_stop.py on Windows).
 
 usage: python tools/bounded.py SECONDS [--follow FILE ... --stall S [--cap C]] [--] CMD [ARG ...]
 Exit code: the command's own, or 124 when it was killed. Git Bash `timeout` kills only the direct child, so a
@@ -20,12 +20,15 @@ import subprocess
 import sys
 import time
 
+sys.path.append(os.path.dirname(os.path.abspath(__file__)))
+import own_stop  # noqa: E402
+
 POLL_S = 5
 
 
 def kill_tree(pid):
     if os.name == "nt":
-        subprocess.run(["taskkill", "/PID", str(pid), "/T", "/F"], capture_output=True, timeout=60)
+        own_stop.tree(pid, log=lambda ln: print(ln, file=sys.stderr, flush=True))
     else:
         try:
             os.killpg(os.getpgid(pid), signal.SIGKILL)

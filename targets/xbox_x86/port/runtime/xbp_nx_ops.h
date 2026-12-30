@@ -61,7 +61,12 @@ static __forceinline u64 nx_fist(Nx *x, u32 bits)
     double d = x->r[nx_reg(x, 0)];
     double lim = bits == 16u ? 32767.0 : bits == 32u ? 2147483647.0 : 4611686018427387904.0;
     if (!(fabs(d) <= lim)) return nx_fail(x, NX_RANGE), 0;
+#ifdef _M_IX86
+    if (bits == 64u) return nx_fail(x, NX_RANGE), 0; /* reference x87 conversion */
+    s64 q = _mm_cvtsd_si32(_mm_set_sd(d));
+#else
     s64 q = _mm_cvtsd_si64(_mm_set_sd(d));
+#endif
     nx_set1(x, fabs((double)q) > fabs(d));
     return (u64)q;
 }
@@ -144,6 +149,7 @@ static __forceinline void nx_fsqrt(Nx *x)
     if (a < 0) nx_fail(x, NX_OPERAND);
     z = sqrt(a);
     x->last = NX_LAST_SQRT, x->la = a, x->lz = z;
+    z = nx_round(x, a, 0, z);
     nx_put(x, k, z);
 }
 

@@ -26,7 +26,7 @@
 /* The date record syRtcGetDate fills (Shinobi's SYS_RTC_DATE: a 16-bit year, then one byte per field). */
 typedef struct {
     u16 year;
-    u8 month, day, hour, minute, second, dayOfWeek, ageOfMoon;
+    u8 month, day, hour, minute, second, dayOfWeek, ageOfMoon, reserved;
 } SyRtcDate;
 
 #define SOUND_MODE_KEY "game.sound_mode" /* the console keeps this in its flash; here, the port's settings */
@@ -133,6 +133,7 @@ s32 syRtcGetDate(void *out)
     date->second = (u8)t.second;
     date->dayOfWeek = (u8)t.day_of_week;
     date->ageOfMoon = 0;
+    date->reserved = 0; /* VMU creation dates include all ten bytes of SYS_RTC_DATE. */
     return 0;
 }
 

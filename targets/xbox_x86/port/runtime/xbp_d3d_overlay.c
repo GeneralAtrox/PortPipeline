@@ -87,11 +87,11 @@ static int h_status(XbCpu *c, u32 *r)
     return 1;
 }
 
-int xbp_overlay_call(const char *name, XbCpu *c, u32 *ret)
+int xbp_overlay_call(XbpOp op, XbCpu *c, u32 *ret)
 {
-    if (!strcmp(name, "D3DDevice_EnableOverlay")) return h_enable(c, ret);
-    if (!strcmp(name, "D3DDevice_UpdateOverlay")) return h_update(c, ret);
-    if (!strcmp(name, "D3DDevice_GetOverlayUpdateStatus")) return h_status(c, ret);
+    if (op == OP_D3DDevice_EnableOverlay) return h_enable(c, ret);
+    if (op == OP_D3DDevice_UpdateOverlay) return h_update(c, ret);
+    if (op == OP_D3DDevice_GetOverlayUpdateStatus) return h_status(c, ret);
     return -1;
 }
 

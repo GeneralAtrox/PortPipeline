@@ -15,7 +15,7 @@ This guide specifies a practical, incremental CLI contract divided into three ti
 1. **One invocation = one OS process.** When launched with CLI automation flags, the invoked executable must own the game lifecycle directly. Do not spawn a detached hub/launcher child process and exit PID 1 (test harnesses treat early parent exit as a crash and lose process-tree watchdogs).
 2. **Zero implicit host mutation.** Automated runs must never read or overwrite a user's real saves, keybindings, `mods.toml`, or pipeline caches in `%APPDATA%` / `~/.local/share`.
 3. **Measure presented output, not just core ticks.** A recompiled CPU/RSP core can run at 60 VI/s while the visible window stays stuck on a launcher splash screen or flashes stale swapchain buffers. Always track and hash the **final presented image**.
-4. **Separate baseline parity from modern enhancements.** Enhancements (16:9, 60fps interpolation, HD textures, debug HUDs) are flagship user features, but automated emulator diffing requires a single switch that restores strict retail console behavior.
+4. **Separate baseline parity from modern enhancements.** Enhancements (16:9, high-rate simulation, HD textures, debug HUDs) are flagship user features, but automated emulator diffing requires a single switch that restores strict retail console behavior.
 
 ---
 
@@ -30,7 +30,7 @@ This guide specifies a practical, incremental CLI contract divided into three ti
 | **Tier 1** | Structured log & exit codes | `--log <file> [--summary-json <file>]` | Exit `0` masking missing host functions, unimplemented stubs, or frozen swapchains |
 | **Tier 1** | Silent audio with accounting | `--audio off` *(keeps mixer active, silences OS sink)* | Headless audio-device failures hiding dropped samples, digital silence, or clipping |
 | **Tier 2** | Headless offscreen render | `--headless [--gpu-backend vulkan\|d3d12] [--gpu-device <N>]` | Desktop focus contention; SSH/service session failures; wrong iGPU selection |
-| **Tier 2** | Retail-parity baseline | `--retail-parity` *(4:3, 1x scale, native FPS, mods/HUD off)* | Widescreen, 60fps interpolation, or scale readouts ruining emulator pixel diffs |
+| **Tier 2** | Retail-parity baseline | `--retail-parity` *(4:3, 1x scale, native FPS, mods/HUD off)* | Widescreen, high-rate simulation, or scale readouts ruining emulator pixel diffs |
 | **Tier 2** | Full determinism boundary | `--fixed-clock --seed <u64> --rtc <iso> --live-input off` | Replay drift from wall-clock delta, RTC reads, async threads, or stray OS input |
 | **Tier 2** | Controller & Pak topology | `--pads <1..4> [--pak <seat>=none\|mempak\|rumble\|transfer]` | Multiplayer/Pak prompts failing due to undeclared controller seats |
 | **Tier 2** | Frame-indexed input replay | `--input-record <file>` / `--input-replay <file>` | Wall-clock macro scripts landing on wrong menus when frame pacing shifts |
@@ -153,11 +153,11 @@ GameRecomp.exe --rom game.z64 --skip-launcher --headless --gpu-backend vulkan --
 GameRecomp.exe --rom game.z64 --skip-launcher --headless --retail-parity
 ```
 
-* **Why it matters:** Community recomps understandably default to widescreen (`16:9`), `3x` internal resolution, 60fps camera/matrix interpolation, custom texture packs, and top-left scale/FPS readouts. Every one of those breaks automated pixel/SSIM comparison against reference emulators (`ares`, `ParaLLEl-N64`, `Dolphin`, `Flycast`) and can either hide or mimic real edge-column defects (such as 2-pixel right-edge garbage strips during 4:3 narration scenes).
+* **Why it matters:** Community recomps understandably default to widescreen (`16:9`), `3x` internal resolution, high-rate simulation, custom texture packs, and top-left scale/FPS readouts. Every one of those breaks automated pixel/SSIM comparison against reference emulators (`ares`, `ParaLLEl-N64`, `Dolphin`, `Flycast`) and can either hide or mimic real edge-column defects (such as 2-pixel right-edge garbage strips during 4:3 narration scenes).
 * **Implementation contract:** `--retail-parity` acts as a strict preset equivalent to:
   * `--internal-scale 1` / `--res native` (`320x240` or game-native VI output)
   * `--aspect 4:3` (no widescreen frustum expansion or pillarbox cropping)
-  * `--fps native` (disable high-framerate matrix/pose interpolation)
+* Use the original simulation rate for reference captures.
   * `--addons off --mods off` (disable mod packages, HD textures, and guest hooks; log `addons: active 0`)
   * `--hud off` (suppress all debug text, scale indicators, FPS counters, and toast notifications)
 

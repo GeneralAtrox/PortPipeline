@@ -125,13 +125,12 @@ def texture_state_slot(ws, cut):
     return 0
 
 
-def misnamed_thunks(ws, tsv, cut):
+def misnamed_thunks(ws, tsv, cut, notes=None):
     """Drop cuts that call into D3DX. LTCG register thunks (push eax; push ecx; push edx; call X; ret) are the
     same bytes whatever X is, so libmatch can name a game's D3DXMatrixMultiply thunk as a D3D8 or DSOUND entry.
     D3D8, DSOUND and XAPI never call D3DX (it sits on top of them), so a cut whose direct call or jump lands on
     a D3DX-named function is game code and stays translated. Returns the dropped addresses."""
     from xbx86 import func
-    from xbx86.decode import decode
     tsv = pathlib.Path(tsv)
     if not tsv.exists():
         return []
@@ -139,14 +138,51 @@ def misnamed_thunks(ws, tsv, cut):
             if len(f) >= 6 and f[2].upper().startswith("D3DX")}
     dropped = []
     for addr in sorted(cut):
-        for x in sorted(func.walk(ws, addr).insns):
-            i = decode(ws.buf, x - ws.base, x)
+        for i in func.walk(ws, addr).insns.values():
             if i.mn in ("call", "jmp") and i.ops and i.ops[0][0] == "j" and i.ops[0][1] in d3dx:
+                if notes is not None:
+                    notes.append(f"dropped {addr:08x} {cut[addr][2]}: direct {i.mn} to D3DX at {i.ops[0][1]:08x}")
                 dropped.append(addr)
                 break
     for addr in dropped:
         cut.pop(addr)
     return dropped
+
+
+def check_library_sections(ws, cut, arg_regs):
+    """Check final names, including ambiguous wrappers. Relocation masking loses the callee's identity.
+    Outside its library, require a decoded call or tail jump to a known entry there, with no conflicting edges."""
+    from xbx86 import func
+    expected = {"d3d": "D3D", "d3d_create": "D3D", "present": "D3D", "dsound": "DSOUND", "dsound_create": "DSOUND"}
+
+    def belongs(a, library):
+        s = ws.section(a)
+        return s and s["name"].upper() == library and a - s["va"] < s["rawsize"]
+
+    def rejection(addr, library):
+        w = func.walk(ws, addr)
+        if w.blockers or w.falls or w.jtails:
+            return "incomplete body or split exit"
+        if any(i.mn in ("call", "jmp") and i.ops[0][0] != "j" for i in w.insns.values()):
+            return "indirect call or jump"
+        # With fallthroughs and conditional tails excluded, tails are direct jumps out of the body.
+        targets = w.calls | w.tails
+        if not targets:
+            return "no direct call or tail jump"
+        for target in sorted(targets):
+            if target not in ws.functions or not belongs(target, library):
+                return f"target {target:08x} is not a known {library} entry"
+        return None
+
+    notes = []
+    for addr in sorted(cut):
+        role, _, name = cut[addr]
+        library = expected.get(role)
+        if library and not belongs(addr, library) and (why := rejection(addr, library)):
+            notes.append(f"dropped {addr:08x} {name}: outside {library}, {why}")
+            del cut[addr]
+            arg_regs.pop(addr, None)
+    return notes
 
 
 def ambient_slot(ws):

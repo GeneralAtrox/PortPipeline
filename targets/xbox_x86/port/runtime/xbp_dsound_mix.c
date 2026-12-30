@@ -12,6 +12,7 @@
 #include <string.h>
 #include "xbp_dsound.h"
 #include "xbp_net.h"
+#include "xbp_rate.h"
 #include "xbp_rewind_internal.h"
 #include "audio_out.h"
 #include "audio_stems.h"
@@ -26,6 +27,7 @@
 void rw_listener(RwState *s);
 void rw_streams(RwState *s);
 static XdsVoice s_v[XDS_VOICES];
+#include "xbp_dsound_sse.h"
 static AudioOut *s_out;
 static FILE *s_pcm_file;
 static int s_opened, s_live;
@@ -140,6 +142,7 @@ void xds_play(XdsVoice *v, int looping)
                                                                                : "NOT open: voices move on silently");
     }
     if (!v->playing) s_plays++;
+    activate((u32)(v - s_v));
     v->playing = 1u, v->looping = looping != 0;
 }
 
@@ -260,11 +263,11 @@ static void mix_voice(XdsVoice *v, u32 n)
         if (fraction && (at + 1u < le || v->looping)) {
             s32 next_l, next_r;
             frame_at(v, p, at + 1u < le ? at + 1u : ls, &next_l, &next_r);
-            l += (s32)((s64)(next_l - l) * fraction / 65536);
-            r += (s32)((s64)(next_r - r) * fraction / 65536);
+            l += interpolate(next_l - l, fraction);
+            r += interpolate(next_r - r, fraction);
         }
-        if (wet) s_send[2u * k] += l * wet / 256, s_send[2u * k + 1u] += r * wet / 256;
-        s_acc[2u * k] += l * gl / 256, s_acc[2u * k + 1u] += r * gr / 256;
+        if (wet) accumulate(&s_send[2u * k], l, r, wet, wet);
+        accumulate(&s_acc[2u * k], l, r, gl, gr);
     }
 }
 
@@ -277,8 +280,7 @@ static void limit_pair(s32 *pair)
     s32 peak = l > r ? l : r;
     s_level += (1.0f - s_level) / (OUT_RATE * 0.08f);
     if ((f32)peak * s_level > 32000.0f) s_level = 32000.0f / (f32)peak;
-    pair[0] = (s32)((f32)pair[0] * s_level);
-    pair[1] = (s32)((f32)pair[1] * s_level);
+    scale_pair(pair, s_level);
 }
 
 static void mix(u32 n)
@@ -286,8 +288,14 @@ static void mix(u32 n)
     u32 live = 0;
     memset(s_send, 0, sizeof(s32) * 2u * n);
     memset(s_acc, 0, sizeof(s32) * 2u * n);
-    for (u32 i = 0; i < XDS_VOICES; i++)
-        if (s_v[i].obj && s_v[i].playing) live++, mix_voice(&s_v[i], n);
+    for (u32 group = 0; group < _countof(s_active); group++) {
+        unsigned long bit;
+        for (u32 mask = s_active[group]; _BitScanForward(&bit, mask); mask &= mask - 1u) {
+            XdsVoice *v = &s_v[group * 32u + bit];
+            if (v->obj && v->playing) live++, mix_voice(v, n);
+            if (!v->playing) s_active[group] &= ~(1u << bit);
+        }
+    }
     if (!xbp_state_loading) s_mixed += n;
     if (!live) {
         if ((s_pcm_file || qa_audio_on) && !xbp_state_loading) {
@@ -328,6 +336,8 @@ void xds_pump(void)
     }
     if (now < s_t0) return;
     u64 elapsed = (now - s_t0) * (OUT_RATE / 1000u);
+    if (xbp_deterministic_clock && xbp_pace_hz > 60u)
+        elapsed = xbp_audio_position(*host_virt_ptr(), VIRT_HZ, xbp_pace_hz, OUT_RATE) - s_t0 * (OUT_RATE / 1000u);
     if (elapsed < s_done + OUT_RATE / 200u) return; /* 5 ms at least */
     due = elapsed - s_done;
     s_done = elapsed;
@@ -370,6 +380,7 @@ void rw_audio(RwState *s)
     rw_listener(s);
     RW(s_v); rw_streams(s); RW(s_t0); RW(s_done); RW(s_level);
     if (s->load) {
+        rebuild_active();
         cut_pcm(1);
         s_live = 0; /* prime the device from the restored cursors */
     }

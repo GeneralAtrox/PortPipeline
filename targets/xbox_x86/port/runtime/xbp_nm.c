@@ -40,8 +40,11 @@ static u32 median(const u32 *v)
 
 static void report(void)
 {
-    const char *path = getenv("XBP_NM_REPORT");
-    FILE *f = path && *path ? fopen(path, "w") : NULL;
+    char *path = NULL;
+    FILE *f = NULL;
+    _dupenv_s(&path, NULL, "XBP_NM_REPORT");
+    if (path && *path) fopen_s(&f, path, "w");
+    free(path);
     char line[512];
     for (u32 i = 0; i < s_nfcw; i++) {
         snprintf(line, sizeof line, "native maths: x87 control word 0x%04x on %llu entries\n", s_fcw[i],
@@ -77,9 +80,11 @@ void xbp_nm_diff(XbpNmStat *m, u32 what, u32 got, u32 want)
 u32 xbp_nm_slow(XbpNmStat *m, u64 *t, int fallback)
 {
     if (s_mode < 0) {
-        const char *e = getenv("XBP_NATIVE_MATH");
+        char *e = NULL;
+        _dupenv_s(&e, NULL, "XBP_NATIVE_MATH");
         s_mode = !e ? fallback : !strcmp(e, "off") ? 0 : !strcmp(e, "on") ? 1 : !strcmp(e, "check") ? 2
                : !strcmp(e, "native") ? 3 : fallback;
+        free(e);
         xbp_nm_report_hook = report;
     }
     if (!m->s.linked) {

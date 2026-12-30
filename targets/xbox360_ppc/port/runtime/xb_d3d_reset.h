@@ -4,6 +4,8 @@
 void xb_depth_surface(u32 dev, u32 surface);
 #endif
 
+#include "xb_rate.h"
+
 /* The device's texture slots are guest pointers, separate from the fetch constants.
  * SetTexture (82742d00) writes the current fence to the previous header at +8.
  * Reset unbinds all 26 slots (8274f4f4), so a later bind cannot stamp storage

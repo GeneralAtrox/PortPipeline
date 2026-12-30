@@ -56,7 +56,10 @@ int pvr_chan_option(const char *arg, const char *value)
     else if (dir) {
         if (strlen(value) >= sizeof g_dir) fail("--qa-channel-dir is too long");
         strcpy_s(g_dir, sizeof g_dir, value);
-    } else if (!(g_lists = parse_lists(value))) fail("--qa-channel-dump takes opaque, punch_through, translucent or all");
+    } else {
+        g_lists = parse_lists(value);
+        if (!g_lists) fail("--qa-channel-dump takes opaque, punch_through, translucent or all");
+    }
     return 2;
 }
 
@@ -164,7 +167,7 @@ static void check_options(void)
     make_dirs(g_dir);
 }
 
-void pvr_chan_list(u32 pass, u32 list, int autosort, const PvrScene *s, int is_target, int gpu_blend)
+void pvr_chan_list(u32 pass, u32 list, int autosort, const PvrScene *s, int is_target)
 {
     static const char *const list_name[PVRX_LISTS] = {[PVRX_LIST_OPAQUE] = "opaque", [PVRX_LIST_PUNCH] = "punch_through",
                                                       [PVRX_LIST_TRANSLUCENT] = "translucent"};
@@ -176,7 +179,8 @@ void pvr_chan_list(u32 pass, u32 list, int autosort, const PvrScene *s, int is_t
     if (!g_lists) return;
     if (!checked) check_options(), checked = 1;
     if (!(is_target || g_forced) || !(g_lists & 1u << list)) return;
-    if (!g_ready && !(g_ready = setup())) fail("the channel shader or its targets could not be made");
+    if (!g_ready) g_ready = setup();
+    if (!g_ready) fail("the channel shader or its targets could not be made");
     ID3D11DepthStencilView_GetResource(g_pvr_dsv, &depth);
     ID3D11DeviceContext_PSSetShader(cx, g_ps, NULL, 0);
     ID3D11DeviceContext_PSSetConstantBuffers(cx, 2, 1, &g_mode_cb);
@@ -195,5 +199,5 @@ void pvr_chan_list(u32 pass, u32 list, int autosort, const PvrScene *s, int is_t
     }
     ID3D11Resource_Release(depth);
     ID3D11DeviceContext_PSSetConstantBuffers(cx, 2, 1, &none);
-    pvr_bind_pipeline(gpu_blend);
+    pvr_bind_pipeline();
 }

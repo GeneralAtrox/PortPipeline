@@ -173,7 +173,7 @@ static int xam_profile(const XbImp *imp, const TcArgs *a, u64 *r3, f64 *f1)
             return 1;
         }
         /* The game's own settings (title 0 is the running title): Too Human's first stop 82d18e98 under 828fc420, pressing START on the title.
-         * The one local profile of 528 has never stored any, so every setting comes back as the console gives a fresh profile: source 0 (no
+         * Initialize each record with fresh profile defaults before loading the local user's saved binary slots: source 0 (no
          * value), its id and user, its type and a zero value; the controller vibration default (3, on) is source 1. The record, 40 bytes:
          * source, pad, user index (or xuid) at +8, id at +16, the data (type byte, then an 8-byte value at +8) at +24; the header is the count
          * and a pointer to the records; a string or binary setting's room (the id's size field) follows the records, empty. */
@@ -214,6 +214,7 @@ static int xam_profile(const XbImp *imp, const TcArgs *a, u64 *r3, f64 *f1)
                 wr32(s + 16, id);
                 wr8(s + 24, (u8)type);
                 if (type == 4 || type == 6) { wr32(s + 32, 0); wr32(s + 36, extra); extra += (id >> 16) & 0xFFFu; }
+                if (!nx && type == 6) xb_profile_load(s);
                 if (id == 0x10040003u) { wr32(s, 1); wr32(s + 32, 3); }   /* XPROFILE_OPTION_CONTROLLER_VIBRATION: on, the console's default */
             }
             *r3 = xb_overlapped_finish(ov, 0, 0);

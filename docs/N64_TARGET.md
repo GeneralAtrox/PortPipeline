@@ -80,12 +80,11 @@ cannot establish whole-game accuracy, live multiplayer or physical accessory sup
 
 - **Fast3D and F3DEX** use object-space light directions. Transform and normalize them before
   lighting. Align filtered perspective UVs at texel centers and use three-point filtering
-  for bilerp. Weld shared positions during interpolation while preserving distinct UVs.
+  for bilerp.
   Keep `COPY` rectangles discrete with inclusive endpoints and four pixels per S step.
 - **RDP and VI** operate at different stages. Clamp scalar channels to `[0,255]` before
   UNORM blending. Resolve first, then apply enabled VI gamma once at scanout. Preserve
-  guest framebuffer reads. A `--capture` task records an endpoint. Use `--present tick`
-  to avoid comparing an interpolated midpoint with the following VI.
+  guest framebuffer reads. Compare the captured task with the corresponding VI.
 - **Hor+** widens the camera, `outside()` guard and fullscreen scissors together. Use the
   fullscreen test (`cover` in `n64_gbi.c`) to expand overscan-inset rectangles while
   preserving local clips. Extend sky strips along their axes with matching UV phase and

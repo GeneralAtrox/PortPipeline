@@ -28,6 +28,7 @@ import sys
 
 HERE = pathlib.Path(__file__).resolve().parent
 sys.path.insert(0, str(HERE))
+import dc_native_c, dc_table_check  # noqa: E401,E402
 import dead_hw  # noqa: E402
 import fn_values  # noqa: E402
 import game_config  # noqa: E402
@@ -39,9 +40,10 @@ import sdk_auto  # noqa: E402
 import sha_stat  # noqa: E402
 import src_keep  # noqa: E402  (DP_GEN_SRC_KEEP: what the region reads of each readable file)
 import tx_port  # noqa: E402
+import tx_shard  # noqa: E402
 import tx_unproven  # noqa: E402
 import tx_sqfast  # noqa: E402  (DP_TX_HUGE_FN: port_files.cmake's per-file flag)
-import tx_edits  # noqa: E402  (the translated C's rewrites: sq_fast, tx_edits, move_tables)
+import tx_edits, tx_frame  # noqa: E401,E402  (the translated C's rewrites: sq_fast, tx_edits, move_tables; tx_frame)
 import wide_cull  # noqa: E402
 from tx_text import GUEST_CRT  # noqa: E402
 from gen_wrap import OWN_CRT, no_pch, own_float_maths, pointer_adapter, wrap_defines, wrapper_proto  # noqa: E402,F401  (gen_port.wrap_defines etc.: callers and tests)
@@ -49,13 +51,10 @@ from gen_port_names import DEF, defined_names  # noqa: E402,F401  (hw_tags and t
 from gen_hw import hw_forwarders  # noqa: E402,F401  (tests reach it as gen_port.hw_forwarders)
 
 CHUNK_STUBS, CHUNK_ROWS = 36, 180
-# Registry names the host C runtime provides (the SHC C library functions a game links; runtime/port_libm.c has the
-# float ones the 32-bit CRT only has inline).
+# SHC library names provided by the host CRT and runtime/port_libm.c.
 CRT = {"acosf", "atoi", "ceilf", "floorf", "memcmp", "memmove", "memset", "memcpy", "rand", "srand", "sinf", "cosf", "tanf",
        "atan2f", "log10f", "powf", "sqrtf", "sprintf", "vsprintf", "strcat", "strchr", "strlen", "strncmp", "strncpy",
        "strcpy", "strcmp", "abs", "fabsf", "qsort", "ldexpf", "sscanf", "strstr"}
-# sy_sys's no-op is for native ports with no guest init. The Shinobi wrapper sets up the guest's G2 DMA driver.
-GUEST_INIT = {"syHwInit2"}
 
 
 def args_parse():
@@ -66,6 +65,7 @@ def args_parse():
     p.add_argument("--tx", default=None, help="translator C: tools/dp_judge.py --sp-input's --out folder")
     p.add_argument("--tx-mode", default=None, choices=tx_port.MODES, help="mix (default): readable C first; only")
     p.add_argument("--sq-fast", action="store_true", help="the store-queue helpers a block at a time (game.json sq_fast; tx_sqfast.py)")
+    dc_native_c.options(p)
     return p.parse_args()
 
 
@@ -178,7 +178,8 @@ def translator_c(cfg, tx, reg, readable, files, paths, engine, glue_keep=None):
     names = {x: readable.parse_proto(e["proto"])[1] for x, e in reg.functions.items()}
     platform = set(cfg["hardware"]) | {x for x, n in names.items() if n in CRT or GUEST_CRT.get(n, n) in pnames}
     platform -= own_float_maths(names, set(ok) | set(files), lambda x: paths.read_json(paths.HARNESS / x / "meta.json"))
-    platform -= {x for x, n in names.items() if n in GUEST_INIT - game_names and x not in cfg["hardware"]}
+    initializers = sdk_auto.guest_initializers(cfg) - game_names
+    platform -= {x for x, n in names.items() if n in initializers and x not in cfg["hardware"]}
     texts, glue_why, sq = gen_inputs.glue(glue_keep, tx_port, reg, readable_abi, paths, ok, platform)  # DP_GLUE_KEEP
     why.update(glue_why)
     if lookalike.ledger_warning(paths.ROOT):
@@ -201,6 +202,9 @@ def main():
     cfg = game_config.load(game_config.find_game(a.game))
     if not cfg["decomp"] or not (cfg["decomp"] / "project.json").is_file():
         raise SystemExit(f"game.json decomp: no project.json in {cfg['decomp']}")
+    native = dc_native_c.NativeC(cfg, a.native_c, a.native_c_manifest)
+    if a.sh4_idioms:
+        cfg["sh4_idioms"] = True
     out = pathlib.Path(a.out) if a.out else cfg["dir"] / "build" / "gen"
     meta_cache = gen_gate.MetaCache(out) if gen_gate.MetaCache.on() else None
     if meta_cache:
@@ -213,10 +217,11 @@ def main():
     reg, meta_of = readable.Registry(), lambda x: paths.read_json(paths.HARNESS / x / "meta.json")
     for t, target in readable.parse_typedefs(sdk_auto.kit_features.KIT / "sdk" / sdk_auto.TYPES_H).items():  # SdkProc, GDFS .. for the tc_call
         reg.typedefs.setdefault(t, target)  # glue when the game's headers lack them (game.h gets them: sdk_auto.type_lines)
+    sdk_auto.bind_pack(reg, native)
     sdk_names = {readable.parse_proto(e["proto"])[1] for e in reg.functions.values()}
     sdk_auto.bind_rf_jump(cfg, reg, sdk_names)
     game_names = defined_names(cfg["sources"])
-    sdk_added = sdk_auto.extend(cfg, sdk_names, game_names)
+    sdk_added = sdk_auto.select(cfg, reg, native, sdk_names, game_names)
     sdk_auto.bind_disc_ranges(cfg, reg)
     sdk_auto.bind_fid(cfg, reg, sdk_names)
     if sdk_auto.guest_adxt(cfg, sdk_names, game_names):
@@ -233,8 +238,13 @@ def main():
     glue_keep = gen_inputs.GlueKeep(out, reg) if tx and gen_inputs.GlueKeep.on() else None
     if tx:
         files, txs, tx_texts, tx_why = translator_c(cfg, tx, reg, readable, files, paths, a.engine, glue_keep)
-        huge = tx_edits.passes(cfg, tx_texts, out, write_if_changed, a.sq_fast)  # DP_TX_HUGE_FN (tx_sqfast.py)
+        huge = tx_edits.passes(cfg, tx_texts, out, write_if_changed, a.sq_fast, set(txs) - set(native.functions))  # DP_TX_HUGE_FN (tx_sqfast.py)
+        if a.sh4_idioms: tx_port.recover(cfg, tx_texts, out, write_if_changed)  # noqa: E701
+        tx_frame.apply(cfg, tx_texts, out, write_if_changed)  # last: stack slots in locals, direct RAM reads (off by default)
+    files, txs = native.place(files, txs, tx_why)
+    dc_table_check.verify(paths, txs)
     tx_files = tx_port.write(out, {x: tx_texts[x] for x in txs}, glue_keep.writer(write_if_changed) if glue_keep else write_if_changed) if tx else []
+    if tx: print(tx_shard.write(out, tx_texts, txs, huge, write_if_changed))  # noqa: E701  (CMakeLists.txt PORT_TX_SHARD)
     whole = gen_whole.Whole(out, paths.HARNESS, glue_keep, meta_cache, reg, cfg, a, files, txs, tx_why, tx_texts, tx) if tx and glue_keep and meta_cache and gen_whole.on() else None  # DP_WHOLE_KEEP
     wic = whole.track(write_if_changed) if whole else write_if_changed
     gen_whole.NAMES = defined_names  # DP_WHOLE_NAMES: the game's own C counts by the names it defines
@@ -244,7 +254,7 @@ def main():
         raw_keep = src_keep.RawKeep(out) if src_keep.raw_on() else None  # DP_GEN_RAWDECL_KEEP
         src_kept.extend([raw_keep] if raw_keep else [])
         sigs, notes = library.raw_declarations(reg, files, raw_keep)
-        for x in [*txs, *tx_why]:  # a translated (or left-out) function no readable file names: its raw signature
+        for x in [*txs, *tx_why, *native.functions]:  # a translated (or left-out) function no readable file names: its raw signature
             if x not in reg.functions and x not in sigs and meta_of(x) is not None:
                 sigs[x] = meta_of(x)["signature"]
         declared = sorted(set(reg.functions) | set(sigs))
@@ -258,39 +268,45 @@ def main():
         defined = set(files) | set(txs)
         own_crt = {x for x in declared if names[x] in OWN_CRT and x in defined}  # the game's own C defines it
         crt = {x for x in declared if names[x] in CRT} - own_crt
-        guest_init = {names[x] for x in defined if names.get(x) in GUEST_INIT}
+        guest_init = sdk_auto.guest_initializers(cfg).intersection(names[x] for x in defined)
         wrap, sources = wide_cull.write(out, readable, cfg, protos, wrapper_proto, wic)  # game.json wide_cull
         gdfs_server = next((x for name in tx_port.GDFS_SERVERS for x in txs if names[x] == name and x not in wrap
                             and not readable.parse_proto(protos[x])[2]), None)
         if any(p.stem == "gdfs" for p in cfg["sdk"]):
             gdfs_server = None
         tx_flag = "#define PORT_QA_TX_ONLY 1\n" if tx and tx[1] == "only" else ""
-        wic(out / "include" / "port_config.h", tx_flag + game_config.port_config_h(cfg, {names[x] for x in own_crt},
+        if a.sh4_idioms:
+            tx_flag += "#define PORT_DC_SH4_IDIOMS 1\n"
+        wic(out / "include" / "port_config.h", native.config() + tx_flag + game_config.port_config_h(cfg, {names[x] for x in own_crt},
                                                                         "BUS_BACKUPFILEHEADER" in game_h, guest_init,
                                                                         gdfs_server))
-        pnames = sdk_definitions(cfg) | defined_names(sources)
+        cat_rows = json.loads(paths.CATALOG.read_text(encoding="utf-8"))["functions"]
+        kit_names = sdk_definitions(cfg) | defined_names(sources) | CRT | set(GUEST_CRT)
+        wrap, hw = native.wire(wrap, hw, protos, {f["addr"] for f in cat_rows}, cfg["not_code"])
+        native_units = native.write(out, readable, protos, names, kit_names, wic)
+        defined |= set(native.functions)
+        pnames = sdk_definitions(cfg) | defined_names(sources) | set(native.functions.values())
         keep = src_keep.SrcKeep(out, readable.SRC, {names[x] for x in wrap if x in names}) if src_keep.on() else None
         src_kept.extend([keep] if keep else [])
         src = fn_values.write(out, readable, files, protos, names, wic, notes, keep)  # function names as values
-        defines = wrap_defines(src, files, wrap, names, pnames, txs, keep)
+        defines = wrap_defines(src, files, wrap, names, pnames, [*txs, *native.functions], keep)
         tx_calls = []
         if tx:
             from core import readable_abi  # noqa: E402
             metas = {x: meta_of(x) for x in declared if meta_of(x) is not None}
             chunks, index, call_why = tx_port.outbound_chunks(reg, readable_abi, protos, names, metas, wrap, wrapper_proto,
-                                                                 {x: tx_texts[x] for x in txs})
+                                                                 {x: tx_texts[x] for x in txs}, native.functions)
             write_chunks(out, "txcall", [[c] for c in chunks], [])
             wic(out / "txcall_index.c", index)
             tx_calls = [out / f"txcall_{i:02d}.c" for i in range(len(chunks))] + [out / "txcall_index.c"]
             tx_why.update({x: f"tc_call glue: {w}" for x, w in call_why.items()})
         wic(out / "port_files.cmake", game_config.port_files_cmake(
-            {**cfg, "sources": sources}, src, files, readable.INCLUDE, paths.TARGET / "runtime_rd", defines,
+            {**cfg, "sources": sources + native_units}, src, files, readable.INCLUDE, paths.TARGET / "runtime_rd", defines,
             no_pch(src, files, defines, keep), (tx_files, tx_calls, paths.TARGET / "runtime") if tx else None)
-            + tx_sqfast.huge_cmake([out / "tx" / f"tx_{x}.c" for x in huge if x in txs]))
+            + native.cmake(native_units, paths.TARGET / "runtime") + tx_sqfast.huge_cmake([out / "tx" / f"tx_{x}.c" for x in huge if x in txs]))
         plat = {x for x in declared if GUEST_CRT.get(names[x], names[x]) in pnames and x not in defined and x not in hw}
         guest = sorted(names[x] for x in declared if names[x] in GUEST_CRT)
         stubs = [x for x in declared if x not in defined and x not in hw and x not in crt and x not in plat]
-        cat_rows = json.loads(paths.CATALOG.read_text(encoding="utf-8"))["functions"]
         unnamed = {f["addr"] for f in cat_rows} - set(declared) - set(hw) - set(cfg["not_code"])
         dead = dead_hw.find(cfg, paths, names, cat_rows, {*stubs, *unnamed})
         blocks = [stub_c(readable, x, protos[x], dead.get(x)) for x in stubs] + hw_forwarders(readable, hw, names, protos)
@@ -361,6 +377,7 @@ def main():
                   f"dispatch rows: {len(rows)} in {len(parts)} chunk(s); catalog functions with no declaration "
                   f"(bare logging stub): {len(set(bare) - set(dead))}; pointer-call adapters (parameters that skip or reorder r4..r7): "
                   f"{adapted}", *[f"note: {n}" for n in notes[:20]]]
+        report += native.report(names)
         if tx:
             report += [f"translator C ({tx[1]}, {tx[0]}): {len(txs)} functions; readable C: {len(files)}; "
                        f"not used: {len(tx_why)}; unproven (could not test, game.json translator_c \"unproven\"): "

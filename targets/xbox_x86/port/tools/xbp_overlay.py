@@ -1,6 +1,8 @@
 """The port's own workspace (OUT/ws): the title's xbx86 workspace with the port-form fixes the translator's judge form
-does not need, recorded in OUT/ws/port_patches.json and switchable (gen_xbox_x86.py --no-patches). The source
-workspace is never written; the run loads the XBE from the disc, so a patch changes only what is translated.
+does not need, recorded in OUT/ws/port_patches.json. The source workspace is never written; the run loads the XBE from
+the disc, so a patch changes only what is translated. gen_xbox_x86.py --no-patches leaves out the one kind that edits the
+image, noreturn-int3. The others only read it to complete the list of function starts, and always run: without them an
+indirect call finds no body.
 
   noreturn-int3  an int3 straight after `call [slot]` of a kernel export that never returns (PsTerminateSystemThread,
                  KeBugCheck, KeBugCheckEx, HalReturnToFirmware) cannot run: the compiler's padding after a no-return
@@ -11,8 +13,8 @@ workspace is never written; the run loads the XBE from the disc, so a patch chan
   call-target    the target of a direct call in a walked body that no catalogue start has: a function the catalogue
                  missed although translated code calls it by address.
   code-imm       a code address a walked body pushes or moves as a 32-bit immediate (a callback handed to a routine)
-                 that lies outside the body of the start before it, straight after a ret or padding: a function only reached
-                 through that pointer.
+                 that lies outside the body of the start before it, straight after a ret, padding or a tail call's jump: a
+                 function only reached through that pointer.
   data-entry     a code address held in an aligned word of a data section (an init table, a vtable, a callback) that no
                  catalogue start has becomes a function start, so an indirect call to it finds a body.
 
@@ -164,10 +166,12 @@ def _call_targets(ws_dir, info, have, data_pointers):
             return True
         if at < 5 or ws.buf[at - 5] != 0xE9:
             return False
-        # A terminal jump back into the preceding code can end a function too.
+        # A terminal jump ends a function too: back into the preceding code, or to another start (a tail call).
         destination = v + int.from_bytes(ws.buf[at - 4:at], "little", signed=True)
+        if not (previous <= destination < v - 5 or destination in known or destination in calls):
+            return False
         candidate = body(v)[0]
-        return previous <= destination < v - 5 and candidate is not None and not candidate.blockers
+        return candidate is not None and not candidate.blockers
 
     def body(a):
         if a not in walks:
@@ -226,7 +230,8 @@ def _lib_starts(tsv, info, have):
 
 
 def overlay(src, dst, patches=True):
-    """dst ready to translate from (src copied where newer); returns (dst, digest of the patches applied)."""
+    """dst ready to translate from (src copied where newer); returns (dst, digest of what was changed or found).
+    patches=False: image.bin stays the source's, byte for byte; the function starts are found all the same."""
     src, dst = pathlib.Path(src), pathlib.Path(dst)
     dst.mkdir(parents=True, exist_ok=True)
     for rel in FILES:
@@ -237,7 +242,8 @@ def overlay(src, dst, patches=True):
     if (src / "state").is_dir() and not (dst / "state").exists():
         shutil.copytree(src / "state", dst / "state")
     info = json.loads((src / "image.json").read_text(encoding="utf-8"))
-    img = bytearray((src / "image.bin").read_bytes())
+    source = (src / "image.bin").read_bytes()
+    img = bytearray(source)
     base, done = info["base"], []
     if patches:
         slots = {info["thunk"]["addr"] + 4 * k: NORETURN[o] for k, o in enumerate(info["thunk"]["ordinals"]) if o in NORETURN}
@@ -250,48 +256,49 @@ def overlay(src, dst, patches=True):
                     img[at + 6] = 0xC3
                     done.append({"addr": f"{base + at + 6:08x}", "kind": "noreturn-int3", "after": slots[slot]})
                 at = img.find(b"\xff\x15", at + 1, hi)
+    if not patches and img != source:
+        raise SystemExit("--no-patches: the workspace image was edited")
     old = dst / "image.bin"
     if not old.exists() or old.read_bytes() != img:
         old.write_bytes(bytes(img))
     cat_text = (src / "catalog_inputs.json").read_text(encoding="utf-8")
     cdst = dst / "catalog_inputs.json"
-    if patches:
-        cat = json.loads(cat_text)
-        cdst.write_text(cat_text, encoding="utf-8")  # the entries are found against the source catalogue, not the last run's
-        data_entries, data_pointers, strings = _data_entries(dst, img, info)
-        for a in sorted(strings):
-            done.append({"addr": f"{a:08x}", "kind": "ignored-text-word"})
-        for a, owner in data_entries:
-            cat["functions"].append({"addr": f"{a:08x}", "names": [f"sub_{a:08x}"], "lib": None, "obj": "", "static": False,
-                                     "section": _section(info, a)["name"], "source": "data-entry"})
-            patch = {"addr": f"{a:08x}", "kind": "data-entry"}
-            if owner is not None:
-                cat["functions"][-1]["loop_owner"] = owner
-                patch["loop_owner"] = f"{owner:08x}"
-            done.append(patch)
-        have = {int(f["addr"], 16) for f in cat["functions"]}
-        after, boundaries = _after_tables(src, data_pointers)
-        for a in after:
-            if a not in have:
-                cat["functions"].append({"addr": f"{a:08x}", "names": [f"sub_{a:08x}"], "lib": None, "obj": "",
-                                         "static": False, "section": _section(info, a)["name"], "source": "after-table"})
-                done.append({"addr": f"{a:08x}", "kind": "after-table"})
-        have = {int(f["addr"], 16) for f in cat["functions"]}
-        for a in _lib_starts(src.parent / "lib" / "xdk_functions.tsv", info, have):
-            cat["functions"].append({"addr": f"{a:08x}", "names": [f"sub_{a:08x}"], "lib": None, "obj": "", "static": False,
-                                     "section": _section(info, a)["name"], "source": "lib-start"})
-            done.append({"addr": f"{a:08x}", "kind": "lib-start"})
-        have = {int(f["addr"], 16) for f in cat["functions"]}
-        for a, kind in _call_targets(src, info, have, data_pointers):
-            cat["functions"].append({"addr": f"{a:08x}", "names": [f"sub_{a:08x}"], "lib": None, "obj": "", "static": False,
-                                     "section": _section(info, a)["name"], "source": kind})
-            done.append({"addr": f"{a:08x}", "kind": kind})
-        excluded = boundaries.rejected(cat["functions"])
-        for a, why in sorted(excluded.items()):
-            done.append({"addr": f"{a:08x}", "kind": "excluded", "reason": why})
-        cat["functions"] = [f for f in cat["functions"] if int(f["addr"], 16) not in excluded]
-        cat["functions"].sort(key=lambda f: int(f["addr"], 16))
-        cat_text = json.dumps(cat, separators=(",", ":"))
+    cat = json.loads(cat_text)
+    cdst.write_text(cat_text, encoding="utf-8")  # the entries are found against the source catalogue, not the last run's
+    data_entries, data_pointers, strings = _data_entries(dst, img, info)
+    for a in sorted(strings):
+        done.append({"addr": f"{a:08x}", "kind": "ignored-text-word"})
+    for a, owner in data_entries:
+        cat["functions"].append({"addr": f"{a:08x}", "names": [f"sub_{a:08x}"], "lib": None, "obj": "", "static": False,
+                                 "section": _section(info, a)["name"], "source": "data-entry"})
+        patch = {"addr": f"{a:08x}", "kind": "data-entry"}
+        if owner is not None:
+            cat["functions"][-1]["loop_owner"] = owner
+            patch["loop_owner"] = f"{owner:08x}"
+        done.append(patch)
+    have = {int(f["addr"], 16) for f in cat["functions"]}
+    after, boundaries = _after_tables(src, data_pointers)
+    for a in after:
+        if a not in have:
+            cat["functions"].append({"addr": f"{a:08x}", "names": [f"sub_{a:08x}"], "lib": None, "obj": "",
+                                     "static": False, "section": _section(info, a)["name"], "source": "after-table"})
+            done.append({"addr": f"{a:08x}", "kind": "after-table"})
+    have = {int(f["addr"], 16) for f in cat["functions"]}
+    for a in _lib_starts(src.parent / "lib" / "xdk_functions.tsv", info, have):
+        cat["functions"].append({"addr": f"{a:08x}", "names": [f"sub_{a:08x}"], "lib": None, "obj": "", "static": False,
+                                 "section": _section(info, a)["name"], "source": "lib-start"})
+        done.append({"addr": f"{a:08x}", "kind": "lib-start"})
+    have = {int(f["addr"], 16) for f in cat["functions"]}
+    for a, kind in _call_targets(src, info, have, data_pointers):
+        cat["functions"].append({"addr": f"{a:08x}", "names": [f"sub_{a:08x}"], "lib": None, "obj": "", "static": False,
+                                 "section": _section(info, a)["name"], "source": kind})
+        done.append({"addr": f"{a:08x}", "kind": kind})
+    excluded = boundaries.rejected(cat["functions"])
+    for a, why in sorted(excluded.items()):
+        done.append({"addr": f"{a:08x}", "kind": "excluded", "reason": why})
+    cat["functions"] = [f for f in cat["functions"] if int(f["addr"], 16) not in excluded]
+    cat["functions"].sort(key=lambda f: int(f["addr"], 16))
+    cat_text = json.dumps(cat, separators=(",", ":"))
     if not cdst.exists() or cdst.read_text(encoding="utf-8") != cat_text:
         cdst.write_text(cat_text, encoding="utf-8")
     text = json.dumps(done, indent=1)

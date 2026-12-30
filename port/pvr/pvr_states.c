@@ -57,7 +57,7 @@ static D3D11_BLEND factor(u32 f, int src, int alpha)
     }
 }
 
-ID3D11BlendState *pvr_blend_state(u32 list, u32 tsp)
+ID3D11BlendState *pvr_alpha_state(u32 list, u32 tsp)
 {
     u32 key = list == PVRX_LIST_TRANSLUCENT ? (tsp >> TSP_DST_SHIFT) & 63u : 64u;
     D3D11_BLEND_DESC d;
@@ -121,13 +121,13 @@ static D3D11_TEXTURE_ADDRESS_MODE address(u32 tsp, u32 clamp, u32 flip, u32 insi
 {
     if (tsp & clamp) return D3D11_TEXTURE_ADDRESS_CLAMP;
     if (tsp & flip) return D3D11_TEXTURE_ADDRESS_MIRROR;
-    return inside && g_gfx.draw_w > 640u ? D3D11_TEXTURE_ADDRESS_CLAMP : D3D11_TEXTURE_ADDRESS_WRAP;
+    return inside && !g_pvr_rtt && g_gfx.draw_w > 640u ? D3D11_TEXTURE_ADDRESS_CLAMP : D3D11_TEXTURE_ADDRESS_WRAP;
 }
 
 ID3D11SamplerState *pvr_sampler_state(u32 tsp, u32 uv_out, u32 pack)
 {
-    if (g_gfx.draw_w <= 640u) uv_out = 0; /* the console's sampling: one sampler per TSP */
-    u32 key = (tsp & 0x7ff00u) | (uv_out & 3u) << 20 | (u32)(g_gfx.draw_w > 640u) << 22 | (pack & 3u) << 23;
+    if (g_pvr_rtt || g_gfx.draw_w <= 640u) uv_out = 0; /* the console's sampling: one sampler per TSP */
+    u32 key = (tsp & 0x7ff00u) | (uv_out & 3u) << 20 | (u32)(!g_pvr_rtt && g_gfx.draw_w > 640u) << 22 | (pack & 3u) << 23;
     u32 filter = (tsp >> TSP_FILTER_SHIFT) & 3u, dadj = (tsp >> TSP_DADJ_SHIFT) & 15u;
     D3D11_SAMPLER_DESC d;
     for (u32 i = 0; i < g_nsamplers; i++)

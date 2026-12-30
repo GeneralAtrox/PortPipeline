@@ -20,7 +20,7 @@ def cmake(libs, table):
                '"${CMAKE_CURRENT_SOURCE_DIR}/runtime/tx"']
         lines += [f"add_library({t} STATIC", *[f"  {s}" for s in srcs], ")",
                   f"target_include_directories({t} BEFORE PRIVATE {' '.join(inc)})",
-                  f'target_compile_options({t} PRIVATE ${{PORT_C_FLAGS}} /TC "/FI{(d / "prefix.h").as_posix()}")',
+                  f'target_compile_options({t} PRIVATE ${{PORT_C_BASE}} ${{PORT_GAME_OPT}} /TC "/FI{(d / "prefix.h").as_posix()}")',
                   f"set_property(TARGET {t} PROPERTY C_STANDARD 11)", f"target_link_libraries(port PRIVATE {t})"]
         if L.get("tx_files"):
             lines += [f"add_library({t}_tx STATIC", *[f"  {q(f)}" for f in L["tx_files"]], ")",
@@ -28,7 +28,7 @@ def cmake(libs, table):
                       f'"${{PORT_GEN}}/include" {q(L["tc_rt"])})',
                       f'target_compile_definitions({t}_tx PRIVATE "PORT_TC_RT_H=\\"{pathlib.Path(L["tc_rt"]).as_posix()}/tc_rt.h\\"")',
                       f'target_compile_options({t}_tx PRIVATE "/FI${{CMAKE_CURRENT_SOURCE_DIR}}/runtime/tx/tc_rt_inline.h")',
-                      f"target_compile_options({t}_tx PRIVATE ${{PORT_C_FLAGS}} /TC /wd4702)",
+                      f"target_compile_options({t}_tx PRIVATE ${{PORT_C_BASE}} ${{PORT_GAME_OPT}} /TC /wd4702)",
                       f"set_property(TARGET {t}_tx PROPERTY C_STANDARD 11)",
                       f"target_link_libraries(port PRIVATE {t}_tx)"]
     lines.append(f"target_sources(port PRIVATE {q(table)})")

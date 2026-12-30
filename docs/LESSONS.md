@@ -27,6 +27,13 @@ date in its title is the one the gate reads.
   decompiler, language files and extension jars.
 - **Scope a stamp to its inputs.** The judge stamp once hashed every file under the target folder, a translator's
   tree included, twice per function: 36 s a call on the Xbox 360. Scoped, it takes 5 ms.
+- **Stops still by parent id** (`taskkill /T`, or a walk by parent number with no start-time check). Windows reuses the ids of
+  ended programs, so these can reach a stranger; `tools/own_stop.py` is the replacement. They are left because each file
+  is in a stamp, and staling every kept verdict costs more than the small risk. Whoever next changes a file in the
+  same stamp changes these with it, in the same commit:
+  - judge stamp: `core/divergence.py` bounded; the parent walks in `core/kill_limit.py`,
+    `core/core_placement.py`, `core/ghidra_broker.py`, `core/machine_load.py`; `targets/xbox_x86/tools/answer_key.py`;
+  - translator stamp: `targets/dreamcast_sh4/translator/tools/regress.py`, `targets/xbox360_ppc/translator/tools/compile_all.py`.
 - **Hash shared inputs once per scan, not once per function.** The oracle stamp scan hashed 54 shared files for every
   function, about an hour per re-stamp wave. `oracle_stamp.common()` now hashes them once.
 - **The compiler is part of the judge's identity.** cl's full version, the SDK version, a content hash of the SDK's
@@ -198,9 +205,6 @@ date in its title is the one the gate reads.
 - **A frame cap shows frames in slots,** with a high-resolution sleep, not a fixed sleep after each frame: that adds
   every wake-up's delay to the gap.
 - **The present thread goes at the end of the render,** not after the tick's vertical-blank wait.
-- **In-between frames pair triangles by likeness, not by position in the batch.** Games send a mesh's triangles in a
-  different order each tick; pairing by index blends the wrong ones and cracks meshes and shadow volumes. Pair by
-  distance, depth, texture coordinates and colour, blend per vertex, and never slide a texture-coordinate jump.
 - **Audio look-ahead follows sustained slow scenes, not single spikes;** raising it on a spike held ticks over a slot.
 - **Hot spin reads stay inline.** Sending every read of a named spin word out of line cost about 14% of samples.
 - **Compare builds by alternating runs** (A, B, A, B) on the same machine: host load moves the level between runs.

@@ -97,7 +97,8 @@ static char *gv_program_hlsl(const VpPlan *p, const u32 *types)
     }
     static const u32 outs[] = {0, 3, 4, 5, 9, 10, 11, 12};
     for (u32 k = 0; k < 8u; k++) {
-        const VpRefs *o = &p->out[outs[k]];
+        VpRefs v = p->out[outs[k]], *o = &v;
+        if (outs[k] == 5u) v.x[1] = v.x[2] = v.x[3] = 0; /* fog: only x is used, so vp_compile drops the steps of the rest */
         gv_put(&t, "  float4 o%u = float4(%s, ", outs[k], gv_ref(w[0], o->x[0]));
         gv_put(&t, "%s, ", gv_ref(w[0], o->x[1]));
         gv_put(&t, "%s, ", gv_ref(w[0], o->x[2]));

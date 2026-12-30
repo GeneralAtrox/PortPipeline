@@ -18,9 +18,12 @@ with one fixed expression; this replaces any text at a listed instruction with t
 import json
 import re
 
+import dc_wide_sdk
 import gen_gate
 import move_tables
 import nativiser
+import tx_frame
+import tx_shard
 import tx_sqfast
 from overlay_slots import COMMENT
 from move_tables import INSN
@@ -39,7 +42,8 @@ def native_config(raw, err):
     """game.json native: the nativiser's transforms the build takes (port/tools/nativiser.py), [] when off."""
     if raw is None:
         return []
-    known = nativiser.TRANSFORMS + ("wait_loops",)  # wait_loops: a build pass below (nativiser_wait_flow), not a judged copy
+    # wait_loops: a build pass below (nativiser_wait_flow); frame_locals and ram_direct: gen_port's last pass (tx_frame)
+    known = nativiser.TRANSFORMS + ("wait_loops",) + tx_frame.NAMES
     if not isinstance(raw, list) or any(t not in known for t in raw) or len(set(raw)) != len(raw):
         raise err(f"game.json native: a list of the nativiser's transforms ({', '.join(known)})")
     return sorted(raw)
@@ -119,10 +123,12 @@ def apply(tx_texts, out, write_if_changed, spec):
     return len(spec["edits"]), n
 
 
-def passes(cfg, tx_texts, out, write_if_changed, sq_fast=False):
+def passes(cfg, tx_texts, out, write_if_changed, sq_fast=False, used=()):
     """gen_port's rewrites of the translated C's wrappers {addr: text}, in their order, each printing its counts.
+    used: the functions the build takes from translator C (tx_texts also has the ones readable or native C replaces).
     Returns the functions over tx_sqfast's size bar (DP_TX_HUGE_FN; [] when off)."""
     huge = [] if tx_sqfast.huge_on() else None
+    judged = {a: m.group(1) for a, t in tx_texts.items() if (m := INCLUDE.search(t))} if cfg.get("native") else {}
     sent = any(str(p).replace("\\", "/").rsplit("/", 1)[-1] in ("kamui_ta", "kamui_ta.c") for p in cfg.get("sdk") or [])
     if sent:  # the game's own Kamui sends to the TA: a store into the window must not reach RAM (port_config.h)
         cfg["sq_queue_only"] = True
@@ -134,6 +140,9 @@ def passes(cfg, tx_texts, out, write_if_changed, sq_fast=False):
             print(f"{tx_sqfast.HUGE_ENV}: {tx_sqfast.HUGE_FLAG} on {', '.join(huge) or 'none'}")
     if cfg.get("tx_edits"):  # before move_tables: an edit is written with the original addresses
         print("tx_edits: %d translated functions, %d edits" % apply(tx_texts, out, write_if_changed, cfg["tx_edits"]))
+    if cfg.get("wide_cull_sdk"):  # an SDK function's model cull sees the wide frame (dc_wide_clip.c)
+        done = dc_wide_sdk.apply(tx_texts, out, write_if_changed, cfg["wide_cull_sdk"], dc_wide_sdk.image(cfg["decomp"]), used)
+        print("wide_cull sdk: " + ", ".join(f"{name} is {' and '.join(a)}" for name, a in done.items()))
     if "wait_loops" in (cfg.get("native") or ()):  # before move_tables: a constant address is read as the game wrote it
         import nativiser_wait_flow
         nfn, taken, cands = nativiser_wait_flow.tx_apply(tx_texts, out, write_if_changed)
@@ -141,15 +150,17 @@ def passes(cfg, tx_texts, out, write_if_changed, sq_fast=False):
     import tx_spin_poll  # every build: a tight wait on one RAM word waits for the vertical blank (tx_spin.c)
     nfn, n = tx_spin_poll.apply(tx_texts, out, write_if_changed)
     print(f"spin_poll: {n} tight waits on a RAM word, in {nfn} translated functions (tx_spin)")
+    tx_shard.rewritten(tx_texts, out)
     if cfg.get("move_tables"):  # after sq_fast: a wrapper may already include its rewritten copy
         n, ends = move_tables.apply(tx_texts, out, write_if_changed, cfg["move_tables"],
                                     gen_gate.keep(out, "move_tables", cfg["move_tables"]))
         print(f"move_tables: {n} translated functions with moved addresses, {ends} table ends")
-    # Last, the nativised copies (nativiser.select): only a wrapper no pass above rewrote, so the text compiled is the
-    # text judged; a function a pass rewrites builds from that pass's copy of its judged file, as without "native".
+    # Last, the nativised copies (nativiser.select): the judged copy, or, where a pass above rewrote the function, that
+    # pass's copy with the transforms the judged file passed with.
     used, why = nativiser.select(cfg.get("native"), tx_texts, out, write_if_changed, cfg.get("decomp") or out,
-                                 bool(cfg.get("game_o2")))
+                                 cfg.get("game_o2", True), judged)
     if cfg.get("native"):
+        tx_shard.rewritten(tx_texts, out)  # natc's copies: no shard's
         print(f"native {','.join(cfg['native'])}: {len(used)} nativised translated functions; not taken: "
               + (", ".join(f"{a} ({w})" for a, w in sorted(why.items())) or "none"))
     return huge or []

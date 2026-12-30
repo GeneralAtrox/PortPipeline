@@ -196,6 +196,9 @@ overlays only, and the C carries `tc_steps(K, S);` points (port/saturn/sat.h).
   `sleep` and `rte`. Port builds handle `trapa` as described below.
 - Simplify never moves an expression that reads memory across a point (simplify.py `across_point`). The judged C has
   no points.
+- Count overlays only. The image's own functions keep time by their calls and polls; translated with `--count-steps`
+  they add a spin at each quantum on top, which is another clock. Dragon Force 2's image built that way differed from
+  its standard build in 20,439 of 30,650 frames, with the nativiser on or off. nativise.py prints a note when it sees it.
 - `--time-model calls` (sat_main.c) brings back the old model: `tc_steps` does nothing. `sat_steps_advance(n)` counts
   n steps from kit code, for a wait loop the kit skips.
 
@@ -253,12 +256,15 @@ units and writes a separate build input directory.
     py -3.12 port/tools/build_saturn.py --gen build/gen-opt --exe build/game-opt.exe
 
 The default and --nativise off copy the regular units byte for byte. Use
---nativise on to select all three passes, or select one pass for an isolated replay.
+--nativise on to select every pass, or select one pass for an isolated replay.
 Allocate a new output directory for each variant. Judge inputs and source
 translations stay in their original directories.
 
 - wait_poll reuses the kit's wait-loop analysis and sat_wait_pass. It skips
   only complete passes before the next instruction quantum or busy read poll.
+- steps_block writes a straight run of counted code twice: once with its steps charged together and its accesses inline,
+  for a run no quantum ends in, and once as translated. It needs tc_steps points, so a port with no counted overlay has
+  0 sites.
 - inline_mem selects literal work-RAM accesses and simple SH-2 stack accesses.
   Every fast access checks alignment and bank bounds. Reads preserve the read
   count and address history, and busy-read poll boundaries go through the
@@ -286,6 +292,10 @@ one --overlay triplet per image before running nativise.py.
 
     python targets/saturn_sh2/translator/tools/overlay_blocks.py --gen raw --overlay first.bin 06060000 first.txt --overlay second.bin 06060000 second.txt
     python targets/saturn_sh2/tools/nativise.py --gen raw --out off --nativise off
+
+The listed entries need not be complete. A function whose address only a literal pool
+holds (a callback, a task, a call through a register) is followed too, in its own image
+or in one that is in memory beside it; --no-pointers leaves those out.
 
 The translator appends plain C units to sat_chunks.txt and emits a lookup
 header. The runtime selects a block by PC and live opcode and checks each

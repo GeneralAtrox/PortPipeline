@@ -141,7 +141,7 @@ static void frame_end(u32 label)
 void lsv_vblank(void)
 {
     u32 n;
-    if (!g_on || port_extra_drawing()) return;
+    if (!g_on) return;
     if (lockstep_item_word(g_spec.counter, 0, &n) && (!g_started || n != g_label)) {
         u32 label = g_label;
         g_label = n;
@@ -153,7 +153,7 @@ void lsv_vblank(void)
 
 int lsv_pad(HostPad *pad)
 {
-    if (!g_drive || g_ended || port_extra_drawing()) return 0;
+    if (!g_drive || g_ended) return 0;
     const EmuFrame *e = &g_emu[g_ei];
     pad->buttons = e->on;
     pad->r = e->r;
@@ -165,7 +165,7 @@ int lsv_pad(HostPad *pad)
 
 int lsv_time(HostTime *t)
 {
-    if (!g_drive || port_extra_drawing()) return 0;
+    if (!g_drive) return 0;
     lockstep_rtc_date(g_emu[g_ei < g_nemu ? g_ei : g_nemu - 1u].rtc, t);
     return 1;
 }

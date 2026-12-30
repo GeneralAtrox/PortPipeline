@@ -4,9 +4,13 @@ import re
 from concurrent.futures import ThreadPoolExecutor
 
 import xb_nativise_vmx
+import xb_vlive
+import xb_leaf_abi
+import xb_xdk
 
-PASSES = ("direct_call", "stack_local", "vertex_upload", "vector_inline", "vector_carry")
-TEXT_PASSES = set(PASSES) - {"vertex_upload"}
+PASSES = ("direct_call", "stack_local", "vertex_upload", "vector_inline", "vector_carry", "vector_stores", "leaf_abi")
+AVAILABLE = PASSES + ("xdk_hle",)
+TEXT_PASSES = set(AVAILABLE) - {"vertex_upload"}
 
 
 def parse_passes(value):
@@ -15,9 +19,15 @@ def parse_passes(value):
     if value == "on":
         return PASSES
     selected = value.split(",")
-    if set(selected) - set(PASSES) or len(set(selected)) != len(selected):
-        raise ValueError("expected off, on or a comma-separated list of " + ", ".join(PASSES))
-    return tuple(name for name in PASSES if name in selected)
+    if set(selected) - set(AVAILABLE) or len(set(selected)) != len(selected):
+        raise ValueError("expected off, on or a comma-separated list of " + ", ".join(AVAILABLE))
+    return tuple(name for name in AVAILABLE if name in selected)
+
+
+def with_xdk(passes, option):
+    if option is None:
+        return passes
+    return tuple(p for p in passes if p != "xdk_hle") + (("xdk_hle",) if option == "on" else ())
 
 
 def built_mode(out):
@@ -72,14 +82,16 @@ def stack_local(text):
             f"    u8 *const xb_stack = xb_stack_local(sp0, {min(offsets)}, {max(offsets)});\n" + body)
 
 
-def optimised_sources(sources, out, passes, slots, excluded):
+def optimised_sources(sources, out, passes, slots, excluded, ws=None, occupied=()):
     """Produce alternate compile inputs beside gen/. A build off still reads gen/."""
     if not TEXT_PASSES.intersection(passes):
         return sources
     folder = out / "nativised" / ",".join(passes)
     folder.mkdir(parents=True, exist_ok=True)
     work = [s for s in sources if s.name.startswith("fn_") and s.name not in excluded and s.parent.name == "gen"]
-    clean = set()
+    clean, facts, leaves = set(), {}, {}
+
+    xdk = xb_xdk.scan(ws, xb_vlive.safe_slots(slots).difference(occupied)) if "xdk_hle" in passes else {}
 
     def call(match):
         target = int(match[2], 16)
@@ -88,31 +100,62 @@ def optimised_sources(sources, out, passes, slots, excluded):
     def one(source):
         """The file to compile for SOURCE, how many reloads vector_carry dropped, and whether vector_inline changed it."""
         original = translated = source.read_text(encoding="utf-8")
+        if xdk:
+            pc = int(source.stem[3:], 16)
+            translated = xb_xdk.apply(original, pc, xdk.get(pc))
         dropped, inlined = 0, False
         if clean and "xv_ldv(" in translated:
             translated, dropped = xb_nativise_vmx.vector_carry(translated, clean, slots)
-        if "direct_call" in passes:
+        stores = 0
+        if "vector_stores" in passes and "xv_stv(" in translated:
+            translated, stores = xb_vlive.eliminate(translated, facts)
+        if "direct_call" in passes or "leaf_abi" in passes:
             translated = DIRECT_CALL.sub(call, translated)
+            translated = xb_leaf_abi.apply(translated, leaves)
         if "stack_local" in passes:
             translated = stack_local(translated)
         if "vector_inline" in passes:
             before = translated
             translated = xb_nativise_vmx.vector_inline(translated)
             inlined = translated != before
-        if translated == original:
-            return source, 0, False
         dest = folder / source.name
+        # A callee changed. If the last optimisation disappeared, refresh the
+        # old alternate file too, or its object can be newer than the raw caller.
+        if translated == original and not dest.exists():
+            return source, 0, False, 0
         translated = '#include "xb_nativise.h"\n' + translated
         if not dest.exists() or dest.read_text(encoding="utf-8") != translated:
             dest.write_text(translated, encoding="utf-8")
-        return dest, dropped, inlined
+        return dest, dropped, inlined, stores
 
     with ThreadPoolExecutor(16) as pool:
-        if "vector_carry" in passes:
-            outlines = pool.map(lambda s: xb_nativise_vmx.outline(s.read_text(encoding="utf-8")), work)
-            clean = xb_nativise_vmx.without_vectors({int(s.stem[3:], 16): o for s, o in zip(work, outlines)}, slots)
+        if {"vector_carry", "vector_stores", "leaf_abi"}.intersection(passes):
+            safe = xb_vlive.safe_slots(slots)
+
+            def analyse(s):
+                text = s.read_text(encoding="utf-8")
+                outline = xb_nativise_vmx.outline(text)
+                pc = int(s.stem[3:], 16)
+                need = "vector_stores" in passes and pc in safe and ("xv_" in text or outline[1])
+                leaf = xb_leaf_abi.signature(pc, text) if "leaf_abi" in passes and pc in safe else None
+                return pc, outline, leaf, xb_vlive.graph(text) if need else None
+
+            outlines, graphs = {}, {}
+            for pc, outline, leaf, nodes in pool.map(analyse, work):
+                if leaf:
+                    leaves[slots[pc]] = leaf
+                outlines[pc] = outline
+                if nodes is not None:
+                    graphs[pc] = nodes
+            plain = xb_nativise_vmx.without_vectors(outlines, safe)
+            if "vector_carry" in passes:
+                clean = plain
+            if "vector_stores" in passes:
+                facts = xb_vlive.summaries(graphs, plain)
+            del outlines, graphs
         made = dict(zip(work, pool.map(one, work)))
     counts = [made[s] for s in work]
-    print(f"nativise: {','.join(passes)} applied to {sum(d is not s for s, (d, _, _) in zip(work, counts))} translated files; "
-          f"vector helpers inlined in {sum(c[2] for c in counts)}, {sum(c[1] for c in counts)} vector reloads dropped", flush=True)
+    print(f"nativise: {','.join(passes)} applied to {sum(d is not s for s, (d, _, _, _) in zip(work, counts))} translated files; "
+          f"vector helpers inlined in {sum(c[2] for c in counts)}, {sum(c[1] for c in counts)} vector reloads dropped, "
+          f"{sum(c[3] for c in counts)} dead vector stores dropped", flush=True)
     return [made[s][0] if s in made else s for s in sources]

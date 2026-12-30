@@ -32,6 +32,7 @@ static void serial_byte(void)
         ee.phase = ee.phase == EE_HIGH ? EE_LOW : EE_WRITE;
     } else {
         if (ee.phase == EE_WRITE && save_ram[ee.offset] != ee.data) {
+            SAVE_BYTE("genesis", "eeprom", ee.offset, save_ram[ee.offset], ee.data, m68k.pc);
             save_ram[ee.offset] = (u8)ee.data;
             dirty = 1;
         }

@@ -19,6 +19,12 @@ def prepare(game, out, *, workspace="pq2", config=None):
     sdl = build / "vcpkg_installed/x64-windows"
     includes = [kit / "runtime", runtime, port, base, sdl / "include", out]
     sys.path.insert(0, str(kit / "tools"))
+    sys.path.insert(0, str(kit / "port/tools"))
+    import xb_closure
+    try:
+        xb_closure.validate_archive(build, build.parent / "ws", out / "direct_calls.json")
+    except ValueError as exc:
+        raise SystemExit(str(exc)) from exc
     import xex   # setup's retail key (x360_setup.c) beside the objects: build output, never committed
     if not xex.write_key_header(out / "xb_retail_key.h"):
         raise SystemExit("no Xbox 360 retail key (config.local.json xex_retail_key): setup could not read the package")

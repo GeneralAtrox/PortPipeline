@@ -12,6 +12,7 @@ A change the route can't see (a comment, a doc) says so: `Route: n/a <why>` (cov
     py -3.12 tools/route_landing.py check A..B               the commits of A..B that need a line and have none
 
 tools/merge_check.py runs check on merge base..HEAD with tools/asan_landing.py (its "landing" rule).
+Malformed notes require proof on a strict descendant for every touched route (all routes if none changed).
 
 Nearest existing: tools/asan_landing.py - the same trailer pattern for the ASan result; that one is keyed on host C and core
 games' replays, this on the route's files and a fresh-disc route run, so it is its own small rule beside it.
@@ -25,14 +26,14 @@ from pathlib import Path
 ROOT = Path(__file__).resolve().parents[1]
 TRAILER = "Route:"
 ROUTES = ("dreamcast",)  # consoles whose route is checked; Saturn joins when its route check passes from a fresh disc
-ALL = re.compile(r"^(tools/GameMonitor/app/|tools/AutoOnboard/|tools/(jobreg|bounded|route_check|gm|gm_app)\.py$|port/tools/|"
+ALL = re.compile(r"^(tools/GameMonitor/app/|tools/AutoOnboard/|tools/(jobreg|bounded|route_check|route_left|gm|gm_app)\.py$|port/tools/|"
                  r"port/(runtime|base)/)")
 BY = {"dreamcast": re.compile(r"^(targets/dreamcast_sh4/|port/(pvr|sdk)/)"), "saturn": re.compile(r"^(targets/saturn\w*/|port/saturn/)")}
 LINE = re.compile(r"^(\w+) tree ([0-9a-f]{12}): (.+)$")
 
 
 def git(*args, cwd=ROOT):
-    return subprocess.run(["git", *args], cwd=cwd, capture_output=True, text=True, timeout=120)
+    return subprocess.run(["git", *args], cwd=cwd, capture_output=True, encoding="utf-8", errors="replace", timeout=120)
 
 
 def touched(files):
@@ -48,31 +49,57 @@ def lines_of(msg):
     return [ln[len(TRAILER):].strip() for ln in msg.splitlines() if ln.startswith(TRAILER)]
 
 
+def landing_commits(rng, cwd):
+    """Yield commits with a mutable proof set inherited only from in-range descendants.
+
+    Both gates add valid proofs after checking malformed notes. Propagate along parent
+    edges so a proof on a sibling branch never counts, even with skewed commit dates.
+    Merges pass proofs through but cannot supply one or create path obligations.
+    """
+    log = git("log", "--topo-order", "--name-only", "--format=%x00%H %T %P%x00%B%x00", rng, "--", cwd=cwd)
+    log.check_returncode()
+    # NUL separates header, message and paths, including for empty proof commits.
+    fields = iter(log.stdout.split("\0")[1:])
+    inherited = {}
+    for header, msg, paths in zip(fields, fields, fields, strict=True):
+        sha, tree, *parents = header.split()
+        proofs = inherited.pop(sha, set())
+        files = None if len(parents) > 1 else paths.split("\n")
+        yield sha, tree, msg, files, proofs
+        for parent in parents:
+            inherited.setdefault(parent, set()).update(proofs)
+
+
 def problems(rng, cwd=ROOT):
-    bad, pending = [], []  # (sha, subject, consoles still owed)
-    for sha in git("rev-list", "--reverse", "--no-merges", rng, cwd=cwd).stdout.split():
-        msg = git("log", "-1", "--format=%B", sha, cwd=cwd).stdout
-        files = git("show", "--name-only", "--format=", sha, cwd=cwd).stdout.split("\n")
-        tree = git("rev-parse", f"{sha}^{{tree}}", cwd=cwd).stdout.strip()
-        need, got, na = touched(files), set(), False
+    bad = []
+    for sha, tree, msg, files, proofs in landing_commits(rng, cwd):
+        need, got, na, why = touched(files or ()), set(), False, []
         for ln in lines_of(msg):
-            if ln.startswith("n/a"):
+            if ln.startswith("n/a") and ln[3:].strip():
                 na = True
                 continue
             m = LINE.match(ln)
             if not m:
-                bad.append(f"{sha[:12]}: unreadable {TRAILER} line: {ln[:80]}")
+                why.append(f"{sha[:12]}: unreadable {TRAILER} line: {ln[:80]}")
             elif not tree.startswith(m.group(2)):
-                bad.append(f"{sha[:12]}: its {TRAILER} {m.group(1)} line names tree {m.group(2)}, not this commit's ({tree[:12]}): amend the message, not the code")
+                why.append(f"{sha[:12]}: its {TRAILER} {m.group(1)} line names tree {m.group(2)}, not this commit's ({tree[:12]}): amend the message, not the code")
             elif re.search(r"\bfault\b", m.group(3)):
-                bad.append(f"{sha[:12]}: its {TRAILER} {m.group(1)} line records a fault")
+                why.append(f"{sha[:12]}: its {TRAILER} {m.group(1)} line records a fault")
+            elif not re.search(r"\b(pass|edge \S+)$", m.group(3)):
+                why.append(f"{sha[:12]}: its {TRAILER} {m.group(1)} line lacks a pass or named edge")
             else:
                 got.add(m.group(1))
-        if need and not na:
-            pending.append((sha, msg.split("\n")[0], set(need)))
-        pending = [(s, subj, left - got) for s, subj, left in pending if left - got]
-    bad += [f"{s[:12]} {subj[:60]}: changes the user's route ({', '.join(sorted(left))}) and no {TRAILER} line covers it "
-            f"(tools/route_check.py on the landing's last commit, then tools/route_landing.py trailer)" for s, subj, left in pending]
+        if why and not proofs.issuperset(need or ROUTES):
+            bad.extend(why)
+        if files is None:
+            continue
+        if not why:
+            proofs.update(got)
+        left = need - proofs
+        if left and not na:
+            subject = msg.partition("\n")[0][:60]
+            bad.append(f"{sha[:12]} {subject}: changes the user's route ({', '.join(sorted(left))}) and no {TRAILER} line covers it "
+                       f"(tools/route_check.py on the landing's last commit, then tools/route_landing.py trailer)")
     return bad
 
 

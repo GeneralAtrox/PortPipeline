@@ -122,6 +122,21 @@ def pinned(env, cfg):
 _CL, _CL_LOCK = {}, threading.Lock()  # (cl.exe path, size, mtime_ns) -> its version line (cl_version)
 
 
+def guest_clang(env):
+    """Find the guest compiler in the build environment, including a VS LLVM install off PATH."""
+    settings = {k.upper(): v for k, v in env.items()}
+    found = shutil.which("clang-cl.exe", path=settings.get("PATH", ""))
+    if found:
+        return found
+    vc = settings.get("VCINSTALLDIR")
+    if vc:
+        for folder in ("x64/bin", "bin"):
+            candidate = pathlib.Path(vc) / "Tools/Llvm" / folder / "clang-cl.exe"
+            if candidate.is_file():
+                return str(candidate)
+    return None
+
+
 def _cl_stat(env):
     """[path, size, mtime_ns] of the cl.exe on env's PATH; None without one."""
     cl = shutil.which("cl", path=next((v for k, v in env.items() if k.upper() == "PATH"), ""))

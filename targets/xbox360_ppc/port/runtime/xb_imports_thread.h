@@ -71,7 +71,7 @@ static void thread_done_set(void)
     HANDLE wait;
     if (!t_done) return;
     SetEvent(t_done);
-    if (!lw_limit() || !(w = (DoneWatch *)malloc(sizeof *w))) return;
+    if (!lw_limit() || (w = (DoneWatch *)malloc(sizeof *w)) == 0) return;
     w->tid = GetCurrentThreadId();
     QueryPerformanceCounter(&w->at);
     if (!DuplicateHandle(GetCurrentProcess(), GetCurrentThread(), GetCurrentProcess(), &w->self, SYNCHRONIZE, FALSE, 0)) { free(w); return; }
@@ -148,7 +148,7 @@ static void pool_fill(void)   /* one caller at a time: xb_thread_pool_start, the
         w = s_pool[i];
         ReleaseSRWLockShared(&s_pool_lock);
         if (w) continue;
-        if (!(w = (PoolThread *)calloc(1, sizeof *w))) return;
+        if ((w = (PoolThread *)calloc(1, sizeof *w)) == 0) return;
         w->go = CreateEventA(NULL, FALSE, FALSE, NULL);
         w->thread = w->go ? CreateThread(NULL, 16u << 20, pool_thread, w, STACK_SIZE_PARAM_IS_A_RESERVATION, &w->id) : NULL;
         if (!w->thread) {
@@ -175,7 +175,7 @@ void xb_thread_pool_start(void)   /* port_main, before the display and its drive
 {
     const char *e = getenv("XB_THREAD_POOL");
     HANDLE keeper;
-    if ((e && e[0] == '0') || host_fixed_clock() || !(s_pool_taken = CreateEventA(NULL, FALSE, FALSE, NULL))) return;
+    if ((e && e[0] == '0') || host_fixed_clock() || (s_pool_taken = CreateEventA(NULL, FALSE, FALSE, NULL)) == 0) return;
     pool_fill();
     if ((keeper = CreateThread(NULL, 0, pool_keeper, NULL, 0, NULL)) != NULL) CloseHandle(keeper);
 }
@@ -235,8 +235,10 @@ static int ex_create_thread(const TcArgs *a, u64 *r3)
     set_processor(pcr, flags >> 24);
     if ((u32)a->r[0]) {
         u32 g = handle_new(h);
+        AcquireSRWLockExclusive(&s_handle_lock);
+        s_thread_pcr[(g - HANDLE_BASE) >> 2] = pcr;
+        ReleaseSRWLockExclusive(&s_handle_lock);
         wr32((u32)a->r[0], g);
-        if (s_thread_pcr_n < 64) s_thread_pcr[s_thread_pcr_n].handle = g, s_thread_pcr[s_thread_pcr_n++].pcr = pcr;
     }
     if ((u32)a->r[2]) wr32((u32)a->r[2], serial_tid(t->slot, id));
     port_log("import ExCreateThread start %08x context %08x flags %x stack %x: guest thread %u\n", start, ctx, flags, stack, id);
@@ -244,4 +246,25 @@ static int ex_create_thread(const TcArgs *a, u64 *r3)
     else if (!(flags & 1u)) ResumeThread(h);
     *r3 = 0;
     return 1;
+}
+
+/* Only the two adjacent priority levels are exposed. Pin the handle slot
+ * through SetThreadPriority so close and token reuse cannot retarget it. */
+static void thread_priority(u32 object, s32 delta)
+{
+    int priority = delta > 0 ? THREAD_PRIORITY_ABOVE_NORMAL :
+                   delta < 0 ? THREAD_PRIORITY_BELOW_NORMAL : THREAD_PRIORITY_NORMAL;
+    if (!s_thread_prio) return;
+    if (object == 0xFFFFFFFEu || (tc_r13 && rd32(tc_r13 + 0x100u) == object)) {
+        SetThreadPriority(GetCurrentThread(), priority);
+        return;
+    }
+    AcquireSRWLockShared(&s_handle_lock);
+    for (u32 i = 0; i < (u32)s_handle_n; ++i) {
+        if (s_thread_pcr[i] && (object == s_thread_pcr[i] + 0x1000u || object == HANDLE_BASE + 4u * i)) {
+            SetThreadPriority(s_handles[i], priority);
+            break;
+        }
+    }
+    ReleaseSRWLockShared(&s_handle_lock);
 }

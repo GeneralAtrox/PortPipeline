@@ -4,6 +4,7 @@
   "ghidra_language": "SuperH4:LE:32:tcfix",
   "ghidra_loader": "BinaryLoader",
   "ghidra_heap_mb": 1536,
+  "serve_hold_proto": true,
   "load_address": "0x8c010000",
   "fsca_table": true,
   "catalog_entry_fixups": true,
@@ -44,6 +45,9 @@
   },
   "shared_scripts": ["emu", "decode"],
   "stamp_scopes": [
+    {"scope": "served_masks", "flags": [],
+     "why": "Reuse of completed, context-independent register masks on a read-only server changes no oracle inputs. Only this exact TcSum revision is equivalent. Any later script change invalidates the stamp.",
+     "scripts": {"TcSum.java": ["cc1e652c1b7d26a2bb15ec7a8e505515108f5074b6ecd4d26ebd0820b5cf8291", "4328e7019d961962e4bf9e36879135923bca84b669c0c594ba020126a3988e58"]}},
     {"scope": "fpu_pr_double",
      "why": "TcFpu reading FPSCR.PR in before() without fpscr_model (dr operands and results DN-flushed under PR=1) and DN-flushing fcnvsd/fcnvds (no longer model-only) reaches only a function with fpscr_model off whose body has fcnvsd or fcnvds or can run a TcFpu step with FPSCR.PR set or unknown (core/fpu_pr.scope: PR=0 at entry, mocked calls keep FPSCR). Every other function runs every TcFpu step with PR=0 and no fcnv step, as before: the same harness bytes",
      "scripts": {"TcFpu.java": ["894087ba3a87cd18580123341a5af6c966e011bbbef0db1d554b8321903c4ed8", "4e3ae49b6b44d0ac9992afb1ba8243b80829594cb4e055d9632dd07dfe3c9a72"]}},

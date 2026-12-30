@@ -15,13 +15,14 @@ import gm_hosts
 import gm_plat
 
 # Server side: pasted into gm_remote's START and STATUS scripts and into STOP_ALL (needs json, os, subprocess imported there). On Linux the
-# process list and the tree kill read /proc (gm_plat.PROC, pasted with it); Windows keeps PowerShell's list and taskkill.
+# process list and the tree kill read /proc (gm_plat.PROC, pasted with it); Windows keeps PowerShell's list and stops with tools/own_stop.py.
 FIND = r'''
 import re as _re
 #PROC
-def _kill(pid):
+#OWN
+def _kill(pid, proj):
     if os.name == "nt":
-        subprocess.run(["taskkill", "/PID", str(pid), "/T", "/F"], capture_output=True, text=True, timeout=60)
+        OWN["tree"](pid, names=proj)
     else:
         _proc_kill_tree(pid)
 def _rows():
@@ -58,7 +59,7 @@ def lock_of(path):
         except (OSError, ValueError):
             time.sleep(0.1)
     return None
-'''.replace("#PROC", gm_plat.PROC)
+'''.replace("#PROC", gm_plat.PROC).replace("#OWN", gm_plat.OWN)
 
 STOP_ALL = r'''
 import json, os, subprocess, time
@@ -67,9 +68,9 @@ P = json.loads(PARAMS)
 killed, end = [], time.time() + P["wait"]
 left = naming(P["proj"])
 while left and time.time() < end:
-    for x in left:  # each by its PID and that PID's tree; the newest first does not matter: /T takes the children with it
+    for x in left:  # each by its PID and that PID's tree; the newest first does not matter: each takes its children with it
         if x["pid"] not in killed:
-            _kill(x["pid"])
+            _kill(x["pid"], P["proj"])
             killed.append(x["pid"])
     time.sleep(2)
     left = naming(P["proj"])

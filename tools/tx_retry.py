@@ -135,7 +135,8 @@ def retry(run, per, fn_s):
                 f"as recorded, their harness has no judge inputs here (no vectors)")
         rc = run.translate_chunk(todo, per, fn_s)
         if rc != 0:
-            raise SystemExit(f"translate_backlog.py ended rc {rc} in the translator-change retry: see {run.log_file}")
+            why = __import__("prepare_halt").said(getattr(run, "tx_log", None))
+            raise SystemExit(f"translate_backlog.py ended rc {rc} in the translator-change retry{why}: see {run.log_file}")
         now = wave_game().translate_rows(run.ws)
         ok = [a for a in todo if (now.get(a) or ("",))[0] == "PASS"]
         was = sum(1 for a in ok if (before.get(a) or ("",))[0] == "PASS")

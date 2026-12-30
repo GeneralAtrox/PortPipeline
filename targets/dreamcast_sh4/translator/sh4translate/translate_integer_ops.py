@@ -79,9 +79,9 @@ class IntegerOps:
             elif mode == "@-_st":
                 cu(m, n)
                 k = None if c(n) is None else (c(n) - s) & U32
-                if i.n == i.m:  # Ghidra (and the judge): decrement first, then store the decremented value
+                if i.n == i.m:  # The source is sampled before the address register changes.
+                    L.append(self.mem_st(s, f"{n} - {s}u", m, k))
                     L.append(f"{n} -= {s}u;")
-                    L.append(self.mem_st(s, n, n, k))
                 else:
                     L.append(f"{n} -= {s}u;")
                     L.append(self.mem_st(s, n, m, k))

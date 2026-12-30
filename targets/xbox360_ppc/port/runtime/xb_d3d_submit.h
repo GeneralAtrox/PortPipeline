@@ -29,10 +29,18 @@ static void unbound_diag(unsigned i)
 #include "xb_d3d_tmask.h"   /* tex_slots_used: the slots a draw's shaders sample (XB_TEX_ALL=1 every one) */
 static void textures_for_draw(const XbShader *vs)
 {
-    unsigned i;
+    static u32 previous;
+    static int fast = -1;
+    unsigned long i;
     const XbShader *ps = xb_shader_find(s_ps_container);
     u32 used = tex_slots_used(vs);
-    for (i = 0; i < 16u + ((vs->vertex_texture & 1u) || (ps && ps->pixel_texture16)); i++) {
+    u32 available = (vs->vertex_texture & 1u) || (ps && ps->pixel_texture16) ? 0x1ffffu : 0xffffu;
+    u32 visit = (used | previous) & available;  /* clear a disappearing slot exactly once */
+    if (fast < 0) { const char *e = getenv("XB_BIND_DIRTY"); fast = !(e && *e == '0'); }
+    if (!fast) visit = available;
+    previous = (previous & ~available) | (used & available);
+    while (_BitScanForward(&i, visit)) {
+        visit &= visit - 1u;
         XbRes *r;
         XbHostTex *t = 0;
         xb_tex_gamma[i] = xb_tex_bias[i] = 0;
@@ -155,6 +163,7 @@ static u32 make_res(const char *kind, const TcArgs *a, u32 target)
     return r->guest;
 }
 
+#include "xb_rate.h"
 static void read_mode(u32 pp, const char *who)
 {
     s_mode.width = rd32(pp + 0);
@@ -162,7 +171,7 @@ static void read_mode(u32 pp, const char *who)
     s_mode.format = rd32(pp + 8);
     s_mode.back_buffers = rd32(pp + 12);
     s_mode.depth_format = rd32(pp + 40);
-    s_mode.interval = rd32(pp + 52);
+    s_mode.interval = xb_sim_interval(rd32(pp + 52));
     D3D_LOG("d3d %s %ux%u format %x, %u back buffers, depth %x, interval %u\n", who, s_mode.width, s_mode.height, s_mode.format,
              s_mode.back_buffers, s_mode.depth_format, s_mode.interval);
 }

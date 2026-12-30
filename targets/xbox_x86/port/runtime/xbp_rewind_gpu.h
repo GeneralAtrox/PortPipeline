@@ -1,14 +1,25 @@
 /* Included from xbp_d3d_gpu.c. The renderer appends targets, never
  * replacing them. Keep their pixels on the GPU and trim future entries
  * when branching. MSAA resolves and native-size views are derived. */
-#ifndef XBP_GPU_REPLAY
 #include "xbp_rewind_internal.h"
 
 typedef struct RwGpu {
     ID3D11Texture2D *frame, *back, *depth, *off[32];
     unsigned count;
+    Scanout scanout;
 } RwGpu;
 static RwGpu s_gpu[RW_TOTAL];
+
+static int net_surface_shape(RwState *s, ID3D11Texture2D *src, D3D11_TEXTURE2D_DESC *shape)
+{
+    D3D11_TEXTURE2D_DESC d;
+    if (s->failed || !src) return 0;
+    ID3D11Texture2D_GetDesc(src, &d);
+    if (d.SampleDesc.Count != 1 || d.ArraySize != 1 || d.MipLevels != 1) return s->failed = 1, 0;
+    RW(d.Width); RW(d.Height); RW(d.Format);
+    *shape = d;
+    return 1;
+}
 
 /* A repair may reuse a matching local render target. Never compare host
  * resource pointers, row padding or an unresolved multisampled image. */
@@ -17,10 +28,7 @@ static void net_surface(RwState *s, ID3D11Texture2D *src)
     D3D11_TEXTURE2D_DESC d;
     D3D11_MAPPED_SUBRESOURCE map;
     ID3D11Texture2D *copy = NULL;
-    if (s->failed || !src) return;
-    ID3D11Texture2D_GetDesc(src, &d);
-    if (d.SampleDesc.Count != 1 || d.ArraySize != 1 || d.MipLevels != 1) { s->failed = 1; return; }
-    RW(d.Width); RW(d.Height); RW(d.Format);
+    if (!net_surface_shape(s, src, &d)) return;
     d.Usage = D3D11_USAGE_STAGING;
     d.BindFlags = d.MiscFlags = 0;
     d.CPUAccessFlags = D3D11_CPU_ACCESS_READ;
@@ -39,8 +47,17 @@ void xbp_net_gpu(RwState *s)
 {
     gfx_lock();
     if (s_back.ms) s->failed = 1;
-    net_surface(s, s_back.resolved);
-    net_surface(s, s_ds);
+    /* With a camera per seat the pictures differ by design, and the next frame draws them anew. An offscreen target is
+     * the same for all seats and lasts, so its pixels always count. */
+    RW(xbp_local.seat_view);
+    if (xbp_local.seat_view) {
+        D3D11_TEXTURE2D_DESC d;
+        net_surface_shape(s, s_back.resolved, &d);
+        net_surface_shape(s, s_ds, &d);
+    } else {
+        net_surface(s, s_back.resolved);
+        net_surface(s, s_ds);
+    }
     for (unsigned i = 0; i < 32 && s_targets[i].surface; ++i) {
         RW(s_targets[i].surface);
         if (s_targets[i].color.ms) s->failed = 1;
@@ -63,6 +80,7 @@ void rw_gpu_drop(unsigned slot)
     release_image(&g->depth);
     for (unsigned i = 0; i < g->count; ++i) release_image(&g->off[i]);
     g->count = 0;
+    g->scanout.valid = 0;
 }
 
 static void drop_target(unsigned i)
@@ -155,10 +173,8 @@ void rw_gpu(RwState *s)
         ID3D11ShaderResourceView *none[8] = {NULL};
         ID3D11DeviceContext_OMSetRenderTargets(g_gfx.ctx, 0, NULL, NULL);
         ID3D11DeviceContext_PSSetShaderResources(g_gfx.ctx, 0, 8, none);
-        s_draw_pipeline_bound = s_constants_valid = 0;
-        s_bound_rtv = NULL;
-        s_bound_dsv = NULL;
-        memset(s_bound_srv, 0, sizeof s_bound_srv);
+        s_scanout.valid = 0;
+        xbp_d3d_dirty_reset();
         s_vpos = RING_V;
         s_ipos = RING_I;
         rw_texture_clear();
@@ -175,10 +191,22 @@ void rw_gpu(RwState *s)
     } else {
         while (g->count < 32 && s_targets[g->count].surface) ++g->count;
     }
-    pixels(s, &g->frame, g_gfx.frame);
+    /* Preserve a separate frame only when the back cannot reproduce it (video, local overlays,
+     * resize, or a checkpoint outside Swap). Never downsample the guest-readable front buffer. */
+    if (!s->load) {
+        g->scanout = s_scanout;
+        if (g->scanout.width != g_gfx.draw_w || g->scanout.height != g_gfx.draw_h) g->scanout.valid = 0;
+    }
+    if (!g->scanout.valid) pixels(s, &g->frame, g_gfx.frame);
     surface(s, &g->back, &s_back);
+    if (s->load && !s->failed && g->scanout.valid) {
+        if (!g_gfx.draw_rtv || g->scanout.width != g_gfx.draw_w || g->scanout.height != g_gfx.draw_h) s->failed = 1;
+        else {
+            s_scanout = g->scanout;
+            composite_frame(s_scanout.rect, 0);
+        }
+    }
     pixels(s, &g->depth, s_ds);
     for (unsigned i = 0; i < g->count; ++i) surface(s, &g->off[i], &s_targets[i].color);
     gfx_unlock();
 }
-#endif

@@ -58,6 +58,10 @@ struct Synth : ymfm::ym2612 {
     }
 };
 
+// Keep the pulse and its clock domain together in the saved IRQ word.
+// Old states and native-rate pulses use untagged board clocks.
+static constexpr uint32_t irq_bus_pause = 1u << 31;
+
 struct ChipState {
     uint32_t waits = 0;
     GenAudioStats stats{};
@@ -131,6 +135,7 @@ struct GenAudio : ymfm::ymfm_interface, ChipState {
     bool ymfm_is_busy() override { return now < busy; }
 
     void set_reset(bool asserted) {
+        if (asserted && (irq & irq_bus_pause)) irq = 0;
         if (asserted && !reset) {
             waits = 0;
             pins = z80_reset(&cpu);
@@ -184,7 +189,10 @@ struct GenAudio : ymfm::ymfm_interface, ChipState {
                 Z80_SET_DATA(pins, v);
             } else if (pins & Z80_WR) write(a, Z80_GET_DATA(pins));
         } else if (pins & Z80_IORQ) {
-            if (pins & Z80_M1) ++stats.irq_acks;
+            if (pins & Z80_M1) {
+                ++stats.irq_acks;
+                if (irq & irq_bus_pause) irq = 0;
+            }
             Z80_SET_DATA(pins, 255);
         }
     }
@@ -230,7 +238,12 @@ struct GenAudio : ymfm::ymfm_interface, ChipState {
             if (waits) --waits, ++stats.bank_waits;
             else tick_cpu();
         }
-        if (irq) --irq;
+        // At higher field rates the 68000 reaches BUSREQ in a fraction
+        // of the Z80 clocks. Preserve the rest of this one scanline of
+        // interrupt opportunity across the hold, until the first ACK.
+        if (irq && (!(irq & irq_bus_pause) || !requested)) {
+            if (--irq == irq_bus_pause) irq = 0;
+        }
         if (now >= next_fm) {
             next_fm += 7 * 144;
             clock_fm();
@@ -264,9 +277,11 @@ GenAudio *gen_audio_create(const uint8_t *rom, uint32_t length, uint8_t *ram,
 
 void gen_audio_destroy(GenAudio *a) { delete a; }
 GenAudioStats gen_audio_stats(const GenAudio *a) { return a->stats; }
-void gen_audio_vblank(GenAudio *a) { a->irq = 228; }
+void gen_audio_vblank(GenAudio *a, int accelerated) {
+    a->irq = 228 | (accelerated && !a->reset ? irq_bus_pause : 0);
+}
 
-uint32_t gen_audio_irq_ticks(const GenAudio *a) { return a->irq; }
+uint32_t gen_audio_irq_ticks(const GenAudio *a) { return a->irq & ~irq_bus_pause; }
 void gen_audio_mute(GenAudio *a, int muted) {
     if (a->muted && !muted) a->mixer = {};
     a->muted = muted != 0;

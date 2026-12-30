@@ -5,6 +5,7 @@
 
 #include <stdio.h>
 #include "session.h"
+#include "rewind.h"
 enum { MARKS = 1024, SESSION_HEADER = 4096 };
 extern char session_marks[MARKS];
 extern char session_header[SESSION_HEADER];
@@ -33,6 +34,8 @@ typedef struct OtherEntry {
 
 extern Buf session_rec[ALL], session_play[ALL]; /* the recording made, and the one replayed (session_load) */
 extern u32 session_play_reads;                   /* the replayed recording's pad reads */
+extern int session_disk;                         /* --record off forbids even historical prefix exports */
+static inline int session_recording(void) { return session_disk || rewind_enabled(); }
 extern int g_session_replay;                     /* --replay given */
 void session_put(Buf *b, const void *p, u32 n);  /* appends to a section being recorded */
 const u8 *session_take(int s, u32 n);            /* the replay's next n bytes of a section, or NULL at its end */

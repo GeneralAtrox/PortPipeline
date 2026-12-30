@@ -106,7 +106,7 @@ int on_msg(void *, int, const uint8_t *, int, int);
 void on_peer(void *, int, NetState, NetState);
 void link_stats_add(NetStats *, const NetStats *);
 uint32_t now_ms(void);
-void np_identity(NpSession *, const NpConfig *);
+int np_identity(NpSession *, const NpConfig *);
 int np_identical(NpSession *, int, const uint8_t *, int);
 void np_setup_ops(NpSession *, int);
 int np_state_send(NpSession *, int, uint32_t);

@@ -60,6 +60,7 @@ static __declspec(noinline) __declspec(noreturn) void jump_back(CONTEXT *ctx, co
 {
     memcpy((void *)ctx->Rsp, src, size);
     RtlRestoreContext(ctx, NULL);
+    __assume(0);
 }
 
 /* The copy must run below the destination. The caller frame, including

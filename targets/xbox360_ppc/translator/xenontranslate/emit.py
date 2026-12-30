@@ -52,7 +52,13 @@ class Emitter:
         if isinstance(s, Comment):
             out.append(f"{ind}/* {s.text} */")
         elif isinstance(s, Assign):
-            out.append(f"{ind}{s.dst} = {self.r(coerce(s.e, self.fn.ty(s.dst)))};")
+            value = self.r(coerce(s.e, self.fn.ty(s.dst)))
+            # Copy propagation can leave a register move to itself. Keep a
+            # statement for a possible label, without clang-cl's self-assignment.
+            if value == s.dst and getattr(self.ft.facts, "port", False):
+                out.append(f"{ind}(void){value};")
+            else:
+                out.append(f"{ind}{s.dst} = {value};")
         elif isinstance(s, Store):
             if s.fn == "px_q":
                 out.append(f"{ind}px_q({self.r(s.g)}, {self.r(s.addr)}, {self.r(coerce(s.val, 'f64'))});")
@@ -319,6 +325,12 @@ def function_text(ft, fn, structured=True, short=False):
     for n, _, _, _ in sig.params:
         if n not in named:
             out.append(f"    (void){n};")
+    if port:
+        # Structuring can leave only clobber writes to a local. Preserve
+        # their RHS (which can load guest state), just as for unused args.
+        read = {m.group() for m in IDENT.finditer(code)
+                if (not m.start() or code[m.start() - 1] != ".") and not code.startswith(" = ", m.end())}
+        out += [f"    (void){n};" for n in sorted(set(local) - read)]
     out += body
     out.append("}")
     return "\n".join(out) + "\n"

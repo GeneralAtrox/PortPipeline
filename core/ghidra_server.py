@@ -89,7 +89,7 @@ def key_of(project, scripts, stamp, env=None, decomp=None):
     # a server keeps its JVM's switches
     return (str(project), str(scripts), files, stamp, e.get(CTX_CAP), e.get(STEP_MEMO), e.get(TAIL_MEMO),
             e.get(SMALL_MEMO), e.get(SERVE_HOLD), e.get(SERVE_PROTO), e.get(SOFT), e.get(DECODE_MEMO), e.get(ghidra_env.HEAP),
-            e.get(SKIP_GHIDRA_C), decomp)  # DP_SERVE_DECOMP as the server will have it (Server: config serve_keep_decompiler, else env)
+            e.get(SKIP_GHIDRA_C), e.get(ghidra_env.CE_WINDOW), decomp)  # DP_SERVE_DECOMP as the server will have it (Server: config serve_keep_decompiler, else env)
 
 
 def command(cfg, project, scripts):

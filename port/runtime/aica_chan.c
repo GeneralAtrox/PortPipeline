@@ -159,9 +159,9 @@ void aica_chan_output(float *left, float *right)
     *right *= master;
 }
 
-static int direct_gains(u32 v, float *left, float *right)
+/* One output frame of the envelope: 0 when its release has ended. */
+static __forceinline int eg_step(Eg *e)
 {
-    Eg *e = &g_eg[v];
     switch (e->state) {
     case EG_ATTACK:
         e->att -= (e->att + 1.0f) * e->attack;
@@ -183,13 +183,33 @@ static int direct_gains(u32 v, float *left, float *right)
         if (e->att >= EG_MAX) return 0;
         break;
     }
-    u32 direct = aica_reg16(v * AICA_CHAN_SIZE + 0x24u);
-    u32 att = e->tl + (e->voff ? 0u : (u32)e->att >> 2) + send_att((direct >> 8) & 15u);
-    float full = gain(att), side = gain(att + send_att(~direct & 15u));
-    *left = direct & 16u ? full : side;
-    *right = direct & 16u ? side : full;
     return 1;
 }
+
+/* The direct gains of the voice's next n output frames (aica.h AicaEnvRunFn). Nothing writes a register within them, so
+ * the send and pan are read once; a frame that leaves the envelope where it was is what every later one gives too. */
+static u32 direct_run(u32 v, float *left, float *right, u32 n)
+{
+    Eg *e = &g_eg[v];
+    u32 direct = aica_reg16(v * AICA_CHAN_SIZE + 0x24u);
+    u32 send = e->tl + send_att((direct >> 8) & 15u), side = send_att(~direct & 15u);
+    float *full_out = direct & 16u ? left : right, *side_out = direct & 16u ? right : left;
+    for (u32 i = 0; i < n; i++) {
+        float was = e->att;
+        u32 state = e->state;
+        if (!eg_step(e)) return i;
+        u32 att = send + (e->voff ? 0u : (u32)e->att >> 2);
+        full_out[i] = gain(att);
+        side_out[i] = gain(att + side);
+        if (e->att == was && e->state == state) {
+            for (u32 k = i + 1u; k < n; k++) full_out[k] = full_out[i], side_out[k] = side_out[i];
+            return n;
+        }
+    }
+    return n;
+}
+
+static int direct_gains(u32 v, float *left, float *right) { return direct_run(v, left, right, 1u) != 0u; }
 
 /* Reaching LEA without looping disables the channel. A subsequent KYONEX
  * for another voice must not restart this one from a stale KYONB. */
@@ -210,4 +230,5 @@ void aica_chan_reset(void)
         g_eg[v].att = EG_MAX;
     }
     aica_envelope_hook(direct_gains, channel_ended);
+    aica_envelope_run(direct_run);
 }

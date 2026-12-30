@@ -72,7 +72,7 @@ static void write_frame_hash(u32 frame)
     port_log("gfx: frame %u dumped hash\n", frame);
 }
 
-static void shot(u32 frame, int intermediate)
+void gx_shot_frame(u32 frame)
 {
     char dir[600], path[700];
     const char *log = port_log_path(), *slash;
@@ -81,7 +81,7 @@ static void shot(u32 frame, int intermediate)
     u8 *px;
     size_t n;
     int want = 0;
-    if (!intermediate && s_hash_path) write_frame_hash(frame);
+    if (s_hash_path) write_frame_hash(frame);
     for (u32 i = 0; i < s_nwant; i++) want |= s_want[i] == frame;
     if (!want) return;
     const char *back = strrchr(log, '\\'), *forward = strrchr(log, '/');
@@ -89,7 +89,7 @@ static void shot(u32 frame, int intermediate)
     n = slash ? (size_t)(slash - log) + 1u : 0;
     sprintf_s(dir, sizeof dir, "%.*sshots", (int)n, log);
     port_create_directory(dir, NULL);
-    sprintf_s(path, sizeof path, "%s\\frame_%04u%s.png", dir, frame, intermediate ? "_mid" : "");
+    sprintf_s(path, sizeof path, "%s\\frame_%04u.png", dir, frame);
     if ((px = read_frame(&w, &h)) == NULL) {
         port_log("shot frame %u: the frame could not be read\n", frame);
         return;
@@ -106,8 +106,6 @@ static void shot(u32 frame, int intermediate)
     free(px);
 }
 
-void gx_shot_frame(u32 frame) { shot(frame, 0); }
-void gx_shot_between(u32 frame) { shot(frame, 1); }
 
 int gx_capture_bmp(const char *path)
 {

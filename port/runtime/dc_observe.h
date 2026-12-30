@@ -1,4 +1,4 @@
-/* Legacy tc_call observers also support the all-address Maple callback. */
+/* Legacy tc_call observers. Hardware steps do not consume observer slots. */
 #ifndef DC_OBSERVE_H
 #define DC_OBSERVE_H
 #include "tx/tx_rt.h"

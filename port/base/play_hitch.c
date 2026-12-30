@@ -6,6 +6,8 @@
 #include "play_hitch.h"
 #include "play_stats.h"
 
+__declspec(thread) u64 hitch_in_ticks[HI_COUNT];
+static __declspec(thread) u64 t_draw_input[HI_COUNT];
 __declspec(thread) u64 hitch_ticks[HT_COUNT];
 __declspec(thread) u32 hitch_calls[HT_COUNT];
 static __declspec(thread) u64 t_draw_ticks[HT_COUNT]; /* the clocks when this thread's draw began */
@@ -36,8 +38,20 @@ void hitch_end(int which, u64 start)
     hitch_add(which, (u64)t.QuadPart - start);
 }
 
+/* Subclocks share one HT_INPUT call per top-level phase. */
+void hitch_input_end(int sub, u64 start)
+{
+    LARGE_INTEGER t;
+    if (!start) return;
+    QueryPerformanceCounter(&t);
+    u64 elapsed = (u64)t.QuadPart - start;
+    hitch_in_ticks[sub] += elapsed;
+    hitch_ticks[HT_INPUT] += elapsed;
+}
+
 void hitch_reset(void)
 {
+    memset(hitch_in_ticks, 0, sizeof hitch_in_ticks);
     memset(hitch_ticks, 0, sizeof hitch_ticks);
     memset(hitch_calls, 0, sizeof hitch_calls);
 }
@@ -96,6 +110,7 @@ static void record(HitchRecord *r)
 
 void hitch_draw_begin(void)
 {
+    memcpy(t_draw_input, hitch_in_ticks, sizeof t_draw_input);
     memcpy(t_draw_ticks, hitch_ticks, sizeof t_draw_ticks);
     memcpy(t_draw_calls, hitch_calls, sizeof t_draw_calls);
 }
@@ -115,6 +130,10 @@ void hitch_draw(u64 ticks, u64 hz, int charge)
     r.us = to_us(ticks, hz);
     if (r.us < HITCH_MIN_US) return;
     for (int i = 0; i < HT_COUNT; i++) r.part_us[i] = to_us(part[i], hz);
+    for (int i = 0; i < HI_COUNT; i++) {
+        u64 t = hitch_in_ticks[i];
+        r.input_us[i] = to_us(t >= t_draw_input[i] ? t - t_draw_input[i] : t, hz);
+    }
     r.draw = 1, r.loading = play_stats_loading() != 0;
     record(&r);
 }
@@ -140,18 +159,26 @@ void hitch_tick(u64 ticks, u64 waited, u64 hz, u32 game_hz, int loading)
     g_log.ticks_ms += r.us / 1000.0;
     for (int i = 0; i < HT_COUNT; i++)
         if (hitch_ticks[i]) g_log.total_ms[i] += (double)hitch_ticks[i] * 1000.0 / (double)hz;
+    for (int i = 0; i < HI_COUNT; i++)
+        if (hitch_in_ticks[i]) g_log.input_total_ms[i] += (double)hitch_in_ticks[i] * 1000.0 / (double)hz;
     if (r.us < HITCH_MIN_US || (u64)r.us * game_hz < 1500000u) return;
+    for (int i = 0; i < HI_COUNT; i++) r.input_us[i] = to_us(hitch_in_ticks[i], hz);
     r.wait_us = to_us(waited, hz);
     r.loading = loading != 0;
     r.disc_bytes = (u32)disc;
     for (int i = 0; i < HT_COUNT; i++) r.part_us[i] = to_us(hitch_ticks[i], hz), r.calls[i] = hitch_calls[i];
     record(&r);
     if (r.us <= 100000u || (loading && r.us < 1000000u)) return;
-    const u32 *p = r.part_us;
-    port_log("long tick: vblank %u %.2f ms, largest %s, CPU/other %.2f, present %.2f, audio %.2f, input %.2f, file I/O %.2f, "
+    const u32 *p = r.part_us, *in = r.input_us;
+    char detail[192] = "";
+    if (p[HT_INPUT] >= 1000)
+        snprintf(detail, sizeof detail, " (poll %.2f, events %.2f, scan %.2f, pads %.2f, session %.2f, gamelog %.2f, rumble %.2f)",
+                 in[HI_POLL] / 1000.0, in[HI_EVENTS] / 1000.0, in[HI_SCAN] / 1000.0, in[HI_PADS] / 1000.0,
+                 in[HI_SESSION] / 1000.0, in[HI_GAMELOG] / 1000.0, in[HI_RUMBLE] / 1000.0);
+    port_log("long tick: vblank %u %.2f ms, largest %s, CPU/other %.2f, present %.2f, audio %.2f, input %.2f%s, file I/O %.2f, "
              "GPU/draw/lock %.2f ms (lock %.2f, shader %.2f, texture %.2f, readback %.2f), window %.2f, state %.2f, wait %.2f, "
              "disc %u bytes%s\n", r.vblank, r.us / 1000.0, hitch_name(hitch_top(&r)), hitch_other_us(&r) / 1000.0,
-             p[HT_PRESENT] / 1000.0, p[HT_AUDIO] / 1000.0, p[HT_INPUT] / 1000.0, p[HT_FILE] / 1000.0,
+             p[HT_PRESENT] / 1000.0, p[HT_AUDIO] / 1000.0, p[HT_INPUT] / 1000.0, detail, p[HT_FILE] / 1000.0,
              ((double)p[HT_GPU] + p[HT_GFX_LOCK] + p[HT_SHADER] + p[HT_TEX_UPLOAD] + p[HT_READBACK]) / 1000.0,
              p[HT_GFX_LOCK] / 1000.0, p[HT_SHADER] / 1000.0, p[HT_TEX_UPLOAD] / 1000.0, p[HT_READBACK] / 1000.0,
              p[HT_HOST_UI] / 1000.0, p[HT_STATE_IO] / 1000.0, r.wait_us / 1000.0, r.disc_bytes, loading ? ", loading" : "");

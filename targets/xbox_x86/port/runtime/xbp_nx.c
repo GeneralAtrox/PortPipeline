@@ -26,11 +26,18 @@ void xbp_nx_abort(Nx *x)
 
 int xbp_nx_end(Nx *x, XbCpu *c)
 {
-    if (!x->bad && (_mm_getcsr() & 0x1fu)) x->bad = NX_HOSTFLAG;
-    u32 fsw = x->bad ? 0 : nx_fsw_now(x);
     if (x->bad) return 0;
-    for (u32 k = 0; k < 8u; k++)
-        if ((x->written >> k) & 1u) c->st[k] = nx_to80(x->r[k]);
+    u32 csr = _mm_getcsr();
+    if (csr & 0x1fu) return nx_fail(x, NX_HOSTFLAG), 0;
+    u32 fsw = nx_fsw_at(x, csr);
+    if (x->bad) return 0;
+    /* Most regions touch one or two slots. Even a popped slot keeps
+     * its value, so walk the write mask, not the live stack. */
+    for (u32 mask = x->written & 255u; mask; mask &= mask - 1u) {
+        unsigned long k;
+        _BitScanForward(&k, mask);
+        c->st[k] = nx_to80(x->r[k]);
+    }
     c->ftop = x->top;
     c->fempty = x->empty;
     c->fsw = fsw;
@@ -62,7 +69,8 @@ void xbp_nx_time(XbpNxStat *s, u32 path, u64 cycles)
 
 static void report(void)
 {
-    const char *path = getenv("XBP_NX_REPORT");
+    char *path = NULL;
+    _dupenv_s(&path, NULL, "XBP_NX_REPORT");
     u64 calls = 0, native = 0, checked = 0;
     u32 n = 0, picked[3] = {0};
     for (XbpNxStat *s = s_list; s; s = s->next) {
@@ -73,7 +81,9 @@ static void report(void)
              "natively, %llu checked; kept native %u, kept translated %u, still measuring %u\n", xbp_nx_mode,
              xbp_nxr_mode, n, (unsigned long long)calls, (unsigned long long)native, (unsigned long long)checked,
              picked[NX_PICK_NATIVE], picked[NX_PICK_TX], picked[NX_PICK_MEASURE]);
-    FILE *f = path && *path ? fopen(path, "w") : NULL;
+    FILE *f = NULL;
+    if (path && *path) fopen_s(&f, path, "w");
+    free(path);
     if (!f) return;
     fprintf(f, "native x87: library mode %d, regions mode %d\n"
                "addr     calls native checked pick cyc_native cyc_translated fallback-reasons name\n",
@@ -92,11 +102,13 @@ static void report(void)
 
 static int mode_of(const char *env, int fallback)
 {
-    const char *m = getenv(env);
-    if (m && !strcmp(m, "off")) return 0;
-    if (m && !strcmp(m, "on")) return 1;
-    if (m && !strcmp(m, "check")) return 2;
-    if (m && !strcmp(m, "native")) return 3;
+    char *m = NULL;
+    _dupenv_s(&m, NULL, env);
+    if (m && !strcmp(m, "off")) fallback = 0;
+    if (m && !strcmp(m, "on")) fallback = 1;
+    if (m && !strcmp(m, "check")) fallback = 2;
+    if (m && !strcmp(m, "native")) fallback = 3;
+    free(m);
     return fallback;
 }
 
@@ -242,14 +254,14 @@ u32 xbp_nxr_slow(XbpNxStat *s, u64 *t, int fallback)
     return s->ncal[0] <= s->ncal[1] ? NXR_NATIVE_TIMED : NXR_TX_TIMED;
 }
 
-void xbp_nxr_check_in(const XbCpu *c, const XbCpu *regs)
+void xbp_nxr_check_in(const XbCpu *c, const NxRegs *regs)
 {
     K.in = *c, K.t0 = xbp_ticks_get(), K.lo = regs->esp - 768u;
 }
 
 /* The native path reached exit `exit`: keep its result and put back the entry state but the registers (the caller's
  * XB_LOAD does those). */
-void xbp_nxr_check_native(XbpNxStat *s, u32 exit, XbCpu *c, Nx *x, const XbCpu *regs)
+void xbp_nxr_check_native(XbpNxStat *s, u32 exit, XbCpu *c, Nx *x, const NxRegs *regs)
 {
     XbCpu now = *c;
     s->checked++;
@@ -259,7 +271,7 @@ void xbp_nxr_check_native(XbpNxStat *s, u32 exit, XbCpu *c, Nx *x, const XbCpu *
     *c = K.in;
 }
 
-void xbp_nxr_check_tx(XbpNxStat *s, u32 exit, const XbCpu *c, const XbCpu *regs)
+void xbp_nxr_check_tx(XbpNxStat *s, u32 exit, const XbCpu *c, const NxRegs *regs)
 {
     XbCpu now = *c;
     memcpy(&now.eax, &regs->eax, 15u * sizeof(u32));

@@ -60,6 +60,8 @@ def rows(tsv):
 def body_hash(image, info, addr, length):
     """SHA-256 of the routine's bytes with every dword that points into the image masked, at any offset."""
     base, end = info["base"], info["base"] + info["image_size"]
+    if length <= 0 or addr < base or addr + length > min(end, base + len(image)):
+        raise ValueError(f"invalid XDK body range at 0x{addr:08x}")
     b = bytearray(image[addr - base:addr - base + length])
     mask = set()
     for o in range(max(0, len(b) - 3)):
@@ -101,30 +103,40 @@ def rewrite(text, addr, name, mode):
     if nx is None:
         return None, why
     a = f"{addr:08x}"
+    # Registers stay in XB_ENTER locals until the speculative x87 state
+    # commits. No register snapshot or restore is needed on failure.
+    save = ""
+    if "c->" in nx or "return" in nx:
+        return None, ["unbuffered CPU access"]
+    if "XB_ENTER" in nx or "XB_SAVE" in nx:
+        save = "XB_SAVE(c);"
+        if nx.count("XB_SAVE") != 1 or not nx.rstrip().endswith(save):
+            return None, ["not a single commit point"]
+        nx = nx.rstrip().removesuffix(save) + ";\n"
     tick = int("NX_TICK()" in nx)
     return (f'{head}#include "xbp_nx.h"\n\n'
             f"static void xb_tx_{a}(XbCpu *c)\n{{\n{body}}}\n\n"
             f"/* {a}: the same text, answered natively (xbp_native_lib.py) */\n"
             f"static int xb_nx_{a}(XbCpu *c, XbpNxStat *snx_, Nx *xnx_)\n{{\n"
-            f"    snx_->calls++;\n    memcpy(xnx_->sv, &c->eax, sizeof xnx_->sv);\n"
+            f"    snx_->calls++;\n"
             f"    if (!nx_begin(xnx_, c, {tick}u)) goto nx_abort;\n    {{\n{nx}"
-            f"    if (!xbp_nx_end(xnx_, c)) goto nx_abort;\n    }}\n"
+            f"    if (!xbp_nx_end(xnx_, c)) goto nx_abort;\n    {save}\n    }}\n"
             f"    snx_->native++;\n    return 1;\nnx_abort:\n"
-            f"    memcpy(&c->eax, xnx_->sv, sizeof xnx_->sv);\n"
             f"    xbp_nx_abort(xnx_);\n    snx_->why[xnx_->bad]++;\n    return 0;\n}}\n\n"
             f"void xb_fn_{a}(XbCpu *c)\n{{\n"
-            f"    static XbpNxStat s = {{0x{a}u, 0, {cstr(name)}}};\n    Nx x;\n"
+            f"    static XbpNxStat s = {{.addr = 0x{a}u, .name = {cstr(name)}}};\n    Nx x;\n"
             f"    if (s.pick == NX_PICK_NATIVE) {{\n        if (!xb_nx_{a}(c, &s, &x)) xb_tx_{a}(c);\n        return;\n    }}\n"
             f"    if (s.pick == NX_PICK_TX) {{\n        xb_tx_{a}(c);\n        return;\n    }}\n"
             f"    xbp_nx_slow(c, &s, &x, xb_nx_{a}, xb_tx_{a}, {MODES[mode]});\n}}\n"), []
 
 
-def survey(tx_c, ws, game, known):
+def survey(tx_c, ws, game, known, *, reserved=(), evidence=None, transform=None):
     """Every candidate row with its verdict: the selected units' new text, and counts for the report."""
     info = json.loads((ws / "image.json").read_text(encoding="utf-8"))
     image = (ws / "image.bin").read_bytes()
     units = {s.stem: s for s in tx_c}
     out, stats, refusals = {}, {}, {}
+    seen = set()
     for r in rows(game / "lib" / "xdk_functions.tsv"):
         if r["library"] not in FAMILIES:
             continue
@@ -133,14 +145,29 @@ def survey(tx_c, ws, game, known):
         if not r["confidence"].startswith(CONFIDENT) or "|" in r["name"]:
             continue
         st["confident"] += 1
-        unit = units.get(f"{r['addr']:08x}")
+        pc = r["addr"]
+        if pc in seen:
+            raise ValueError(f"duplicate XDK PC 0x{pc:08x}")
+        seen.add(pc)
+        unit = units.get(f"{pc:08x}")
+        if not unit and pc not in reserved:
+            continue
+        h = body_hash(image, info, pc, r["length"])
+        record = known.get(h) if known is not None else None
+        hit = record and all(record[k] == r[k] for k in ("name", "library", "length"))
+        if pc in reserved and (hit or known is None):
+            raise ValueError(f"XDK collision with native_c or protected site at 0x{pc:08x}")
         if not unit:
             continue
         st["translated"] += 1
-        h = body_hash(image, info, r["addr"], r["length"])
-        new, why = rewrite(unit.read_text(encoding="utf-8"), r["addr"], r["name"], "on")
+        if known is not None and not hit and evidence is None:
+            continue
+        text = unit.read_text(encoding="utf-8")
+        new, why = rewrite(transform(text, unit) if transform else text, pc, r["name"], "on")
+        if evidence is not None and (hit or new is not None):
+            evidence.append(dict(r, addr=f"{pc:08x}", hash=h, known=bool(hit), eligible=new is not None, why=why))
         r.update(hash=h, unit=unit, eligible=new is not None, why=why)
-        if known is not None and h not in known:
+        if known is not None and not hit:
             continue
         st["known"] += 1
         if new is None:
@@ -152,11 +179,11 @@ def survey(tx_c, ws, game, known):
     return out, stats, refusals
 
 
-def sources(tx_c, ws, game, out, mode, report=None):
+def sources(tx_c, ws, game, out, mode, report=None, *, reserved=()):
     if mode == "off" or not game:
         return tx_c
     known = json.loads(KNOWN.read_text(encoding="utf-8"))["bodies"] if KNOWN.exists() else {}
-    picked, stats, refusals = survey(tx_c, ws, game, known)
+    picked, stats, refusals = survey(tx_c, ws, game, known, reserved=reserved)
     out.mkdir(parents=True, exist_ok=True)
     result = []
     for s in tx_c:
@@ -169,7 +196,7 @@ def sources(tx_c, ws, game, out, mode, report=None):
         if not p.exists() or p.read_text(encoding="utf-8") != text:
             p.write_text(text, encoding="utf-8")
         result.append(p)
-    summary = {"mode": mode, "families": stats, "refused_by_helper": refusals,
+    summary = {"mode": mode, "hook_count": 0, "patch_count": 0, "families": stats, "refused_by_helper": refusals,
                "native": [{"addr": f"{a:08x}", "name": r["name"], "library": r["library"]}
                           for a, r in sorted(picked.items())]}
     (report or out / "native_lib.json").write_text(json.dumps(summary, indent=1), encoding="utf-8")
@@ -178,20 +205,47 @@ def sources(tx_c, ws, game, out, mode, report=None):
 
 
 def learn(args):
-    """Record the eligible, confidently matched bodies of one game as known (the check build then proves them)."""
+    """Stage candidates separately. Only a check build can qualify new signatures."""
     ws, game = pathlib.Path(args.ws), pathlib.Path(args.game_dir)
     units = sorted(pathlib.Path(args.units).glob("*.c"))
-    picked, stats, refusals = survey(units, ws, game, None)
-    data = json.loads(KNOWN.read_text(encoding="utf-8")) if KNOWN.exists() else {"bodies": {}}
-    title = json.loads((ws / "image.json").read_text(encoding="utf-8")).get("title", "")
-    for r in picked.values():
-        b = data["bodies"].setdefault(r["hash"], {"name": r["name"], "library": r["library"], "object": r["object"],
-                                                  "length": r["length"], "seen_in": []})
-        if title not in b["seen_in"]:
-            b["seen_in"].append(title)
-    KNOWN.write_text(json.dumps(data, indent=1, sort_keys=True) + "\n", encoding="utf-8")
-    print(json.dumps({"families": stats, "refused_by_helper": dict(sorted(refusals.items(), key=lambda kv: -kv[1])[:25]),
-                      "known_bodies": len(data["bodies"])}, indent=1))
+    known = json.loads(KNOWN.read_text(encoding="utf-8"))["bodies"]
+    info = json.loads((ws / "image.json").read_text(encoding="utf-8"))
+    from xbp_native_c import NativeC, manifest
+    config = game / "game.json"
+    guard = NativeC(None, "off", None, None)
+    if config.is_file():
+        guard.configured_sites(json.loads(config.read_text(encoding="utf-8-sig")))
+    reserved = guard.hook_sites
+    if args.protected:
+        reserved.update(int(pc, 16) for pc in json.loads(args.protected.read_text(encoding="utf-8")))
+    package = args.manifest or game / "native_c/manifest.json"
+    if args.manifest or package.exists():
+        spec = manifest.load(package, binary_sha256=info["xbe_sha256"], check_sources=False)
+        reserved.update(manifest.address(pc)[0] for pc in spec["functions"])
+    evidence = []
+    transform = None
+    if args.raw:
+        import xbp_x87_block
+        status = json.loads((args.units.parent / "translate.json").read_text(encoding="utf-8"))["rows"]
+        units = [p for p in units if status.get(p.stem, {}).get("status") == "ok"]
+
+        def transform(text, unit):
+            return xbp_x87_block.optimize(text) if unit.stat().st_size <= xbp_x87_block.INLINE_LIMIT else text
+
+    picked, stats, refusals = survey(units, ws, game, known, reserved=reserved, evidence=evidence, transform=transform)
+    candidates = [r for r in evidence if not r["known"]]
+    for r in candidates:
+        if r["hash"] in known:
+            raise ValueError(f"conflicting proven signature at {r['addr']}")
+        if int(r["addr"], 16) in reserved:
+            raise ValueError(f"learn collision at {r['addr']}")
+    summary = dict(title=info["title"], xbe_sha256=info["xbe_sha256"], known_bodies=len(known),
+                   families=stats, refused_by_helper=refusals, native=len(picked), candidates=len(candidates),
+                   protected=len(reserved), hook_count=0, patch_count=0)
+    if args.report.resolve() == KNOWN.resolve() or (args.report.exists() and args.report.samefile(KNOWN)):
+        raise ValueError("learn cannot overwrite proven signatures")
+    args.report.write_text(json.dumps(dict(summary, signatures=evidence), sort_keys=True) + "\n", encoding="utf-8")
+    print(json.dumps(summary, indent=1))
 
 
 if __name__ == "__main__":
@@ -199,5 +253,9 @@ if __name__ == "__main__":
     ap.add_argument("cmd", choices=["learn"])
     ap.add_argument("--ws", required=True)
     ap.add_argument("--game-dir", required=True)
-    ap.add_argument("--units", required=True, help="the final translated units (the build's opt folder)")
+    ap.add_argument("--units", required=True, type=pathlib.Path, help="final translated units or tx/c with --raw")
+    ap.add_argument("--raw", action="store_true", help="apply the default build optimizations in memory")
+    ap.add_argument("--manifest", type=pathlib.Path, help="external native_c manifest")
+    ap.add_argument("--protected", type=pathlib.Path, help="JSON list of reserved hex PCs")
+    ap.add_argument("--report", required=True, type=pathlib.Path, help="separate evidence file, never the proven DB")
     learn(ap.parse_args())

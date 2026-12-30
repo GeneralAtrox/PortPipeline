@@ -24,6 +24,14 @@ void xbp_d3d_tss_sync(void)
     if (!g_xd.tss_guest) return;
     const u8 *table = xbp_ram(g_xd.tss_guest, sizeof g_xd.tss);
     if (!table) return;
+#if XBP_TRACK_RAM
+    static const u8 *last;
+    if (last == table && !xbp_tss_dirty) return;
+    last = table;
+    xbp_tss_first = (u32)(table - xbp_mem) >> 12;
+    xbp_tss_last = ((u32)(table - xbp_mem) + (u32)sizeof g_xd.tss - 1u) >> 12;
+    xbp_tss_dirty = 0;
+#endif
     for (u32 stage = 0; stage < 4u; stage++) {
         u32 states[32];
         memcpy(states, table + stage * sizeof states, sizeof states);
@@ -51,6 +59,9 @@ static u32 vblank_event(void)
 void xbp_d3d_state_init(void)
 {
     u32 event = vblank_event();
+#if XBP_TRACK_RAM
+    xbp_tss_dirty = xbp_light_dirty = 1;
+#endif
     g_xd.tss_guest = xbp_d3d_tss_slot;
     g_xd.ambient_guest = xbp_d3d_ambient_slot;
     g_xd.color_vertex = g_xd.diffuse_source = 1u;
@@ -165,38 +176,28 @@ static int h_render_state(XbCpu *c, u32 *r)
     return 1;
 }
 
-typedef struct RsEnt {
-    const char *name;
-    u32 *field;
-} RsEnt;
-
-static int one_value(const char *name, XbCpu *c, u32 *r)
+int xbp_d3d_state_call(XbpOp op, XbCpu *c, u32 *r)
 {
-    static const RsEnt rs[] = {
-        {"D3DDevice_SetRenderState_CullMode", &g_xd.cull}, {"D3DDevice_SetRenderState_FrontFace", &g_xd.front},
-        {"D3DDevice_SetRenderState_ZEnable", &g_xd.zenable}, {"D3DDevice_SetRenderState_FillMode", &g_xd.fill},
-        {"D3DDevice_SetRenderState_TextureFactor", &g_xd.tfactor}, {"D3DDevice_SetRenderState_StencilEnable", &g_xd.stencil},
-        {NULL, NULL}};
-    if (strncmp(name, "D3DDevice_SetRenderState_", 25) && strncmp(name, "D3DDevice_SetTextureState_", 26)) return -1;
-    for (const RsEnt *e = rs; e->name; e++)
-        if (!strcmp(e->name, name)) {
-            *e->field = D3A(0);
-            XBP_MARK(*e->field);
-        }
-    if (!strcmp(name, "D3DDevice_SetRenderState_StencilFail")) xbp_d3d_simple_state(0x370u, D3A(0));
-    if (!strcmp(name, "D3DDevice_SetRenderState_LineWidth")) set_line_width(D3A(0));
-    if (!strcmp(name, "D3DDevice_SetRenderState_ZBias")) set_z_bias(D3A(0));
-    if (!strcmp(name, "D3DDevice_SetTextureState_TexCoordIndex"))
+    if (op == OP_D3DDevice_SetRenderState_CullMode) { g_xd.cull = D3A(0); XBP_MARK(g_xd.cull); }
+    if (op == OP_D3DDevice_SetRenderState_FrontFace) { g_xd.front = D3A(0); XBP_MARK(g_xd.front); }
+    if (op == OP_D3DDevice_SetRenderState_ZEnable) { g_xd.zenable = D3A(0); XBP_MARK(g_xd.zenable); }
+    if (op == OP_D3DDevice_SetRenderState_FillMode) { g_xd.fill = D3A(0); XBP_MARK(g_xd.fill); }
+    if (op == OP_D3DDevice_SetRenderState_TextureFactor) { g_xd.tfactor = D3A(0); XBP_MARK(g_xd.tfactor); }
+    if (op == OP_D3DDevice_SetRenderState_StencilEnable) { g_xd.stencil = D3A(0); XBP_MARK(g_xd.stencil); }
+    if (op == OP_D3DDevice_SetRenderState_StencilFail) xbp_d3d_simple_state(0x370u, D3A(0));
+    if (op == OP_D3DDevice_SetRenderState_LineWidth) set_line_width(D3A(0));
+    if (op == OP_D3DDevice_SetRenderState_ZBias) set_z_bias(D3A(0));
+    if (op == OP_D3DDevice_SetTextureState_TexCoordIndex)
         set_tss(D3A(0) & 3u, XBP_TSS_TEXCOORD, D3A(1));
-    if (!strcmp(name, "D3DDevice_SetTextureState_BumpEnv")) {
+    if (op == OP_D3DDevice_SetTextureState_BumpEnv) {
         u32 state = D3A(1);
         if (state >= 22u && state <= 27u) set_tss(D3A(0) & 3u, state, D3A(2));
     }
-    if (!strcmp(name, "D3DDevice_SetRenderState_FogColor")) {
+    if (op == OP_D3DDevice_SetRenderState_FogColor) {
         u32 argb = D3A(0);
         fog_method(0x02A8u, (argb & 0xFF00FF00u) | ((argb >> 16) & 255u) | ((argb & 255u) << 16));
     }
-    if (!strcmp(name, "D3DDevice_SetRenderState_FogEnable")) fog_method(0x02A4u, D3A(0));
+    if (op == OP_D3DDevice_SetRenderState_FogEnable) fog_method(0x02A4u, D3A(0));
     *r = 0;
     return 1;
 }
@@ -281,7 +282,7 @@ static int h_render_target(XbCpu *c, u32 *r)
  * callback (D3DVBLANKDATA: VBlank, Swap, Flags); wait: block until the next one, as BlockUntilVerticalBlank does */
 static u64 s_vb_next;
 static u32 s_vblanks;
-u32 xbp_pace_div = 1u; /* xbp_rate.h: 2 while a 60 tick title runs at 120: blanks at 120 Hz */
+u32 xbp_pace_hz = 60u;
 static void vblank_one(XbCpu *c)
 {
     u32 event = vblank_event();
@@ -299,16 +300,16 @@ static void vblank_one(XbCpu *c)
 
 static void vblanks(XbCpu *c, int wait, u64 deadline)
 {
-    u64 now = xbp_now_ms() * 3u, step = 50u / xbp_pace_div; /* thirds of a millisecond: 60 Hz is 50 */
+    u64 now = xbp_now_ms() * 18u, step = 18000u / xbp_pace_hz; /* exact 30/60/120/144 slots */
     if (host_fixed_clock() && !xbp_deterministic_clock) {
         if (wait) vblank_one(c);
         return;
     }
     if (!s_vb_next) s_vb_next = now + step;
     if (wait && now < s_vb_next) { /* the console's wait for its display: the other threads run meanwhile */
-        u64 next = (s_vb_next + 2u) / 3u;
+        u64 next = (s_vb_next + 17u) / 18u;
         xbp_thread_yield(XBP_Y_DELAY, deadline && deadline < next ? deadline : next, 0);
-        now = xbp_now_ms() * 3u;
+        now = xbp_now_ms() * 18u;
     }
     for (u32 n = 0; now >= s_vb_next && n < 8u; n++) {
         s_vb_next += step;
@@ -358,10 +359,10 @@ static int h_swap(XbCpu *c, u32 *r)
 }
 
 static int h_ok(XbCpu *c, u32 *r) { (void)c; *r = 0; return 1; }
-
 static int h_reset(XbCpu *c, u32 *r)
 {
     u32 pp = D3A(0);
+    xbp_gv_forget();
     g_xd.presentation_interval = pp ? rd32(pp + 48u) : 0;
     return h_ok(c, r);
 }
@@ -381,15 +382,6 @@ const XbpD3dEntry xbp_state_entries[] = {
     {"D3DDevice_SetGammaRamp", h_ok}, {"D3DDevice_SetFlickerFilter", h_ok}, {"D3DDevice_SetSoftDisplayFilter", h_ok},
     {"D3DDevice_SetScreenSpaceOffset", h_ok}, {"D3DDevice_SetShaderConstantMode", h_constant_mode},
     {NULL, NULL}};
-
-int xbp_d3d_state_call(const char *name, XbCpu *c, u32 *ret)
-{
-    int done;
-    for (const XbpD3dEntry *e = xbp_state_entries; e->name; e++)
-        if (!strcmp(e->name, name)) return e->h(c, ret);
-    if ((done = one_value(name, c, ret)) >= 0) return done;
-    return xbp_d3d_draw_call(name, c, ret);
-}
 
 #ifndef XBP_GPU_REPLAY
 #include "xbp_rewind_internal.h"

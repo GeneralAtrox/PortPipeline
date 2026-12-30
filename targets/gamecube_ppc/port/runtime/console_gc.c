@@ -5,7 +5,6 @@
 #include <windows.h>
 #include <string.h>
 #include "gc_gx_fcap.h"
-#include "gc_gx_interp.h"
 #include "gc_gx_dev.h"
 #include <math.h>
 #include "console.h"
@@ -20,12 +19,22 @@
 void gc_lua_capture(void);
 #endif
 
-const PortConsole port_console = {"gamecube", "GameCube", gc_game_name, "gamecube kit 0", 640u, 480u, 60u, PORT_CONSOLE_FCAP | PORT_CONSOLE_FPSCAP | PORT_CONSOLE_SPEED | PORT_CONSOLE_STATE_REPLAY, 2u,
-                                  "the kit has no fixed-clock replay yet"};
+#include "gc_sim.h"
+#include "present_cpu.h"
+
+void extra_set_fps(unsigned fps) { cpu_present_set_fps(fps); }
+unsigned extra_fps(void) { return cpu_present_fps(); }
+#include "gc_native_c.h"
+static const u32 *gc_sim_rates(void)
+{
+    static const u32 rates[] = {GC_SIM_RATES};
+    return rates;
+}
+const PortConsole port_console = {"gamecube", "GameCube", gc_game_name, "gamecube kit 0" GC_COUNTS, 640u, 480u, GC_NATIVE_HZ, PORT_CONSOLE_FCAP | PORT_CONSOLE_FPSCAP | PORT_CONSOLE_SPEED | PORT_CONSOLE_STATE_REPLAY, 2u,
+                                  "the kit has no fixed-clock replay yet", GC_DIGEST, gc_sim_rates};
 const PortOptions port_console_options = {NULL, 0u};
 
 u32 port_vblank_count(void) { return gc_frame_number(); }
-int port_extra_drawing(void) { return gfx_on_present_thread(); }
 
 /* A game that copies to the XFB every second retrace (Skies) shows 30 frames a second by design. The play summary would
  * score each of its gaps as a missed 60 fps slot, so it is told the game's own rate. A 60 fps game that falls behind also
@@ -50,14 +59,14 @@ void gc_cadence_frame(void)
     last_retrace = retrace, last_at = (u64)t.QuadPart, last_idle = idle;
     if (first || port_speed_rate() != 1u || !took || took > 4u) { run = 0; return; }
     u64 work = span > slept ? span - slept : 0;
-    if (took > 1u && work * 60u >= (took - 1u) * (u64)f.QuadPart) return; /* it could not have come sooner: no evidence */
+    if (took > 1u && work * gc_sim_vi_hz() >= (took - 1u) * (u64)f.QuadPart) return; /* it could not have come sooner: no evidence */
     run = took == candidate ? run + 1u : 1u;
     candidate = took;
     if (run < CADENCE_RUN || s_cadence == took) return;
     s_cadence = took;
-    play_stats_cadence(60u / took);
+    play_stats_cadence(gc_sim_vi_hz() / took);
     port_log("gc: the game shows a frame every %u retrace(s), %u a second; the play summary counts late frames at that rate\n",
-             took, 60u / took);
+             took, gc_sim_vi_hz() / took);
 }
 
 /* MEM1 is big-endian: a 2-, 4- or 8-byte scalar is handed over byte-reversed */
@@ -158,7 +167,6 @@ void console_view(PortView *v)
     v->frame_w = g_gfx.frame_w;
     v->frame_h = g_gfx.frame_h;
     v->presented_fps = (float)gfx_presented_fps();
-    v->interp = extra_interp();
 }
 
 void console_watch(u32 word, u32 tick) { (void)word, (void)tick; }
@@ -224,9 +232,3 @@ int console_present_option(const char *arg, const char *value)
 }
 void console_present_over(void *back_buffer) { (void)back_buffer; }
 void console_present_release(void) {}
-/* In-between frames: --present and --fps, and the menu's cap (gc_gx_interp.c). The next XFB copy takes a change up: it
- * starts the thread that shows them (gc_gx_present.c) the first time a live run has room for one. */
-void extra_set_interp(int on) { gx_interp_set(on); }
-int extra_interp(void) { return gx_interp_wanted(); }
-void extra_set_fps(unsigned fps) { gx_interp_set_fps(fps); }
-unsigned extra_fps(void) { return gx_interp_fps(); }

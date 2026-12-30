@@ -23,7 +23,11 @@ import hashlib
 import json
 import pathlib
 import subprocess
+import sys
 import tempfile
+
+sys.path.append(str(pathlib.Path(__file__).resolve().parents[2] / "tools"))
+import own_stop  # noqa: E402
 
 FAIL, CANNOT_RUN = 1, 2
 MIN_WHY = 15
@@ -61,7 +65,7 @@ def ledger_ok(spec):
 
 def stop_tree(pid):
     """Only the process this tool started, by its PID, and its children."""
-    subprocess.run(["taskkill", "/PID", str(pid), "/T", "/F"], capture_output=True, timeout=60, check=False)
+    own_stop.tree(pid)
 
 
 def run_scene(exe, spec_path, spec, scene, seconds):

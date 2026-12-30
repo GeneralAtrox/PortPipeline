@@ -82,7 +82,7 @@ void ai_write(u32 n) {
         audio_out_put(device,pcm,n);
         if (!reserve_ms) return;
         u32 queued=audio_out_queued(device),target=rate*4*reserve_ms/1000;
-        if (started) audio_out_steer(device,queued,target);
+        if (started) audio_out_steer(device,queued/4,target/4); /* feedback is in stereo frames */
         else if (queued>=target) {
             audio_out_start(device);
             started=1;

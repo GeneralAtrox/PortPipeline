@@ -56,10 +56,10 @@ static const char *value_end(const char *p, unsigned depth)
         if (*p == end) return p + 1;
         for (;;) {
             if (object) {
-                if (!(p = string_end(p)) || *(p = space(p)) != ':') return NULL;
+                if ((p = string_end(p)) == NULL || *(p = space(p)) != ':') return NULL;
                 p = space(p + 1);
             }
-            if (!(p = value_end(p, depth + 1))) return NULL;
+            if ((p = value_end(p, depth + 1)) == NULL) return NULL;
             p = space(p);
             if (*p == end) return p + 1;
             if (*p++ != ',') return NULL;
@@ -88,7 +88,7 @@ static int string(const char *p, char *out, size_t cap)
 {
     const char *end;
     size_t n;
-    if (*p != '"' || !(end = string_end(p))) return 0;
+    if (*p != '"' || (end = string_end(p)) == NULL) return 0;
     n = (size_t)(end - p - 2);
     if (!n || n >= cap || memchr(p + 1, '\\', n)) return 0;
     memcpy(out, p + 1, n);
@@ -129,7 +129,7 @@ static int load_update(const char *dir, const char *p, GxReplayPack *pack, Updat
     errno = 0;
     a = (u32)strtoul(addr + 2, &end, 16);
     if (errno || *end || end == addr + 2 || !isxdigit((unsigned char)addr[2])) return 0;
-    if (!(u = calloc(1, sizeof *u))) return 0;
+    if ((u = calloc(1, sizeof *u)) == NULL) return 0;
     *out = u;
     u->addr = a;
     u->offset = off;
@@ -154,7 +154,7 @@ int gx_replay_load(const char *dir, GxReplayPack *pack)
         !number(field(root, "frame"), &pack->frame) || !number(field(root, "width"), &w) || w != 640u ||
         !number(field(root, "height"), &h) || h != 480u ||
         !string(field(root, "stream"), leaf, sizeof leaf) || !path_ok(leaf)) goto done;
-    if (!(pack->stream = read_file(dir, leaf, &pack->size))) goto done;
+    if ((pack->stream = read_file(dir, leaf, &pack->size)) == NULL) goto done;
     p = field(root, "capture_offset");
     if (*p && (!number(p, &pack->capture_offset) || pack->capture_offset > pack->size)) goto done;
     p = field(root, "blobs");

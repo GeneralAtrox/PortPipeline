@@ -4,7 +4,7 @@ stdin like gm_remote.py's START and STATUS). Strings only; nothing here runs on 
   LAUNCH  writes plan.json, fetch.py and aws_cli_setup.ps1 into <game folder>\\.work\\fetch and starts fetch.py detached (Windows: a WMI
           process that outlives the ssh session, no window; Linux: its own session, nice 10, the same as gm_plat.spawn_detached - the kit
           is not on the server yet, so it cannot be imported), so a dropped connection costs only time. One short ssh call.
-  FETCH   (runs there, as fetch.py PLAN.json) the AWS command line when it is missing (aws_cli_setup.ps1), the folder listing, then the
+  FETCH   (runs there, as fetch.py PLAN.json; on Windows own_stop.py is beside it, for its stops) the AWS command line when it is missing (aws_cli_setup.ps1), the folder listing, then the
           disc's files straight from the bucket (aws s3 cp, up to 4 commands at once, one per file) or, when only a .7z is there, that archive and 7-Zip
           (Linux: 7zz or 7z; aws on PATH, /snap/bin or /usr/local/bin; no install here - machine_setup.sh installs aws).
           Then the check against this laptop's copy: file count, total bytes and the SHA-256 of the small .cue/.gdi sheet. Every
@@ -132,10 +132,11 @@ def finish(state, **kv):
         if p.poll() is None:
             try:
                 if os.name == "nt":
-                    subprocess.run(["taskkill", "/PID", str(p.pid), "/T", "/F"], capture_output=True, timeout=30)
+                    import own_stop  # sent beside this file (gm_bucket._blobs)
+                    own_stop.tree(p.pid)
                 else:
                     os.killpg(p.pid, 9)
-            except (OSError, subprocess.TimeoutExpired):
+            except OSError:
                 pass
     sys.stdout.flush()
     os._exit(0)  # not sys.exit: inside the download pool's with, that waited for every sibling download (up to 3000 s; review round 2, A4)

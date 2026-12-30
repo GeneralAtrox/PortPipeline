@@ -45,10 +45,24 @@ static int known_label(u32 fn, const SatTaskLocal *local, u32 site)
     return 0;
 }
 
+/* TcArgs as every state was written: with the 8 float registers the SH-2 does not have, as 0 */
+typedef struct { u32 r[4], none[8], s[8], rlo[4]; } TaskArgs;
 typedef struct {
     u32 entry, sp0, a0, depth, buf, spw, fn, top, entry_r[7], value;
-    TcArgs args;
+    TaskArgs args;
 } TaskRecord;
+static TaskArgs args_out(const TcArgs *a)
+{
+    TaskArgs out = {0};
+    memcpy(out.r, a->r, sizeof out.r), memcpy(out.s, a->s, sizeof out.s), memcpy(out.rlo, a->rlo, sizeof out.rlo);
+    return out;
+}
+static TcArgs args_in(const TaskArgs *a)
+{
+    TcArgs in = {0};
+    memcpy(in.r, a->r, sizeof in.r), memcpy(in.s, a->s, sizeof in.s), memcpy(in.rlo, a->rlo, sizeof in.rlo);
+    return in;
+}
 u32 sat_task_return, sat_task_result;
 
 SatTaskLocal *sat_task_local(void)
@@ -118,7 +132,7 @@ int sat_task_save(SaveStateOut *out)
         r.entry = x->entry, r.sp0 = x->sp0, r.a0 = x->a0, r.depth = (u32)x->depth;
         r.buf = b->buf, r.spw = b->spw, r.fn = f->fn->addr, r.top = f->top;
         r.value = x->base ? f->replay_val : 0;
-        r.args = f->args;
+        r.args = args_out(&f->args);
         memcpy(r.entry_r, f->entry_r, sizeof r.entry_r);
         if (!save_state_put(out, &r, sizeof r)) return 0;
         for (int j = 1; j <= x->depth; ++j) {
@@ -189,6 +203,7 @@ int sat_task_prepare(const SaveStateIn *in, u32 depth)
 static VOID CALLBACK restart_task(PVOID arg)
 {
     Ctx *x = arg;
+    sat_stack_clean(1);
     SjFrame *f = &x->cold;
     SatCpu *c = cpu_now();
     x->pending = NULL;
@@ -228,7 +243,7 @@ void sat_task_resume(void)
             memcpy(x->saved[j], call->saved, sizeof call->saved);
         }
         SjFrame *f = x->top = &x->cold;
-        f->args = r->args, f->top = r->top, f->fn = &sat_fns[fn_index(r->fn)];
+        f->args = args_in(&r->args), f->top = r->top, f->fn = &sat_fns[fn_index(r->fn)];
         f->serial = ++g_serial, f->depth = x->depth;
         f->replay_buf = r->buf, f->replay_val = r->value;
         memcpy(f->entry_r, r->entry_r, sizeof f->entry_r);

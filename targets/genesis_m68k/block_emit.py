@@ -219,7 +219,8 @@ def shard_body(block, opt, stats):
     return lines
 
 
-def generate_blocks(cases, option, leaders=()):
+def generate_blocks(cases, option, leaders=(), native=()):
+    """native: gen_native_c.py's (pc, C) switch cases. Their routines are already absent from cases."""
     blocks = partition(cases, leaders)
     opt = Optimizer(blocks, passes(option))
     # A hook at the start of a collapsed loop or an inlined leaf must still
@@ -230,10 +231,11 @@ def generate_blocks(cases, option, leaders=()):
         opt.polls.pop(pc, None)
     stats = Counter(instructions=len(cases), blocks=len(blocks))
     groups = []
-    for b in blocks:
-        lines = shard_body(b, opt, stats)
+    bodies = [(pc, [f"case {pc}u: {code}"]) for pc, code in native]
+    bodies += [(b[0].pc, shard_body(b, opt, stats)) for b in blocks]
+    for start, lines in sorted(bodies):
         if not groups or len(groups[-1][1])+len(lines) > 344:
-            groups.append((b[0].pc, []))
+            groups.append((start, []))
         groups[-1][1].extend(lines)
     names = []
     decl = []
@@ -255,13 +257,14 @@ def generate_blocks(cases, option, leaders=()):
     # page. Only a shard boundary inside this page needs a second test.
     from bisect import bisect_right
     starts = [start for start, _ in groups]
-    shift = max(8, cases[-1].pc.bit_length()-13)
+    top = max([x.pc for x in cases[-1:]] + [pc for pc, _ in native])
+    shift = max(8, top.bit_length()-13)
     pages = [str(max(0, bisect_right(starts, i<<shift)-1))
-             for i in range((cases[-1].pc >> shift)+1)]
+             for i in range((top >> shift)+1)]
     dispatch.extend(["};", "static const u16 page[] = {"])
     dispatch.extend(",".join(pages[i:i+96])+"," for i in range(0,len(pages),96))
     dispatch.extend(["};", "int translated(void) {", "u32 pc = m68k.pc & 0xffffff;",
-                     f"if (pc > {cases[-1].pc}u) return 0;",
+                     f"if (pc > {top}u) return 0;",
                      f"unsigned lo = page[pc >> {shift}];",
                      "while (lo+1 < sizeof table/sizeof table[0] && table[lo+1].start <= pc) ++lo;",
                      "return table[lo].fn(pc); }"])

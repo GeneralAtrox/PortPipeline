@@ -29,16 +29,22 @@ void gx_cp_write(u32 reg, u32 v)
 }
 
 /* GC_XF_WATCH=ADDR (hex, a debugging run): XF writes to that word logged with the frame (the first 4 with the call stack) */
+static int s_xf_watch = -1;
+static u32 s_xf_watch_at;
+static int xf_watching(void)
+{
+    if (s_xf_watch < 0) {
+        char t[32];
+        s_xf_watch = GetEnvironmentVariableA("GC_XF_WATCH", t, sizeof t) > 0;
+        s_xf_watch_at = s_xf_watch ? (u32)strtoul(t, NULL, 16) : 0;
+    }
+    return s_xf_watch;
+}
+
 static void xf_watch(u32 addr, u32 v)
 {
-    static int on = -1;
-    static u32 at, hits;
-    if (on < 0) {
-        char t[32];
-        on = GetEnvironmentVariableA("GC_XF_WATCH", t, sizeof t) > 0;
-        at = on ? (u32)strtoul(t, NULL, 16) : 0;
-    }
-    if (on && addr == at && hits++ < 4000) {
+    static u32 hits;
+    if (xf_watching() && addr == s_xf_watch_at && hits++ < 4000) {
         port_log("xf watch: frame %u %04x <- %08x\n", gc_gx_frames(), addr, v);
         if (hits <= 4) gc_trace_dump();
     }
@@ -52,6 +58,18 @@ void gx_xf_write(u32 addr, u32 v)
         g_gx.xf[addr] = v;
     }
     s_xf_writes++;
+}
+
+/* n big-endian words from p. No register is below 0x1000, only matrices and lights. */
+void gx_xf_load(u32 addr, const u8 *p, u32 n)
+{
+    const u32 *w = (const u32 *)p;
+    if (addr + n > 0x1000u || xf_watching()) {
+        for (u32 i = 0; i < n; i++) gx_xf_write(addr + i, _byteswap_ulong(w[i]));
+        return;
+    }
+    for (u32 i = 0; i < n; i++) g_gx.xf[addr + i] = _byteswap_ulong(w[i]);
+    s_xf_writes += n;
 }
 
 /* BP 0x45 (PE_DONE) and 0x47/0x48 (PE tokens) signal the CPU through PE's registers and PI's causes; 0x52 runs an EFB
@@ -104,7 +122,7 @@ void gx_load_indx(u32 which, u32 v)
     u32 n = (v >> 12 & 0xFu) + 1u, xa = v & 0xFFFu, at = g_gx.cp[0xACu + which] + (v >> 16) * g_gx.cp[0xBCu + which];
     const u8 *p = gx_mem(at, 4u * n);
     if (!p) return;
-    for (u32 i = 0; i < n; i++) gx_xf_write(xa + i, (u32)p[4 * i] << 24 | (u32)p[4 * i + 1] << 16 | (u32)p[4 * i + 2] << 8 | p[4 * i + 3]);
+    gx_xf_load(xa, p, n);
 }
 
 /* PE control (0xcc00100a) exposes the enables in bits 0 and 1. Bits 2 and 3 are write-only

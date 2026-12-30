@@ -22,6 +22,7 @@ extern int g_audio_preview_mute;  /* audio_out.c: nothing the replayed game mixe
 int rewind_preview_supported(void);
 int rewind_preview_reaches(u32 vb);       /* the history can rebuild this blank */
 void rewind_preview_request(u32 vb);      /* rebuild the frame shown at vb: the Scrubber closes and opens again on it */
+void rewind_preview_pick(u32 vb, f32 x, f32 y); /* click before the rebuild, in fractions of the thumbnail */
 void rewind_preview_step(u32 vb, int dir);  /* the frame shown just before (-1) or after (1) the one at vb */
 void rewind_preview_settle(u32 vb);       /* each frame the Scrubber draws: asks once the choice has rested for 150 ms */
 int rewind_preview_pending(void);         /* a request waits for the console */

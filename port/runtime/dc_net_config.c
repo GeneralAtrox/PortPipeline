@@ -9,10 +9,12 @@
 #include "port_addon.h"
 #include "host.h"
 #include "dc_net_config.h"
+#include "dc_rate.h"
 
 int dc_net_digests(NpConfig *config)
 {
     BCRYPT_ALG_HANDLE sha;
+    config->sim_hz = dc_rate_hz();
     u32 size, mask = port_addons_net_mask();
     const u8 *data = port_boot_image(&size);
     if (!BCRYPT_SUCCESS(BCryptOpenAlgorithmProvider(&sha, BCRYPT_SHA256_ALGORITHM, NULL, 0))) return 0;

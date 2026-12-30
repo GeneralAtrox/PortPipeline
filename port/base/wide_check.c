@@ -242,7 +242,6 @@ static void shot(u32 stride)
 void wide_check_present(void)
 {
     u32 frame = port_vblank_count(), stride = 0, scr[4];
-    if (port_extra_drawing()) return; /* an in-between frame: the tick's own frame is checked */
     start();
     g_frames++;
     gfx_screen_rect(g_gfx.frame_w, g_gfx.frame_h, g_gfx.wide_k, g_gfx.tall_k, scr);

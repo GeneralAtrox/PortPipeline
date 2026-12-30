@@ -85,7 +85,7 @@ static int make(void)
     if (g_ready) return g_ready > 0;
     if (sat_gpu_pending()) return 0;
     g_ready = -1;
-    if (!(g_vs = sat_gpu_vs("vs_comp")) || !(g_ps = sat_gpu_ps("ps_v2"))) return 0;
+    if ((g_vs = sat_gpu_vs("vs_comp")) == NULL || (g_ps = sat_gpu_ps("ps_v2")) == NULL) return 0;
     if (!raw(0x80000u, &g_ram, &g_srv[0]) || !raw(5u * (u32)sizeof(SatPlane), &g_plb, &g_srv[1]) || !raw((u32)sizeof g_ln, &g_lnb, &g_srv[2]) ||
         !raw((u32)sizeof g_tl, &g_tb, &g_srv[5]) || !raw((u32)sizeof(VKonst), &g_vk, NULL)) return 0;
     if (!tex(DXGI_FORMAT_R32_UINT, S, &g_rot, &g_srv[3], NULL) || !tex(DXGI_FORMAT_R16_UINT, S, &g_tmap, &g_srv[4], NULL) ||
@@ -156,8 +156,8 @@ static void up(ID3D11Buffer *b, const void *p, u32 n, void *sh, int *ok)
     memcpy(sh, p, n), *ok = 1, g_up += n;
 }
 
-/* VDP2 VRAM: the runs of 4 KB pages that differ from what the GPU holds (whatever wrote them: the game, a DMA, an
- * in-between frame's swap, a save state's load) */
+/* VDP2 VRAM: the runs of 4 KB pages that differ from what the GPU holds (whatever wrote them: the game, a DMA,
+ * a save state's load) */
 static void vram(void)
 {
     int all = !g_ok[0] || sat_v2p_sync_on;

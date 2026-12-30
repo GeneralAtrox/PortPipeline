@@ -58,6 +58,7 @@ static void cart_write(u32 a, u8 value)
             serial_write(split_serial ? (ee.pins & 2) | (value & 1) : value);
         } else {
             u8 *cell = &save_ram[(a-first)/2];
+            SAVE_BYTE("genesis", "sram", (a-first)/2, *cell, value, m68k.pc);
             if (*cell != value) dirty = 1;
             *cell = value;
         }

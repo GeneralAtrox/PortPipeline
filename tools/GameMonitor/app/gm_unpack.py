@@ -18,6 +18,7 @@ import gm_data
 import gm_onboard
 import gm_routes
 import gm_unpackrun as engine
+from gm_plat import own_stop
 
 HERE = Path(__file__).resolve().parent
 DATA = Path(os.environ.get("GM_DATA") or HERE.parent / ".data") / "unpack"
@@ -131,7 +132,7 @@ def stop(d):
     rid = str(d.get("id", ""))
     st = _read(DATA / (rid + ".state.json")) or {}
     if st.get("runner") and not st.get("ended"):
-        subprocess.run(["taskkill", "/PID", str(st["runner"]), "/T", "/F"], capture_output=True, timeout=60)
+        own_stop.tree(st["runner"], names=rid + ".state.json")  # its command line names this job: still that supervisor
         (DATA / (rid + ".state.json")).write_text(json.dumps(dict(st, ended=time.time())), encoding="utf-8")
     return _status(rid)
 

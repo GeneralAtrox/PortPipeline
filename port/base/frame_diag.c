@@ -1,9 +1,12 @@
-/* The game thread owns both rings. Staging slots carry the submitting
- * frame's metadata even when a busy GPU takes several frames to complete. */
+/* The game thread owns the recent ring and hands each frame to the worker
+ * (frame_worker.h), which packs it into the history. Staging slots carry the
+ * submitting frame's metadata even when a busy GPU takes several frames. */
 #include <stdlib.h>
 #include <string.h>
+#include <windows.h>
 #include "present.h"
 #include "frame_diag.h"
+#include "frame_pack.h"
 #include "scene_json.h"
 #include "session.h"
 #include "rewind.h"
@@ -22,41 +25,50 @@ typedef struct Sample {
     Meta meta;
     u32 rgba[THUMB_PIXELS];
 } Sample;
-/* Include both endpoints. Keep RGBA so dumps and pixel metrics are lossless. */
-enum { RECENT = 16, SCRUB_HZ = 10, SCRUB_FRAMES = SCRUB_HZ * REWIND_SECONDS + 1 };
-/* Allocate thumbnails only as history fills. Both rings stay in memory.
- * Scene dumps, recordings and manual save slots are user files, never cache. */
-static Sample *recent, *visual[SCRUB_FRAMES], next;
-static size_t allocated;
-static Meta pending[3];
+enum { RECENT = 16, SCRUB_FRAMES = 16384, BUDGET = 160 << 20 };
+static Sample *recent; /* RECENT frames and the one being filled */
+static Meta pending[FRAME_STAGES];
 static FrameInfo live;
-static unsigned head, used, vhead, vused;
+static unsigned head, used;
 static int cpu, posted, held;
 static u64 draws;
 
-static Sample *at(int age)
-{
-    if (age < 0 || (unsigned)age >= vused) return NULL;
-    return visual[(vhead + SCRUB_FRAMES - 1 - (unsigned)age) % SCRUB_FRAMES];
-}
+#include "frame_history.h"
+#include "frame_worker.h"
 
-size_t frame_history_bytes(void) { return allocated; }
-int frame_history_count(void) { return (int)vused; }
-void frame_history_hold(int on) { held = on; }
+size_t frame_history_bytes(void) { worker_drain(); return allocated; }
+int frame_history_count(void) { worker_drain(); return (int)vused; }
+void frame_history_hold(int on) { worker_drain(); held = on; }
 
 const FrameInfo *frame_history(int age, const u32 **rgba)
 {
-    Sample *s = at(age);
-    if (rgba) *rgba = s ? s->rgba : NULL;
+    worker_drain();
+    Entry *s = at(age);
+    if (rgba) *rgba = s ? decode(s, age) : NULL;
     return s ? &s->meta.info : NULL;
+}
+
+static Sample *sample(int age) { return &recent[(head + RECENT - (unsigned)age) % (RECENT + 1)]; }
+
+/* The slot being filled. It becomes the newest recent frame at complete. */
+static Sample *next_sample(void)
+{
+    if (!recent) {
+        recent = malloc((RECENT + 1) * sizeof *recent);
+        if (!recent) return NULL;
+        worker_drain();
+        allocated += RECENT * sizeof *recent; /* the budget's charge, unchanged: it never counted the slot being filled */
+    }
+    return &recent[head];
 }
 
 const FrameInfo *frame_recent(const u32 **rgba) { return frame_diag_recent(0, rgba); }
 
-/* The last RECENT frames are kept one by one, between the timeline's 10 Hz samples. */
+/* Keep guest diagnostics independent of the display cadence and F6 holds. */
 const FrameInfo *frame_diag_recent(int age, const u32 **rgba)
 {
-    Sample *s = recent && age >= 0 && (unsigned)age < used ? &recent[(head + 2 * RECENT - 1 - (unsigned)age) % RECENT] : NULL;
+    Sample *s = age >= 0 && (unsigned)age < used ? sample(age) : NULL;
+    if (rgba && s) worker_copies();
     if (rgba) *rgba = s ? s->rgba : NULL;
     return s ? &s->meta.info : NULL;
 }
@@ -77,58 +89,71 @@ const FrameInfo *frame_diag_recent_at(u32 vb, int dir, const u32 **rgba)
 
 void frame_history_fields(int age)
 {
-    Sample *s = at(age);
+    worker_drain();
+    Entry *s = at(age);
     scene_values_select(s ? &s->meta.fields : NULL);
 }
 
 int frame_history_save(int age, const char *bmp, const char *rec, const char *header, int *recorded)
 {
-    Sample *s = at(age);
+    worker_drain();
+    Entry *s = at(age);
     if (!s) return 0;
     *recorded = session_write_prefix(rec, header, &s->meta.cursor, s->meta.info.vb);
-    return frame_write_bmp(bmp, s->rgba, THUMB_W, THUMB_H);
+    return frame_write_bmp(bmp, decode(s, age), THUMB_W, THUMB_H);
+}
+
+static void clear_recent(void)
+{
+    worker_drain();
+    worker_unmap(0); /* the display releases every texture below */
+    if (recent) allocated -= RECENT * sizeof *recent;
+    free(recent), recent = NULL;
+    used = head = posted = 0;
+    memset(pending, 0, sizeof pending);
+    frame_gpu_reset();
+    if (frame_display) frame_display->reset();
 }
 
 void frame_diag_reset(void)
 {
-    used = vused = head = vhead = 0;
+    clear_recent();
+    clear_history();
     live = (FrameInfo){0};
-    posted = held = 0;
-    frame_gpu_reset();
+    held = 0;
 }
 
 void frame_diag_shutdown(void)
 {
+    const FrameDisplay *display = frame_display;
+    worker_stop();
+    frame_display = NULL;
+    if (display) display->reset();
     frame_diag_reset();
     frame_gpu_release();
-    if (recent) allocated -= RECENT * sizeof *recent;
-    free(recent);
-    recent = NULL;
-    for (int i = 0; i < SCRUB_FRAMES; ++i) {
-        if (visual[i]) allocated -= sizeof *visual[i];
-        free(visual[i]);
-        visual[i] = NULL;
-    }
-    cpu = posted = 0;
+    cpu = 0;
 }
 
 void frame_diag_truncate(u32 vb)
 {
-    if (g_scrub_replaying) return; /* a preview's restores leave the timeline alone */
-    while (vused && (!vb || (!at(0)->meta.info.visual_only && at(0)->meta.info.vb > vb))) {
-        vhead = (vhead + SCRUB_FRAMES - 1) % SCRUB_FRAMES;
-        vused--;
+    if (g_scrub_replaying) return;
+    if (!vb) { frame_diag_reset(); return; }
+    worker_drain();
+    while (vused) {
+        const FrameInfo *p = &at(0)->meta.info;
+        if (p->visual_only || p->vb <= vb) break;
+        discard(1);
     }
-    used = head = 0;
-    if (!vb) live = (FrameInfo){0};
-    frame_gpu_reset();
+    if (!vused) clear_history();
+    else restore(0, history->buffers.last);
+    clear_recent();
 }
 
 static void telemetry(FrameInfo *p, u32 frame)
 {
     static Json ext;
     p->frame = frame, p->vb = port_vblank_count();
-    u32 hz = port_console.tick_hz ? port_console.tick_hz : 60u;
+    u32 hz = port_sim_hz() ? port_sim_hz() : 60u;
     p->time_ms = console_rewind_ops && console_rewind_ops->clock_ms ?
                  console_rewind_ops->clock_ms() : (u64)p->vb * 1000 / hz;
     play_stats_snapshot(&p->play);
@@ -157,6 +182,9 @@ void frame_diag_gpu(void)
 void frame_diag_cpu(const u32 *rgb, u32 w, u32 h, u32 sw)
 {
     if (!rgb || !w || !h) return;
+    if (!cpu && frame_display) frame_diag_flush();
+    Sample *next = next_sample();
+    if (!next) return;
     cpu = posted = 1;
     live.w = w, live.h = h, live.sw = sw && sw <= w ? sw : w;
     u32 xmap[THUMB_W];
@@ -165,7 +193,7 @@ void frame_diag_cpu(const u32 *rgb, u32 w, u32 h, u32 sw)
         const u32 *row = rgb + (2*y+1)*h / (2*THUMB_H) * w;
         for (u32 x = 0; x < THUMB_W; x++) {
             u32 c = row[xmap[x]];
-            next.rgba[y*THUMB_W+x] = 0xff000000u | ((c & 255) << 16) | (c & 65280) | ((c >> 16) & 255);
+            next->rgba[y*THUMB_W+x] = 0xff000000u | ((c & 255) << 16) | (c & 65280) | ((c >> 16) & 255);
         }
     }
 }
@@ -181,72 +209,79 @@ static void stamp(Meta *m)
         session_cursor(&m->cursor);
         m->info.reads = m->cursor.reads;
         scene_values_capture(&m->fields);
-        m->info.log_offset = g_port_log ? (u64)_ftelli64(g_port_log) : 0;
+        m->info.log_offset = port_log_offset();
     }
+}
+
+/* The filled slot is the newest frame. view: its pixels are still in a mapped staging texture. */
+static void complete(const FrameView *view)
+{
+    u32 hz = port_sim_hz() ? port_sim_hz() : 60u, span = rewind_seconds();
+    if (span < REWIND_SECONDS) span = REWIND_SECONDS;
+    FrameJob j = {&recent[head], view ? view->pixels : NULL, view ? view->pitch : 0, hz, span * 1000u, !held};
+    head = (head + 1) % (RECENT + 1);
+    if (used < RECENT) used++;
+    if (j.keep && !rewind_available(0)) {
+        worker_drain();
+        clear_history();
+        j.keep = 0;
+    }
+    if (j.keep || j.pixels) worker_post(j);
+}
+
+/* The display's finished frames, oldest first. submitted NULL: waits for them. Leaves a free staging slot. */
+static unsigned take_display(int *submitted, const Meta *submission)
+{
+    FrameView view[2];
+    unsigned n = frame_display->poll(submitted, view, worker_unmap(0));
+    for (unsigned i = 0; i < n; ++i) {
+        next_sample()->meta = pending[view[i].slot];
+        complete(&view[i]);
+    }
+    if (submitted && *submitted >= 0) pending[*submitted] = *submission;
+    while (!frame_display->room(0)) frame_display->room(worker_unmap(1));
+    return n;
+}
+
+void frame_diag_flush(void)
+{
+    if (!frame_display || cpu || g_scrub_replaying || !next_sample()) return;
+    while (take_display(NULL, NULL)) {}
 }
 
 void frame_diag_poll(u32 frame)
 {
+    if (g_scrub_replaying) return;
     telemetry(&live, frame);
+    Sample *next = next_sample();
+    if (!next) return;
     if (cpu) {
         if (!posted) return;
+        stamp(&next->meta);
         posted = 0;
-        stamp(&next.meta);
+        next->meta.info.w = live.w, next->meta.info.h = live.h, next->meta.info.sw = live.sw;
     } else {
-        int slot, ready = frame_gpu_poll(&slot, next.rgba);
+        int slot = -1, ready = frame_display ? -1 : frame_gpu_poll(&slot, next->rgba);
         live.w = g_gfx.frame_w, live.h = g_gfx.frame_h;
         live.sw = (u32)((double)live.w / port_widescreen() + 0.5);
-        if (ready >= 0) next.meta = pending[ready];
-        if (slot >= 0) stamp(&pending[slot]);
+        Meta submission;
+        stamp(&submission);
+        submission.info.w = live.w, submission.info.h = live.h, submission.info.sw = live.sw;
+        if (frame_display) {
+            take_display(&slot, &submission);
+            return;
+        }
+        if (ready >= 0) next->meta = pending[ready];
+        if (slot >= 0) pending[slot] = submission;
         if (ready < 0) return;
     }
-    if (!recent) {
-        recent = malloc(RECENT * sizeof *recent);
-        if (!recent) return;
-        allocated += RECENT * sizeof *recent;
-    }
-    recent[head] = next;
-    head = (head + 1) % RECENT;
-    if (used < RECENT) used++;
-    if (!rewind_available(0)) {
-        vused = 0;
-        return;
-    }
-    if (held) return;
-    /* A mode switch can restart the provider clock. Bridge that boundary
-     * with guest ticks, then keep measuring from the new clock's origin.
-     * The raw clock travels with its sample, including after a rewind. */
-    if (vused) {
-        const Meta *prev = &at(0)->meta;
-        u32 hz = port_console.tick_hz ? port_console.tick_hz : 60u;
-        u64 delta;
-        if (next.meta.info.vb < prev->info.vb || next.meta.info.visual_only != prev->info.visual_only) {
-            /* Cross each room or clock boundary once. Consecutive online
-             * frames still use their timestamps for the 10 Hz sampler. */
-            for (int i = 0; i < (int)vused && !at(i)->meta.info.visual_only; ++i)
-                at(i)->meta.info.visual_only = 1;
-            delta = 1000 / SCRUB_HZ;
-        } else if (next.meta.clock_source == prev->clock_source && next.meta.clock_ms >= prev->clock_ms)
-            delta = next.meta.clock_ms - prev->clock_ms;
-        else delta = (u64)(next.meta.info.vb - prev->info.vb) * 1000 / hz;
-        next.meta.info.time_ms = prev->info.time_ms + delta;
-    }
-    u64 ms = next.meta.info.time_ms;
-    /* Keep the 601-sample memory ceiling. Longer windows sample at 5
-     * or 2 Hz. Off and short windows retain the standard minute of F6. */
-    unsigned span = rewind_seconds();
-    if (span < REWIND_SECONDS) span = REWIND_SECONDS;
-    unsigned period = span * 1000 / (SCRUB_FRAMES - 1);
-    if (vused && ms / period == at(0)->meta.info.time_ms / period) return;
-    if (!visual[vhead]) {
-        visual[vhead] = malloc(sizeof next);
-        if (!visual[vhead]) return;
-        allocated += sizeof next;
-    }
-    *visual[vhead] = next;
-    vhead = (vhead + 1) % SCRUB_FRAMES;
-    if (vused < SCRUB_FRAMES) vused++;
-    while (vused && ms - at((int)vused-1)->meta.info.time_ms > span * 1000) vused--;
+    complete(NULL);
+}
+
+static int peek(int slot, u32 *pixels)
+{
+    if (frame_display) return frame_display->peek(slot, pixels);
+    return slot < 3 && frame_gpu_peek(slot, pixels);
 }
 
 /* A paused capture must not submit a new frame or advance the history.
@@ -254,11 +289,12 @@ void frame_diag_poll(u32 frame)
 int frame_diag_latest(const char *path, u32 *frame)
 {
     static u32 pixels[THUMB_PIXELS];
-    const Sample *last = used ? &recent[(head + RECENT - 1) % RECENT] : NULL;
+    const Sample *last = used ? sample(0) : NULL;
+    if (last) worker_copies();
     const u32 *best = last ? last->rgba : NULL;
     u32 number = last ? last->meta.info.frame : 0;
-    if (!cpu) for (int i = 0; i < 3; ++i) {
-        if (pending[i].info.frame > number && frame_gpu_peek(i, pixels)) {
+    if (!cpu) for (int i = 0; i < FRAME_STAGES; ++i) {
+        if (pending[i].info.frame > number && peek(i, pixels)) {
             best = pixels;
             number = pending[i].info.frame;
         }
@@ -270,22 +306,23 @@ int frame_diag_latest(const char *path, u32 *frame)
 void frame_diag_json(Json *j, int age, const char *bmp)
 {
     const u32 *pix[16] = {0};
-    FrameInfo *info = age < 0 ? &live : &at(age)->meta.info;
+    worker_drain();
+    const FrameInfo *info = age < 0 ? &live : frame_history(age, NULL);
+    if (!info) return;
     for (unsigned i = 0; i < RECENT; i++) {
         if (age >= 0) {
-            Sample *s = at(age+(int)i);
-            if (s) pix[i] = s->rgba;
+            frame_history(age + (int)i, &pix[i]);
         } else if (i < used) {
-            Sample *s = &recent[(head+RECENT-1-i)%RECENT];
+            Sample *s = sample((int)i);
             u32 gap = info->frame - s->meta.info.frame;
             if (gap < RECENT) pix[gap] = s->rgba;
         }
     }
     if (age < 0) {
-        static u32 queued[3][THUMB_PIXELS], current[THUMB_PIXELS];
-        for (int i = 0; !cpu && i < 3; i++) {
+        static u32 queued[FRAME_STAGES][THUMB_PIXELS], current[THUMB_PIXELS];
+        for (int i = 0; !cpu && i < FRAME_STAGES; i++) {
             u32 gap = info->frame - pending[i].info.frame;
-            if (gap < RECENT && !pix[gap] && frame_gpu_peek(i, queued[i])) pix[gap] = queued[i];
+            if (gap < RECENT && !pix[gap] && peek(i, queued[i])) pix[gap] = queued[i];
         }
         if (!pix[0] && bmp && frame_read_bmp(bmp, current)) pix[0] = current;
     }

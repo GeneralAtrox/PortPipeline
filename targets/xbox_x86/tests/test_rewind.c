@@ -11,6 +11,12 @@ static u8 s_delete[SLOTS];
 static void host(const char *path, char *out, u32 cap) { strcpy_s(out, cap, path); }
 #include "xbp_rewind_hdd.h"
 
+/* These three independent allocations use the non-shared WriteWatch fallback. */
+int xbp_ww_since(const u8 *base, size_t bytes, u32 *since, void **list, size_t *count)
+{
+    (void)base; (void)bytes; (void)since; (void)list; (void)count;
+    return -1;
+}
 GfxState g_gfx;
 u8 *xbp_mem, *xbp_vm, *xbp_mmio;
 int xbp_deterministic_clock, xbp_state_test, xbp_state_loading, xbp_state_active;

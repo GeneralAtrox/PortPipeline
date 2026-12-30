@@ -10,6 +10,7 @@
 #include "sat.h"
 #include "sat_sys.h"
 #include "sat_slave_state.h"
+#include "sat_wram.h"
 
 #define PAGES 0x2000u /* 64 KB pages of the 29-bit physical space */
 
@@ -21,7 +22,8 @@ typedef struct {
     u32 count; /* accesses */
 } Region;
 
-static u8 g_wh[SAT_WRAM_SIZE], g_wl[SAT_WRAM_SIZE];
+u8 sat_wram_h[SAT_WRAM_SIZE], sat_wram_l[SAT_WRAM_SIZE];
+u32 sat_wram_gen[2 * SAT_WRAM_PAGES], sat_wram_epoch;
 static Region g_reg[32];
 static u8 g_page[PAGES]; /* region index + 1 per 64 KB page, 0 none */
 static int g_nreg;
@@ -33,8 +35,9 @@ static u8 g_cache_tag[0x1000];  /* address array 0x60000000.. (kept, not modelle
 static u8 g_cache_data[0x1000]; /* data array 0xc0000000.. */
 static volatile LONG g_unhandled_logged;
 
-u8 *sat_ram_h(void) { return g_wh; }
-u8 *sat_ram_l(void) { return g_wl; }
+/* for writing too, so what was worked out from memory before is stale (sat_wram.h) */
+u8 *sat_ram_h(void) { return sat_wram_epoch++, sat_wram_h; }
+u8 *sat_ram_l(void) { return sat_wram_epoch++, sat_wram_l; }
 
 static u32 bswap32(u32 v) { return _byteswap_ulong(v); }
 static u16 bswap16(u16 v) { return _byteswap_ushort(v); }
@@ -42,16 +45,17 @@ static u16 bswap16(u16 v) { return _byteswap_ushort(v); }
 void sat_load(u32 addr, const u8 *data, u32 size)
 {
     u32 p = addr & 0x1fffffffu;
-    u8 *base = p - SAT_WRAM_L_BASE < SAT_WRAM_SIZE ? g_wl + (p - SAT_WRAM_L_BASE) : g_wh + (p & (SAT_WRAM_SIZE - 1u));
+    u8 *base = p - SAT_WRAM_L_BASE < SAT_WRAM_SIZE ? sat_wram_l + (p - SAT_WRAM_L_BASE) : sat_wram_h + (p & (SAT_WRAM_SIZE - 1u));
     if (size > SAT_WRAM_SIZE) size = SAT_WRAM_SIZE;
     memcpy(base, data, size);
+    sat_wram_epoch++;
 }
 
 u32 sat_peek32(u32 addr)
 {
     u32 p = addr & 0x1fffffffu;
-    if (p >> 24 == 6u || p >> 24 == 7u) return bswap32(*(u32 *)(g_wh + (p & (SAT_WRAM_SIZE - 1u))));
-    if (p - SAT_WRAM_L_BASE < SAT_WRAM_SIZE) return bswap32(*(u32 *)(g_wl + (p - SAT_WRAM_L_BASE)));
+    if (p >> 24 == 6u || p >> 24 == 7u) return bswap32(*(u32 *)(sat_wram_h + (p & (SAT_WRAM_SIZE - 1u))));
+    if (p - SAT_WRAM_L_BASE < SAT_WRAM_SIZE) return bswap32(*(u32 *)(sat_wram_l + (p - SAT_WRAM_L_BASE)));
     return 0;
 }
 
@@ -253,9 +257,10 @@ static void bus_write(u32 a, u32 size, u32 value)
 }
 
 u32 sat_rd_ring[8], sat_rd_n; /* the last reads: what a stuck wait was reading */
-static u32 g_reads; /* plain reads: a long run of them is a wait on a flag an interrupt or the other CPU sets */
-u32 sat_mem_reads(void) { return g_reads; }
-u32 *sat_mem_reads_at(void) { return &g_reads; } /* sat_wait.c: a wait loop's skipped passes count their reads */
+u32 sat_rd_mask = 0xffffu;
+u32 sat_g_reads; /* plain reads: a long run of them is a wait on a flag an interrupt or the other CPU sets */
+u32 sat_mem_reads(void) { return sat_g_reads; }
+u32 *sat_mem_reads_at(void) { return &sat_g_reads; } /* sat_wait.c: a wait loop's skipped passes count their reads */
 #define RAMH(a) (((a) >> 24 & 0xdu) == 6u || ((a) >> 24 & 0xdu) == 7u) /* 0x06.. / 0x07.. through bit 29 */
 
 u32 rd32(u32 a)
@@ -263,9 +268,9 @@ u32 rd32(u32 a)
     sat_rd_ring[sat_rd_n++ & 7u] = a;
     u32 q = a & 0xdfffffffu; /* the cache-through bit folded */
     if (a & 0x20000000u) sat_poll_hint(256);
-    else if ((++g_reads & 0xffffu) == 0) sat_busy_poll();
-    if (q - 0x06000000u < 0x02000000u) return bswap32(*(u32 *)(g_wh + (a & (SAT_WRAM_SIZE - 1u))));
-    if (q - SAT_WRAM_L_BASE < SAT_WRAM_SIZE) return bswap32(*(u32 *)(g_wl + (q - SAT_WRAM_L_BASE)));
+    else if ((++sat_g_reads & 0xffffu) == 0) sat_busy_poll();
+    if (q - 0x06000000u < 0x02000000u) return bswap32(*(u32 *)(sat_wram_h + (a & (SAT_WRAM_SIZE - 1u))));
+    if (q - SAT_WRAM_L_BASE < SAT_WRAM_SIZE) return bswap32(*(u32 *)(sat_wram_l + (q - SAT_WRAM_L_BASE)));
     return bus_read(a, 4);
 }
 
@@ -280,9 +285,9 @@ u16 rd16(u32 a)
     sat_rd_ring[sat_rd_n++ & 7u] = a;
     u32 q = a & 0xdfffffffu;
     if (a & 0x20000000u) sat_poll_hint(256);
-    else if ((++g_reads & 0xffffu) == 0) sat_busy_poll();
-    if (q - 0x06000000u < 0x02000000u) return bswap16(*(u16 *)(g_wh + (a & (SAT_WRAM_SIZE - 1u))));
-    if (q - SAT_WRAM_L_BASE < SAT_WRAM_SIZE) return bswap16(*(u16 *)(g_wl + (q - SAT_WRAM_L_BASE)));
+    else if ((++sat_g_reads & 0xffffu) == 0) sat_busy_poll();
+    if (q - 0x06000000u < 0x02000000u) return bswap16(*(u16 *)(sat_wram_h + (a & (SAT_WRAM_SIZE - 1u))));
+    if (q - SAT_WRAM_L_BASE < SAT_WRAM_SIZE) return bswap16(*(u16 *)(sat_wram_l + (q - SAT_WRAM_L_BASE)));
     return (u16)bus_read(a, 2);
 }
 
@@ -295,18 +300,27 @@ u8 rd8(u32 a)
     sat_rd_ring[sat_rd_n++ & 7u] = a;
     u32 q = a & 0xdfffffffu;
     if (a & 0x20000000u) sat_poll_hint(256);
-    else if ((++g_reads & 0xffffu) == 0) sat_busy_poll();
-    if (q - 0x06000000u < 0x02000000u) return g_wh[a & (SAT_WRAM_SIZE - 1u)];
-    if (q - SAT_WRAM_L_BASE < SAT_WRAM_SIZE) return g_wl[q - SAT_WRAM_L_BASE];
+    else if ((++sat_g_reads & 0xffffu) == 0) sat_busy_poll();
+    if (q - 0x06000000u < 0x02000000u) return sat_wram_h[a & (SAT_WRAM_SIZE - 1u)];
+    if (q - SAT_WRAM_L_BASE < SAT_WRAM_SIZE) return sat_wram_l[q - SAT_WRAM_L_BASE];
     return (u8)bus_read(a, 1);
+}
+
+/* where a write goes in its bank, its page's generation moved (both pages, for one that is not aligned) */
+static __forceinline u32 touch(u32 a, u32 size, u32 bank)
+{
+    u32 at = SAT_WRAM_AT(a), last = SAT_WRAM_AT(at + size - 1u) >> SAT_WRAM_PAGE;
+    sat_wram_gen[bank + (at >> SAT_WRAM_PAGE)]++;
+    if (last != at >> SAT_WRAM_PAGE) sat_wram_gen[bank + last]++;
+    return at;
 }
 
 void wr32(u32 a, u32 v)
 {
     sat_wr_n++;
     u32 q = a & 0xdfffffffu;
-    if (q - 0x06000000u < 0x02000000u) *(u32 *)(g_wh + (a & (SAT_WRAM_SIZE - 1u))) = bswap32(v);
-    else if (q - SAT_WRAM_L_BASE < SAT_WRAM_SIZE) *(u32 *)(g_wl + (q - SAT_WRAM_L_BASE)) = bswap32(v);
+    if (q - 0x06000000u < 0x02000000u) *(u32 *)(sat_wram_h + touch(a, 4, 0)) = bswap32(v);
+    else if (q - SAT_WRAM_L_BASE < SAT_WRAM_SIZE) *(u32 *)(sat_wram_l + touch(a, 4, SAT_WRAM_PAGES)) = bswap32(v);
     else bus_write(a, 4, v);
 }
 
@@ -314,8 +328,8 @@ void wr16(u32 a, u16 v)
 {
     sat_wr_n++;
     u32 q = a & 0xdfffffffu;
-    if (q - 0x06000000u < 0x02000000u) *(u16 *)(g_wh + (a & (SAT_WRAM_SIZE - 1u))) = bswap16(v);
-    else if (q - SAT_WRAM_L_BASE < SAT_WRAM_SIZE) *(u16 *)(g_wl + (q - SAT_WRAM_L_BASE)) = bswap16(v);
+    if (q - 0x06000000u < 0x02000000u) *(u16 *)(sat_wram_h + touch(a, 2, 0)) = bswap16(v);
+    else if (q - SAT_WRAM_L_BASE < SAT_WRAM_SIZE) *(u16 *)(sat_wram_l + touch(a, 2, SAT_WRAM_PAGES)) = bswap16(v);
     else bus_write(a, 2, v);
 }
 
@@ -323,8 +337,8 @@ void wr8(u32 a, u8 v)
 {
     sat_wr_n++;
     u32 q = a & 0xdfffffffu;
-    if (q - 0x06000000u < 0x02000000u) g_wh[a & (SAT_WRAM_SIZE - 1u)] = v;
-    else if (q - SAT_WRAM_L_BASE < SAT_WRAM_SIZE) g_wl[q - SAT_WRAM_L_BASE] = v;
+    if (q - 0x06000000u < 0x02000000u) sat_wram_h[touch(a, 1, 0)] = v;
+    else if (q - SAT_WRAM_L_BASE < SAT_WRAM_SIZE) sat_wram_l[touch(a, 1, SAT_WRAM_PAGES)] = v;
     else bus_write(a, 1, v);
 }
 
@@ -353,8 +367,9 @@ void tc_hw_write8(u32 reg, u8 value) { wr8(reg, value); }
 
 void sat_mem_init(void)
 {
-    memset(g_wh, 0, sizeof g_wh);
-    memset(g_wl, 0, sizeof g_wl);
+    memset(sat_wram_h, 0, sizeof sat_wram_h);
+    memset(sat_wram_l, 0, sizeof sat_wram_l);
+    sat_wram_epoch++;
     memset(g_oc, 0, sizeof g_oc);
     (void)g_cache_tag;
     (void)g_cache_data;
@@ -371,7 +386,7 @@ void sat_mem_report(void)
  * files and the read count the wait heuristics run on */
 void sat_mem_state(SatSt *io)
 {
-    sat_st(io, g_ocs, sizeof g_ocs), sat_st(io, &g_divu_vcr, 4), sat_st(io, &g_reads, 4);
+    sat_st(io, g_ocs, sizeof g_ocs), sat_st(io, &g_divu_vcr, 4), sat_st(io, &sat_g_reads, 4);
     sat_st(io, g_cache_tag, sizeof g_cache_tag), sat_st(io, g_cache_data, sizeof g_cache_data);
     for (int i = 0; i < g_nrf; i++) sat_st(io, g_rf[i]->mem, sizeof g_rf[i]->mem);
 }

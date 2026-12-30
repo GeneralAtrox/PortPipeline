@@ -181,9 +181,12 @@ int xbp_disc_open(const char *iso)
     close_media();
     DWORD attr = port_file_attributes(iso);
     if (attr != INVALID_FILE_ATTRIBUTES && (attr & FILE_ATTRIBUTE_DIRECTORY)) {
-        if (index_folder(iso)) return 0;
+        char root[1024];
+        int code = xbp_disc_root(iso, root, sizeof root);
+        if (code) return code;
+        if (index_folder(root)) return 0;
         close_media();
-        return port_media_fail(4, "Cannot index Xbox content directory %s.", iso);
+        return port_media_fail(4, "Cannot index Xbox content directory %s.", root);
     }
     s_f = port_fopen(iso, "rb");
     if (!s_f) return port_media_fail(4, "Cannot open Xbox disc %s.", iso);
@@ -292,7 +295,8 @@ int xbp_disc_find(const char *path, XbpDiscEnt *e)
 {
     XbpDiscEnt cur = s_root;
     char vfs[260];
-    if (!(path = qa_force_vfs(path, vfs, sizeof vfs))) return 0; /* --qa-vfs */
+    path = qa_force_vfs(path, vfs, sizeof vfs); /* --qa-vfs */
+    if (!path) return 0;
     while (*path) {
         u32 len = 0;
         while (*path == '\\' || *path == '/') path++;

@@ -25,7 +25,16 @@ static u32 g_q_at;
 static struct {
     ID3D11Query *dis, *ts[3];
     int state; /* 0 free, 1 open, 2 ended: waiting for its data */
+    u32 row;
 } g_q[SP_RING];
+/* PG_DRAW_SPLIT_FRAMES: a row for each frame, in memory until the report. us[] is NONE until the GPU answers. */
+#define NONE (~0u)
+enum { ROWS = 1 << 18, DRAIN_MS = 2000 };
+typedef struct Row { u32 vblank, us[2], wait_us; } Row;
+static char g_row_path[600];
+static Row *g_row;
+static u32 g_rows;
+static DWORD g_row_thread;
 
 u64 draw_split_now(void)
 {
@@ -41,6 +50,8 @@ int draw_split_on(void)
         DWORD n = GetEnvironmentVariableA("PG_DRAW_SPLIT", v, sizeof v);
         LARGE_INTEGER f;
         g_draw_split = n && !(n == 1 && v[0] == '0');
+        n = GetEnvironmentVariableA("PG_DRAW_SPLIT_FRAMES", g_row_path, sizeof g_row_path);
+        if (n && n < sizeof g_row_path && (g_row = calloc(ROWS, sizeof *g_row)) != NULL) g_draw_split = 1;
         if (g_draw_split && (g_sp_hist = calloc(SP_N, sizeof *g_sp_hist)) == NULL) g_draw_split = 0;
         QueryPerformanceFrequency(&f);
         g_sp_freq = (u64)f.QuadPart;
@@ -58,6 +69,15 @@ static void sp_add_us(int s, u64 us)
 }
 
 static void sp_add(int s, u64 ticks) { sp_add_us(s, ticks * 1000000u / g_sp_freq); }
+
+/* The next frame's row, under the count play_stats.c gives a frame once it is shown. */
+static u32 row_open(void)
+{
+    if (!g_row || g_rows >= ROWS) return NONE;
+    g_row[g_rows] = (Row){port_vblank_count() + 1u, {NONE, NONE}, 0};
+    g_row_thread = GetCurrentThreadId();
+    return g_rows++;
+}
 
 static void q_collect(void)
 {
@@ -78,9 +98,43 @@ static void q_collect(void)
             g_q_disjoint++;
             continue;
         }
-        sp_add_us(SP_GPU, (t[1] - t[0]) * 1000000u / dj.Frequency);
-        sp_add_us(SP_GPU_PRESENT, (t[2] - t[1]) * 1000000u / dj.Frequency);
+        u64 us[2] = {(t[1] - t[0]) * 1000000u / dj.Frequency, (t[2] - t[1]) * 1000000u / dj.Frequency};
+        sp_add_us(SP_GPU, us[0]);
+        sp_add_us(SP_GPU_PRESENT, us[1]);
+        for (int k = 0; k < 2 && g_q[i].row != NONE; k++) g_row[g_q[i].row].us[k] = (u32)us[k];
     }
+}
+
+/* Until query i is back from the GPU, for `ms` at most. A run without a Present has nothing else to hold it back. */
+static void q_wait(u32 i, u64 ms)
+{
+    u64 end = draw_split_now() + g_sp_freq * ms / 1000u;
+    while (g_q[i].state == 2 && draw_split_now() < end) {
+        q_collect();
+        SwitchToThread();
+    }
+}
+
+static void rows_write(void)
+{
+    FILE *f = NULL;
+    if (!g_row) return;
+    if (GetCurrentThreadId() == g_row_thread && g_gfx.ctx) { /* not from a watchdog: the drawing thread may be in Direct3D */
+        gfx_lock();
+        for (u32 i = 0; i < SP_RING; i++) q_wait(i, DRAIN_MS / SP_RING);
+        gfx_unlock();
+    }
+    if (fopen_s(&f, g_row_path, "w") || !f) {
+        port_log("draw split: cannot write PG_DRAW_SPLIT_FRAMES\n");
+        return;
+    }
+    fputs("vblank,gpu_us,gpu_present_us,gpu_wait_us\n", f);
+    for (u32 i = 0; i < g_rows; i++) {
+        const Row *r = &g_row[i];
+        if (r->us[0] == NONE) fprintf(f, "%u,,,%u\n", r->vblank, r->wait_us);
+        else fprintf(f, "%u,%u,%u,%u\n", r->vblank, r->us[0], r->us[1], r->wait_us);
+    }
+    fclose(f);
 }
 
 static void q_end(int k)
@@ -103,6 +157,12 @@ static void q_begin(void)
     if (g_q[g_q_at % SP_RING].state == 1) q_end(1), q_end(2); /* a frame never presented: closed as it stands */
     q_collect();
     i = g_q_at % SP_RING;
+    if (g_row && g_q[i].state == 2) {
+        u64 since = draw_split_now();
+        q_wait(i, DRAIN_MS);
+        if (g_rows) g_row[g_rows - 1u].wait_us = (u32)((draw_split_now() - since) * 1000000u / g_sp_freq);
+    }
+    g_q[i].row = row_open();
     if (g_q[i].state == 2) g_q_dropped++, g_q[i].state = 0; /* not back from the GPU after a whole ring of frames */
     if (!g_q[i].dis) {
         int ok = SUCCEEDED(ID3D11Device_CreateQuery(g_gfx.dev, &d, &g_q[i].dis));
@@ -127,6 +187,7 @@ void pg_native_split_report(void)
 {
     char line[900];
     int n;
+    rows_write();
     if (!g_sp_hist || !g_sp_n[SP_FRAME]) return;
     n = sprintf_s(line, sizeof line, "draw split: %llu frames (p50/p99/worst ms)", g_sp_n[SP_FRAME] + 1u);
     for (int s = 0; s < SP_N; s++)

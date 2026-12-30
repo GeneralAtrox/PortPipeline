@@ -28,7 +28,7 @@
 #define CONTEXTS 8u
 
 static struct {
-    LibCpuContext *ctx;
+    u32 key;        /* folded guest address, zero for an unused slot */
     HostCoro *coro; /* the coroutine holding the context's state; NULL while the context is fresh */
     PortCodeFn fn;  /* a fresh context's entry, as a host function */
     int fresh, logged;
@@ -37,14 +37,17 @@ static struct {
 /* The context's slot; a new one when make (CONTEXTS if the table is full or ctx is unknown). */
 static u32 slot_of(LibCpuContext *ctx, int make)
 {
+    /* P0, P1 and P2 can name the same context. Keep the caller's view for register accesses. */
+    u32 key = guest_fold((u32)(uintptr_t)ctx);
     u32 free_slot = CONTEXTS;
+    if (!key) return CONTEXTS;
     for (u32 i = 0; i < CONTEXTS; i++) {
-        if (g_ctx[i].ctx == ctx) return i;
-        if (!g_ctx[i].ctx && free_slot == CONTEXTS) free_slot = i;
+        if (g_ctx[i].key == key) return i;
+        if (!g_ctx[i].key && free_slot == CONTEXTS) free_slot = i;
     }
     if (!make) return CONTEXTS;
     if (free_slot == CONTEXTS) port_exit("Lib_SwapContext: more contexts than the port keeps", 1);
-    g_ctx[free_slot].ctx = ctx;
+    g_ctx[free_slot].key = key;
     return free_slot;
 }
 
@@ -56,6 +59,7 @@ static void ctx_main(void *arg)
 
 void Lib_InitContext(LibCpuContext *ctx, SdkProc entry, void *stackTop)
 {
+    if (!ctx) port_exit("Lib_InitContext: null context", 1);
     u32 s = slot_of(ctx, 1);
     memset(ctx, 0, CTX_BYTES);
     ctx->r0 = CTX_TAG;
@@ -80,6 +84,7 @@ void Lib_SwapContext(LibCpuContext *load, LibCpuContext *save)
         port_log("Lib_SwapContext: context %08x was never made or saved\n", (u32)(uintptr_t)load);
         port_exit("Lib_SwapContext: a context with nothing to resume", 1);
     }
+    if (!save) port_exit("Lib_SwapContext: null save context", 1);
     save->sr = sh4_stc_sr();
     if (g_ctx[l].fresh && !g_ctx[l].fn) {
         if (!g_ctx[l].logged)

@@ -20,7 +20,7 @@
  * Replays: every answer comes from the frame's host_pads_read through port_pad_player, whose pads and connected bits
  * are the recording's in a replay (session_other.c records players 2..8), never from the devices plugged in now. So a
  * claim made at the same point of play gives a replay the recorded run's seats, and nothing is added to the recording.
- * Call both on the game's tick, after its pad read; never inside an in-between frame. */
+ * Call both on the game's tick, after its pad read. */
 #include "base.h"
 #include "game_log.h"
 

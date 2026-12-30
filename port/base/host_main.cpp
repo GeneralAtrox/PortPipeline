@@ -4,7 +4,7 @@
 // The kit parses it in order and a later option wins, so the command line overrides the settings, which override the
 // defaults. A scripted run (--fixed-clock other than 0, or --headless) reads no settings and gets no defaults, so
 // its result depends on its command line alone; --settings none leaves out the saved settings of a play run. A play
-// run's defaults: in-between frames (--present auto: the game's own tick, drawn at the display's rate when the frame cap allows more),
+// run's defaults include native tick presentation,
 // a frame-rate cap of 144 (--fps 144; the menu's None, saved as fps 0, is uncapped) and above-normal process priority.
 //
 // The launcher contract (Lodoss's, port/README.md) is handled here, before the kit starts:
@@ -23,6 +23,7 @@
 #include <vector>
 #include <windows.h>
 #include "host.h"
+#include "rate_options.h"
 #include "region_guard.h"
 #include "host_internal.hpp"
 #include "path_utf8.h"
@@ -54,26 +55,41 @@ bool has_flag(int argc, char **argv, const char *name)
     return false;
 }
 
-// --setup-only or --verify-assets: the exit code (runtime/install.c), logged to the data folder's logs\setup.log.
+bool setup_requested(int argc, char **argv)
+{
+#ifdef PORT_SETUP_OWNS_WORK
+    if (has_flag(argc, argv, "--setup")) return true;
+#endif
+    return has_flag(argc, argv, "--setup-only");
+}
+
+// --setup-only or --verify-assets: the exit code from runtime/install.c.
 int install(int argc, char **argv, const char *data)
 {
-    bool setup = has_flag(argc, argv, "--setup-only");
+    bool setup = setup_requested(argc, argv);
     const char *disc = option(argc, argv, "--disc"), *assets = option(argc, argv, "--assets");
     if (setup && !data) {
         std::fprintf(stderr, "error: --setup-only needs --data-directory\n");
         return 1;
     }
+    host_set_args(argc, argv);
+#ifndef PORT_SETUP_OWNS_WORK
     if (data) {
         host::prepare_data_dir();
         port_log_open((host::logs_dir() / "setup.log").string().c_str());
     }
+#endif
     port_log("%s\n", port_console.version);
     if (setup) {
         if (!disc) {
             std::fprintf(stderr, "error: --setup-only needs --disc\n");
             return 4;
         }
+#ifdef PORT_SETUP_OWNS_WORK
+        return port_setup(disc, data); // validate before creating any directories or logs
+#else
         return port_setup(disc, std::filesystem::absolute(data).string().c_str());
+#endif
     }
     if (!assets) {
         std::fprintf(stderr, "error: --verify-assets needs --assets\n");
@@ -87,6 +103,10 @@ int install(int argc, char **argv, const char *data)
 static bool headless, no_window;
 extern "C" int host_headless(void) { return headless; }
 extern "C" int host_audio_silent(void) { return headless || no_window; }
+
+#ifdef PORT_SETUP_OWNS_WORK
+extern "C" int port_content_paths(const char *assets, const char *data);
+#endif
 
 int main(int, char **)
 {
@@ -118,8 +138,14 @@ int main(int, char **)
         std::printf("%s\n", port_console.version);
         return 0;
     }
+    bool installing = setup_requested(argc, argv) || has_flag(argc, argv, "--verify-assets");
+#ifdef PORT_SETUP_OWNS_WORK
+    // A sealed installer must validate the destination before host logs or saves can touch it.
+    if (installing) return install(argc, argv, data);
+    if (!has_flag(argc, argv, "--stopped-screen") &&
+        !port_content_paths(assets, data ? data : host_data_folder())) return 2;
+#endif
     if (has_flag(argc, argv, "--stopped-screen")) return host::stopped_screen_main(); // host_stopped.cpp started it
-    bool installing = has_flag(argc, argv, "--setup-only") || has_flag(argc, argv, "--verify-assets");
     bool scripted = (fixed && std::strcmp(fixed, "0") != 0) || headless || installing;
     // --no-window is a play run (settings, defaults, game log, log rotation) that opens nothing: not scripted
     std::vector<std::string> args{argc > 0 ? argv[0] : "port.exe"};
@@ -132,7 +158,7 @@ int main(int, char **)
         if (!scripted) host::rotate_logs();
         args.insert(args.end(), {"--log", (host::logs_dir() / "port.log").string()});
     }
-    if ((assets || data) && !scripted) args.insert(args.end(), {"--seconds", "0"}); // a launcher's or Start Game.bat play run: no watchdog
+    if (!scripted) args.insert(args.end(), {"--seconds", "0"}); // a play run has no watchdog, whatever its launcher passes
     if (data) args.insert(args.end(), {"--save-dir", (host::data_dir() / "saves").string(), "--dump-dir",
                                        (host::data_dir() / "dumps").string()});
     if (!scripted) {
@@ -174,6 +200,14 @@ int main(int, char **)
         args.insert(args.end(), {"--disc", image});
     }
     for (int i = 1; i < argc; i++) args.emplace_back(argv[i]);
+    const unsigned *sim = port_console.sim_rates ? port_console.sim_rates() : nullptr;
+    if (const char *bad = host::rate_options(args, port_rates, sim)) {
+        static const unsigned shared[] = {30, 50, 60, 120, 144, 0};
+        std::fprintf(stderr, "error: %s requires %s\n", bad,
+                     !std::strcmp(bad, "--present") ? "tick, auto or off" :
+                     host::rate_list(sim && !std::strcmp(bad, "--sim-hz") ? sim : shared).c_str());
+        return 1;
+    }
     std::vector<char *> list;
     for (std::string &a : args) list.push_back(a.data());
     list.push_back(nullptr);

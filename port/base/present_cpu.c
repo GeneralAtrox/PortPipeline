@@ -13,6 +13,7 @@
 #include "present_overlay.h"
 #include "present.h"
 #include "host.h"
+#include "rate_options.h"
 #include "play_stats.h"
 #pragma warning(push)
 #pragma warning(disable : 4201)
@@ -27,7 +28,6 @@ static const char k_hlsl[] =
     /* a dot marked in its top byte (1 + half a grey) is mixed half and half with that grey: a menu panel (cpu_present_panel) */
     "float4 ps_panel(V i) : SV_Target { float4 c = t.Sample(s, i.uv); float d = (c.a * 255.0 - 1.0) * 2.0 / 255.0;\n"
     "    return float4(c.a > 0.0 ? (c.rgb + d) * 0.5 : c.rgb, 1); }\n";
-
 static ID3D11VertexShader *g_vs;
 static ID3D11PixelShader *g_ps, *g_ps_panel;
 static volatile LONG g_panel; /* cpu_present_panel: marked dots are a menu panel */
@@ -38,17 +38,19 @@ static u32 g_tex_w, g_tex_h, g_shown_w, g_shown_h, g_shown_sw, g_post_sw; /* sw:
 enum { OVER = 2048 }; /* pictures over a frame (cpu_present_overlay): the next post's, and the shown frame's */
 static PresentOverlay g_over_next[OVER], g_over_copy[OVER], *g_over_shown; /* copy: the showing thread's own */
 static unsigned g_over_n, g_over_shown_n;
-
 static int g_thread_mode = -1, g_check; /* --present-thread: 1 on, 0 off, -1 auto; --present-check on */
 static volatile LONG g_fps = -1;         /* --fps, the menu's cap: shown frames a second, 0 none, -1 not chosen (144) */
 
 int cpu_present_option(const char *arg, const char *value)
 {
+    int used = port_rate_option(&port_rates, arg, value);
+    if (used > 0 && !strcmp(arg, "--present-hz")) cpu_present_set_fps(port_rates.present_hz);
+    if (used) return used;
     if (!value) return gfx_option(arg, value);
     if (!strcmp(arg, "--fps")) g_fps = atoi(value);
     else if (!strcmp(arg, "--present-thread")) g_thread_mode = !strcmp(value, "on") ? 1 : !strcmp(value, "off") ? 0 : -1;
     else if (!strcmp(arg, "--present-check")) g_check = !strcmp(value, "on");
-    else if (strcmp(arg, "--present") && strcmp(arg, "--interp-frames")) return gfx_option(arg, value);
+    else if (strcmp(arg, "--present")) return gfx_option(arg, value);
     return 2;
 }
 
@@ -201,7 +203,6 @@ static int g_up, g_newest = -1, g_taken = -1; /* the slot posted last; the one t
 static u32 g_posted;
 static HANDLE g_wake, g_timer;              /* the first frame; the showing thread's own nap (base/pace.c's is the game's) */
 static u32 g_ck_shown, g_ck_new, g_ck_torn, g_ck_stale, g_ck_back, g_ck_vb, g_ck_cap, *g_ck_px;
-
 static u32 hash_px(const u32 *p, u32 n)
 {
     u32 h = 2166136261u;
@@ -238,7 +239,6 @@ static void nap_until(u64 due)
     }
     while (now_us() < due) SwitchToThread(); /* not the tick: the thread that shows frames waits for its time */
 }
-
 static void cpu_shown(void) { g_ck_shown++; play_stats_shown(); }
 static DWORD WINAPI show_thread(void *arg)
 {
@@ -318,7 +318,7 @@ int cpu_present_thread_start(int play_run)
     }
     SetThreadPriority(t, THREAD_PRIORITY_ABOVE_NORMAL);
     CloseHandle(t);
-    g_up = 1, gfx_present_nowait(gfx_present_nowait_wanted() ? 2 : 0); /* its Present never waits holding gfx_lock, vsync or not */
+    g_gfx.paced = g_up = 1, gfx_present_nowait(gfx_present_nowait_wanted() ? 2 : 0); /* its Present never waits holding gfx_lock, vsync or not */
     port_log("video: frames shown by a thread of their own, at most %u a second (0: as many as the display takes; --present-thread)\n",
              cpu_present_fps());
     return 1;
@@ -362,6 +362,7 @@ void cpu_present_post_gpu(void *texture, unsigned tw, unsigned th, unsigned w, u
 {
     int s = 0, ok;
     frame_diag_gpu();
+    if (frame_display) frame_display->submit(texture);
     if (!g_vs || !g_gfx.frame_rtv) return;
     if (!g_up) {
         g_over_shown = g_over_next, g_over_shown_n = g_over_n, g_over_n = 0;
@@ -384,14 +385,12 @@ void cpu_present_post_gpu(void *texture, unsigned tw, unsigned th, unsigned w, u
     SetEvent(g_wake);
     gfx_pump();
 }
-
 void cpu_present_report(void)
 {
     if (g_check && g_up)
         port_log("present check: %u shown, %u of them new frames (%u posted), %u torn, %u not the newest, %u older than one shown before\n",
                  g_ck_shown, g_ck_new, g_posted, g_ck_torn, g_ck_stale, g_ck_back);
 }
-
 void cpu_present_view(PortView *v)
 {
     v->headless = g_gfx.headless, v->warp = g_gfx.warp;

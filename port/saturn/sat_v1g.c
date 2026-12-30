@@ -7,8 +7,9 @@
  * mapped to target dots (a corner below the quad's centre to the first dot of its Saturn dot, above it to the last), so a
  * sprite covers the target dots of the Saturn dots it covers and the same walk runs on finer lines. Lines and polylines
  * stay one Saturn dot thick. Shadow and half-transparent read a copy of their box; the others are drawn in runs.
- *  Back to the CPU's VDP1: for the run when the game reads or writes a VDP1 framebuffer (sat_vdp.c; logged), for a
- *  list when the live screen is high resolution or VDP1 is in an 8-bit or rotation mode.
+ *  Back to the CPU's VDP1: for the frame when the game writes its VDP1 framebuffer, for the run when it reads one drawn at
+ *  another scale (sat_v1g_cpu.h; logged), for a list when the live screen is high resolution or VDP1 is in an 8-bit or
+ *  rotation mode.
  *  game.json vdp1 "gpu": a play run with no --vdp1 draws on the GPU while High Resolution (sat_display.c) is on, at its size.
  *
  * Nearest existing: sat_vdp1.c (the software VDP1: the same commands drawn on the CPU at the Saturn's resolution);
@@ -30,13 +31,12 @@ int sat_v1g_listing, sat_v1g_replay;
 SatGpuMap sat_gpu_map;
 static int g_want, g_choice = -1, g_fine = 1, g_plant, g_fail, g_ready, g_check; /* --vdp1 check: both drawn, compared, the CPU's shown */
 static int g_given, g_auto; /* --vdp1 given; on by game.json vdp1 "gpu" (sat_v1g_play_start) */
-static u32 g_lists, g_fail_vb, g_bad;
+static u32 g_lists, g_bad;
 u32 sat_v1g_cmds, sat_v1g_big;
 static SatV1gRec *g_rec;
 static int g_nrec, g_cur;
-static struct { ID3D11Texture2D *tex; ID3D11RenderTargetView *rtv; ID3D11ShaderResourceView *srv; int valid, stale, ahead; u32 vb; } g_rt[3]; /* [2]: a save; stale/ahead: the CPU/GPU drew last */
+static struct { ID3D11Texture2D *tex; ID3D11RenderTargetView *rtv; ID3D11ShaderResourceView *srv; int valid, stale, ahead, cpu, sampled; u32 vb; } g_rt[2]; /* stale/ahead: the CPU/GPU drew last; cpu, sampled: sat_v1g_cpu.h */
 static ID3D11Texture2D *g_stage;
-static int g_saved_valid;
 static ID3D11Texture2D *g_copy;
 static ID3D11ShaderResourceView *g_copy_srv, *g_vram_srv, *g_rec_srv;
 static ID3D11Buffer *g_vram, *g_recb, *g_kb;
@@ -77,38 +77,7 @@ void sat_v1g_scale_set(int choice) { g_choice = choice; } /* the next list's tar
 int sat_v1g_mesh_fine(void) { return g_fine; }
 int sat_v1g_plant(void) { return g_plant; }
 
-/* target i into the CPU's framebuffer when the GPU drew lists the CPU did not (ahead), at a 1:1 map (no wide view): before the
- * targets are made again, a list goes to the CPU or the game touches its framebuffer. Other scales: left as is. Under gfx_lock. */
-static void sync_cpu(int i)
-{
-    const SatGpuMap *m = &sat_gpu_map;
-    D3D11_TEXTURE2D_DESC t;
-    D3D11_MAPPED_SUBRESOURCE s;
-    ID3D11Texture2D *st = NULL;
-    if (!g_rt[i].ahead || !g_rt[i].tex || m->ox || m->nx != m->dx || m->ny != m->dy) return;
-    g_rt[i].ahead = 0;
-    ID3D11Texture2D_GetDesc(g_rt[i].tex, &t);
-    t.BindFlags = 0, t.Usage = D3D11_USAGE_STAGING, t.CPUAccessFlags = D3D11_CPU_ACCESS_READ;
-    if (FAILED(ID3D11Device_CreateTexture2D(g_gfx.dev, &t, NULL, &st))) return;
-    ID3D11DeviceContext_CopyResource(g_gfx.ctx, (ID3D11Resource *)st, (ID3D11Resource *)g_rt[i].tex);
-    if (SUCCEEDED(ID3D11DeviceContext_Map(g_gfx.ctx, (ID3D11Resource *)st, 0, D3D11_MAP_READ, 0, &s))) {
-        for (u32 y = 0; y < m->vh && y < 256u; y++)
-            for (u32 x = 0; x < m->vw && x < 512u; x++) {
-                u16 c = ((const u16 *)((const u8 *)s.pData + y * s.RowPitch))[x];
-                sat_v1_fb[i][(y * 512u + x) * 2u] = (u8)(c >> 8), sat_v1_fb[i][(y * 512u + x) * 2u + 1u] = (u8)c;
-            }
-        ID3D11DeviceContext_Unmap(g_gfx.ctx, (ID3D11Resource *)st, 0);
-    }
-    ID3D11Texture2D_Release(st);
-}
-
-void sat_v1g_fb_touched(int write)
-{
-    if (!g_want || g_fail || !g_lists) return;
-    g_fail = 1, g_fail_vb = sat_vblank_count();
-    gfx_lock(), sync_cpu(0), sync_cpu(1), gfx_unlock(); /* the game sees the GPU's dots (1:1) */
-    port_log("vdp1: the game %s its framebuffer: drawn on the CPU from vertical blank %u\n", write ? "writes" : "reads", g_fail_vb);
-}
+#include "sat_v1g_cpu.h"
 
 static int make(void)
 {
@@ -120,7 +89,7 @@ static int make(void)
     if (sat_gpu_pending()) return 0; /* the shaders are still compiling: this list on the CPU */
     g_ready = -1;
     g_rec = (SatV1gRec *)malloc(sizeof(SatV1gRec) * MAXREC);
-    if (!d || !g_rec || !(g_vs = sat_gpu_vs("vs_v1")) || !(g_ps = sat_gpu_ps("ps_v1")) || !(g_vsf = sat_gpu_vs("vs_fill")) || !(g_psf = sat_gpu_ps("ps_fill"))) return 0;
+    if (!d || !g_rec || (g_vs = sat_gpu_vs("vs_v1")) == NULL || (g_ps = sat_gpu_ps("ps_v1")) == NULL || (g_vsf = sat_gpu_vs("vs_fill")) == NULL || (g_psf = sat_gpu_ps("ps_fill")) == NULL) return 0;
     memset(&b, 0, sizeof b), memset(&v, 0, sizeof v);
     b.ByteWidth = sizeof sat_v1_vram, b.Usage = D3D11_USAGE_DEFAULT, b.BindFlags = D3D11_BIND_SHADER_RESOURCE, b.MiscFlags = D3D11_RESOURCE_MISC_BUFFER_ALLOW_RAW_VIEWS;
     if (FAILED(ID3D11Device_CreateBuffer(d, &b, NULL, &g_vram))) return 0;
@@ -146,11 +115,13 @@ static int make(void)
 
 static void drop(void)
 {
-    for (int i = 0; i < 3; i++) {
+    for (int i = 0; i < 2; i++) {
         if (g_rt[i].srv) ID3D11ShaderResourceView_Release(g_rt[i].srv);
         if (g_rt[i].rtv) ID3D11RenderTargetView_Release(g_rt[i].rtv);
         if (g_rt[i].tex) ID3D11Texture2D_Release(g_rt[i].tex);
+        int cpu = g_rt[i].cpu, sampled = g_rt[i].sampled; /* the CPU's copy stays */
         memset(&g_rt[i], 0, sizeof g_rt[i]);
+        g_rt[i].cpu = cpu, g_rt[i].sampled = sampled;
     }
     if (g_stage) ID3D11Texture2D_Release(g_stage);
     if (g_copy_srv) ID3D11ShaderResourceView_Release(g_copy_srv);
@@ -184,7 +155,7 @@ static int targets(u32 sw, u32 h, int ox)
     memset(&t, 0, sizeof t);
     t.Width = m.vw, t.Height = m.vh, t.MipLevels = t.ArraySize = 1, t.Format = DXGI_FORMAT_R16_UINT, t.SampleDesc.Count = 1, t.Usage = D3D11_USAGE_DEFAULT;
     t.BindFlags = D3D11_BIND_RENDER_TARGET | D3D11_BIND_SHADER_RESOURCE;
-    for (int i = 0; i < 3; i++) {
+    for (int i = 0; i < 2; i++) {
         static const FLOAT zero[4] = {0, 0, 0, 0};
         if (FAILED(ID3D11Device_CreateTexture2D(g_gfx.dev, &t, NULL, &g_rt[i].tex)) ||
             FAILED(ID3D11Device_CreateRenderTargetView(g_gfx.dev, (ID3D11Resource *)g_rt[i].tex, NULL, &g_rt[i].rtv)) ||
@@ -242,8 +213,8 @@ static void unbind(void)
 
 static int imin(int a, int b) { return a < b ? a : b; }
 
-/* Upload the guest framebuffer and leave the widened columns clear. */
-static void upload(int i, const u8 *fb)
+/* the CPU's framebuffer into target i; the widened columns are the twin's (wfb), clear without one */
+static void upload(int i, const u8 *fb, const u8 *wfb)
 {
     const SatGpuMap *m = &sat_gpu_map;
     u16 *px = (u16 *)malloc((size_t)m->vw * m->vh * 2u);
@@ -252,7 +223,9 @@ static void upload(int i, const u8 *fb)
     else for (u32 y = 0; y < m->vh; y++)
         for (u32 x = 0, sy = (u32)((int)y * m->dy / m->ny); x < m->vw; x++) {
             int sx = (int)x * m->dx / m->nx - m->ox;
-            px[y * m->vw + x] = sy < 256u && sx >= 0 && sx < 512 ? (u16)(fb[(sy * 512u + (u32)sx) * 2u] << 8 | fb[(sy * 512u + (u32)sx) * 2u + 1u]) : 0;
+            const u8 *dot = sy >= 256u ? NULL : wfb ? sx + m->ox < 1024 ? wfb + (sy * 1024u + (u32)(sx + m->ox)) * 2u : NULL
+                          : sx >= 0 && sx < 512 ? fb + (sy * 512u + (u32)sx) * 2u : NULL;
+            px[y * m->vw + x] = dot ? (u16)(dot[0] << 8 | dot[1]) : 0;
         }
     ID3D11DeviceContext_UpdateSubresource(g_gfx.ctx, (ID3D11Resource *)g_rt[i].tex, 0, NULL, px, m->vw * 2u, 0);
     free(px);
@@ -314,12 +287,12 @@ int sat_v1g_draw(u8 *fb, u8 *wfb)
 {
     u32 sw, h;
     int i = fb == sat_v1_fb[0] ? 0 : 1, ok;
-    if (!sat_v1g_on()) return g_rt[i].stale = 1, 0;
-    if (sat_v2g_declines()) return gfx_lock(), sync_cpu(i), gfx_unlock(), g_rt[i].valid = 0, g_rt[i].stale = 1, 0; /* a feature the GPU's picture cannot carry yet (sat_v2g.c) */
+    if (!sat_v1g_on()) return g_rt[i].ahead = 0, g_rt[i].stale = 1, 0; /* the CPU's copy is the newer from here */
+    if (cpu_has(i) || sat_v2g_declines()) return to_cpu(i); /* the game's own dots; a feature the GPU's picture cannot carry yet (sat_v2g.c) */
     gfx_lock();
     ok = make() && frame_ok(&sw, &h) && targets(sw, h, wfb ? sat_wide_ox : 0);
     if (ok) {
-        if (g_rt[i].stale) upload(i, fb);
+        if (g_rt[i].stale) upload(i, fb, wfb);
         ID3D11DeviceContext_UpdateSubresource(g_gfx.ctx, (ID3D11Resource *)g_vram, 0, NULL, sat_v1_vram, 0, 0);
         g_nrec = 0, g_cur = i;
         sat_v1g_listing = 1;
@@ -339,6 +312,7 @@ void sat_v1g_erase(const u8 *fb, u32 data, u32 x0, u32 y0, u32 x1, u32 y1)
 {
     int i = fb == sat_v1_fb[0] ? 0 : fb == sat_v1_fb[1] ? 1 : -1, b[4];
     u32 ox = (u32)sat_gpu_map.ox, a = ox && !x0 ? 0 : x0 + ox, e = x1 + ox;
+    if (i >= 0) g_rt[i].cpu = g_rt[i].sampled = 0; /* a new frame in it */
     if (i < 0 || !sat_v1g_on() || !g_rt[i].tex) return;
     if (ox && x1 >= sat_wide_sw && e < sat_wide_sw + 2u * ox) e = sat_wide_sw + 2u * ox;
     if (!ox && e > 512u) e = 512u;
@@ -392,6 +366,6 @@ void sat_v1g_report(void)
     if (g_want) sat_v2g_report();
     if (g_want && g_check) port_log("vdp1 check: %u lists differ from the CPU's\n", g_bad);
     if (g_want)
-        port_log("vdp1 gpu: %u lists, %u commands drawn on the GPU, %u too large for its walk%s\n", g_lists, sat_v1g_cmds, sat_v1g_big,
-                 g_fail ? " (then the CPU's: the game touched its framebuffer)" : g_ready < 0 ? " (no device or shaders: the CPU's)" : "");
+        port_log("vdp1 gpu: %u lists, %u commands drawn on the GPU, %u too large for its walk, %u framebuffer touches%s\n", g_lists, sat_v1g_cmds, sat_v1g_big, g_touches,
+                 g_fail ? " (then the CPU's: the game read its framebuffer at another scale)" : g_ready < 0 ? " (no device or shaders: the CPU's)" : "");
 }

@@ -151,17 +151,14 @@ receiving a remote state.
 completion query on each guest tick. PNG writes and pacing are outside the
 interval. The report counts missing or duplicate draws and ticks over
 1/60 second. A headless result measures rendering capacity only.
-`--present tick` and `--present off` disable midpoint rendering.
-`--present interp` matches perspective vertices by address across tasks
-and shares each resulting position across triangle boundaries. Rectangles
-and orthographic geometry use the current guest coordinates. The GPU and
+The GPU and
 scalar reference apply three-point filtering to perspective tiles when
 the guest selects bilerp. The guest-visible monitor pass keeps point sampling.
 
 `--capture` saves the first graphics task starting at or after the requested
-VI. A task replay gives the original endpoint, which may follow the
-interpolated image by one VI. The GBI1 file now appends the 32-bit VI
+VI. A task replay gives the original frame. The GBI1 file appends the 32-bit VI
 control register after RDRAM. Older captures retain their raw RDP output.
+
 When the guest enables gamma correction, the display applies the VI curve
 once after blending and resolving, without random dithering. This leaves
 guest framebuffer reads unchanged.
@@ -219,9 +216,3 @@ Live US SM64 playback primes 150 ms of stereo PCM and uses the host queue
 controller to replenish the reserve between transitions. The guest can
 skip five AI submissions during a level change. WAV output contains only
 submitted PCM. Headless WAV runs do not measure the device queue.
-
-## Interpolation test
-
-The standalone `tests/test_midpoint.c` builds with the include paths from
-`build.rsp` under MSVC x64 /std:c11 /W4 /WX /fp:strict. It checks shifted
-draw order, shared corners with distinct UVs and ambiguous mesh instances.

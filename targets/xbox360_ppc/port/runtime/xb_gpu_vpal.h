@@ -90,7 +90,7 @@ static HostShader *vpal_host(const XbShader *orig)
 {
     const XbVpalInfo *f = s_vpd.info;
     HostShader *h;
-    if (!s_vp_host && !(s_vp_host = (HostShader *)calloc(xb_vpal_count, sizeof *s_vp_host))) xb_stop("d3d_host", "no memory for the palette shaders", xb_vpal_count);
+    if (!s_vp_host && (s_vp_host = (HostShader *)calloc(xb_vpal_count, sizeof *s_vp_host)) == 0) xb_stop("d3d_host", "no memory for the palette shaders", xb_vpal_count);
     h = &s_vp_host[f - xb_vpal_table];
     if (h->vs) return h;
     u64 began = hitch_begin();
@@ -151,7 +151,7 @@ static const unsigned char *vpal_memo_keep(u32 addr, u32 sz, u32 vpr, u32 lim, u
     if (span > s_vpm[at].cap) {
         free(s_vpm[at].copy);
         s_vpm[at].cap = span < 4096u ? 4096u : span;
-        if (!(s_vpm[at].copy = (unsigned char *)malloc(s_vpm[at].cap))) { s_vpm[at].cap = 0; return tc_base + addr; }
+        if ((s_vpm[at].copy = (unsigned char *)malloc(s_vpm[at].cap)) == 0) { s_vpm[at].cap = 0; return tc_base + addr; }
     }
     if (span) memcpy(s_vpm[at].copy, tc_base + addr, span);
     s_vpm[at].addr = addr, s_vpm[at].sz = sz, s_vpm[at].vpr = vpr, s_vpm[at].lim = lim, s_vpm[at].vec = vec, s_vpm[at].span = span;

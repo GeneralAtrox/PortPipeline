@@ -25,6 +25,16 @@ static int identify_part(RwState *s, u8 sha[32])
     return ok;
 }
 
+/* A draw that only other seats see goes before its target and textures are looked at. What those steps skip is counted
+ * for the log alone, and is the one part of the device that a camera per seat may change. */
+static void identify_device(RwState *s)
+{
+    u32 rt = g_xd.skipped_rt, fmt = g_xd.skipped_fmt;
+    if (xbp_local.seat_view) g_xd.skipped_rt = g_xd.skipped_fmt = 0;
+    rw_device(s);
+    g_xd.skipped_rt = rt, g_xd.skipped_fmt = fmt;
+}
+
 static int identify_machine(XboxCheckpoint *c)
 {
     RwState store = {0}, *s = &store;
@@ -41,7 +51,7 @@ static int identify_machine(XboxCheckpoint *c)
     int ok = identify_part(s, c->cpu);
     rw_memory(s); rw_sync(s); rw_kernel(s); rw_apc(s); rw_disc(s); rw_io(s); rw_hle(s);
     ok &= identify_part(s, c->kernel);
-    rw_device(s); rw_res(s); rw_state(s); rw_push(s); rw_vertices(s);
+    identify_device(s); rw_res(s); rw_state(s); rw_push(s); rw_vertices(s);
     rw_overlay(s); rw_draw(s); rw_shaders(s);
     for (u32 i = 0; i < g_xbp_nvsh; ++i)
         if (g_xbp_vsh[i]) RW(*g_xbp_vsh[i]);
@@ -104,7 +114,7 @@ static int unpack_state(void *ctx, const u8 *data, u32 bytes)
         CloseDecompressor(codec);
     }
     if (ok) {
-        memcpy(xbp_mem, image, XBP_RAM_SIZE);
+        xbp_dirty(xbp_mem, 2u * XBP_RAM_SIZE); memcpy(xbp_mem, image, XBP_RAM_SIZE);
         memcpy(xbp_vm, image + XBP_RAM_SIZE, XBP_RAM_SIZE);
         memcpy(xbp_mmio, image + 2 * XBP_RAM_SIZE, RW_MMIO_SIZE);
         rw_texture_clear();

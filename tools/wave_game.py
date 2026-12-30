@@ -557,6 +557,7 @@ class Run:
             rc = self.one(PY + ["tools/translate_backlog.py", "--project", self.ws, "--only",
                                 f"@{self.listfile('translate', todo)}", "--jobs", self.jobs(), "--record", "--rows",
                                 self.ws / "state" / TRANSLATE_ROWS], TRANSLATE_S, follow=self.ws / "state" / TRANSLATE_ROWS)
+            self.tx_log = getattr(ENDED, "log", None)  # as feed.log: said when it ends non-zero
             if rc != "guard" or not per:
                 return rc
             got = recorded(self.ws, {}, fn_s)  # the rows written before the kill are kept
@@ -574,7 +575,7 @@ class Run:
         rc = tx.result()
         self.log(f"translate: rc {rc}, {tx.upto} of {tx.of} function(s)")
         if rc != 0:
-            raise SystemExit(f"translate_backlog.py ended rc {rc}: see {self.log_file}")
+            raise SystemExit(f"translate_backlog.py ended rc {rc}{prepare_halt.said(self.tx_log)}: see {self.log_file}")
         self.st.setdefault("translated", []).extend(tx.chunk)
         if tx.per:
             self.st["prepare_failed"] = self.st.get("prepare_failed", 0) + tx.failed
@@ -669,6 +670,7 @@ class Run:
         wave_ctl.started(wave().STOP_FILE)  # a STOP there now was for the waves before this start: ignored, kept
         if getattr(self.o, "retry_late", False):  # the translate step runs again: its late and NOVECTORS passes
             self.st["steps"].pop("translate", None)
+        __import__("tool_fault").reopen(self)  # rows the tools failed on, not the functions: judged again
         tx_retry.reopen(self)
         self.log(f"toolchain caches before any stamp is held: {self.ask('toolchain')}")  # prepare_halt.warm
         for name, fn in (("scope", self.scope), ("prepare", self.prepare_step), ("translate", __import__("tx_share").scoped(self, self.translate)),

@@ -126,6 +126,7 @@ int xbp_gpu_front(u32 surface)
         float sx = (float)s_width / r[2], sy = (float)s_height / r[3];
         D3D11_VIEWPORT vp = {-sx * r[0], -sy * r[1], sx * g_gfx.frame_w, sy * g_gfx.frame_h, 0, 1};
         blit_view(dst->rtv, view, vp, s_bvs, s_bps, NULL);
+        if (dst == &s_back) s_scanout.valid = 0;
         dst->dirty = 1;
         ID3D11ShaderResourceView_Release(view);
         gfx_unlock();
@@ -139,6 +140,7 @@ static ID3D11RenderTargetView *render_target(void)
 {
     ColorSurface *c = target_color(g_xd.rt, 1);
     if (!c) return NULL;
+    if (c == &s_back) s_scanout.valid = 0;
     c->dirty = 1;
     return c->rtv;
 }
@@ -177,7 +179,7 @@ static CopyRegion copy_region(u32 rect, u32 point, const XbpTexInfo *from)
 }
 
 /* Copy between rendered colour surfaces, including a back-buffer copy used as a texture. */
-int xbp_gpu_copy_rects(u32 source, u32 rects, u32 count, u32 dest, u32 points)
+static int copy_rects(u32 source, u32 rects, u32 count, u32 dest, u32 points)
 {
     ID3D11Resource *src, *dst;
     ID3D11ShaderResourceView *none[4] = {NULL};
@@ -233,6 +235,15 @@ int xbp_gpu_copy_rects(u32 source, u32 rects, u32 count, u32 dest, u32 points)
     return good;
 }
 
+int xbp_gpu_copy_rects(u32 source, u32 rects, u32 count, u32 dest, u32 points)
+{
+    XBP_DRAW_TIME(1);
+    if (dest == g_xd.backbuffer) s_scanout.valid = 0;
+    int ok = copy_rects(source, rects, count, dest, points);
+    XBP_DRAW_TIME(0);
+    return ok;
+}
+
 /* The overlay's picture (xbp_d3d_overlay.c), drawn over the presented frame as the NV2A's video scaler does at
  * scan-out. r is the frame's rectangle in the draw target; the destination is in guest pixels (the whole frame when
  * empty or past it), and a source rectangle inside the surface is scaled onto it, clipped by the scissor. */
@@ -248,6 +259,7 @@ static void draw_overlay(const u32 *r)
     ID3D11ShaderResourceView *view = (ID3D11ShaderResourceView *)xbp_overlay_view(box, src);
     static ID3D11RasterizerState *rs;
     if (!view) return;
+    s_scanout.valid = 0;
     if (!rs) {
         D3D11_RASTERIZER_DESC d = {D3D11_FILL_SOLID, D3D11_CULL_NONE, FALSE, 0, 0.0f, 0.0f, TRUE, TRUE, FALSE, FALSE};
         if (FAILED(ID3D11Device_CreateRasterizerState(g_gfx.dev, &d, &rs))) return;
@@ -294,4 +306,24 @@ float xbp_d3d_scene_widen(void)
 {
     float ratio = view_ratio();
     return xbp_display.horplus && ratio > 1 ? ratio : 1;
+}
+
+/* For native title code that lays out its own view. Between title_view(1) and title_view(0) the guest viewport is
+ * stretched over the whole frame and Hor+ changes neither projection nor UI, so the title has to draw with a
+ * projection and a layout of the frame's shape: xbp_d3d_view_ratio() times as wide as the 4:3 ones. */
+float xbp_d3d_view_ratio(void) { return xbp_display.horplus ? view_ratio() : 1; }
+void xbp_d3d_title_view(int on) { xbp_display.title_view = on; }
+
+/* For a measured run, to check what was really drawn: Direct3D's own viewport, in host pixels. It costs a draw nothing. */
+int xbp_d3d_drawn_view(float view[6])
+{
+    D3D11_VIEWPORT vp = {0};
+    UINT n = 1;
+    if (!s_ok || !s_bound_rtv || !(s_bound_rtv == s_back.rtv || full_size(g_xd.rt))) return 0;
+    gfx_lock();
+    ID3D11DeviceContext_RSGetViewports(g_gfx.ctx, &n, &vp);
+    gfx_unlock();
+    const float is[6] = {vp.TopLeftX, vp.TopLeftY, vp.Width, vp.Height, (float)s_width, (float)s_height};
+    memcpy(view, is, sizeof is);
+    return n == 1;
 }

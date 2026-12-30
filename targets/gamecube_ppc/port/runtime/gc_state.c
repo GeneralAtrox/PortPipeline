@@ -6,6 +6,7 @@
 #include <windows.h>
 #include <stdlib.h>
 #include "gc_rewind_internal.h"
+#include "gc_sim.h"
 #include "gc_gx_fcap.h"
 #include "frame_diag.h"
 #include "save_state.h"
@@ -318,7 +319,7 @@ void gc_state_begin(void)
     operation = BOOT;
     gc_thread_park();
     if (active && !loading) {
-        sprintf_s(identity, sizeof identity, "GameCube-1-%.6s-%08x-%u", gc_game_id, gc_entry, gc_fn_count);
+        sprintf_s(identity, sizeof identity, "GameCube-%u-%.6s-%08x-%u", gc_sim_hz() == 144u ? 144u : gc_sim_steps(), gc_game_id, gc_entry, gc_fn_count);
         save_state_provider(&provider);
     }
 }

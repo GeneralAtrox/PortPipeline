@@ -184,12 +184,13 @@ def reaching_def(tr, a, reg):
     return tr._gdef[1].get(a, {}).get(reg)
 
 
-def def_table(tr, a):
+def def_table(tr, a, *, local_only=True):
     """Targets of a `braf rN` / `jmp @rN` whose rN only an earlier block's table load gives, unchanged since:
     `mova @(T),r0; ... mov.b @(r0,r7),r7` with r7 bounded (and #15), then a copy loop, then `braf r7` (SegaRally2
     8c02f57c, 8c02f648: a memcpy's tail jump on the byte count). The index's bound comes from _widths, the base is a
     constant, the table is in the image and not written; a byte or word entry is sign-extended (an extu after the load
     would be the reaching write instead). None when anything else."""
+    from .jumptab import table_word
     from .translate import R, U32, fold_p0
     i = tr.insns[a]
     d = reaching_def(tr, a, R(i.m))
@@ -202,7 +203,7 @@ def def_table(tr, a):
     c0, cm = wide_const(tr, d, "r0"), wide_const(tr, d, R(x.m))
     if (c0 is None) == (cm is None):
         return None
-    base, idx = (c0, R(x.m)) if c0 is not None else (cm, "r0")
+    base, idx = (fold_p0(c0), R(x.m)) if c0 is not None else (fold_p0(cm), "r0")
     st = tr._widths().get(d)
     if st is None:
         return None
@@ -217,8 +218,8 @@ def def_table(tr, a):
         v = tr.img.data[e - tr.img.base] if size == 1 else tr.img.u16(e) if size == 2 else tr.img.u32(e)
         if size < 4 and v >> (8 * size - 1):
             v -= 1 << (8 * size)
-        out.append(fold_p0(v & U32) if size == 4 else (a + 4 + v) & U32)
-    return tuple(out) if all(tr.local(y) for y in out) else None
+        out.append(table_word(tr, a, v & U32) if size == 4 else (a + 4 + v) & U32)
+    return tuple(out) if not local_only or all(tr.local(y) for y in out) else None
 
 
 def table_unsigned(tr, lo, a, reg):

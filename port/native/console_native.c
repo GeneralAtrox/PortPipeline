@@ -70,7 +70,6 @@ const char scene_root[] = "";
 
 /* ---- run state ---- */
 u32 port_vblank_count(void) { return pg_native_ticks(); }
-int port_extra_drawing(void) { return 0; }
 
 /* ---- the scene dump ---- */
 const u8 *console_guest_ptr(u32 addr, u32 size)
@@ -162,7 +161,6 @@ int console_present_option(const char *arg, const char *value)
 void console_present_over(void *back_buffer) { (void)back_buffer; }
 void console_present_release(void) {}
 int console_widens(void) { return 1; } /* the game fills the window at any shape unless the player chose one */
-int extra_interp(void) { return 0; }   /* every frame is the game's own */
 void extra_set_fps(unsigned fps) { pg_native_set_fps(fps); }
 unsigned extra_fps(void) { return pg_native_fps(); }
 

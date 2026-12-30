@@ -2,12 +2,9 @@
 
 Status: design, 2026-11-24 (branch `nativiser-design`, not merged). Nothing here is built yet.
 
-The user (2026-11-24): "We should have a structure and set of questions our translator should answer after completing
-all functions [...] The answers should then be, where is the wastage." And: "This is where we need a nativiser tool,
-that can reuse our benchmarking tool, give answers to these questions, and tell an agent what exactly it needs to do to
-fix it, if automation hasnt been able to handle it." The benchmarker works "in priority order. Highest cost fixed first,
-automation first if it makes sense". Automation is only for what is agnostic across a console's games (or all
-consoles); one game's hard-coded function never gets automation of its own: it becomes a work order.
+The user (2026-11-24): "We should have a structure and set of questions our translator should answer after completing all functions [...] The answers should then be, where is the wastage." And: "This is where we need a nativiser tool,
+that can reuse our benchmarking tool, give answers to these questions, and tell an agent what exactly it needs to do to fix it, if automation hasnt been able to handle it." The benchmarker works "in priority order. Highest cost fixed first,
+automation first if it makes sense". Automation is only for what is agnostic across a console's games (or all consoles); one game's hard-coded function never gets automation of its own: it becomes a work order.
 
 The nativiser sits after the judge. Its input is a game whose raw C (translator) and readable C are judged; its output is
 a third codebase, nativised C, that keeps the same behaviour and pays less of the emulation's overhead.
@@ -28,7 +25,7 @@ functions plus a 60-function sample). Counts are occurrences in the source text,
 | 5 | Bookkeeping and guards | `work_add` / `g_work_on` counters, `g_prof_on`, `g_perf_on` and hook tests per call (cheap branches) | Per call: as row 4; per access: the poll counter. Overlay translations (off in the live build) start with `sat_resident` (4 guest reads, `sat_call.c:140`) and `find` re-checks duplicates | call | Partly: counters compiled out of a nativised body; guard once per overlay load, not per call |
 | 6 | FPU modes | Modes followed statically; `sh4_fschg()` stays a runtime call on mode switches (32 in 8c188422, 65 in 8c18bf20); paired moves split in two; `/fp:strict` | No FPU | instruction (switches) | Yes for `fschg` pairs whose mode is known both sides |
 | 7 | Wait loops | Only where named: `spin_waits` in project.json -> `tc_spin` (translate.py:380), `port_spin_word` (`tx_spin.c`) | A runtime guess: `sat_busy_poll` every 65,536 reads, `sat_poll_hint` on cache-through reads (`sat_mem.c:302`). DF live: the game polling a flag is 1.4-2.3 ms mean, 6.3-7.1 ms p99 per tick (U071 ana4) | tick | Yes: a detector over the code (loop with no stores, exits on a load) for every game |
-| 8 | Build | Game C at `/O1 /fp:strict /arch:SSE2`, 32-bit (`port/CMakeLists.txt:34`, :46 `PORT_GAME_O2` OFF); kit at `/O2`; no `/GL`/LTCG, no PGO, no cross-TU inlining (one TU per function) | Same flags | all | Yes: `/O2` + LTCG for nativised C (judge stays `/O1`) |
+| 8 | Build | Game C at `/O1 /fp:strict /arch:SSE2`, 32-bit, one unit per function, when this was written; on Dreamcast now `/O2 /Oi /GS-`, 80 functions to a unit (`PORT_GAME_O2`, `PORT_TX_SHARD`); kit at `/O2`; no `/GL`/LTCG, no PGO | Same flags | all | Yes: `/O2` + LTCG for nativised C (judge stays `/O1`) |
 | 9 | Readable C | Real pointers, structs, direct C calls, host frames: removes 1, 2, 4 and 4b for what it covers; still `/O1`, 32-bit, and a translated callee still goes through glue. PS2's hot two are translator C | Big-endian `be_get`/`be_set` (`runtime_rd/rd_be.h`): an inline swap, no call | - | Readable C is the end state per function; the nativiser covers what it does not |
 
 Three findings carry most of the weight:
@@ -126,11 +123,8 @@ perf.py segment (per standard scene)  ->  nativiser rank   (functions and kit pa
   transform, the consoles it applies to, its switch, its proof, and the gains measured on each game so far. A transform
   is added to the ledger only when it is agnostic (section 3).
 - **Re-benchmark** keeps a transform only if the A/B difference is outside the run-to-run spread.
-- **Work orders** (`orders/<rank>-<addr>.md`), one per item still above 2% of the tick: function and scene, measured cost
-  (ms/tick mean and p99, calls/tick), its kinds and why automation declined each one (no agnostic transform; transform
-  refused, with the refusal; transform made no measurable gain), the difficulty letter, what readable C exists, and the
-  proof needed (judge vectors for the function, one replay with zero differing frames, the A/B benchmark).
-  An agent works the orders in rank order; each order ends with its measured gain written back.
+- **Work orders** (`orders/<rank>-<addr>.md`), one per item still above 2% of the tick: function and scene, measured cost (ms/tick mean and p99, calls/tick), its kinds and why automation declined each one (no agnostic transform; transform
+  refused, with the refusal; transform made no measurable gain), the difficulty letter, what readable C exists, and the proof needed (judge vectors for the function, one replay with zero differing frames, the A/B benchmark). An agent works the orders in rank order; each order ends with its measured gain written back.
 
 ## 5. The third codebase
 
@@ -146,11 +140,8 @@ perf.py segment (per standard scene)  ->  nativiser rank   (functions and kit pa
 - **Proven:** every nativised file passes the judge on the function's existing vectors (the judge already runs any C
   against the oracle); one replay of the heavy scene shows no differing frame with the transform on versus off; the
   Saturn fallback check (`sat_check_report`) and the Dreamcast lockstep stay available as answer keys.
-- **Agnostic layering:** shared across consoles: rank, report, work orders, the C-level transforms that only rewrite
-  the raw-C form (direct calls, internal returns, frame promotion, copy/fill, hot callees). Per CPU: the decoder-level
-  detectors (poll loops, local subroutines, math helpers by signature), the memory map for proven-RAM bases, the FPU
-  mode fold. Per console kit: the call path and its glue, the wait-for-event primitive. Per game: nothing but its
-  game.json switches and its work orders.
+- **Agnostic layering:** shared across consoles: rank, report, work orders, the C-level transforms that only rewrite the raw-C form (direct calls, internal returns, frame promotion, copy/fill, hot callees). Per CPU: the decoder-level
+  detectors (poll loops, local subroutines, math helpers by signature), the memory map for proven-RAM bases, the FPU mode fold. Per console kit: the call path and its glue, the wait-for-event primitive. Per game: nothing but its game.json switches and its work orders.
 
 ## 6. First milestone (M1) and the next three
 
@@ -172,11 +163,8 @@ Expected gain, from section 1's numbers and the measured precedents (estimates u
   the out-of-line accessors are the same case that gave the Dreamcast 28%. Expect a small gain (0.2-0.6 ms) now, and
   the full one when the overlays leave the interpreter (card `ovl`).
 
-**M2: the call path, registers and the stack.** Designed in full in `docs/archive/NATIVISER_M2.md` (2026-11-24): ranking that
-counts the call path in ms first; the rewriting passes become the nativiser's input, so M1's hottest functions come
-back; then direct calls and an O(1) call table, register summaries checked by the judge, internal returns as local
-edges, stack slots as locals, small-callee inlining only if LTCG misses, and the SH-4 FPU mode fold. Each transform is
-switchable, with its fall-backs and a per-console table. The largest static tax in section 1.
+**M2: the call path, registers and the stack.** Designed in full in `docs/archive/NATIVISER_M2.md` (2026-11-24): ranking that counts the call path in ms first; the rewriting passes become the nativiser's input, so M1's hottest functions come
+back; then direct calls and an O(1) call table, register summaries checked by the judge, internal returns as local edges, stack slots as locals, small-callee inlining only if LTCG misses, and the SH-4 FPU mode fold. Each transform is switchable, with its fall-backs and a per-console table. The largest static tax in section 1.
 
 **M3: the poll-loop detector** in translator and interpreter for every game: DF's 1.4-2.3 ms mean / 6-7 ms p99 polling
 is the target number; Dreamcast games lose their hand-named `spin_waits`. A compiler barrier on every backward branch
@@ -187,18 +175,12 @@ is the safety net for dropping `volatile` ([M2](archive/NATIVISER_M2.md), sectio
 
 ## 7. Reuse and new
 
-Reused as they are: `perf.py segment` / `all` / `report` and `perf_report.py` GAINS; `perf_map.py`; the fixed-clock call
-counts (`prof.c`, `prof_calls.c`); `work_count.h`; `dispatch_report`, `port_stub_hot`; the judge (`dp_judge.py`,
-`regress.py`) and `cfgcheck`; `simplify.py`'s switchable passes (the pattern for transforms); `tx_sqfast.py` and
-`tx_edits.py` (the pattern for a generated copy of a judged file); `sat_check_report` and the DC lockstep (answer keys);
-TcSig/TcSigs (signatures that survive a rebuild); `readable.json` and TcGraph (difficulty).
+Reused as they are: `perf.py segment` / `all` / `report` and `perf_report.py` GAINS; `perf_map.py`; the fixed-clock call counts (`prof.c`, `prof_calls.c`); `work_count.h`; `dispatch_report`, `port_stub_hot`; the judge (`dp_judge.py`,
+`regress.py`) and `cfgcheck`; `simplify.py`'s switchable passes (the pattern for transforms); `tx_sqfast.py` and `tx_edits.py` (the pattern for a generated copy of a judged file); `sat_check_report` and the DC lockstep (answer keys); TcSig/TcSigs (signatures that survive a rebuild); `readable.json` and TcGraph (difficulty).
 
-New: `port/tools/nativiser.py` (rank, scan, report, orders; it reads, it never runs a game itself: runs go through
-`perf.py`), the transform ledger `docs/NATIVISER_TRANSFORMS.md`, the `native/` workspace folder and its state file, the
-three M1 transforms (as passes beside `simplify.py`, one per CPU where the C differs), and one micro-benchmark of each
-kit's call path. Nearest existing for the tool: `perf_report.py`, which ranks by tier but knows nothing of waste kinds
-or the code; extending it past its cap would mix static analysis into the sampler's reader, so the scan is a new module
-that `perf_report.py`'s output feeds.
+New: `port/tools/nativiser.py` (rank, scan, report, orders; it reads, it never runs a game itself: runs go through `perf.py`), the transform ledger `docs/NATIVISER_TRANSFORMS.md`, the `native/` workspace folder and its state file, the
+three M1 transforms (as passes beside `simplify.py`, one per CPU where the C differs), and one micro-benchmark of each kit's call path. Nearest existing for the tool: `perf_report.py`, which ranks by tier but knows nothing of waste kinds
+or the code; extending it past its cap would mix static analysis into the sampler's reader, so the scan is a new module that `perf_report.py`'s output feeds.
 
 ## M1 results, admission rules, ram_access
 
@@ -241,21 +223,15 @@ working". So the report is judged by whether it finds waste known by counting, n
   chips, time model, system, resume). Polling and pacing are shown apart: freeing a wait shortens nothing until the
   wait becomes an event.
 
-**Measure from a replay from boot at a fixed clock** (`--fixed-clock 1 --present tick`). After a state load the
-Saturn kit runs the frames that were open in its interpreter until they return (`sat_interp_resume`). A game's main
-loop never returns, so a segment started from a state shows several ms per tick of "interpreter" that the play
-path never pays. The report names this `resume` and counts it outside game code. Real-clock replay segments drifted
+**Measure from a replay from boot at a fixed clock** (`--fixed-clock 1 --present tick`). After a state load the Saturn kit runs the frames that were open in its interpreter until they return (`sat_interp_resume`). A game's main
+loop never returns, so a segment started from a state shows several ms per tick of "interpreter" that the play path never pays. The report names this `resume` and counts it outside game code. Real-clock replay segments drifted
 off the recording (Dragon Force ended in a different scene), so they were not used.
 
 Dragon Force (map and battle, MAGNUS, 2026-11-25) against counted ground truth: `docs/proofs/2026-11-24-nativiser-report/`.
 
-**Every guest thread (Xbox 360, `--console xbox360`, 2026-11-25).** A kit with no game-thread sections samples every
-guest thread (base `perf.c`); the report then has per-thread tables led by the **critical path** (the game thread,
-`PERF_GAME`: its ms are frame time) beside the sum over threads (not frame time), and the threads busy while the game
-thread waited (`port/tools/nativiser_threads.py`). Add `--stretch NAME=V0:V1` (vertical blanks), `--calls
-NAME=FILE` from `XB_PROF_CALLS=FILE@BLANK` (guest calls by caller, target and host thread), `--verdicts` and
-`--machine`. The sampler keeps four host callers per sample (`perf_where.c perf_callers`), so C library time is split
-by caller and drawing by kit object, kit function and the driver under it. Rules added, all game-agnostic:
+**Every guest thread (Xbox 360, `--console xbox360`, 2026-11-25).** A kit with no game-thread sections samples every guest thread (base `perf.c`); the report then has per-thread tables led by the **critical path** (the game thread,
+`PERF_GAME`: its ms are frame time) beside the sum over threads (not frame time), and the threads busy while the game thread waited (`port/tools/nativiser_threads.py`). Add `--stretch NAME=V0:V1` (vertical blanks), `--calls NAME=FILE` from `XB_PROF_CALLS=FILE@BLANK` (guest calls by caller, target and host thread), `--verdicts` and
+`--machine`. The sampler keeps four host callers per sample (`perf_where.c perf_callers`), so C library time is split by caller and drawing by kit object, kit function and the driver under it. Rules added, all game-agnostic:
 - an emulated vector instruction (a translator helper `xv_*`) is its own class; a helper, or code the linker kept one
   copy of for many functions (identical-code folding: one address, many objects in the map), is charged to the guest
   function running it (the stack top), never to the object the map happens to name;
@@ -275,24 +251,14 @@ functions holding 80% of translated time in each scene; or a list):
 1. **Raw C:** every hot function with no current raw verdict (Dreamcast: no PASS or FAIL row for its file in
    game.json translator_c) is judged in raw form (dp_judge --sp-input, with the RawPass memo). The verdict is for the
    report only: the port still takes raw C from translator_c's judged rows, so off stays today's build.
-2. **Nativised:** with transforms (game.json native, or --transforms), each hot judged function's copy is made where it
-   is missing or out of date (transforms, source sha, copy sha), and judged as built (dp_judge --native at the level natc
-   compiles it; strict, then caller-visible for a strict FAIL) wherever its row has no verdict or its evidence is stale
-   (why_stale: a changed judge runtime, tc_rt_inline.h, harness, level or vector count). Stale evidence is cleared and
-   judged again, never left for a build to drop silently. Rows with current evidence are kept, not judged again.
-   `--ws` names a judge workspace with the vectors when the game's own harness is slim (meta.json only); each judged
-   function's harness folder is brought into the game's workspace where it differs, so the build's fingerprint sees the
-   vectors the judge saw.
-3. **Raw control:** a copy that fails is judged again in its judged raw form, byte for byte at /O1 on the same harness.
-   If that fails too, the report says translator_c's PASS is stale (judged on an older harness or judge), not that the
-   transform broke it. The control's verdict is kept in the row for its source sha. A control that fails is then
-   translated afresh (today's translator, the same harness): a PASS there makes the work order "regenerate the
-   translator_c row", a FAIL a translator fix or a rewrite. Power Stone 2's 9 such failures (2026-11-25,
-   `docs/proofs/2026-11-25-judge11.md`) were rows translated before the harness gained TcOut/TcTflag exports.
-   A judge row that compared nothing (0 of 0 vectors: the judge workspace's harness has none) is NOVECTORS, cannot
-   judge, not a FAIL.
-   Every judge run passes `--all`: without it dp_judge judges only the workspace's `matched/` functions, which is why
-   the M1 job left 5 of its 39 with no verdict.
+2. **Nativised:** with transforms (game.json native, or --transforms), each hot judged function's copy is made where it is missing or out of date (transforms, source sha, copy sha), and judged as built (dp_judge --native at the level natc
+   compiles it; strict, then caller-visible for a strict FAIL) wherever its row has no verdict or its evidence is stale (why_stale: a changed judge runtime, tc_rt_inline.h, harness, level or vector count). Stale evidence is cleared and
+   judged again, never left for a build to drop silently. Rows with current evidence are kept, not judged again. `--ws` names a judge workspace with the vectors when the game's own harness is slim (meta.json only); each judged
+   function's harness folder is brought into the game's workspace where it differs, so the build's fingerprint sees the vectors the judge saw.
+3. **Raw control:** a copy that fails is judged again in its judged raw form, byte for byte at /O1 on the same harness. If that fails too, the report says translator_c's PASS is stale (judged on an older harness or judge), not that the
+   transform broke it. The control's verdict is kept in the row for its source sha. A control that fails is then translated afresh (today's translator, the same harness): a PASS there makes the work order "regenerate the translator_c row", a FAIL a translator fix or a rewrite. Power Stone 2's 9 such failures (2026-11-25,
+   `docs/proofs/2026-11-25-judge11.md`) were rows translated before the harness gained TcOut/TcTflag exports. A judge row that compared nothing (0 of 0 vectors: the judge workspace's harness has none) is NOVECTORS, cannot judge, not a FAIL.
+   Every judge run passes `--all`: without it dp_judge judges only the workspace's `matched/` functions, which is why the M1 job left 5 of its 39 with no verdict.
 4. **Results:** `judge.json` (in `native/judge/`) and, with `--report DIR`, a section in REPORT.md and report.json
    (`nativiser report --judged judge.json` adds the same section when a report is made): per hot function PASS, FAIL or
    cannot judge with the reason (no harness, did not translate, the judge's error), failures as work orders, and the
@@ -301,12 +267,9 @@ functions holding 80% of translated time in each scene; or a list):
 A copy that fails is never admitted: `select` takes only a PASS with current evidence, and the build's `native` line
 now gives the judge's reason (`judge verdict FAIL: compare; r0 ...`, or `not judged: run nativiser judge`).
 
-**Consoles (one interface, `nativiser_judge.JUDGES`):** Dreamcast in full. Saturn and Xbox 360: raw C only (their
-dp_judge `--all --only`; Xbox 360 `--tag nat`), with `--ws`, `--out` and optionally `--verdicts` in place of `--game`. Their
-nativised form is not wired: their dp_judge translates afresh and has no `--native` (judge a given file byte for byte),
-`--cl-opt` or `--caller-visible`, its rows carry no judge evidence (sha256 of the C, level, mode, vectors, fingerprint;
-Xbox 360 keeps a 16-digit c_sha256), and their ports (gen_saturn, gen_xbox) have no nativiser select. The judge
-self-check (one wrong function first) is not on master, so the command does not run it.
+**Consoles (one interface, `nativiser_judge.JUDGES`):** Dreamcast in full. Saturn and Xbox 360: raw C only (their dp_judge `--all --only`; Xbox 360 `--tag nat`), with `--ws`, `--out` and optionally `--verdicts` in place of `--game`. Their
+nativised form is not wired: their dp_judge translates afresh and has no `--native` (judge a given file byte for byte), `--cl-opt` or `--caller-visible`, its rows carry no judge evidence (sha256 of the C, level, mode, vectors, fingerprint;
+Xbox 360 keeps a 16-digit c_sha256), and their ports (gen_saturn, gen_xbox) have no nativiser select. The judge self-check (one wrong function first) is not on master, so the command does not run it.
 
 Proof on Power Stone 2 (`docs/proofs/2026-11-25-nativiser-judge.md`): from no evidence, one command (337 s on laptop2)
 judged the 39, 28 PASS, and the o2,ret_switch build took 18 (M1's 16 plus two M1 never judged); replays on vs master off
@@ -318,46 +281,27 @@ Taxonomy row 7, the report's `wait_poll` class. Code: `port/tools/nativiser_wait
 section), `port/saturn/sat_wait.c` (the kit's pass skip). Switch: `game.json` `"native": ["wait_loops"]`, read by
 `gen_saturn.py`; without it the generated C is byte-identical (Dragon Force: 131 of 131 files).
 
-- **Detection reads the translated C only, no addresses from a list.** A candidate is a `do { } while` or a label with a
-  backward `if (c) goto` whose body reads and has no store or call. It is taken when one pass is straight-line, its
-  statements are only register and T assignments and `tc_steps`, no register is carried from one pass to the next, every
-  read address is a constant or a register the loop never sets, a constant address is plain RAM by the console's memory
-  map (Saturn: work RAM, not the cache-through mirror or hardware), and the exit test depends on a read. Everything else
-  is refused with its reason. `py -3.12 port/tools/nativiser_wait.py scan --c-dir DIR ... [--console C] [--json OUT]`
-  lists them for any console (`--console saturn|dreamcast|xbox360`).
-- **The transform keeps what the game sees.** After a pass that goes round again the loop calls `sat_wait_pass`, which
-  adds the counts of the further passes that cannot reach an event (a spin at a multiple of `SAT_STEP_Q` steps, a busy
-  poll at a multiple of 65,536 plain reads): the steps, the read count and the ring of last reads. The next real pass
-  reaches the event at the same count from the same code point. A skip follows only a clean pass (exactly one pass's
-  counts since the loop's last call, no boundary crossed), because an event can come inside a pass after its read and
-  change the value that pass already took. The kit checks at run time that every address is plain RAM.
-  `--wait-loops off` runs every pass in a switch-on build.
+- **Detection reads the translated C only, no addresses from a list.** A candidate is a `do { } while` or a label with a backward `if (c) goto` whose body reads and has no store or call. It is taken when one pass is straight-line, its
+  statements are only register and T assignments and `tc_steps`, no register is carried from one pass to the next, every read address is a constant or a register the loop never sets, a constant address is plain RAM by the console's memory
+  map (Saturn: work RAM, not the cache-through mirror or hardware), and the exit test depends on a read. Everything else is refused with its reason. `py -3.12 port/tools/nativiser_wait.py scan --c-dir DIR ... [--console C] [--json OUT]` lists them for any console (`--console saturn|dreamcast|xbox360`).
+- **The transform keeps what the game sees.** After a pass that goes round again the loop calls `sat_wait_pass`, which adds the counts of the further passes that cannot reach an event (a spin at a multiple of `SAT_STEP_Q` steps, a busy
+  poll at a multiple of 65,536 plain reads): the steps, the read count and the ring of last reads. The next real pass reaches the event at the same count from the same code point. A skip follows only a clean pass (exactly one pass's
+  counts since the loop's last call, no boundary crossed), because an event can come inside a pass after its read and change the value that pass already took. The kit checks at run time that every address is plain RAM. `--wait-loops off` runs every pass in a switch-on build.
 - **The report** (`nativiser.py report ... --before OLD/report.json`) shows each scene's work, game and wait_poll ms
   and the polling class before and after, each loop's passes per tick (real and skipped, from the kit's log), and raises
   a work order for a refused loop in a function at or above `--order-ms`.
 
-- **Dreamcast and Xbox 360** (`port/tools/nativiser_wait_flow.py`): their kits wait for the event instead of counting
-  passes, so a loop may also have exits (`if (c) { ...; return; }`), side paths (`if (c) { ... }` that fall through,
-  calls allowed), stack spills and the `for (;;)` / `while` forms; it is taken when the pass itself carries no register,
-  reads plain RAM or loop-invariant addresses, and an exit test depends on a read. The loop hands the kit the values its
-  tests read. Dreamcast (`port/runtime/dc_wait.c`, `dc_wait_pass`): 64 passes with the same values within one vertical
-  blank wait for the next one, the rule `tx_spin.c` keeps for a word a game names by hand, found from the C; built by
-  `gen_port.py` (`tx_edits.passes`, copies in `tx_wait/`, before `move_tables`; a nativised copy is not taken for a
-  function the pass rewrites). Xbox 360 (`targets/xbox360_ppc/port/runtime/xb_wait.c`, `xb_wait_pass`): guest threads
-  are host threads, so after 16 unchanged passes each one is followed by 1, 4 then 16 pause hints, never giving the core
-  away (SwitchToThread woke Full Auto's waiter a time slice late: race p99 35 to 59 ms against 27 to 29); built by
-  `gen_xbox.py build` from copies in `out/wait/fn_ADDR_w.c` (their own objects: off links gen/'s again). A pass whose values change never pauses or waits. Switch: `game.json` `"native": ["wait_loops"]`;
-  `--wait-loops off` keeps every pass as before, with the counts still logged (`wait loop FN#L: P passes went round,
-  Q passes paused|waited ...`).
+- **Dreamcast and Xbox 360** (`port/tools/nativiser_wait_flow.py`): their kits wait for the event instead of counting passes, so a loop may also have exits (`if (c) { ...; return; }`), side paths (`if (c) { ... }` that fall through,
+  calls allowed), stack spills and the `for (;;)` / `while` forms; it is taken when the pass itself carries no register, reads plain RAM or loop-invariant addresses, and an exit test depends on a read. The loop hands the kit the values its
+  tests read. Dreamcast (`port/runtime/dc_wait.c`, `dc_wait_pass`): 64 passes with the same values within one vertical blank wait for the next one, the rule `tx_spin.c` keeps for a word a game names by hand, found from the C; built by `gen_port.py` (`tx_edits.passes`, copies in `tx_wait/`, before `move_tables`; a nativised copy of a
+  function the pass rewrites is made from the pass's copy). Xbox 360 (`targets/xbox360_ppc/port/runtime/xb_wait.c`, `xb_wait_pass`): guest threads are host threads, so after 16 unchanged passes each one is followed by 1, 4 then 16 pause hints, never giving the core
+  away (SwitchToThread woke Full Auto's waiter a time slice late: race p99 35 to 59 ms against 27 to 29); built by `gen_xbox.py build` from copies in `out/wait/fn_ADDR_w.c` (their own objects: off links gen/'s again). A pass whose values change never pauses or waits. Switch: `game.json` `"native": ["wait_loops"]`;
+  `--wait-loops off` keeps every pass as before, with the counts still logged (`wait loop FN#L: P passes went round, Q passes paused|waited ...`).
 
-Full Auto (Xbox 360, main laptop, 2026-12-09, fixed-clock Gauntlet drive replay to blank 6680): 2 of 21,441 loops taken,
-`82190328#1` (the main thread's wait on 826f8db0) the only one run. The Gauntlet gate and frame audit pass with it on
-(0 STOPs, 0 unconverted skips). Pausing cuts the loop's passes from 4.70 billion to 0.45 to 0.58 billion per run, but the
-race does not get faster: 41.7 and 41.5 fps (p99 31.4 / 33.0 ms) on against 43.0 and 43.8 (p99 32.6 / 26.8 ms) off, the
-same within the machine's noise. The main thread waits about 115 s of the run whatever it does: the time is the other
-thread's work, not the spin. So Full Auto's game.json leaves it off; the time goes to the thread it waits on. Hydro
-Thunder (Dreamcast): 1 of 2,155 loops taken (8c1b5aa0, a wait for the counter at 8c3cf3c8 to move). Not yet switched on
-or replayed there.
+Full Auto (Xbox 360, main laptop, 2026-12-09, fixed-clock Gauntlet drive replay to blank 6680): 2 of 21,441 loops taken, `82190328#1` (the main thread's wait on 826f8db0) the only one run. The Gauntlet gate and frame audit pass with it on
+(0 STOPs, 0 unconverted skips). Pausing cuts the loop's passes from 4.70 billion to 0.45 to 0.58 billion per run, but the race does not get faster: 41.7 and 41.5 fps (p99 31.4 / 33.0 ms) on against 43.0 and 43.8 (p99 32.6 / 26.8 ms) off, the
+same within the machine's noise. The main thread waits about 115 s of the run whatever it does: the time is the other thread's work, not the spin. So Full Auto's game.json leaves it off; the time goes to the thread it waits on. Hydro
+Thunder (Dreamcast): 1 of 2,155 loops taken (8c1b5aa0, a wait for the counter at 8c3cf3c8 to move). Not yet switched on or replayed there.
 
 Dragon Force (MAGNUS, 2026-11-25): 105 of 610 loops taken; replay of 9,307 frames with the switch on gives 0 differing
 frames, 0 of 16 RAM dumps and the same sound as live. wait_poll went from 0.23 to 0.00 ms per tick (map) and from 0.31 to
@@ -365,15 +309,10 @@ frames, 0 of 16 RAM dumps and the same sound as live. wait_poll went from 0.23 t
 
 ## Finishing the nativiser (automation only, 2026-11-25): the current focus
 
-The user, 2026-11-25: "Can we focus on solely automation only improvements, so time is spent finishing the nativiser,
-not working on extended scope? I am happy for functions to be left alone, but noted as "the top priority for
-performance"". And on its scope: "No this isnt a global rule, its just an instruction for you today until nativiser is
-completed." So until the build list below is empty, performance cards build game-agnostic transforms only; what no
-transform fixes is listed in the report as "Top priority for performance (left alone)" and not worked (the report's
-default; `--orders on` prints work orders as before). The ledger the report uses is `LEDGER` in
-`port/tools/nativiser_priority.py`; this table is built from it and from three reports: Dragon Force (MAGNUS,
-fixed-clock replay from boot, `report_r` re-rendered), Too Human (MAGNUS gameplay, critical path; its report.json was not
-saved, so the figures are read from its REPORT.md and a re-render needs a rerun on MAGNUS) and Power Stone 2 (M1,
+The user, 2026-11-25: "Can we focus on solely automation only improvements, so time is spent finishing the nativiser, not working on extended scope? I am happy for functions to be left alone, but noted as "the top priority for
+performance"". And on its scope: "No this isnt a global rule, its just an instruction for you today until nativiser is completed." So until the build list below is empty, performance cards build game-agnostic transforms only; what no
+transform fixes is listed in the report as "Top priority for performance (left alone)" and not worked (the report's default; `--orders on` prints work orders as before). The ledger the report uses is `LEDGER` in `port/tools/nativiser_priority.py`; this table is built from it and from three reports: Dragon Force (the RTX 2080 laptop,
+fixed-clock replay from boot, `report_r` re-rendered), Too Human (RTX 2080 laptop gameplay, critical path; its report.json was not saved, so the figures are read from its REPORT.md and a re-render needs a rerun on the RTX 2080 laptop) and Power Stone 2 (M1,
 laptop2, `docs/archive/NATIVISER_M1.md`). Ms are per tick or frame on the critical path; MAGNUS and laptop2 rank only.
 
 Wired: D the report measures its class, T the transform exists, J its copies are judged as built; - none. GameCube has
@@ -410,38 +349,24 @@ or `--caller-visible`, rows carry no evidence, and gen_saturn / gen_xbox have no
 8. vector_native: 0.76 critical (41.03 all threads); Xbox 360 only.
 9. local_returns: 0.04 precedent; Dreamcast only. Then fpu_fold, inline_small, copy_fill once a detector measures them.
 
-**Card 1: direct_calls + call_table (M2 step 2, after step 0's call-path rank on Power Stone 2).** Recognises: a
-`tc_call` with a constant target whose pick is fixed at build time (not overlay or slot RAM, not an Xbox boundary range
-or import, no call hook, no setjmp/throw in the callee tree, no run-time pick switch); for T6 every code address of the
-main image. Emits: a direct C call to the picked body with the counters (`prof_call`, `work_add`, `perf_push/pop`) and
-every state-changing step of the call path kept at the site (Saturn: call count, 4096-call yield, save-state check,
-`tc_steps`; Xbox: the thread safe point), full state published (no summaries); one flat address table in place of
-`glue_of`/`find`/`find_fn`+`find_imp`; a start-up stop if a registered hook is on a direct-called address. Off:
-game.json `native` without `direct_calls`/`call_table` builds today's files. Proof: judge on every changed caller
-(`nativiser judge`; the callee's text is unchanged), the table checked against the old lookup for every code address
-(a built-in check at start-up in a check build), one replay with 0 differing frames against off over a scene where
-hooks fire (Saturn: overlay loads). Machine: laptop2 on Power Stone 2 first (Dreamcast is the console with nativised
-judging), then MAGNUS on Too Human once its judging is wired. Reuse: TcGraph/TcCalls, `nativiser.py apply/select` and
+**Card 1: direct_calls + call_table (M2 step 2, after step 0's call-path rank on Power Stone 2).** Recognises: a `tc_call` with a constant target whose pick is fixed at build time (not overlay or slot RAM, not an Xbox boundary range
+or import, no call hook, no setjmp/throw in the callee tree, no run-time pick switch); for T6 every code address of the main image. Emits: a direct C call to the picked body with the counters (`prof_call`, `work_add`, `perf_push/pop`) and
+every state-changing step of the call path kept at the site (Saturn: call count, 4096-call yield, save-state check, `tc_steps`; Xbox: the thread safe point), full state published (no summaries); one flat address table in place of
+`glue_of`/`find`/`find_fn`+`find_imp`; a start-up stop if a registered hook is on a direct-called address. Off: game.json `native` without `direct_calls`/`call_table` builds today's files. Proof: judge on every changed caller
+(`nativiser judge`; the callee's text is unchanged), the table checked against the old lookup for every code address (a built-in check at start-up in a check build), one replay with 0 differing frames against off over a scene where
+hooks fire (Saturn: overlay loads). Machine: the build laptop on Power Stone 2 first (Dreamcast is the console with nativised judging), then the RTX 2080 laptop on Too Human once its judging is wired. Reuse: TcGraph/TcCalls, `nativiser.py apply/select` and
 state.json, `dp_judge --native`, `nativiser_judge.py`, `prof_calls.c`/`XB_PROF_CALLS`, the report's call_dispatch class.
 
-**Card 2: math_helpers for the PowerPC FPU.** Recognises: a translator helper for one FPU instruction (`tc_ppc.c`
-`fma_single` and its siblings) that saves, sets and restores the rounding mode and tests inexact on every op, as the
-report charges it (math helper, with the C library under it). Emits: the same op as a native correctly rounded host
-operation (`fmaf` and the like) when the guest rounding mode is round-to-nearest, keeping the FPSCR sticky bits exact
-(the inexact test stays unless no code in the image reads FPSCR, found by a scan of the translated C); any other mode
-takes today's helper. Off: game.json `native` without `ppc_fpu`. Proof: the hot set's judged functions that use it keep
-their PASS on their vectors with it on (the Xbox 360 raw judge, `nativiser judge --console xbox360`); a check build that
-runs both helpers on every op and stops on the first difference, over one replay; then one replay with 0 differing
+**Card 2: math_helpers for the PowerPC FPU.** Recognises: a translator helper for one FPU instruction (`tc_ppc.c` `fma_single` and its siblings) that saves, sets and restores the rounding mode and tests inexact on every op, as the
+report charges it (math helper, with the C library under it). Emits: the same op as a native correctly rounded host operation (`fmaf` and the like) when the guest rounding mode is round-to-nearest, keeping the FPSCR sticky bits exact
+(the inexact test stays unless no code in the image reads FPSCR, found by a scan of the translated C); any other mode takes today's helper. Off: game.json `native` without `ppc_fpu`. Proof: the hot set's judged functions that use it keep
+their PASS on their vectors with it on (the Xbox 360 raw judge, `nativiser judge --console xbox360`); a check build that runs both helpers on every op and stops on the first difference, over one replay; then one replay with 0 differing
 frames. Machine: MAGNUS. Reuse: `tc_ppc.c`, the report's helper split (nativiser_threads.py), perf_split's verdicts.
 
-**Card 3: reg_summaries (M2 T2).** Recognises: per function the registers its body reads before writing and writes
-(SH: `sh4_set_r`/`sat_set_r` syncs; PowerPC: `a.r[]`/`a.f[]` sync, r14..r31, f14..f31, CR), joined over direct-called
-callees to a fixpoint; an unknown, indirect, overlay, import or hooked callee, or a yield or save point in the tree,
-makes it "all". Emits: around a direct call (card 1), publish only the callee tree's read set and reload only its write
-set. Off: `native` without `reg_summaries`. Proof: the judge's poison run (registers outside the read set random per
-vector, outside the write set unchanged), so a wrong summary fails; one replay with a save and load mid-scene, 0
-differing frames. Machine: laptop2 (Power Stone 2), then MAGNUS (Too Human). Reuse: `scan_c` reg_sync and `scan_ppc`
-ARG_SYNC counts, TcGraph, M2 section 3 T2.
+**Card 3: reg_summaries (M2 T2).** Recognises: per function the registers its body reads before writing and writes (SH: `sh4_set_r`/`sat_set_r` syncs; PowerPC: `a.r[]`/`a.f[]` sync, r14..r31, f14..f31, CR), joined over direct-called
+callees to a fixpoint; an unknown, indirect, overlay, import or hooked callee, or a yield or save point in the tree, makes it "all". Emits: around a direct call (card 1), publish only the callee tree's read set and reload only its write
+set. Off: `native` without `reg_summaries`. Proof: the judge's poison run (registers outside the read set random per vector, outside the write set unchanged), so a wrong summary fails; one replay with a save and load mid-scene, 0
+differing frames. Machine: the build laptop (Power Stone 2), then the RTX 2080 laptop (Too Human). Reuse: `scan_c` reg_sync and `scan_ppc` ARG_SYNC counts, TcGraph, M2 section 3 T2.
 
 ## Decisions (the user, 2026-11-24)
 

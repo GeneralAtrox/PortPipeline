@@ -94,7 +94,7 @@ static void replay(u32 read)
 void session_events_read(SessionEvents *live)
 {
     u32 read = session_reads() ? session_reads() - 1u : 0u; /* session_pad has counted this read */
-    if ((np_silent() && !g_scrub_replaying) || port_extra_drawing()) return;
+    if ((np_silent() && !g_scrub_replaying)) return;
     g_text_at = g_menu_at = 0;
     if (session_replaying()) {
         memset(&g_tick, 0, sizeof g_tick);
@@ -167,7 +167,7 @@ static u32 clock_next(const Buf *b, u32 *at, u32 nominal)
 int session_clock_peek(int kind, u32 nth, u32 nominal, u32 *v)
 {
     u32 at;
-    if (port_extra_drawing() || !session_clock_replay(kind)) return 0;
+    if (!session_clock_replay(kind)) return 0;
     at = g_cplay[kind].at;
     for (u32 i = 0; i <= nth; i++) {
         if (at >= g_cplay[kind].n) return 0;
@@ -180,7 +180,7 @@ u32 session_clock(int kind, u32 v, u32 nominal)
 {
     u32 d, z, n = 0;
     u8 b[5];
-    if ((np_silent() && !session_inputs_deferred() && !g_scrub_replaying) || port_extra_drawing() || kind < 0 || kind >= SESSION_CLOCK_KINDS) return v;
+    if ((np_silent() && !session_inputs_deferred() && !g_scrub_replaying) || kind < 0 || kind >= SESSION_CLOCK_KINDS) return v;
     if (session_clock_replay(kind)) v = clock_next(&g_cplay[kind], &g_cplay[kind].at, nominal);
     d = v - nominal, z = (d << 1) ^ (0u - (d >> 31));
     do {

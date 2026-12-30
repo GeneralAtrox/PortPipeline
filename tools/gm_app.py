@@ -30,6 +30,7 @@ NAMES = {"onboard": 0, "rawc": 1, "raw-c": 1, "translate": 1, "boot": 2, "nativi
 POLL = 20
 sys.path[:0] = [str(KIT / "tools" / "AutoOnboard"), str(KIT / "tools")]
 import onboard_support  # noqa: E402
+import own_stop  # noqa: E402
 
 
 class Fault(Exception):
@@ -47,13 +48,23 @@ class Spent(Fault):
     """The route's total limit is reached: the check's own state, so no fixer starts and clean() still runs."""
 
 
+def settings_file():
+    """His app's machines.local.json; without it, the plain reason and the setting that names the right folder."""
+    f = HIS_APP / "machines.local.json"
+    if not f.is_file():
+        near = " (it is in %s now)" % _DP if (_DP / f.name).is_file() else ""
+        raise SystemExit("The Game Monitor's settings file is not there: %s. Set ROUTE_CHECK_APP to the folder that holds his app's "
+                         "machines.local.json%s and start again. Nothing was started." % (f, near))
+    return f
+
+
 def his_settings():
-    return json.loads((HIS_APP / "machines.local.json").read_text(encoding="utf-8"))
+    return json.loads(settings_file().read_text(encoding="utf-8"))
 
 
 def same_settings():
     """The kit's own machines.local.json must be his app's, byte for byte (git-ignored; copied in when absent)."""
-    kit_cfg, his_cfg = KIT / "machines.local.json", HIS_APP / "machines.local.json"
+    kit_cfg, his_cfg = KIT / "machines.local.json", settings_file()
     if not kit_cfg.exists():
         kit_cfg.write_bytes(his_cfg.read_bytes())
     elif kit_cfg.read_bytes() != his_cfg.read_bytes():
@@ -95,7 +106,9 @@ class App:
 
     def stop(self):
         if self.pid:
-            subprocess.run(["taskkill", "/PID", str(self.pid), "/T", "/F"], capture_output=True)  # the copy this tool started, by its PID
+            mine = [at for pid, at in own_stop.in_folder(self.data) if pid == self.pid]  # still the copy this tool started, not only its PID
+            if mine:
+                own_stop.tree(self.pid, created=mine[0])
         try:
             (self.data / "cli_server.json").unlink()
         except OSError:

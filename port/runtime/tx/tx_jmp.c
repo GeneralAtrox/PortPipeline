@@ -19,6 +19,7 @@
 #include "sh4_context.h"
 #include "tx_rt.h"
 #include "perf.h"
+#include "stack_clean.h"
 
 u32 tc_call(u32 target, const PortTcArgs *args);
 
@@ -70,7 +71,11 @@ jmp_buf *tc_jmp_arm(u32 env, u32 sp)
 
 u32 tc_setjmp_sp(void) { return g_back_sp; }
 
-u32 tc_setjmp_back(void) { return g_back_value; }
+u32 tc_setjmp_back(void)
+{
+    stack_clean(0); /* the frames the longjmp left */
+    return g_back_value;
+}
 
 u32 port_guest_longjmp(u32 env, u32 value)
 {

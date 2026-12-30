@@ -11,8 +11,7 @@
 extern "C" {
 #endif
 
-/* gfx_option's, --present-thread, --present-check and --fps (the showing thread's rate); --present and --interp-frames
- * are taken with no effect. */
+/* gfx_option's, --present-thread, --present-check, --fps and --present. */
 int cpu_present_option(const char *arg, const char *value);
 int cpu_present_open(void);                                /* the window and the device (gfx_init); 0 on failure */
 void cpu_present(const u32 *xrgb, unsigned w, unsigned h); /* shows a frame (0x00RRGGBB) and pumps the window's events */

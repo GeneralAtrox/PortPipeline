@@ -56,7 +56,7 @@ def shaders(vc, out, plants):
         raise RuntimeError(f"GX shader build failed\n{log}")
 
 
-def build(exe, *, plants=False, entry=RUNTIME / "gc_gpu_replay.c"):
+def build(exe, *, plants=False, xf_test=False, entry=RUNTIME / "gc_gpu_replay.c"):
     exe = Path(exe).resolve()
     out = exe.parent
     out.mkdir(parents=True, exist_ok=True)
@@ -68,6 +68,8 @@ def build(exe, *, plants=False, entry=RUNTIME / "gc_gpu_replay.c"):
                 BASE / "zip_mem.c", BASE / "zip_deflate.c"]
     flags = ["/nologo", "/std:c11", "/W4", "/WX", "/O2", "/fp:strict", "/utf-8", "/DWIN32_LEAN_AND_MEAN",
              "/DGC_GPU_REPLAY", f"/I{out}", f"/I{RUNTIME}", f"/I{BASE}", f"/I{RUNTIME.parents[1] / 'runtime'}"]
+    if xf_test:
+        flags.append("/DGC_XF_TEST")
     if plants:
         flags.append("/DGC_REPLAY_TESTS")
     ok, log = cl_step(vc, "gc_gpu_replay", flags + [f"/Fe{exe}", f"/Fo{out}/"] + list(map(str, sources)),

@@ -15,7 +15,7 @@ extern "C" {
 struct Json;
 
 typedef enum ScrubPassType { SCRUB_OPAQUE, SCRUB_ALPHA, SCRUB_HUD, SCRUB_SHADOW, SCRUB_POST } ScrubPassType;
-enum { SCRUB_MAX_DRAWS = 16384, SCRUB_STACK = 7, SCRUB_LAYERS = 9, SCRUB_MAX_SELECT = 8 };
+enum { SCRUB_MAX_DRAWS = 16384, SCRUB_STACK = 7, SCRUB_LAYERS = 9 };
 
 typedef struct ScrubTexInfo {
     u32 slot, guest_addr, w, h, fmt, hash, mips;
@@ -59,7 +59,7 @@ typedef struct ScrubHitStack { /* the draws at one pixel, topmost (drawn last) f
 
 extern volatile int g_scrub_arm_next;     /* set to record the next frame; the console's scrub_pick_begin_frame consumes it */
 extern int g_scrub_pick_active;  /* this frame's draws are being recorded */
-extern int g_scrub_replaying;    /* a preview replay is running (never arms, never changes the live history) */
+extern int g_scrub_replaying;    /* a preview replay is running (never changes the live history) */
 extern int g_scrub_near_high;    /* set by the console before scrub_pick_begin_frame: a larger depth is nearer (the PowerVR's 1/w) */
 
 /* --- console side: one frame --- */

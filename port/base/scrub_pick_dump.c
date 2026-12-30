@@ -1,6 +1,6 @@
 /* What capture.json and the clipboard prompt say of the draws picked in the Scrubber (scrub_pick.h). The document on disk
  * has every field of every pick. The prompt has room for a few thousand bytes, so its picks step down through shorter
- * forms until all of them fit: a pick is shortened, never dropped.
+ * forms, then give the total and point to the full list if even the shortest form is too long.
  * Nearest existing: scrub_pick_out.c - the probe, the overlay and the selection these are written from; at the line limit. */
 #include <stdlib.h>
 #include <string.h>
@@ -11,7 +11,7 @@
 /* The prompt's whole "capture_resolution" and "selected_draws" text (scene_prompt.c sends under 6000 bytes in all) */
 #define PROMPT_BYTES 3900u
 
-enum { DRAW_FULL, DRAW_COMPACT, DRAW_BRIEF, DRAW_STUB };
+enum { DRAW_FULL, DRAW_COMPACT, DRAW_BRIEF, DRAW_STUB, DRAW_COUNT };
 
 static void json_hex(Json *j, const char *key, u32 v) { json_f(j, "\"%s\":\"0x%08x\"", key, v); }
 
@@ -113,12 +113,17 @@ static void json_picks(Json *j, int form, int native)
     u32 n = native && g_sp.have ? g_sp.nsel : 0, put = 0; /* the picks are of the native frame: a thumbnail has none */
     json_f(j, ",\n  \"capture_resolution\": {\"width\":%u,\"height\":%u,\"native\":%s}", native ? g_gfx.frame_w : THUMB_W,
            native ? g_gfx.frame_h : THUMB_H, native ? "true" : "false");
+    if (form == DRAW_COUNT) {
+        json_f(j, ",\n  \"selected_draws_count\": %u,\n  \"selected_draws_detail\": \"See selected_draws in capture.json\"", n);
+        return;
+    }
     json_put(j, ",\n  \"selected_draws\": [");
     for (u32 i = 0; i < n; i++) {
         const ScrubDrawInfo *d = scrub_pick_draw_info(g_sp.sel[i].id);
         if (!d) continue;
         json_put(j, put++ ? "," : "");
         json_draw(j, &g_sp.sel[i], d, form);
+        if (form != DRAW_FULL && j->n > PROMPT_BYTES) return; /* discard this trial */
     }
     json_put(j, put ? "\n  ]" : "]");
     if (put && form != DRAW_FULL)
@@ -135,10 +140,12 @@ void scrub_pick_write_json(Json *j, int compact, int native)
     for (int form = DRAW_COMPACT; form <= DRAW_STUB; form++) {
         Json text = {0};
         json_picks(&text, form, native);
-        if (text.p && (text.n <= PROMPT_BYTES || form == DRAW_STUB)) {
+        if (text.p && text.n <= PROMPT_BYTES) {
             json_put(j, text.p);
-            form = DRAW_STUB;
+            free(text.p);
+            return;
         }
         free(text.p);
     }
+    json_picks(j, DRAW_COUNT, native);
 }

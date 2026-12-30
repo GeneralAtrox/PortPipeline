@@ -76,7 +76,12 @@ GAME_KEYS = {
                   "viewport centred on the screen (the full screen, a wipe) grown by the frame's share "
                   "(`port_wide_cull_begin` and `_end`, platform.h) and puts the four back after. A view off centre "
                   "(a render target), a call inside a widened one, or a 4:3 frame is left alone, so checks do not "
-                  "change. A function may not also be in `wrap` or `hardware`"),
+                  "change. A function may not also be in `wrap` or `hardware`. "
+                  '`"sdk": ["njCalcModel", "njFastCalcModel", "njCnkModelClip", "njDrawSprite3D"]`, the ones the game links, '
+                  "alone or beside them: an SDK function that "
+                  "culls models or 3D sprites against the library's own clip rectangle, found by its code "
+                  "(`tools/dc_wide_sdk.py`), whose reads of L and R return the visible frame's edges "
+                  "(`runtime/dc_wide_clip.c`). It must be translator C in the build"),
     "boot_sha256": ("Optional: the SHA-256 of each boot file the port accepts (the right game and region); setup "
                     "and verify refuse any other with exit code 5. Without it, any disc whose boot file loads is "
                     "accepted"),
@@ -86,19 +91,6 @@ GAME_KEYS = {
                 "`region` is `PAL`, `NTSC-U` or `NTSC-J`. A disc no row accepts is refused with exit code 5 naming every "
                 "row's label. A region whose boot file differs in code needs a build of its own: `package_release.py "
                 "--variant` puts builds side by side with a `variants.json`; optional `region_siblings` (names) joins the others to a refusal"),
-    "interp_scene": ("Optional boolean (default false): in-between frames come from the renderer blending the scene "
-                     "with the one before (`pvr/pvr_blend.c`), not from the game's draw function, so no game code "
-                     "runs and guest RAM is neither copied nor restored. `--interp-scene off` selects the draw "
-                     "function again (a technical option: no menu entry, and a saved `interp-scene` line is ignored)"),
-    "part_draw": ('Optional: `{"function": addr, "stamp": "0x..", "world": "0x.."}`, the game\'s per-part 3D draw, '
-                  "whose first two arguments are the object and the part (`tools/part_draw.py` wraps it with "
-                  "`port_part_begin`/`_end`, `platform.h`). Each vertex the renderer parses is tied to the part "
-                  "that wrote it, and with `interp_scene` an in-between frame blends each vertex of a part that "
-                  "kept its object, stamp and vertex count from where it was a tick before, in perspective "
-                  "(`pvr/pvr_parts.c`); 2D and changed parts are drawn as the latest tick drew them. No game code "
-                  "runs. `--interp-parts off` selects screen blending again; `--interp-parts-log on` logs the parts"),
-    "present_thread": ("Optional boolean (default false): with `interp_scene`, in-between frames are drawn and shown by a thread of their own on the real clock (`runtime/frame_extra.c`, "
-                       "`--present-thread`), so the tick takes no time from them, and a movie's picture is shown again until the next one. Ticks and sound do not change"),
     "sq_queue_only": ("Optional boolean (default false): the translated C of the game models the SH-4 store queues "
                       "itself (`SqQueues`: the bytes stored and the `pref` that sends them to RAM), so a store into "
                       "the window `0xe0000000..0xe3ffffff` is kept by the queue only (`runtime/tx/tx_rt.c`, "
@@ -109,15 +101,16 @@ GAME_KEYS = {
                 "block at a time in the play build (`tools/tx_sqfast.py`, also `build.py --sq-fast`); the judged "
                 "files stay as they are and the helpers' meaning does not change. A game "
                 "turns it on with a whole-replay proof that its frames and audio are identical"),
-    "game_o2": ("Optional boolean (default false): the game's own C (readable, translator, game sources, generated "
-                "glue) builds at `/O2`, not the judge's `/O1`; also `build.py --game-o2`, and a build folder set up "
-                "the other way is set up again. The judge's own builds do not change. A game turns it on with a "
-                "whole-replay proof that its frames and audio are identical"),
+    "game_o2": ("Optional boolean (default true): the game's own C (readable, translator, game sources, generated "
+                "glue, overlays) builds at `/O2 /Oi /GS-`, translated functions 80 to a unit (`tools/tx_shard.py`); false: at "
+                "the judge's `/O1`, one unit each. `build.py --game-o2`/`--no-game-o2` chooses for one build, to compare the "
+                "two; a build folder set up the other way is set up again. `/fp:strict /arch:SSE2` stay, and the judge's own builds do not change"),
     "native": ("Optional list (default none, off): the nativiser's transforms (`tools/nativiser.py`: `o2`, `ret_switch`) "
                "the play build takes; a translated function builds from its nativised copy "
                "(`decomp/main/native/gen`) only while the copy was made and judged PASS with exactly these and its "
                "source is the judged file, else from the judged file. A Saturn build takes only `wait_loops` "
-               "(`tools/nativiser_wait.py`, applied by `tools/gen_saturn.py`). Off builds today's files exactly"),
+               "(`tools/nativiser_wait.py`, applied by `tools/gen_saturn.py`). `frame_locals` and `ram_direct` (`tools/tx_frame.py`, "
+               "Dreamcast translator C) need no judged copy; env `DP_TX_FRAME=0|1|check` overrides them. Off builds today's files exactly"),
     "vram_init": ('Optional: `{"hex byte offset in texture memory": "hex bytes"}`, set in the 8 MB texture memory '
                   "before the game's first read or upload (`pvr/pvr_state.c`, `PORT_VRAM_INIT`). For texels a game "
                   "samples that it never uploads: the console keeps the frame buffers or leftovers there, the port "
@@ -227,7 +220,7 @@ GAME_KEYS = {
                  ' with its P0 and P2 forms 0x08000000 and 0xa8000000 (area 2, unused on a Dreamcast), zeroed at '
                  'start. For data a port moves out of a full main RAM, such as tables widened for more players; a '
                  "pointer into it is a host pointer like the main RAM's. `guest_fold` and `guest_is_ram` know it. "
-                 'The in-between frame copies, RAM diffs, captures and lockstep proofs see only the main 16 MB. '
+                 'RAM diffs, captures and lockstep proofs see only the main 16 MB. '
                  'Off: nothing is mapped there'),
     "menu_checks": ('Optional: at most four of the game\'s own on/off settings, each `{"label", "setting": "game.NAME", '
                    '"needs": FILE, "default": true}`, shown at the end of the Game menu (`runtime/console_dc.c`). The '

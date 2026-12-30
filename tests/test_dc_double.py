@@ -3,13 +3,13 @@
 1. PR followed: the double forms become the runtime's pair helpers on fr n : fr n+1 (sh4_dadd, sh4_dfloat,
    sh4_dftrc), the FPSCR writes stay sh4_lds_fpscr, and the C holds no double (lint R9);
 2. refused: an instruction undefined with PR=1 (fmac), a double operand on an odd register, and the same code where
-   FPSCR is not state (meta fpscr_state off: nothing writes PR at run time); an lds loading a PR not followed (TC
-   8c0611d8) leaves PR unknown: translated when nothing after it depends on PR, refused where something does;
+   FPSCR is not state (meta fpscr_state off: nothing writes PR at run time), and a PR-dependent operation
+   after paths with different precision meet;
 3. the pair helpers themselves (runtime/sh4_double.h, the one definition every runtime includes), compiled as the
    judge builds them (x64) and as the port kit does (32-bit, /arch:SSE2 /O1 /fp:strict): the pairs move as bits (a
    NaN or signalling-NaN low word intact; a NaN result is the reference's one NaN), ftrc saturates (NaN, +-2^31), PR=0 runs the single instruction on fr n and
-   leaves fr n+1 alone (fcnvsd and fcnvds: SH4D_UNDEFINED), fcnvsd and fcnvds convert a denormal exactly and give MXCSR
-   back as it was, and the double operations round by MXCSR.RC (FPSCR.RM) and flush by DAZ|FTZ (FPSCR.DN).
+   leaves fr n+1 alone (fcnvsd and fcnvds: SH4D_UNDEFINED), conversions and double operations respect
+   MXCSR.RC (FPSCR.RM) and DAZ|FTZ (FPSCR.DN).
 Synthetic machine code and values. Run: python -W error tests/test_dc_double.py.
 """
 import os
@@ -78,20 +78,21 @@ class Double(unittest.TestCase):
         with self.assertRaises(TranslateError):
             tx(fpscr_state=False)
 
-    def test_loaded_pr_unknown(self):
-        # TC 8c0611d8: FPSCR or-ed with a shifted constant (the exception enables), loaded in rts's delay slot. The PR
-        # it loads is not followed, so PR is unknown after it: nothing there depends on PR, so it translates; an
-        # instruction that does is refused.
+    def test_loaded_pr(self):
+        # TC 8c0611d8: the shifted exception enables leave PR clear.
         head = [0x016A, 0xE00E, 0x4018, 0x210B]     # sts fpscr,r1; mov #0xe,r0; shll8 r0; or r0,r1
         void = Signature("fn_8c010000", "void fn_8c010000(void)", [], "void", fpu_state=True, fpscr_state=True)
-        for tail, ok in (([0x000B, 0x416A], True), ([0x416A, 0xF420, 0x000B, 0x0009], False)):
+        for tail in ([0x000B, 0x416A], [0x416A, 0xF420, 0x000B, 0x0009]):
             img = Image(struct.pack(f"<{len(head + tail)}H", *(head + tail)), BASE)
-            if ok:
-                c = translate_function(img, BASE, void)
-                self.assertIn("sh4_lds_fpscr(r1);", c if isinstance(c, str) else c[0])
-            else:
-                with self.assertRaisesRegex(TranslateError, "FPSCR.PR not known"):
-                    translate_function(img, BASE, void)
+            c = translate_function(img, BASE, void)
+            text = c if isinstance(c, str) else c[0]
+            self.assertIn("sh4_lds_fpscr(r1);", text)
+            if FADD_DR2_DR4 in tail:
+                self.assertIn("fr4 = fr4 + fr2;", text)
+        # Build the PR mask (8 << 16), then branch over lds on only one path.
+        words = [0x016A, 0xE008, 0x4028, 0x210B, 0x8900, 0x416A, FADD_DR2_DR4, 0x000B, 0x0009]
+        with self.assertRaisesRegex(TranslateError, "FPSCR.PR not known"):
+            translate_function(Image(struct.pack("<9H", *words), BASE), BASE, void)
 
 
 HELPERS = r"""#include <stdio.h>
@@ -128,12 +129,15 @@ int main(void)
            sh4_dcmpgt(W(0x40000000u), 0, W(0x3ff00000u), 0), sh4_dcmpgt(W(0x3ff00000u), 0, W(0x40000000u), 0),
            sh4_dcmpeq(W(0x3ff00000u), W(1), W(0x3ff00000u), 0));
     csr(0x8040u); c0 = _mm_getcsr();                                                           /* DN = 1 */
-    sh4_fcnvsd(&h, &l, 0x00000001u); show("cnvsd-denormal");
-    printf("cnvds-denormal %08x csr %d\n", sh4_fcnvds(W(0x36a00000u), 0), _mm_getcsr() == c0);
+    sh4_fcnvsd(&h, &l, 0x00000001u); show("dn-cnvsd");
+    v = sh4_fcnvds(W(0x36a00000u), 0);
+    printf("dn-cnvds %08x csr %d\n", v, ((_mm_getcsr() ^ c0) & ~63u) == 0); /* ignore sticky exceptions */
     sh4_fcnvsd(&h, &l, 0xffffffffu); show("cnvsd-nan");
     put(0, 1); sh4_dadd(&h, &l, W(0), W(0)); show("dn-add");
     printf("dn-cmp %u\n", sh4_dcmpeq(W(0), W(1), W(0), 0));
     csr(0); put(0, 1); sh4_dadd(&h, &l, W(0), W(0)); show("add-denormal");
+    sh4_fcnvsd(&h, &l, 1u); show("cnvsd-denormal");
+    printf("cnvds-denormal %08x\n", sh4_fcnvds(W(0x36a00000u), 0));
     put(0x3ff00000u, 0); sh4_dadd(&h, &l, W(0x3ca80000u), 0); show("rn-add");                  /* + 0.75 ulp */
     printf("rn-cnvds %08x\n", sh4_fcnvds(W(0x3ff00000u), W(0x30000000u)));                    /* a tie */
     csr(0x6000u);                                                                              /* RM = 1 */
@@ -153,8 +157,9 @@ int main(void)
 WANT = ["add 3ff00000 00000001", "snan-low 3ff00000 7f800001", "sqrt 40000000 00000000", "div bff00000 00000000",
         "sub 3ff00000 00000000", "float bff00000 00000000",
         "ftrc 80000000 7fffffff 7fffffff 80000000 80000000 fffffffd", "cmp 0 1 0 0",
-        "cnvsd-denormal 36a00000 00000000", "cnvds-denormal 00000001 csr 1", "cnvsd-nan 7ff80000 00000000",
+        "dn-cnvsd 00000000 00000000", "dn-cnvds 00000000 csr 1", "cnvsd-nan 7ff80000 00000000",
         "dn-add 00000000 00000000", "dn-cmp 1", "add-denormal 00000000 00000001",
+        "cnvsd-denormal 36a00000 00000000", "cnvds-denormal 00000001",
         "rn-add 3ff00000 00000001", "rn-cnvds 3f800002", "rz-add 3ff00000 00000000", "rz-cnvds 3f800001",
         "pr0-add 40400000 12345678", "pr0-sqrt 41000000 12345678", "pr0-float c0000000 12345678",
         "pr0-ftrc 1003 cmp 1", "pr0-cnv 11111111 22222222", "pr0-undefined 2 00000000"]

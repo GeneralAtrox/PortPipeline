@@ -16,15 +16,13 @@
 #include "gc_gx_dlcache.h"
 #endif
 
-#define PIPE_CAP 0x40000u
+#include "gc_wgp.h"
 #define GATHER_BYTES 32u
 #define PI_FIFO_ADDR 0x03FFFFE0u
 #define PI_FIFO_WRAP 0x04000000u
-static u8 s_pipe[PIPE_CAP];
-static u32 s_len, s_wait_for;
+GcWgp gc_wgp;
 static u8 s_gather[GATHER_BYTES];
 static u32 s_gather_len;
-static int s_linked;
 static u64 s_bytes;
 static u32 s_cmds[256], s_bad, s_dl_calls, s_lost;
 #ifdef GC_GPU_REPLAY
@@ -52,6 +50,9 @@ static u32 length(const u8 *p, u32 avail)
     }
 }
 
+#ifndef GC_GPU_REPLAY
+static u32 s_started = UINT32_MAX; /* the frame whose first command was seen */
+#endif
 static u32 count_as(u32 op) { return op >= 0x80u ? op & 0xF8u : op >= GX_LOAD_INDX_A && op <= GX_LOAD_INDX_D ? GX_LOAD_INDX_A : op; }
 static void execute(const u8 *p, u32 need, int depth);
 
@@ -66,10 +67,9 @@ static u32 command(const u8 *p, u32 avail, int depth, u32 *wait_for)
     }
 #ifndef GC_GPU_REPLAY
     if (!depth) {
-        static u32 started = UINT32_MAX;
         u32 frame = gc_gx_frames();
-        if (started != frame) {
-            started = frame;
+        if (s_started != frame) {
+            s_started = frame;
             fcap_poll_frame(frame + 1u);
             if (g_fcap_on) gx_fcap_begin();
             gx_pack_start();
@@ -130,11 +130,7 @@ static void execute(const u8 *p, u32 need, int depth)
     switch (op) {
     case GX_LOAD_CP: gx_cp_write(p[1], be32(p + 2)); break;
     case GX_LOAD_BP: gx_bp_write(be32(p + 1)); break;
-    case GX_LOAD_XF: {
-        u32 n = be16(p + 1) + 1u, at = be16(p + 3);
-        for (u32 i = 0; i < n; i++) gx_xf_write(at + i, be32(p + 5 + 4 * i));
-        break;
-    }
+    case GX_LOAD_XF: gx_xf_load(be16(p + 3), p + 5, be16(p + 1) + 1u); break;
     case GX_LOAD_INDX_A: case GX_LOAD_INDX_B: case GX_LOAD_INDX_C: case GX_LOAD_INDX_D: gx_load_indx((op - GX_LOAD_INDX_A) >> 3, be32(p + 1)); break;
     case GX_CALL_DL: {
         u32 addr = be32(p + 1), size = be32(p + 5);
@@ -164,9 +160,21 @@ static void execute(const u8 *p, u32 need, int depth)
 /* The guest observes these pointers only through the CP and PI registers.
  * Accumulate linked writes between accesses, including across partial commands.
  * Resolve before changing the ring, link or write pointer, and bound the sum. */
-static u32 s_pending;
+static u32 s_pending, s_counted;
+
+/* Payload stores only move len. Publish their byte count before the next
+ * command, register observation, or checkpoint. */
+static void account_payload(void)
+{
+    u32 n = gc_wgp.len - s_counted;
+    s_bytes += n;
+    s_pending += n;
+    s_counted = gc_wgp.len;
+}
+
 void gc_wgp_sync(void)
 {
+    account_payload();
     u32 n = s_pending;
     if (!n) return;
     s_pending = 0;
@@ -183,8 +191,9 @@ void gc_wgp_sync(void)
 
 void gc_wgp_link(int linked)
 {
-    s_linked = linked;
-    s_wait_for = 0;
+    account_payload();
+    gc_wgp.linked = linked;
+    gc_wgp.wait_for = 0;
 }
 
 void gc_wgp_reset_gather(void)
@@ -211,10 +220,10 @@ static void record_burst(void)
 static __declspec(noinline) void drain(void)
 {
     u32 at = 0, k;
-    s_wait_for = 0;
-    u32 *wait_for = gx_submit_batch_enabled ? &s_wait_for : NULL;
-    while (at < s_len) {
-        k = command(s_pipe + at, s_len - at, 0, wait_for);
+    gc_wgp.wait_for = 0;
+    u32 *wait_for = gx_submit_batch_enabled ? &gc_wgp.wait_for : NULL;
+    while (at < gc_wgp.len) {
+        k = command(gc_wgp.data + at, gc_wgp.len - at, 0, wait_for);
         if (!k) break;
         if (k == ~0u) { /* not a command: skip the byte, as the decoder must keep going */
             s_bad++;
@@ -222,47 +231,101 @@ static __declspec(noinline) void drain(void)
         }
         at += k;
     }
-    if (at && (s_len -= at) != 0) memmove(s_pipe, s_pipe + at, s_len);
+    if (at && (gc_wgp.len -= at) != 0) memmove(gc_wgp.data, gc_wgp.data + at, gc_wgp.len);
+    s_counted = gc_wgp.len;
+}
+
+/* Same line boundaries and checkpoint bytes as individual unlinked stores,
+ * including the unused suffix of the last line. Source is staged by caller. */
+void gc_wgp_gather_bytes(const u8 *bytes, u32 size)
+{
+    u32 room = GATHER_BYTES - s_gather_len;
+    s_bytes += size;
+    while (size >= room) {
+        memcpy(s_gather + s_gather_len, bytes, room);
+        record_burst();
+        bytes += room;
+        size -= room;
+        room = GATHER_BYTES;
+    }
+    memcpy(s_gather + s_gather_len, bytes, size);
+    s_gather_len += size;
+}
+
+static __declspec(noinline) void gather(u32 v, int size)
+{
+    s_bytes += (u32)size;
+    u32 at = s_gather_len;
+    if (at + (u32)size <= GATHER_BYTES) {
+        if (size == 4) {
+            u32 word = _byteswap_ulong(v);
+            memcpy(s_gather + at, &word, 4);
+        } else if (size == 2) {
+            u16 half = _byteswap_ushort((u16)v);
+            memcpy(s_gather + at, &half, 2);
+        } else if (size == 1) s_gather[at] = (u8)v;
+        else goto split;
+        s_gather_len = at + (u32)size;
+        if (s_gather_len == GATHER_BYTES) record_burst();
+        return;
+    }
+split:
+    for (int i = size - 1; i >= 0; i--) {
+        s_gather[s_gather_len++] = (u8)(v >> (8 * i));
+        if (s_gather_len == GATHER_BYTES) record_burst();
+    }
+}
+
+static __declspec(noinline) void decode(u32 v, u32 size)
+{
+    if (gc_wgp.len + 4u > GC_PIPE_CAP) { /* a command longer than the pipe's buffer: drop what is held (counted) */
+        account_payload();
+        s_counted = 0;
+        s_lost += gc_wgp.len;
+        gc_wgp.len = gc_wgp.wait_for = 0;
+    }
+    gc_wgp_append(v, size);
+    account_payload();
+    if (s_pending >= PI_FIFO_WRAP) gc_wgp_sync();
+    drain();
+}
+
+/* The stores GX's own library makes: an opcode by itself, a header in one store, a register command's last word. They
+ * need no search for where a command ends. 0 for any other store, one in a recording or a frame's first command. */
+static __forceinline int step(u32 v, u32 size)
+{
+    u32 at = gc_wgp.len, op = gc_wgp.data[0];
+    if (!at) return size == 1u && gc_wgp_first(v & 0xFFu) && gc_wgp_open(v & 0xFFu);
+    if (at == 1u && gc_wgp.wait_for == 3u) {
+        u32 bytes = op == GX_LOAD_XF ? size == 4u ? 4u * ((v >> 16) + 1u) + 2u : 0u : size == 2u ? (v & 0xFFFFu) * gx_vertex_size(op & 7u) : 0u;
+        if (!bytes) return 0;
+        gc_wgp_append(v, size);
+        gc_wgp.wait_for = 3u + bytes;
+        return 1;
+    }
+#ifndef GC_GPU_REPLAY
+    if (size == 4u && at + 4u == gc_wgp.wait_for && op < 0x80u && s_started == gc_gx_frames() && !gx_recording()) {
+        gc_wgp_append(v, 4);
+        account_payload();
+        if (s_pending >= PI_FIFO_WRAP) gc_wgp_sync();
+        gc_wgp.wait_for = 0;
+        s_cmds[count_as(op)]++;
+        if (op == GX_LOAD_BP) gx_bp_write(v);
+        else if (op == GX_LOAD_CP) gx_cp_write(gc_wgp.data[1], v);
+        else execute(gc_wgp.data, at + 4u, 0);
+        gc_wgp.len = s_counted = 0;
+        return 1;
+    }
+#endif
+    return 0;
 }
 
 void gc_wgp_write(u32 v, int size)
 {
-    s_bytes += (u32)size;
-    if (!s_linked) {
-        for (int i = size - 1; i >= 0; i--) {
-            s_gather[s_gather_len++] = (u8)(v >> (8 * i));
-            if (s_gather_len == GATHER_BYTES) record_burst();
-        }
-        return;
-    }
-    if (s_len + 4u > PIPE_CAP) { /* a command longer than the pipe's buffer: drop what is held (counted) */
-        s_lost += s_len;
-        s_len = s_wait_for = 0;
-    }
-    if (size == 4) {
-        u32 word = _byteswap_ulong(v);
-        memcpy(s_pipe + s_len, &word, sizeof word);
-    } else if (size == 2) {
-        u16 half = _byteswap_ushort((u16)v);
-        memcpy(s_pipe + s_len, &half, sizeof half);
-    } else s_pipe[s_len] = (u8)v;
-    s_len += (u32)size;
-    s_pending += (u32)size;
-    if (s_pending >= PI_FIFO_WRAP) gc_wgp_sync();
-    /* CP state cannot change while a command is incomplete. Wait for its payload before decoding it again. */
-    if (s_len < s_wait_for) return;
-    /* The first byte of a register write or draw cannot complete it. Avoid
-     * entering command() just to learn the fixed header length. A display
-     * list or a store spanning commands still goes through the full decoder. */
-    if (s_len == 1u && gx_submit_batch_enabled) {
-        u8 op = s_pipe[0];
-        if (op == GX_LOAD_BP) s_wait_for = 5;
-        else if (op == GX_LOAD_CP) s_wait_for = 6;
-        else if (op == GX_LOAD_XF || op >= 0x80u) s_wait_for = 3;
-        else drain();
-        return;
-    }
-    drain();
+    if (gc_wgp.linked && gx_submit_batch_enabled && step(v, (u32)size)) return;
+    if (gc_wgp_payload(v, (u32)size)) return;
+    if (gc_wgp.linked) decode(v, (u32)size);
+    else gather(v, size);
 }
 
 #ifdef GC_GPU_REPLAY
@@ -290,6 +353,7 @@ void gc_gx_report(void)
         {GX_LOAD_INDX_A, "indx"}, {GX_CALL_DL, "call_dl"}, {GX_INVL_VC, "invl_vc"}, {GX_DRAW_QUADS, "quads"},
         {GX_DRAW_TRIANGLES, "triangles"}, {GX_DRAW_TRISTRIP, "tristrip"}, {GX_DRAW_TRIFAN, "trifan"}, {GX_DRAW_LINES, "lines"},
         {GX_DRAW_LINESTRIP, "linestrip"}, {GX_DRAW_POINTS, "points"}};
+    account_payload();
     char line[600];
     int n = sprintf_s(line, sizeof line, "gx pipe: %llu bytes, %u display lists, %u bytes not a command, %u dropped; commands:",
                       (unsigned long long)s_bytes, s_dl_calls, s_bad, s_lost);
@@ -305,7 +369,9 @@ void gc_gx_report(void)
 
 void gc_state_gx_fifo(GcState *s)
 {
-    GC_FIELD(s_len); GC_FIELD(s_wait_for); GC_FIELD(s_gather); GC_FIELD(s_gather_len); GC_FIELD(s_linked);
+    if (!s->load) account_payload();
+    GC_FIELD(gc_wgp.len); GC_FIELD(gc_wgp.wait_for); GC_FIELD(s_gather); GC_FIELD(s_gather_len); GC_FIELD(gc_wgp.linked);
     GC_FIELD(s_pending);
-    gc_state_bytes(s, s_pipe, s_len);
+    gc_state_bytes(s, gc_wgp.data, gc_wgp.len);
+    s_counted = gc_wgp.len;
 }

@@ -43,32 +43,71 @@ def parse(value):
     return names
 
 
-def write_bindings(path, table, entries):
+# Bump when a previously translated entry acquires a new host role.
+ROLE_VERSION = 2
+
+
+def stale(gen):
+    path = gen / "direct_bindings.json"
+    return not path.exists() or json.loads(path.read_text(encoding="utf-8")).get("version") != ROLE_VERSION
+
+
+def write_bindings(path, table, entries, native=None, exports=None):
     slots = {addr: index for index, (addr, translated, role, *_) in enumerate(entries)
              if translated and role == 0}
-    path.write_text(json.dumps({"table": hashlib.sha256(table.encode()).hexdigest(),
-                                "slots": slots}), encoding="utf-8")
+    bindings = {"version": ROLE_VERSION, "table": hashlib.sha256(table.encode()).hexdigest(), "slots": slots}
+    roles = bindings["roles"] = {}
+    for i, (a, _, role, purge, name) in enumerate(entries):
+        if not role or role == 12:  # translated body or a refusal
+            continue
+        if role == 13:
+            export = (exports or {}).get(purge)
+            if export and export[1] == "code":
+                roles[a] = [i, role, "xb_k_" + export[0]]
+                continue
+        if role == 13 or (name or "").startswith(("D3D8@", "DSOUND@")):
+            roles[a] = i  # unknown kernel ordinal or mutable import stub
+        else:
+            roles[a] = [i, role, None]
+    if native:  # xbp_native_c.py: calls to these go to the game's own C
+        bindings["native"] = native
+    path.write_text(json.dumps(bindings), encoding="utf-8")
 
 
-def rewrite(text, slots):
+def rewrite(text, slots, native=None, roles=None):
     targets = {}
     count = 0
 
     def direct(match):
         nonlocal count
         addr = int(match[1], 16)
+        if roles and addr in roles:
+            count += 1
+            value = roles[addr]
+            if isinstance(value, int):
+                return f"XB_SAVE(c); xbp_run_bound(c, &xbp_fn_table[{value}], {match[1]}u);"
+            index, role, symbol = value
+            args = f"c, {index}u, {match[1]}u"
+            if symbol:
+                targets[addr] = symbol
+                return f"XB_SAVE(c); XBP_DIRECT_CALL({args}, {symbol});"
+            if role == 14:
+                return f"XB_SAVE(c); XBP_LIBC_CALL({args});"
+            return f"XB_SAVE(c); XBP_CUT_CALL({args}, {role}u);"
         if addr not in slots:
             return match[0]
         count += 1
-        symbol = targets.setdefault(addr, f"xb_fn_{addr:08x}")
+        symbol = targets.setdefault(addr, (native or {}).get(addr, f"xb_fn_{addr:08x}"))
         return f"XB_SAVE(c); XBP_DIRECT_CALL(c, {slots[addr]}u, {match[1]}u, {symbol});"
 
     # The leading comment is the original symbol name. Only match generated bodies.
     head, body = text.split("\nvoid xb_fn_", 1)
     body = _CALL.sub(direct, body)
-    if not targets:
+    count += body.count("xb_calli(c, ")
+    body = body.replace("xb_calli(c, ", "XBP_CALLI(c, ")
+    if not count:
         return text, 0
-    declarations = "".join(f"void {symbol}(XbCpu *c);\n" for symbol in sorted(targets.values()))
+    declarations = "".join(f"void {symbol}(XbCpu *c);\n" for symbol in sorted(set(targets.values())))
     return f'#include "xbp_direct_call.h"\n{declarations}{head}\nvoid xb_fn_{body}', count
 
 
@@ -81,11 +120,13 @@ def direct_sources(sources, gen, out):
     if bindings["table"] != hashlib.sha256(table.encode()).hexdigest():
         raise SystemExit("direct_call bindings do not match gen/tables.c (run port again)")
     slots = {int(addr): index for addr, index in bindings["slots"].items()}
+    roles = {int(a): i for a, i in bindings.get("roles", {}).items()}
+    native = {int(addr): name for addr, name in bindings.get("native", {}).items()}
     out.mkdir(parents=True, exist_ok=True)
     result = []
     sites = units = 0
     for source in sources:
-        text, count = rewrite(source.read_text(encoding="utf-8"), slots)
+        text, count = rewrite(source.read_text(encoding="utf-8"), slots, native, roles)
         path = out / source.name
         if count:
             if not path.exists() or path.read_text(encoding="utf-8") != text:

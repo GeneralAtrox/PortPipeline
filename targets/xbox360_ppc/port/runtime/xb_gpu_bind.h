@@ -4,12 +4,9 @@
  * bound with the plain calls. XB_DRAW_AB (xb_gpu_ab.h) draws a chosen draw both ways and compares the pictures. */
 
 /* The kit's registers (b2) for this draw: 112 bytes used, 256 kept so a ring block is whole */
-static void kit_regs(u32 kb[64])
+static void kit_scalars(u32 kb[64])
 {
     float *k = (float *)kb;
-    u32 *g = kb + 8;
-    unsigned i;
-    memset(kb, 0, 64 * sizeof(u32));
     /* render state 304 off (the library writes 0x400 where on is 0x43f to the viewport control): the vertices are the game's pixels, whose centres are
      * at whole numbers. Render states 96 alpha test, 100 reference, 104 comparison; 7 is always */
     /* With Xenos viewport transforms disabled, one guest pixel must still cover one
@@ -31,16 +28,34 @@ static void kit_regs(u32 kb[64])
      * xb_xenos_colour.h; shader_convert.py's epilogue), else exactly 1 */
     k[6] = xb_cogbox_rt_bias() ? xenos_exp_bias_factor(s_target_bias[0]) : 1.0f;
     k[7] = target_clamp_mode();
-    /* A later opaque draw can cover only part of the same blended surface. Keep its packing until a format change. */
-    if (s_target[0] && k[7] != 2.0f) s_target[0]->alpha2 = k[7] == 4.0f;
-    /* xb_gam: each bound decoded texture's gamma channels (xb_xenos_gamma.h), slots 0..7 in .x and 8..15 in .y, 4 bits a slot; .z XB_SHADER_KILL */
-    g[2] = shader_kill_on() ? 1u : 0u;
+    kb[10] = shader_kill_on() ? 1u : 0u;
+}
+
+static void kit_regs(u32 kb[64])
+{
+    u32 *g = kb + 8;
+    unsigned i;
+    memset(kb, 0, 64 * sizeof(u32));
+    kit_scalars(kb);
     for (i = 0; i < XB_TEX_SLOTS; i++)
         if (s_tex[i]) {
             if (i < 16) g[i >> 3] |= (xb_tex_gamma[i] & 15u) << ((i & 7u) * 4u);
             kb[24 + (i >> 3)] |= (xb_tex_bias[i] & 15u) << ((i & 7u) * 4u);
         }
     memcpy(kb + 12, s_bool_const, sizeof s_bool_const);
+}
+
+#include "xb_gpu_dirty.h"
+#include "xb_gpu_batch.h"
+
+/* D3D11.1 returns zero for a read outside the bound constant window. Even
+ * with an arbitrary GPU address we can omit complete bitwise-zero blocks.
+ * Never discard -0, NaN payloads, or nonzero constants left by older draws. */
+static UINT vs_upload_count(const float *data, UINT count)
+{
+    static const unsigned char zero[256] = {0};
+    while (count > 16 && !memcmp(data + (count - 16) * 4, zero, sizeof zero)) count -= 16;
+    return count;
 }
 
 /* A buffer mapped with a discard and filled: the old path's upload */
@@ -58,12 +73,12 @@ static int cb_fill(ID3D11Buffer *b, const void *p, unsigned n)
 static int draw_bind(int legacy, HostShader *vs, HostShader *ps, const XbShader *psd, GeometrySpan vb, unsigned stride, unsigned prim,
                      const ProjectionInput *input)
 {
-    ID3D11ShaderResourceView *srv[XB_TEX_SLOTS];
+    int fast, changed;
     D3D11_PRIMITIVE_TOPOLOGY topo;
     float bf[4] = {0, 0, 0, 0};
     unsigned i;
     int sf, ring = 0;
-    u32 kb[64];
+    const u32 *kb;
     int extra_texture = psd && psd->pixel_texture16;
     ID3D11GeometryShader *projection = scene_projection(prim, psd, input);
     float adjusted[256 * 4];
@@ -91,11 +106,13 @@ static int draw_bind(int legacy, HostShader *vs, HostShader *ps, const XbShader 
         ring_room(2u * 256u * 16u + 3u * 256u);   /* XB_CB_RING: this draw's blocks (and draw_words' and vpal_bind's) fit before any is written */
         /* ring_room may create the ring on this draw. Fill the buffers we are about to bind. */
         ring = s_ring != NULL;
+        int grouped = 0;
         for (i = 0; i < (ps ? 2u : 1u); i++) {
             UINT count = ring ? (i ? ps : vs)->registers : 256u;
             if (!count) count = 256u;  /* patch domain shaders use a synthetic input stage */
-            if (gpu_const_fast() && data[i] != adjusted && (!ring || count <= s_cb_count[i]) &&
-                !InterlockedExchange(&s_const_dirty[i], 0)) {   /* unchanged since its last upload: the buffer holds it */
+            int dirty = !gpu_const_fast() || data[i] == adjusted || InterlockedExchange(&s_const_dirty[i], 0);
+            if (!i && ring && vs->registers == 256u) count = vs_upload_count(data[i], count);
+            if (!dirty && (!ring || count <= s_cb_count[i])) {   /* unchanged since its last upload: the buffer holds it */
                 if (gpu_const_check()) {
                     s_const_skips++;
                     if (memcmp(s_const_sent[i], s_const[i], count * 16) && !s_const_skips_bad++)
@@ -105,7 +122,11 @@ static int draw_bind(int legacy, HostShader *vs, HostShader *ps, const XbShader 
                 continue;
             }
             if (ring) {   /* XB_CB_RING */
-                UINT at = ring_put(data[i], count * 16u);
+                if (!grouped) {
+                    batch_begin(i ? s_cb_count[0] : count, ps ? (ps->registers ? ps->registers : 256u) : 0);
+                    grouped = 1;
+                }
+                UINT at = batch_put(i, data[i], count * 16u);
                 if (at == ~0u) s_const_dirty[i] = 1;
                 else {
                     s_cb_first[i] = at / 16u;
@@ -121,26 +142,24 @@ static int draw_bind(int legacy, HostShader *vs, HostShader *ps, const XbShader 
     if (data[1] == adjusted) s_const_dirty[1] = 1;  /* next draw restores unmodified constants */
     bind_targets();
     sf = !legacy && set_filter_on() && s_sf.valid;   /* XB_SET_FILTER: what the context holds is known (bind_targets clears it when the targets change) */
-    kit_regs(kb);   /* the kit's registers (b2); XB_SET_FILTER: sent only when they changed */
-    if ((vs->vertex_texture & 1u) || extra_texture) kb[11] = xb_tex_gamma[XB_VS_TEX_STAGE] & 15u;
-    if (extra_texture && s_tex[XB_VS_TEX_STAGE]) {
-        D3D11_SAMPLER_DESC sampler;
-        ID3D11SamplerState_GetDesc(sampler_for_draw(XB_VS_TEX_STAGE), &sampler);
-        kb[20] = sampler.AddressU;
-        kb[21] = sampler.AddressV;
-        kb[22] = sampler.Filter == D3D11_FILTER_MIN_MAG_MIP_LINEAR;
-        kb[23] = sampler.BorderColor[0] != 0.0f;
-    }
-    if (legacy) cb_fill(s_kit_cb, kb, sizeof s_kit_last);
-    else if (!set_filter_on() || !s_kit_have || memcmp(kb, s_kit_last, sizeof s_kit_last)) {
+    fast = sf && bind_fast();
+    if (xb_ss_dirty) s_dirty_sampler |= (u32)InterlockedExchange(&xb_ss_dirty, 0) & 0x1ffffu;
+    if (!fast) s_dirty_sampler = 0x1ffffu;
+    s_ps_sampler_due |= s_dirty_sampler;
+    kb = kit_cached(fast, (vs->vertex_texture & 1u) || extra_texture, extra_texture, &changed);
+    if (legacy) cb_fill(s_kit_cb, kb, sizeof s_kit_last), s_kit_have = 0;
+    else if (!set_filter_on() || !s_kit_have || (changed && memcmp(kb, s_kit_last, sizeof s_kit_last))) {
         if (ring) {
             UINT at = ring_put(kb, 256u);
             if (at != ~0u) s_kit_first = at / 16u, memcpy(s_kit_last, kb, sizeof s_kit_last), s_kit_have = 1;
+            else s_kit_have = 0;
         } else if (cb_fill(s_kit_cb, kb, sizeof s_kit_last))
             memcpy(s_kit_last, kb, sizeof s_kit_last), s_kit_have = 1;
+        else s_kit_have = 0;
     }
     if (ring) {
         if (!ring_flush()) {   /* XB_RING_BATCH: the last blocks sent stay bound, and these go again at the next draw */
+            s_batch.count = 0;
             s_cb_first[0] = was[0], s_cb_first[1] = was[1], s_cb_count[0] = was[2], s_cb_count[1] = was[3], s_kit_first = was[4];
             s_const_dirty[0] = s_const_dirty[1] = 1, s_kit_have = 0;
         }
@@ -158,20 +177,7 @@ static int draw_bind(int legacy, HostShader *vs, HostShader *ps, const XbShader 
     }
     /* An unchanged context needs no sampler or SRV work on depth-only
      * draws. After invalidation, establish a complete filter baseline. */
-    if (ps || !sf) {
-        ID3D11SamplerState *sm[16];
-        for (i = 0; i < 16; i++) sm[i] = s_tex[i] ? sampler_for_draw(i) : s_sampler;
-        if (!sf || memcmp(sm, s_sf.sm, sizeof sm)) ID3D11DeviceContext_PSSetSamplers(s_ctx, 0, 16, sm), memcpy(s_sf.sm, sm, sizeof sm);
-        for (i = 0; i < 16; i++) {
-            XbHostTex *tex = s_tex[i];
-            if (tex && tex->stack && ps && (ps->volume_slots & (1u << i)) &&
-                (xb_slot_fetch[i][0] & 0x400u) && tex->stack->vd == 1u + (xb_slot_fetch[i][1] >> 26))
-                tex = tex->stack;
-            srv[i] = tex ? tex->srv : 0;
-        }
-        srv[XB_VS_TEX_STAGE] = extra_texture && s_tex[XB_VS_TEX_STAGE] ? s_tex[XB_VS_TEX_STAGE]->srv : 0;
-        if (!sf || memcmp(srv, s_sf.srv, sizeof srv)) ID3D11DeviceContext_PSSetShaderResources(s_ctx, 0, XB_TEX_SLOTS, srv), memcpy(s_sf.srv, srv, sizeof srv);
-    }
+    if (ps || !sf) bind_pixel_slots(sf, fast, ps, extra_texture);
 #ifdef XB_VERTEX_UPLOAD
     if (!sf) s_sf.vertex_slots = 0;
 #endif
@@ -180,7 +186,7 @@ static int draw_bind(int legacy, HostShader *vs, HostShader *ps, const XbShader 
         if (slot != XB_VS_TEX_STAGE && !(vs->vertex_texture & (2u << i))) continue;
         XbHostTex *tex = s_tex[slot];
         ID3D11ShaderResourceView *view = tex ? tex->srv : 0;
-        ID3D11SamplerState *sampler = tex ? sampler_for_draw(slot) : s_sampler;
+        ID3D11SamplerState *sampler = slot_sampler(slot, fast);
         if (prim == 17 || prim == 18) {
             ID3D11DeviceContext_DSSetShaderResources(s_ctx, i, 1, &view);
             ID3D11DeviceContext_DSSetSamplers(s_ctx, i, 1, &sampler);
@@ -200,7 +206,7 @@ static int draw_bind(int legacy, HostShader *vs, HostShader *ps, const XbShader 
 #endif
         }
     }
-    {
+    if (output_changed(fast, prim, psd != NULL)) {
 #ifdef XB_RECT_CULL_STATE
         ID3D11RasterizerState *r = raster_for_draw(prim);
 #else

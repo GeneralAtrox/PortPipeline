@@ -13,7 +13,8 @@ import re
 import struct
 
 import shader_extra
-from shader_decode import old_fetch_grid, old_fetch_semantics
+from shader_decode import alu_fields, old_fetch_grid, old_fetch_semantics
+from shader_expr import MAXA_VEC, MOVA_SCA, const_rel, swz_comps
 
 READ = re.compile(r"\bc\[(\d+)\]")
 ANY = re.compile(r"\bc\[")
@@ -33,6 +34,52 @@ def groups(text):
         if n < 256:
             mask |= 1 << (n >> 2)
     return mask
+
+
+def a0_upper(sh):
+    """Union every possible address write with the initial zero, including predicated and loop-carried values."""
+    upper = writes = 0
+    for step, words, _ in sh.steps:
+        if step != "alu":
+            continue
+        a = alu_fields(words)
+        for i, enabled in ((0, a["vop"] == MAXA_VEC), (2, a["sop"] in MOVA_SCA)):
+            if not enabled:
+                continue
+            writes += 1
+            if i == 2 and a["sclamp"]:
+                upper = max(upper, 1)
+                continue
+            reg = a["reg"][i]
+            absolute = reg & 128 if a["sel"][i] else a["abs_const"]
+            if a["neg"][i] and absolute:
+                continue
+            if a["sel"][i] or reg not in sh.literal_regs or all(const_rel(a, i)):
+                return 255, None
+            value = sh.literal_regs[reg][swz_comps(a["swz"][i])[3]]
+            # Only exact small integers. Rounding and floor agree for these.
+            if not -255 <= value <= 255 or int(value) != value:
+                return 255, None
+            upper = max(upper, abs(int(value)))
+    return upper, writes
+
+
+def relative_prefix(sh, text):
+    """VS upload only. Keep cgrp conservative for projection detection and snapshot decoding."""
+    if sh.kind != "vs" or "xb_crel(" not in text:
+        return 0
+    helper = shader_extra.relative_const(sh.literal_regs)
+    if text.count(helper) != 1:
+        return 256
+    body = text.replace(helper, "")
+    upper, writes = a0_upper(sh)
+    offsets = re.findall(r"xb_crel\(xb_a0 \+ (\d+)\)", body)
+    if (writes is None or not offsets or len(offsets) != body.count("xb_crel") or
+            body.count("xb_a0") != len(offsets) + writes + 1 or "int xb_a0 = 0;" not in body):
+        return 256
+    direct = groups(re.sub(r"xb_crel\(xb_a0 \+ \d+\)", "0", body))
+    end = max(direct.bit_length() * 4, max(map(int, offsets)) + upper + 1)
+    return min(256, (end + 15) & ~15)
 
 
 def vertex_texture_slots(c, sh):
@@ -108,7 +155,7 @@ def row(c, sh, text_ref, gs, fetch, places, text):
     width, quotient = old_fetch_grid(c, sh.steps, sh.literal_regs) if semantics else vertex_grid(sh)
     semantics = semantics or xg_fetch_semantics(c, sh.fetch_at)
     sem = ", ".join("0x%xu" % (usage + 1) for usage in semantics) if semantics else "0"
-    return "    {0x%08xu, %d, %d, %d, %s, %s, {%s}, 0, %du, %du, %du, %du, 0x%016xull, 1, %d, {%s}, %du, 0x%xu, 0x%08xu, %d, %d}," % (
+    return "    {0x%08xu, %d, %d, %d, %s, %s, {%s}, 0, %du, %du, %du, %du, 0x%016xull, 1, %d, {%s}, %du, 0x%xu, 0x%08xu, %d, %d, %du}," % (
         c["addr"], c["kind"] == "ps", len(sh.vfetch), sh.n_interp_in, text_ref, gs, fetch, co, cl, go, gl, groups(text),
         vertex_texture_slots(c, sh), sem, width, quotient, shader_extra.ucode_hash(c), sh.uses_mx,
-        c["kind"] == "ps" and 16 in sh.samplers)
+        c["kind"] == "ps" and 16 in sh.samplers, relative_prefix(sh, text))

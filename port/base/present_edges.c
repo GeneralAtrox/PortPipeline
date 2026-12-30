@@ -2,10 +2,12 @@
  * leaves bars beside it that its renderer did not draw; they hold the border colour. Here the screen's leftmost and
  * rightmost pixel columns (topmost and bottommost rows, in a taller frame) are copied into a 2-pixel strip, and the bars
  * are filled from it, each pixel taking the edge pixel of its own row (column): a movie's white edge gives white bars.
- * The screen itself is not touched, and a 4:3 frame has no bars, so nothing is drawn there.
+ * The screen itself is not touched, and a 4:3 frame has no bars, so nothing is drawn there. Where the screen's edge falls
+ * inside a pixel the renderer did not draw there, that pixel belongs to the bar (853x480: the screen starts at 106.625).
  *
  * Nearest existing: present_cpu.c (draws a texture into the frame with a shader compiled at start-up); it draws the
  * screen, not the bars, and samples, where this copies pixels exactly (Load). */
+#include <math.h>
 #include <string.h>
 #include "present.h"
 
@@ -81,6 +83,20 @@ static int make_strip(u32 w, u32 h)
     return 1;
 }
 
+/* The pixels of one axis the renderer covers when it draws the screen in the middle of a frame k times its length: those
+ * whose every sample (one, or --ssaa's row of them) has its centre inside. gfx_screen_rect rounds to whole pixels, which
+ * can take in a pixel the picture only touches: it still has the border colour, and the bar would carry that on. */
+#define COVER_SLOP 0.01f /* a centre this near the screen's edge counts as outside */
+static void covered(u32 size, u32 draw, f32 k, u32 *at, u32 *length)
+{
+    f32 middle = (f32)size * 0.5f, half = middle / k, centre = 0.5f * (f32)size / (f32)(draw ? draw : size);
+    f32 first = (f32)ceil((double)(middle - half - centre + COVER_SLOP));
+    f32 end = (f32)ceil((double)(middle + half + centre - COVER_SLOP)) - 1.0f;
+    if (first < 0.0f || end <= first || end > (f32)size) return; /* no such pixel: the caller's rounding stands */
+    *at = (u32)first;
+    *length = (u32)(end - first);
+}
+
 void gfx_carry_edges(void)
 {
     ID3D11DeviceContext *cx = g_gfx.ctx;
@@ -89,6 +105,8 @@ void gfx_carry_edges(void)
     u32 r[4], sw, sh;
     if (!g_gfx.frame_rtv || g_broken || (!wide && g_gfx.tall_k <= 1.0f)) return;
     gfx_screen_rect(g_gfx.frame_w, g_gfx.frame_h, g_gfx.wide_k, g_gfx.tall_k, r);
+    if (wide) covered(g_gfx.frame_w, g_gfx.draw_w, g_gfx.wide_k, &r[0], &r[2]);
+    else covered(g_gfx.frame_h, g_gfx.draw_h, g_gfx.tall_k, &r[1], &r[3]);
     if ((wide && !r[0]) || (!wide && !r[1])) return; /* a frame a pixel wider than the screen: no bar to fill */
     sw = wide ? 2u : g_gfx.frame_w;
     sh = wide ? g_gfx.frame_h : 2u;

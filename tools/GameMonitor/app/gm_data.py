@@ -10,7 +10,8 @@ from pathlib import Path
 import gm_settings
 
 ROOT = gm_settings.path("phangrade")  # machines.local.json game_monitor
-CATALOGUE = ROOT / "Base" / "data" / "catalogue.json"
+ROUTE_CATALOGUE = gm_settings.GM.get("route_catalogue")
+CATALOGUE = Path(ROUTE_CATALOGUE) if ROUTE_CATALOGUE else ROOT / "Base" / "data" / "catalogue.json"
 INTEG = gm_settings.path("integrations")
 # Folders that are not games, and games the user said are not listed (Power Stone 1, every PS2 folder).
 NOT_GAMES = {"pdbs", "play", "bios", "reference", "spawn_clean", "spawn_stage", "powerstone1"}
@@ -78,9 +79,13 @@ def load():
             # Display name: catalogue title, progress.json, the name the onboarding tool recorded (the user's typed name; the folder name
             # may not carry it, "&" is written "and" there), then the folder name. A game with no catalogue entry has its id from the
             # recorded name, else the folder name (progress.json's name is not used: Dragon Force II keeps f-dragonforce2).
-            rec = (read_json(gd / ".work" / "onboard" / "project.json") or {}).get("name") or (new.get(str(gd).lower()) or {}).get("name")  # a record set aside: the name it was queued under
+            wizard = new.get(str(gd).lower()) or {}
+            rec = (read_json(gd / ".work" / "onboard" / "project.json") or {}).get("name") or wizard.get("name")
             name = ce["title"] if ce else (read_json(prog_p) or {}).get("game") or rec or gd.name
             gid = ce["id"] if ce else "f-" + norm(rec or gd.name)
+            # In a route the running Raw C chain and Boot both use the wizard ID, even after Register adds a launcher ID.
+            if ROUTE_CATALOGUE and wizard.get("id"):
+                gid = wizard["id"]
             g = {"id": gid, "name": name, "console": cname,
                  "dir": str(gd), "catalogue": bool(ce), "repo": ce.get("repository", "") if ce else "",
                  "progress": read_json(prog_p) if prog_p.exists() else None, "locations": str(loc_p) if loc_p.exists() else "",

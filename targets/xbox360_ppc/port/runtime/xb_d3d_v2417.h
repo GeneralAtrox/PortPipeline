@@ -8,7 +8,9 @@
  * expression as fetch_components, so every row is the same bytes (XB_VTX_CHECK=1 compares them with vtx_convert_old). 0: the draw has something the
  * plan does not cover (no fetch constant, an element not committed, a format with no case), and the caller uses vtx_convert_old, which logs or stops */
 #if defined(XB_D3D_HEADERS_2417) || defined(XB_GUEST_VERTEX_DECL)
+#ifndef __clang__
 #pragma optimize("t", on)
+#endif
 typedef struct { u32 src, fmt, t, base, step, off; u32 sel[4]; } V7Plan;   /* src: 0 absent, 1 stream 0 at p, 2 by vertex number, 3 quotient, 4 remainder,
                                                                              * 5 stream 0 where the gather would copy it from */
 
@@ -221,7 +223,9 @@ static unsigned long long v7_key_div(const XbDecl *d, unsigned n, unsigned nat, 
         for (ix = 0x84222325cbf29ce4ull, i = 0; i < n; i++) ix = vc_mix(ix, s_vindex[i]);
     return vc_mix(h, ix) | 1u;
 }
+#ifndef __clang__
 #pragma optimize("", on)
+#endif
 #else
 #define vtx_convert_2417(d, n, nat, p, stride, v) 0
 #define v7_key(h, d, n, nat) (h)

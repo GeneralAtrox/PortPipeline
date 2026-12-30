@@ -4,9 +4,10 @@ Nearest existing: gen_gc.py batches command lines, where MSVC still starts a com
 """
 import re
 
-GROUP_SIZE = 32
+GROUP_SIZE = 80
 GROUP_BYTES = 512 * 1024
-LOCAL = re.compile(r"^static \w+ (px_\w+)\(|^\} (PxState);|^GC_DIRECT_CALL\((gc_directf?_[0-9a-f]{8}),", re.M)
+# The recursive state type ends its line anywhere: emit.compact() joins the struct's lines up to 160 characters.
+LOCAL = re.compile(r"^static \w+ (px_\w+)\(|\} ?(PxState);|^GC_DIRECT_CALL\((gc_directf?_[0-9a-f]{8}),", re.M)
 
 
 def write_group(folder, sources):
@@ -28,7 +29,7 @@ def write_group(folder, sources):
 def group_sources(gen_dir, generated):
     """Compiled sources and their include modification times. Individually large functions form their own group."""
     functions = [p for p in generated if p.name.startswith("fn_")]
-    if len(functions) < 10000:
+    if len(functions) < 256:
         return generated, {}
     folder = gen_dir / "shards"
     folder.mkdir(exist_ok=True)

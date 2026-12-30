@@ -3,6 +3,7 @@
 #include "region_guard.h"
 #include "scene_json.h"
 #include "scene_dump.h"
+#include "frame_diag.h"
 #include "n64_audio.h"
 #include "present.h"
 #include "native_game.h"
@@ -18,12 +19,9 @@ const char *const scene_task_keys[1]={0};
 const u32 scene_field_count=0,scene_count_count=0,scene_rule_count=0,scene_task_count=0,scene_log_every=0;
 const char scene_root[]=".";
 static unsigned fps=60;
-extern int between;
 
 u32 port_vblank_count(void) { return m.vi; }
-int port_extra_drawing(void) { return between; }
 int console_widens(void) { return 1; }
-int extra_interp(void) { return interpolate; }
 void extra_set_fps(unsigned value) { fps=value; }
 unsigned extra_fps(void) { return fps; }
 const u8 *console_guest_ptr(u32 addr,u32 n) { return span(addr,n); }
@@ -53,7 +51,7 @@ void console_replay_args(Json *j,int after) {
 int console_capture_bmp(const char *path) { return pg_native_capture_bmp(path); }
 void console_view(PortView *v) {
     *v=(PortView){g_gfx.out_w,g_gfx.out_h,g_gfx.frame_w,g_gfx.frame_h,
-                  g_gfx.headless,g_gfx.warp,interpolate,(float)gfx_presented_fps()};
+                  g_gfx.headless,g_gfx.warp,(float)gfx_presented_fps()};
 }
 int console_lockstep_pad(HostPad *pad) { (void)pad; return 0; }
 int console_lockstep_time(HostTime *t) { (void)t; return 0; }

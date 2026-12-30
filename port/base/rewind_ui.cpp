@@ -7,6 +7,7 @@
 #include "third_party/imgui/imgui.h"
 #include "third_party/imgui/imgui_impl_dx11.h"
 #include "third_party/imgui/imgui_impl_sdl3.h"
+#include "input_imgui.hpp"
 #include "rewind_view.hpp"
 #include "scrub_pick.h"
 #include "present.h"
@@ -154,6 +155,7 @@ extern "C" void rewind_repause(void)
 extern "C" void rewind_ui(void *window, void (*event)(const void *), const char *shot)
 {
     SDL_Event closing{};
+    frame_diag_flush();
     overlay(window, event, shot, false, closing);
     if (closing.type) event(&closing); // release ImGui and Scrub's textures before port_exit
 }
@@ -250,12 +252,13 @@ extern "C" void np_ui_status(void *window)
             gfx_unlock();
             return;
         }
-        ImGui_ImplSDL3_SetGamepadMode(ImGui_ImplSDL3_GamepadMode_AutoAll);
+        ImGui_ImplSDL3_SetGamepadMode(ImGui_ImplSDL3_GamepadMode_Manual);
         input_kbm_menu_open(1);
     }
     ImGui::SetCurrentContext(status);
     ImGui_ImplDX11_NewFrame();
     ImGui_ImplSDL3_NewFrame();
+    input_imgui_pad();
     ImGui::NewFrame();
     ready = np_ui_draw(0) != 0;
     ImGui::Render();

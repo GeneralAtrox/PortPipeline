@@ -96,6 +96,10 @@ void ta_poly_header(Parse *p, const u32 *w, int sprite)
     if ((q->pcw & PCW_SHADOW) && q->vtype != MODVOL_TYPE) q->flags |= PVR_BF_SHADOW;
     clip_mode = (q->pcw >> PCW_CLIP_SHIFT) & 3u;
     memmove(p->clip, (u16[4]){0, 0, 640, 480}, sizeof p->clip);
+    if (g_pvr_rtt) {
+        p->clip[2] = (u16)g_gfx.draw_w;
+        p->clip[3] = (u16)g_gfx.draw_h;
+    }
     if (clip_mode == CLIP_INSIDE) memmove(p->clip, p->tile_clip, sizeof p->clip);
     if (clip_mode == CLIP_OUTSIDE) pvr_todo("ta: user clip outside (list %u)", p->list);
     p->have_poly = 1;
@@ -110,9 +114,11 @@ void ta_poly_header(Parse *p, const u32 *w, int sprite)
         if (p->textured_tcw != NO_TCW) p->rim = pvr_pack_rim(p->textured_tcw, p->textured_tsp);
         p->textured_tcw = NO_TCW;
     }
-    if (q->vtype == MODVOL_TYPE) /* a volume's triangles: only the ISP word (volume instruction, culling) counts */
-        tb_poly(p->s, p->list, q->isp, 0, 0, 0, p->clip);
-    else
+    if (q->vtype == MODVOL_TYPE) { /* a volume's triangles: only the ISP word (volume instruction, culling) counts, and
+                                    * whether a closing instruction comes without the PCW volume bit (an open volume) */
+        int open = q->isp >> ISP_VOLUME_SHIFT && !(q->pcw & PCW_VOLUME);
+        tb_poly(p->s, p->list, q->isp, 0, 0, open ? PVR_BF_OPENVOL : 0u, p->clip);
+    } else
         tb_poly(p->s, p->list, q->isp, q->tsp, q->tcw, q->flags, p->clip);
     if (g_pvr_fcap_scene) pvr_capture_header(p->s, w);
 }
@@ -196,7 +202,7 @@ void ta_polygon_vertex(Parse *p, const u32 *w)
         return;
     }
     if (p->rim) v.base = rim_colour(v.base, p->rim);
-    v.batch = pvr_parts_seq(); /* ta_batch.c emit keeps it for --interp-parts, then sets the batch */
+    v.batch = 0; /* assigned when the triangle is emitted */
     p->vertices++;
     tb_vertex(p->s, &v, (w[0] & PCW_END_OF_STRIP) != 0);
 }
@@ -237,4 +243,3 @@ void ta_sprite(Parse *p, const u32 *w)
     tb_quad(p->s, v);
     ta_sprite_field_copies(p->s, p->poly.tsp, v);
 }
-

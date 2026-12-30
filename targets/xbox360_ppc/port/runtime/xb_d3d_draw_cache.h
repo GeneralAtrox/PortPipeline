@@ -157,7 +157,7 @@ static int fdraw_try(u32 prim, u32 base, u32 first, u32 n, u32 data, u32 wide, u
     if (!fdraw_on() || g_fcap_on || s_log_left > 0 || !n || !stride || (prim == 6u && xb_rs(328))) return 0;
     vs = xb_shader_find(s_vs_container);
     if (!vs || !vs->n_inputs || vs->memexport || vs->fetch_divisor) return 0;
-    if (!t_fd_table && !(t_fd_table = calloc(FD_SLOTS, sizeof(FdDraw)))) return 0;
+    if (!t_fd_table && (t_fd_table = calloc(FD_SLOTS, sizeof(FdDraw))) == 0) return 0;
     fdraw_log();
     t.vs = s_vs_container, t.ps = s_ps_container, t.bound_vs = s_bound_vs, t.bound_decl = s_bound_decl, t.draw_decl = s_draw_decl;
     t.data = data, t.first = first, t.n = n, t.base = base, t.prim = prim, t.wide = wide, t.vb = vb, t.stride = stride, t.index_on = (u32)vfetch_index_on();
@@ -165,7 +165,7 @@ static int fdraw_try(u32 prim, u32 base, u32 first, u32 n, u32 data, u32 wide, u
     t_fdraw.e = e, t_fdraw.t = t, t_fdraw.mode = FD_FILL;
     if (!e->key || memcmp(&e->t, &t, sizeof t)) { s_fd.miss++; return 0; }
     t0 = PART_START(PART_CONVERT);
-    if (!(d = fdraw_same(e, vs))) {
+    if ((d = fdraw_same(e, vs)) == 0) {
         PART_END(PART_CONVERT, t0), s_part_now = 0, s_fd.changed++;
         return 0;
     }
@@ -175,7 +175,7 @@ static int fdraw_try(u32 prim, u32 base, u32 first, u32 n, u32 data, u32 wide, u
     }
     s_vu.nu = 0, s_vu.at = 0, nat = vs->n_inputs;
     vp = vpal_begin(vs, d, prim, n, &nat);
-    if (vp != e->vp || !(v = vcache_find(e->key, n, e->nat, &kvb, &kib, &s_vu.nu, &s_vu.at))) {
+    if (vp != e->vp || (v = vcache_find(e->key, n, e->nat, &kvb, &kib, &s_vu.nu, &s_vu.at)) == 0) {
         if (vp) vpal_end();
         PART_END(PART_CONVERT, t0), s_part_now = 0, s_fd.gone++;
         return 0;

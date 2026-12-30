@@ -15,11 +15,13 @@
 #include <string.h>
 #include <windows.h>
 #include "sat.h"
+#include "sat_game.h"
+#include "sat_native.h"
 #include "sat_cpu.h"
 #include "sat_sys.h"
 #include "work_count.h"
 #include "save_state.h"
-#include "../../targets/saturn_sh2/port/sat_direct_call.h"
+#include "sat_stack_clean.h"
 
 SatCpu g_cpu[2] = {{.sr = 0xf0u}, {.sr = 0xf0u}};
 static SatCpu *cur = &g_cpu[MASTER];
@@ -40,7 +42,10 @@ void sat_set_watch_saved(u32 on) { g_watch_saved = on; }
 /* A call from a function on the guest stack gives its r15 (tc_call_sp): the callee's frame starts there, as on the CPU, so
  * it finds every stack word the caller pushed, past a TcArgs' 8 too (Robo Pit's 06034204 passes 06054440 nine). */
 static u32 g_call_sp;
-static int g_irq, g_hook; /* an interrupt handler, a kit hook (logos, movie, menus, feature hooks) running: no safe point */
+static int g_irq;
+#if SAT_CALL_HOOKS
+static int g_hook; /* no safe point inside a feature hook */
+#endif
 static u32 g_slave_hint0; /* the slave's poll count when a load starts it again */
 int sat_body_nest;
 u32 tc_call_sp(u32 target, const TcArgs *a, u32 sp) { g_call_sp = sp; return tc_call(target, a); }
@@ -107,6 +112,8 @@ void sat_set_slave_sp(u32 sp) { g_slave_sp = sp; }
 
 #include "sat_slave_state.h"
 #include "sat_call_cpu.h"
+#include "sat_call_window.h"
+#include "../../targets/saturn_sh2/port/sat_direct_call.h"
 
 /* Runs a function at the entry sp `top`. A function that ends in a jump to another (an SH-2 `jmp`, here a tail call made
  * with tc_tail) leaves the jump pending and returns; the next runs in the same frame, so a chain of them (SGL's polygon
@@ -118,18 +125,22 @@ static u32 run_frame(const SatFn *f, u32 top, const TcArgs *a, int stack_args)
     for (;;) {
         c->r[4] = a->r[0], c->r[5] = a->r[1], c->r[6] = a->r[2], c->r[7] = a->r[3];
         c->r[1] = a->rlo[1], c->r[2] = a->rlo[2], c->r[3] = a->rlo[3]; /* r1..r3 for exit_regs: a callee that does not write one hands the caller's back */
-        if (stack_args)
+        if (stack_args == ARGS_IN_PLACE) sat_wr_n += 8u; /* the caller's words, already at top: only counted */
+        else if (stack_args)
             for (int i = 0; i < 8; i++) wr32(top + 4u * (u32)i, a->s[i]);
-        { int k = c == &g_cpu[SLAVE]; g_t_in[k] = stack_args == 2 && g_t_has[k] ? g_t_next[k] : 0; g_t_has[k] = 0; } /* a jump's T only */
-        stack_args = 1;
+        { int k = c == &g_cpu[SLAVE]; g_t_in[k] = stack_args == ARGS_JUMP && g_t_has[k] ? g_t_next[k] : 0; g_t_has[k] = 0; } /* a jump's T only */
+        stack_args = ARGS_WRITE;
         sat_entry_sp = top;
         c->sp = top - f->frame;
         for (int i = 0; i < 4; i++) c->in_r[i] = a->rlo[i];
+#ifdef SAT_NATIVE_COUNT
+        if ((f->flags & SAT_FN_NATIVE) && !sat_native_ready(f, c == &g_cpu[SLAVE])) return sat_absent(f->addr);
+#endif
         r = sat_task_flags && sat_task_flags[f - sat_fns] ? sat_task_run(f, top, a) : f->fn(a->r[0], a->r[1], a->r[2], a->r[3]); /* sat_task.c */
         c = cur;
         if (!c->tail) return r;
         c->tail = 0;
-        stack_args = 2; /* (a jump: its T, sat_set_t; the stack words are written all the same) */
+        stack_args = ARGS_JUMP; /* (a jump: its T, sat_set_t; the stack words are written all the same) */
         a = &c->tail_args;
         f = find(c->tail_target);
         if (c->tail_sp) top = c->tail_sp; /* the CPU keeps r15 across a jump: the target's pops and pushes meet the frame it was jumped from */
@@ -194,27 +205,6 @@ u32 sat_call(u32 sp, u32 addr, u32 a0, u32 a1, u32 a2, u32 a3)
     return r;
 }
 
-/* the kit's hooks that can run game code of their own: no safe point inside them (sat_state.c) */
-static int hook_logos(const TcArgs *a, u32 *r) { int d; g_hook++, d = sat_logos_skip(a, r), g_hook--; return d; }
-static int hook_movie(const TcArgs *a, u32 *r) { int d; g_hook++, d = sat_movie_play(a, r), g_hook--; return d; }
-static int hook_menus(u32 fn, const TcArgs **a, TcArgs *tmp, u32 *r) { int d; g_hook++, d = sat_menus_enter(fn, a, tmp, r), g_hook--; return d; }
-
-/* every 4096th call: pending interrupts and the other CPU's turn (translated code's time, sat.h) */
-static void call_tick(u32 target, u32 ret)
-{
-    SatCpu *c = cur;
-    if (sat_tt.calls_vb && sat_vblank_count() == sat_tt.calls_vb)
-        port_log("tick %s %08x ret %08x depth %d reads %u steps %llu\n", c == &g_cpu[SLAVE] ? "S" : "M", target, ret, c->depth,
-                 sat_mem_reads(), (unsigned long long)sat_steps);
-    if ((++c->calls & 0xfffu) == 0) {
-        if (c == &g_cpu[SLAVE] && g_slave_run && g_slave_budget) g_slave_budget = g_slave_budget > 4096u ? g_slave_budget - 4096u : 0;
-        else {
-            if (c == &g_cpu[MASTER]) sat_tt.callpoll++, sat_irq_poll();
-            sat_cpu_yield();
-        }
-    }
-}
-
 static __inline const SatFn *call_target(u32 target, const SatFn *bound)
 {
     if (!bound || g_nir || (bound->ovl && g_noir)) return find(target);
@@ -227,6 +217,9 @@ static u32 call_in(u32 target, const TcArgs *a, int quiet, const SatFn *bound)
 {
     u32 site = sat_ret; sat_ret = SAT_PR_NONE; /* the PR this call hands the callee (sat.h sat_at), taken before anything runs */
     u32 csp = g_call_sp; g_call_sp = 0; /* the caller's r15 at the call, from tc_call_sp */
+    u32 win = window_take(); /* the stack words are still where the caller had them (sat_call_window.h) */
+    TcArgs full;
+    if (win && (win != csp || window_early(quiet))) a = window_fill(&full, a, &win);
     if (!quiet && save_state_pending && cur == &g_cpu[MASTER]) sat_state_point(target, a, site, csp); /* a save or load waits (sat_state.c) */
     if (!quiet) work_add(WC_GUEST_CALLS, 1);
     if (sat_prof_calls_on) sat_prof_call(target); /* --prof-calls: by caller and target (sat_prof.c) */
@@ -242,13 +235,17 @@ static u32 call_in(u32 target, const TcArgs *a, int quiet, const SatFn *bound)
         for (int i = 0; i < 4; i++) c->r[4 + i] = a->r[i]; /* a callee that does not touch r4..r7 leaves its arguments in them */
         nat = sat_bios_native(target & 0xdfffffffu);
         if (nat) return nat(a->r[0], a->r[1], a->r[2], a->r[3]);
+        if (win) a = window_fill(&full, a, &win);
         if (sat_fallback_on && sat_fallback_ok(target)) return fallback_run(target, csp ? csp : (c->sp ? c->sp : 0x060ffc00u) - 32u, a, 1, site, csp != 0);
         stub_named(target);
         return 0;
     }
+    if (win && window_wanted(f)) a = window_fill(&full, a, &win);
+#if SAT_CALL_HOOKS
     if (!quiet && f->addr == sat_logo_fn && hook_logos(a, &r)) return r; /* an opening logo skipped (sat_logos.c) */
     if (!quiet && f->addr == sat_movie_fn && hook_movie(a, &r)) return r; /* game.json movie: the host plays it (sat_movie.c) */
     TcArgs menu; if (!quiet && sat_menus_on && hook_menus(f->addr, &a, &menu, &r)) return r; /* the kit's in-game menus (sat_menus.c) */
+#endif
     top = csp ? csp : (c->sp ? c->sp : 0x060ffc00u) - 32u;
     if (g_trace_vb && sat_vblank_count() >= g_trace_vb) {
         g_trace_vb = 0;
@@ -270,13 +267,22 @@ static u32 call_in(u32 target, const TcArgs *a, int quiet, const SatFn *bound)
     c->popped[c->depth] = 0;
     frame_site(c, site);
     c->ftop[c->depth] = top | (csp ? 0u : 1u);
-    u32 keep[7]; for (int k = 0; k < 7; k++) keep[k] = sh4_r(8 + k);
+    int watch = g_watch_saved != 0; /* --watch-saved: r8..r14 as the caller held them */
+    u32 keep[7]; if (watch) memcpy(keep, &c->r[8], sizeof keep);
+#if SAT_CALL_HOOKS
     SatFeat feat; if (!quiet) g_hook++, a = sat_feat_enter(f->addr, a, &feat), g_hook--; /* the feature hooks on this call, before and after (sat_call_feat.c) */
+#else
+    if (!quiet) sat_feat_enter(f->addr, a, NULL); /* QA and lockstep telemetry only */
+#endif
     r = !quiet && sat_fallback_on == 2 && !check_busy() && !(sat_task_flags && sat_task_flags[f - sat_fns]) && sat_fallback_ok(f->addr) && check_want(f->addr)
             ? check_call(f, top, a)
-            : run_frame(f, top, a, 1);
+            : run_frame(f, top, a, win ? ARGS_IN_PLACE : ARGS_WRITE);
+#if SAT_CALL_HOOKS
     if (!quiet) g_hook++, r = sat_feat_leave(f->addr, a, r), g_hook--;
-    if (g_watch_saved) sat_saved_note(f->addr, keep);
+#else
+    if (!quiet) sat_feat_leave(f->addr, a, r);
+#endif
+    if (watch) sat_saved_note(f->addr, keep);
     cur->last_top = top;
     if (g_trace_ret && g_trace) port_log("ret %08x = %08x\n", f->addr, r);
     c = cur;
@@ -294,50 +300,7 @@ u32 sat_direct_call_sp(u32 target, const TcArgs *a, u32 sp, const SatFn *bound)
     return call_in(target, a, 0, bound);
 }
 
-/* sat.h sat_ovl_call: what the interpreter's translated() said in the live build, where overlay rows were not there */
-static int live_translated(u32 t, const SatFn *bound)
-{
-    const SatFn *f = call_target(t, bound);
-    if (f && !f->ovl) return sat_fn_resident(f);
-    return sat_bios_native(t) != 0;
-}
-
-/* the 8 stack words read as the interpreter's call out reads them (counted bus reads) */
-static void stack_reads(TcArgs *b, const TcArgs *a, u32 sp)
-{
-    *b = *a;
-    for (int i = 0; i < 8; i++) b->s[i] = rd32(sp + 4u * (u32)i);
-}
-
-static u32 ovl_call_in(u32 target, const TcArgs *a, u32 sp, const SatFn *bound)
-{
-    TcArgs b;
-    if (sat_time_calls || live_translated(target & 0xdfffffffu, bound)) {
-        stack_reads(&b, a, sp ? sp : sat_entry_sp); /* sp 0: a caller that never moved r15 (the kit places the frame) */
-        g_call_sp = sp;
-        return call_in(target, &b, 0, bound);
-    }
-    g_call_sp = sp;
-    return call_in(target, a, 1, bound);
-}
-
-u32 sat_ovl_call(u32 target, const TcArgs *a, u32 sp) { return ovl_call_in(target, a, sp, NULL); }
-u32 sat_direct_ovl_call(u32 target, const TcArgs *a, u32 sp, const SatFn *bound)
-{
-    return ovl_call_in(target, a, sp, bound);
-}
-
-u32 sat_ovl_tail(u32 target, const TcArgs *a, u32 sp)
-{
-    TcArgs b;
-    u32 t = target & 0xdfffffffu;
-    if (!sat_time_calls && !live_translated(t, NULL)) return tc_tail_sp(target, a, sp); /* in place, quiet */
-    stack_reads(&b, a, sp);
-    if (sat_time_calls) return tc_tail_sp(target, &b, sp);
-    if (!find(t)) return tc_call_sp(target, &b, sp); /* a BIOS service: the interpreter's call out */
-    call_tick(target, sat_ret); /* the interpreter's jump out is a call: counted, then the target runs in this frame */
-    return tc_tail_sp(target, &b, sp);
-}
+#include "sat_call_ovl.h"
 
 /* A call that comes back to a label of the function that made it (see sat_pr_popped) is one routine split in two: the
  * callee works on the stack words the caller passed it (a loop counter, say) and the caller carries on with them. */

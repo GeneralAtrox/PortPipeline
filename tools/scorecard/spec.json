@@ -26,7 +26,7 @@
     "saturn_sh2": ["targets/{target}/ghidra_scripts/TcCatalog.java"],
     "gamecube_ppc": ["targets/{target}/ghidra_scripts/TcCatalog.java"],
     "xbox360_ppc": ["targets/{target}/ghidra_scripts/TcCatalog.java"],
-    "xbox_x86": ["targets/{target}/tools/catalog_inputs.py", "targets/{target}/tools/kit_catalog.py"]
+    "xbox_x86": ["targets/{target}/tools/catalog_inputs.py", "targets/x86_core/tools/kit_catalog.py"]
    }},
   {"id": "oracle", "name": "oracle and harness",
    "console_files": {
@@ -34,8 +34,8 @@
     "saturn_sh2": ["targets/{target}/ghidra_scripts/TcPrepare.java", "targets/{target}/ghidra_scripts/TcOracle.java", "targets/{target}/runtime/runner.c"],
     "gamecube_ppc": ["targets/{target}/ghidra_scripts/TcPrepare.java", "targets/{target}/ghidra_scripts/TcOracle.java", "targets/{target}/runtime/runner.c"],
     "xbox360_ppc": ["targets/{target}/ghidra_scripts/TcPrepare.java", "targets/{target}/ghidra_scripts/TcOracle.java", "targets/{target}/runtime/runner.c"],
-    "xbox_x86": ["targets/{target}/hooks.py", "targets/{target}/xb_prepare.py", "targets/{target}/tools/kit_harness.py",
-                 "targets/{target}/xbref/machine.py", "targets/{target}/runtime/xb_runner.c"]
+    "xbox_x86": ["targets/{target}/hooks.py", "targets/x86_core/xb_prepare.py", "targets/x86_core/tools/kit_harness.py",
+                 "targets/x86_core/xbref/machine.py", "targets/x86_core/runtime/xb_runner.c"]
    }},
   {"id": "translator", "name": "own translator", "all": ["targets/{target}/translator/*"], "external": "own_translator"},
   {"id": "judge", "name": "judge",
@@ -45,8 +45,8 @@
     "saturn_sh2": ["targets/{target}/runtime/tc_rt.c"],
     "gamecube_ppc": ["targets/{target}/runtime/tc_rt.c"],
     "xbox360_ppc": ["targets/{target}/runtime/tc_rt.c"],
-    "xbox_x86": ["targets/{target}/xb_check.py", "targets/{target}/tools/xb_build.py",
-                 "targets/{target}/tools/slice_compare.py", "targets/{target}/runtime/xb_rt.h"]
+    "xbox_x86": ["targets/x86_core/xb_check.py", "targets/x86_core/tools/xb_build.py",
+                 "targets/x86_core/tools/slice_compare.py", "targets/x86_core/runtime/xb_rt.h"]
    }},
   {"id": "agent_on_fail", "name": "agent only on translator FAIL",
    "all": ["core/translate_stage.py"], "json_key": ["targets/{target}/target.json", "translator"]},
@@ -55,7 +55,7 @@
     "saturn_sh2": ["targets/{target}/runtime_rd/rd_runner.c"],
     "gamecube_ppc": ["targets/{target}/runtime_rd/rd_runner.c"],
     "xbox360_ppc": ["targets/{target}/runtime_rd/rd_runner.c"],
-    "xbox_x86": ["targets/{target}/hooks.py", "targets/{target}/xb_readable.py", "targets/{target}/runtime_rd/rd_rt.h", "targets/{target}/runtime/xb_runner.c"]
+    "xbox_x86": ["targets/{target}/hooks.py", "targets/x86_core/xb_readable.py", "targets/x86_core/runtime_rd/rd_rt.h", "targets/x86_core/runtime/xb_runner.c"]
    }},
   {"id": "port", "name": "port build", "any": ["port/runtime/{cpu}_rt.c", "port/{kit}/*", "targets/{target}/port/*"]},
   {"id": "lockstep", "name": "lockstep divergence finder",

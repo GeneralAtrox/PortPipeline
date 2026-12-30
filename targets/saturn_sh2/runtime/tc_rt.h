@@ -43,7 +43,9 @@ void wrf32(u32 addr, f32 value);
  * A tail call (jmp/bra to another function) is `return tc_call(...)`. */
 typedef struct {
     u32 r[4];
+#ifndef TC_ARGS_NO_FR /* the SH-2 has no FPU registers: a Saturn port's build leaves them out, the judge's layout has them */
     f32 fr[8];
+#endif
     u32 s[8];
     u32 rlo[4];
 } TcArgs;

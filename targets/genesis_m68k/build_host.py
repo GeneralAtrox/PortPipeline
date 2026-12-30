@@ -10,6 +10,7 @@ import subprocess
 
 from verify_installed import stamp, sha
 from build import audio_objects, generate, lift, compile_shards
+from gen_native_c import arguments, select
 
 KIT = Path(__file__).resolve().parent
 BASE = KIT.parents[1] / "port" / "base"
@@ -17,11 +18,11 @@ LIBS = "user32 gdi32 winmm kernel32 shell32 advapi32 ole32 d3d11 dxgi dxguid dbg
 KEYS = "Z=A,X=B,C=X,RETURN=START,KP_ENTER=START,UP=UP,DOWN=DOWN,LEFT=LEFT,RIGHT=RIGHT"
 
 
-def bundle(data):
+def bundle(data, addons=True):
     """One source of truth for the dispatch leaders and the runtime hook table."""
     sha256 = hashlib.sha256(data).hexdigest()
     names, leaders, sources = [], [], []
-    for path in sorted(KIT.glob("addons/*/build.py")):
+    for path in sorted(KIT.glob("addons/*/build.py")) if addons else ():
         spec = runpy.run_path(str(path))
         if sha256 not in spec["ROMS"]:
             continue
@@ -68,6 +69,9 @@ def main():
     parser.add_argument("--checked", action="store_true", help="enable runtime checks without optimization")
     parser.add_argument("--debug", action="store_true")
     parser.add_argument("--interpreter", action="store_true", help="no translated cartridge blocks")
+    parser.add_argument("--addons", choices=["on", "off"], default="on",
+                        help="off: link no add-on and compile the instruction hook test out")
+    arguments(parser)
     args = parser.parse_args()
     if args.checked and args.asan:
         parser.error("MSVC runtime checks and AddressSanitizer require separate builds")
@@ -95,14 +99,18 @@ def main():
         code = {"Europe": 192, "USA": 128, "Japan": 0}[region]
         data = (args.roms/(region+".md")).read_bytes()
         traces = [Path(region+".pcs"), *sorted(Path.cwd().glob(region+"-*.pcs"))]
-        sources, leaders = bundle(data)
+        native = select(args.native_c, args.native_c_manifest, data)
+        sources, leaders = bundle(data, args.addons == "on")
+        counts = native.flags()
+        if not sources and (native.routines or args.addons == "off"):
+            counts.append("/DGEN_NO_HOOKS")
         cases = [] if args.interpreter else lift(data, *traces)
-        _, digest = generate(cases, data, args.nativise, leaders=leaders)
+        _, digest = generate(cases, data, args.nativise, leaders=leaders, native=native)
         shards = compile_shards(["/nologo", fast, "/MT", "/W4", "/WX", "/std:c11", "/DPLAY"])
         subprocess.run(["cl", "/nologo", opt, "/MT", "/W4", "/WX", "/std:c11", "/utf-8",
                         "/D_CRT_SECURE_NO_WARNINGS", "/I"+str(Path.cwd()), "/I"+str(KIT), "/I"+str(BASE),
                         "/I"+str(args.sdl/"include"), "/DPLAY", "/DGEN_HOST", f"/DREGION={code}",
-                        f'/DGEN_GAME="{args.title}"', f"/DEXPECTED={digest}u", *defines, *audio,
+                        f'/DGEN_GAME="{args.title}"', f"/DEXPECTED={digest}u", *defines, *counts, *audio,
                         KIT/"machine.c", KIT/"gen_host.c", KIT/"gen_hook.c", KIT/"gen_fcap.c", *sources, *shards, *objects, "/Fe:"+region+"play.exe",
                         "/link", "/WX", args.sdl/"lib"/"SDL3.lib", *(lib+".lib" for lib in LIBS.split())],
                        check=True)
@@ -110,6 +118,8 @@ def main():
         regions[region] = {"exe_sha256": sha(Path(region + "play.exe")),
                            "rom_sha256": sha(args.roms / (region + ".md")),
                            "nativise": "interpreter" if args.interpreter else args.nativise}
+        if native.routines:
+            regions[region]["native_c"] = native.record()
     if stamp() != build:
         raise RuntimeError("build inputs changed during compilation")
     manifest = {"build": build, "sdl_sha256": sha(Path("SDL3.dll")), "regions": regions}

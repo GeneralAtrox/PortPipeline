@@ -16,7 +16,7 @@
  * (port_texture_written: pvr_vram_written and the pack), merged (32-bit) and closed again. A game that never stores
  * there pays nothing; one that does pays one fault per page per frame it writes. Each path is also seen in its P3 form
  * (0xc4../0xc5..) and, best effort, its P0 form (0x04../0x05..): with the MMU off both are the physical address, and
- * a game may copy through the cached P3 form at start-up. The mirrors at 0x06000000/0x07000000 are not mapped. A store made during an in-between frame (frame_extra.c) is not undone after it. */
+ * a game may copy through the cached P3 form at start-up. The mirrors at 0x06000000/0x07000000 are not mapped. */
 #include <string.h>
 #include <windows.h>
 #include "port.h"

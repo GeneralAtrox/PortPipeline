@@ -10,7 +10,7 @@ P["lean"]: REBUILT stays behind (in the source's set-aside copy); the target's o
 rebuilt per judgement, junk_ram a content-keyed cache), translated_port/mirror and /build (dp_judge.mirror copies the judge's inputs in
 on every run), ghidra_slots (core/ghidra._refresh_copy), state/ghidra_scripts (paths.sync_scripts), Ghidra's *.lock files. All else
 travels: harnesses and packets (11 slot-hours of Ghidra on PenPen), judged C and results, state, the Ghidra project, the records.
-Pack and unpack note their PID and start time in the staging folder (P["pidfile"]); clean ends that process tree (by that PID, only
+Pack and unpack note their PID and start time in the staging folder (P["pidfile"]); clean ends that process (by that PID, only
 while it has that start time) before removing the folder, so a stopped move leaves nothing running on the other machine.
 
 Nearest existing: tools/AutoOnboard/onboard_move.py - it orders a move (journal, copying between machines) but these
@@ -345,13 +345,13 @@ def _note_pid(path):
 
 
 def _end_noted(d):
-    """Ends each process a .pid file in d names, and its tree, only while that PID still has the start time noted (a move stopped from
+    """Ends each process a .pid file in d names, only while that PID still has the start time noted (a move stopped from
     this laptop would otherwise leave its pack or unpack running on the other machine). Returns the PIDs ended."""
     ended = []
     for f in Path(d).glob("*.pid") if Path(d).is_dir() else ():
         n = json.loads(f.read_text(encoding="utf-8"))
         if n["pid"] != os.getpid() and n.get("born") and _born(n["pid"]) == n["born"]:
-            subprocess.run(["taskkill", "/PID", str(n["pid"]), "/T", "/F"], capture_output=True, timeout=60, creationflags=0x08000000)
+            os.kill(n["pid"], 9)  # just that process: a pack or unpack leaves nothing running of its own
             for _ in range(50):
                 if not _born(n["pid"]):
                     break

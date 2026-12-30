@@ -1,5 +1,6 @@
 /* The Dreamcast kit's side of the port base (base/console.h): the identity, the picture, and the few hooks the base
  * calls into the machine through. Everything else the Dreamcast does is in the rest of runtime/, pvr/ and sdk/. */
+#include <stdarg.h>
 #include <stdlib.h>
 #include <string.h>
 #include <windows.h>
@@ -14,11 +15,83 @@
 #include "host.h"
 #include "game_log.h"
 #include "path_utf8.h"
+#include "dc_native_c.h"
 
+#ifndef PORT_DC_HARDWARE_HLE
+#define PORT_DC_HARDWARE_HLE 0
+#endif
+#ifndef PORT_DC_HOOKS
+#define PORT_DC_HOOKS 0
+#endif
+#ifndef PORT_DC_PATCHES
+#define PORT_DC_PATCHES 0
+#endif
+#ifndef PORT_DC_OBSERVERS
+#define PORT_DC_OBSERVERS 0
+#endif
 
+static const unsigned *dc_sim_rates(void)
+{
+    static const unsigned stock[] = {PORT_VBLANK_HZ, 0};
+#ifdef PORT_DC_NATIVE_C
+    if (port_native_c.choices[0]) return port_native_c.choices;
+#endif
+    return stock;
+}
+
+/* host_main handles --version before kit startup. Keep the generated entry
+ * and the installer's one-line port_version unchanged. */
+static char dc_version[1536];
+static void version_add(const char *fmt, ...)
+{
+    size_t used = strlen(dc_version);
+    va_list args;
+    va_start(args, fmt);
+    vsnprintf(dc_version + used, sizeof dc_version - used, fmt, args);
+    va_end(args);
+}
+
+static void version_counts(void)
+{
+    unsigned functions = 0;
+    unsigned char digest[32] = {0}; /* zeros without native C, as netplay takes it (base/np_identity.c) */
+    const unsigned *hz = dc_sim_rates();
+#ifdef PORT_DC_NATIVE_C
+    functions = port_native_c.n;
+    memcpy(digest, port_native_c.digest, sizeof digest);
+#endif
+    version_add("\nhook_count: %u\npatch_count: %u\nhardware_hle_count: %u", (unsigned)PORT_DC_HOOKS,
+                (unsigned)PORT_DC_PATCHES, (unsigned)PORT_DC_HARDWARE_HLE);
+    version_add("\nnative_c_count: %u\nnative_c_digest: ", functions);
+    for (unsigned i = 0; i < sizeof digest; i++) version_add("%02x", digest[i]);
+    version_add("\nobserver_count: %u\nsim_hz: %u", (unsigned)PORT_DC_OBSERVERS, *hz);
+    while (*++hz) version_add(",%u", *hz);
+}
+
+static void __cdecl dc_version_init(void)
+{
+    /* Save-state IDs and scene files must keep the original version. */
+    strcpy_s(dc_version, sizeof dc_version, port_version);
+    for (int i = 1; i < __argc; ++i) {
+        if (strcmp(__argv[i], "--version")) continue;
+        version_counts();
+        break;
+    }
+}
+#pragma section(".CRT$XCU", read)
+__declspec(allocate(".CRT$XCU")) void (__cdecl *const dc_version_ctor)(void) = dc_version_init;
+#pragma comment(linker, "/include:_dc_version_ctor")
 
 const PortConsole port_console = {
-    "dreamcast", "Dreamcast", PORT_GAME_NAME, port_version, 640u, 480u, PORT_VBLANK_HZ, PORT_CONSOLE_SPEED | PORT_CONSOLE_FPSCAP | PORT_CONSOLE_STATE_REPLAY | PORT_CONSOLE_FCAP,
+    "dreamcast", "Dreamcast", PORT_GAME_NAME, dc_version, 640u, 480u, PORT_VBLANK_HZ,
+    PORT_CONSOLE_SPEED | PORT_CONSOLE_FPSCAP | PORT_CONSOLE_STATE_REPLAY | PORT_CONSOLE_FCAP,
+    0, NULL,
+#ifdef PORT_DC_NATIVE_C
+    port_native_c.digest,
+#else
+    NULL,
+#endif
+    dc_sim_rates
 };
 
 /* ---- the scene dump ---- */
@@ -51,7 +124,6 @@ void console_view(PortView *v)
     v->frame_h = g_gfx.frame_h;
     v->headless = g_gfx.headless;
     v->warp = g_gfx.warp;
-    v->interp = extra_interp();
     v->presented_fps = (float)gfx_presented_fps();
 }
 
@@ -251,3 +323,7 @@ const PortAction *console_actions(unsigned *count)
     *count = (unsigned)(sizeof k_actions / sizeof k_actions[0]);
     return k_actions;
 }
+
+static unsigned fps_cap;
+void extra_set_fps(unsigned fps) { fps_cap = fps; }
+unsigned extra_fps(void) { return fps_cap; }

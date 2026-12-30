@@ -18,6 +18,7 @@
 #define N_INSIDE 0x20000000u // an inclusion volume encloses the fragment
 #define N_PRIM 0x1fffffffu   // the triangle within the batch's draw
 #define BF_SHADOW 8u
+#define BF_OPENVOL 16u
 
 struct Node { uint color, depth, batch, prim, next; };
 
@@ -47,12 +48,18 @@ void ps_gather(PSIn i, uint prim : SV_PrimitiveID)
     nodes_out[n] = node;
 }
 
-// A translucent modifier volume's triangle: flips the parity of the shadow fragments behind it.
+// A translucent modifier volume's triangle: flips the parity of the shadow fragments behind it, or sets it if the
+// triangle is a volume of its own (an open volume, pvr_modvol.c).
 void ps_volume(PSIn i)
 {
+    bool open = (batches[i.batch].flags & BF_OPENVOL) != 0u;
     for (uint n = heads_out[uint2(i.pos.xy)]; n != OIT_END; n = nodes_out[n].next)
-        if ((nodes_out[n].prim & N_SHADOW) && i.invw > asfloat(nodes_out[n].depth))
-            InterlockedXor(nodes_out[n].prim, N_PARITY);
+        if ((nodes_out[n].prim & N_SHADOW) && i.invw > asfloat(nodes_out[n].depth)) {
+            if (open)
+                InterlockedOr(nodes_out[n].prim, N_PARITY);
+            else
+                InterlockedXor(nodes_out[n].prim, N_PARITY);
+        }
 }
 
 // An inclusion volume's triangles again at its last one: the enclosed fragments (parity set) become inside and the

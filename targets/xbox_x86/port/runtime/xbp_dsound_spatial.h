@@ -74,14 +74,15 @@ static void mix_bins(XdsVoice *v, u32 bins)
 }
 
 #define APPLY(field, value, mode) do { next->field = (value); if (!(mode)) now->field = next->field; } while (0)
-static int source_call(XdsVoice *v, const char *name, XbCpu *c, u32 *ret)
+#include "xbp_dsound_ops.h"
+static int source_op(XdsVoice *v, XdsOp name, XbCpu *c, u32 *ret)
 {
     XdsSource *next = &v->pending, *now = &v->current;
-    if (!strcmp(name, "SetPosition")) APPLY(pos, vector_at(c->esp + 8), A(4));
-    else if (!strcmp(name, "SetVelocity")) APPLY(vel, vector_at(c->esp + 8), A(4));
-    else if (!strcmp(name, "SetMinDistance")) APPLY(minimum, fmaxf(0.0001f, as_float(A(1))), A(2));
-    else if (!strcmp(name, "SetMaxDistance")) APPLY(maximum, fmaxf(0.0001f, as_float(A(1))), A(2));
-    else if (!strcmp(name, "SetRolloffCurve")) {
+    if (name == DS_SetPosition) APPLY(pos, vector_at(c->esp + 8), A(4));
+    else if (name == DS_SetVelocity) APPLY(vel, vector_at(c->esp + 8), A(4));
+    else if (name == DS_SetMinDistance) APPLY(minimum, fmaxf(0.0001f, as_float(A(1))), A(2));
+    else if (name == DS_SetMaxDistance) APPLY(maximum, fmaxf(0.0001f, as_float(A(1))), A(2));
+    else if (name == DS_SetRolloffCurve) {
         XdsCurve curve = {0};
         u32 p = A(1), n = A(2);
         if (n > _countof(curve.points) || (n && !xbp_ram(p, n * 4))) {
@@ -92,7 +93,7 @@ static int source_call(XdsVoice *v, const char *name, XbCpu *c, u32 *ret)
         for (u32 i = 0; i < n; ++i)
             curve.points[i] = clampf32(as_float(rd32(p + 4*i)), 0, 1);
         APPLY(curve, curve, A(3));
-    } else if (!strcmp(name, "SetI3DL2Source")) {
+    } else if (name == DS_SetI3DL2Source) {
         /* Stereo approximation of the dry and room paths. Keep their
          * gains independent of mix-bin routing and listener properties. */
         u32 p = A(1);
@@ -103,44 +104,44 @@ static int source_call(XdsVoice *v, const char *name, XbCpu *c, u32 *ret)
         APPLY(room, powf(10, room / 2000), A(2));
         APPLY(room_rolloff, clampf32(as_float(rd32(p + 16)), 0, 10), A(2));
     }
-    else if (!strcmp(name, "SetMode")) {
+    else if (name == DS_SetMode) {
         /* (this, mode, apply): DS3DMODE_NORMAL, HEADRELATIVE or DISABLE. */
         if (A(1) > 2u) *ret = 0x80070057u;
         else APPLY(mode, A(1), A(2));
     }
-    else if (!strcmp(name, "SetConeOrientation")) APPLY(axis, vector_at(c->esp + 8), A(4));
-    else if (!strcmp(name, "SetConeOutsideVolume")) APPLY(outside, volume(A(1)), A(2));
-    else if (!strcmp(name, "SetConeAngles")) {
+    else if (name == DS_SetConeOrientation) APPLY(axis, vector_at(c->esp + 8), A(4));
+    else if (name == DS_SetConeOutsideVolume) APPLY(outside, volume(A(1)), A(2));
+    else if (name == DS_SetConeAngles) {
         APPLY(inside_angle, A(1), A(3));
         APPLY(outside_angle, A(2), A(3));
     } else return 0;
     return 1;
 }
 
-static int listener_call(const char *name, XbCpu *c, u32 *ret)
+static int listener_op(XdsOp name, XbCpu *c, u32 *ret)
 {
     XdsListener *next = &pending, *now = &listener;
-    if (!strcmp(name, "SetMixBinHeadroom")) {
+    if (name == DS_SetMixBinHeadroom) {
         /* Mix-bin headroom is a bit shift, distinct from voice headroom. */
         if (A(1) >= _countof(bin_gain) || A(2) > 7u) *ret = 0x80070057u;
         else bin_gain[A(1)] = 1.0f / (f32)(1u << A(2));
-    } else if (!strcmp(name, "GetSpeakerConfig")) {
+    } else if (name == DS_GetSpeakerConfig) {
         if (!A(1)) *ret = 0x80070057u;
         else wr32(A(1), 0); /* Xbox stereo, no encoded output */
-    } else if (!strcmp(name, "SetPosition")) APPLY(pos, vector_at(c->esp + 8), A(4));
-    else if (!strcmp(name, "SetVelocity")) APPLY(vel, vector_at(c->esp + 8), A(4));
-    else if (!strcmp(name, "SetOrientation")) {
+    } else if (name == DS_SetPosition) APPLY(pos, vector_at(c->esp + 8), A(4));
+    else if (name == DS_SetVelocity) APPLY(vel, vector_at(c->esp + 8), A(4));
+    else if (name == DS_SetOrientation) {
         APPLY(front, vector_at(c->esp + 8), A(7));
         APPLY(top, vector_at(c->esp + 20), A(7));
-    } else if (!strcmp(name, "SetRolloffFactor")) APPLY(rolloff, as_float(A(1)), A(2));
-    else if (!strcmp(name, "SetDopplerFactor")) APPLY(doppler, as_float(A(1)), A(2));
-    else if (!strcmp(name, "SetDistanceFactor")) APPLY(distance, as_float(A(1)), A(2));
-    else if (!strcmp(name, "CommitDeferredSettings")) {
+    } else if (name == DS_SetRolloffFactor) APPLY(rolloff, as_float(A(1)), A(2));
+    else if (name == DS_SetDopplerFactor) APPLY(doppler, as_float(A(1)), A(2));
+    else if (name == DS_SetDistanceFactor) APPLY(distance, as_float(A(1)), A(2));
+    else if (name == DS_CommitDeferredSettings) {
         listener = pending;
         xds_commit();
-    } else if (!strcmp(name, "AddRef")) *ret = ++device_refs;
-    else if (!strcmp(name, "Release")) *ret = device_refs ? --device_refs : 0;
-    else if (!strcmp(name, "DownloadEffectsImage")) {
+    } else if (name == DS_AddRef) *ret = ++device_refs;
+    else if (name == DS_Release) *ret = device_refs ? --device_refs : 0;
+    else if (name == DS_DownloadEffectsImage) {
         /* Only the standard environment send is implemented. Expose no
          * programmable DSP maps: do not return a host pointer as an FX map. */
         if (!A(2) || !xbp_ram(A(1), A(2))) { *ret = 0x80070057u; return 1; }
@@ -148,7 +149,7 @@ static int listener_call(const char *name, XbCpu *c, u32 *ret)
         if (A(4)) wr32(A(4), effects_desc);
         memset(delay, 0, sizeof delay);
         delay_at = 0;
-    } else if (!strcmp(name, "SetI3DL2Listener")) {
+    } else if (name == DS_SetI3DL2Listener) {
         u32 p = A(1);
         if (!xbp_ram(p, 36)) { *ret = 0x80070057u; return 1; }
         f32 decay = clampf32(as_float(rd32(p + 12)), 0.1f, 20.0f);
@@ -159,6 +160,16 @@ static int listener_call(const char *name, XbCpu *c, u32 *ret)
     return 1;
 }
 #undef APPLY
+
+static inline int source_call(XdsVoice *v, const char *name, XbCpu *c, u32 *ret)
+{
+    return source_op(v, xds_identify(name), c, ret);
+}
+
+static inline int listener_call(const char *name, XbCpu *c, u32 *ret)
+{
+    return listener_op(xds_identify(name), c, ret);
+}
 
 static f32 distance_gain(const XdsSource *s, f32 range)
 {
@@ -212,15 +223,18 @@ u32 xds_rate(const XdsVoice *v, f32 *left, f32 *right, f32 *send)
     return (u32)clampf32((f32)rate * clampf32(ratio, 0.25f, 4) + 0.5f, 1, 192000);
 }
 
+#include <emmintrin.h>
 /* A stereo feedback delay approximates the room tail. No custom DSP execution. */
 void xds_room(s32 *pair, const s32 *send)
 {
     if (!effects_desc || !listener.wet) return;
-    for (u32 k = 0; k < 2; k++) {
-        f32 echo = delay[delay_at][k];
-        delay[delay_at][k] = clampf32((f32)send[k] + echo * listener.feedback, -131072, 131072);
-        pair[k] += (s32)(echo * listener.wet);
-    }
+    __m128 echo = _mm_castsi128_ps(_mm_loadl_epi64((const __m128i *)delay[delay_at]));
+    __m128 input = _mm_cvtepi32_ps(_mm_loadl_epi64((const __m128i *)send));
+    __m128 out = _mm_add_ps(input, _mm_mul_ps(echo, _mm_set1_ps(listener.feedback)));
+    out = _mm_max_ps(_mm_set1_ps(-131072), _mm_min_ps(_mm_set1_ps(131072), out));
+    _mm_storel_epi64((__m128i *)delay[delay_at], _mm_castps_si128(out));
+    __m128i wet = _mm_cvttps_epi32(_mm_mul_ps(echo, _mm_set1_ps(listener.wet)));
+    _mm_storel_epi64((__m128i *)pair, _mm_add_epi32(_mm_loadl_epi64((const __m128i *)pair), wet));
     delay_at = (delay_at + 1) % 2048;
 }
 

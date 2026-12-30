@@ -4,7 +4,7 @@
  * tools/game_setup.py scaffolds one with every function stubbed (README.md "Adding a console").
  *
  *   identity      port_console
- *   run state     port_vblank_count, port_extra_drawing
+ *   run state     port_vblank_count
  *   scene dump    console_guest_ptr, console_scene_extra, console_replay_args, console_capture_bmp
  *   menu          console_menu_extra
  *   input         console_pads_changed, console_actions
@@ -28,10 +28,12 @@ typedef struct PortConsole {
     const char *game;      /* the game's name (the window title, the prompt) */
     const char *version;   /* the build's identity line (--version) */
     unsigned native_w, native_h; /* the console's picture: the window opens as a whole multiple of it */
-    unsigned tick_hz;      /* the game's own rate: 60 or 50 */
+    unsigned tick_hz;      /* native simulation rate. Use port_sim_hz() for the selected clock. */
     unsigned flags;        /* PORT_CONSOLE_*: what its presenter does (the menu greys an entry the console cannot apply) */
     unsigned replay_fps;   /* the fewest frames a second a headless replay runs at on the slowest machine, for its time limit (--seconds); 0: 150 */
     const char *no_replay; /* why its fixed-clock replay does not reach a dump's frame yet, or NULL: its dumps then replay on the real clock and say so */
+    const u8 *native_c_digest; /* optional 32 bytes from native_c_manifest.digest(), NULL when compiled out */
+    const unsigned *(*sim_rates)(void); /* optional: --sim-hz choices, native first and 0 last. NULL: every shared rate */
 } PortConsole; /* a console that leaves out the last members gets 0 / NULL: the defaults */
 enum {
     PORT_CONSOLE_FPSCAP = 2, /* a frame-rate cap (Display > Frame-rate cap) */
@@ -50,15 +52,28 @@ enum {
 
 extern const PortConsole port_console;
 
+/* Parsed once before port_main. Zero inherits the kit default. The kit owns its
+ * simulation loop and may reject a rate it cannot run. Keep standalone tools
+ * that link only the clock, state codec or netplay independent of host_main. */
+typedef struct PortRates { unsigned sim_hz, present_hz; } PortRates;
+#ifdef _MSC_VER
+__declspec(selectany) PortRates port_rates = {0, 0};
+#else
+__attribute__((weak)) PortRates port_rates = {0, 0};
+#endif
+static inline unsigned port_sim_hz(void)
+{
+    return port_rates.sim_hz ? port_rates.sim_hz : port_console.tick_hz;
+}
+
 /* ---- run state ---- */
 u32 port_vblank_count(void);   /* ticks the game has run (vertical blanks waited for) */
-int port_extra_drawing(void);  /* 1 inside an in-between frame (nothing is recorded or logged there); 0 if the console has none */
 
 /* ---- the scene dump ---- */
 /* The host address of size bytes at the game's address addr (a scene field's address), or NULL if they are not all in
  * the game's memory. Read only. */
 const u8 *console_guest_ptr(u32 addr, u32 size);
-/* An in-between frame or any other console state the dump should name: members appended to the "scene" object, each
+/* Console state the dump should name: members appended to the "scene" object, each
  * starting with ",\n    " (see scene_dump.c). May add nothing. */
 struct Json;
 /* Optional, installed once at start. Fill mixer counters and append additional
@@ -118,7 +133,6 @@ typedef struct PortView {
     unsigned frame_w, frame_h; /* the console's frame before scaling */
     int headless;              /* no window */
     int warp;                  /* --warp: a faster than real time run (the replay command repeats it) */
-    int interp;                /* in-between frames are shown */
     float presented_fps;       /* frames shown a second, measured */
 } PortView;
 void console_view(PortView *v);
@@ -267,8 +281,6 @@ void console_present_over(void *back_buffer); /* an ID3D11Resource: what the con
 void console_present_release(void);           /* the device is going away */
 int console_widens(void);                     /* 1: a play run's world fills the window unless the player chose a shape */
 
-/* ---- in-between frames: drawing and undoing them is the console's; they follow the frame-rate cap (PORT_CONSOLE_FPSCAP greys it) ---- */
-int extra_interp(void);        /* --present */
 void extra_set_fps(unsigned fps); /* --fps N, 0 uncapped */
 unsigned extra_fps(void);
 

@@ -24,8 +24,7 @@ static int preview_begin(void)
     if (!live) return 0;
     live_vb = port_vblank_count();
     history_tip = dc_preview_tip(NULL);
-    gfx_lock(); /* the in-between thread must not show the replay's frames: held until the live machine is back */
-    port_extra_thread_hold();
+    gfx_lock(); /* held until the live machine is back */
     return 1;
 }
 
@@ -51,7 +50,6 @@ static void preview_end(int commit)
     live = NULL;
     dc_preview_tip(history_tip);
     history_tip = NULL;
-    port_extra_thread_hold();
     gfx_unlock();
 }
 

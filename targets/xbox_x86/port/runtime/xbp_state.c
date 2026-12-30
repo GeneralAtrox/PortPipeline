@@ -13,14 +13,12 @@
 #include "frame_diag.h"
 #include "session.h"
 #include "present.h"
-
 void host_notice(const char *utf8);
 const char *host_online_locked(void);
 int xbp_rate_taped(void);
 int xbp_state_sums_put(SaveStateOut *out, const u8 *memory, size_t bytes);
 void xbp_state_sums_take(const SaveStateIn *in);
 void xbp_state_explain(const u8 *memory, size_t bytes, u32 target, const char *file, char *why, size_t n);
-
 typedef struct {
     RwState state;
     u8 *memory;
@@ -33,7 +31,6 @@ typedef struct {
     char memory[65], tape[65];
     u8 reserved[2];
 } Mark;
-
 static Machine boot, quick, rollback;
 static XbpVsh *prior_programs[VSH_MAX];
 static Mark cached, target;
@@ -87,6 +84,14 @@ static int boot_pages(Machine *m)
     m->pages = malloc((BYTES / 4096) * sizeof *m->pages);
     if (!m->pages) return 0;
     for (unsigned i = 0; i < 3; ++i) {
+#if XBP_TRACK_RAM
+        if (i < 2) {
+            for (u32 pg = 0; pg < XBP_RAM_SIZE / 4096u; pg++)
+                if (xbp_page_gen(i * (XBP_RAM_SIZE / 4096u) + pg))
+                    m->pages[m->written++] = regions[i] + pg * 4096u;
+            continue;
+        }
+#endif
         ULONG page = 0;
         ULONG_PTR count = sizes[i] / 4096;
         if (GetWriteWatch(0, regions[i], sizes[i], m->pages + m->written, &count, &page) || page != 4096) {
@@ -119,6 +124,7 @@ static void restore(Machine *m)
 {
     rw_rebase();
     if (m->pages) {
+        xbp_dirty(xbp_mem, 2u * XBP_RAM_SIZE);
         memset(xbp_mem, 0, XBP_RAM_SIZE);
         memset(xbp_vm, 0, XBP_RAM_SIZE);
         memset(xbp_mmio, 0, RW_MMIO_SIZE);
@@ -131,6 +137,7 @@ static void restore(Machine *m)
         memset(g_xbp_vsh, 0, sizeof prior_programs);
         g_xbp_nvsh = 0;
     } else {
+        xbp_dirty(xbp_mem, 2u * XBP_RAM_SIZE);
         memcpy(xbp_mem, m->memory, XBP_RAM_SIZE);
         memcpy(xbp_vm, m->memory + XBP_RAM_SIZE, XBP_RAM_SIZE);
         memcpy(xbp_mmio, m->memory + 2u * XBP_RAM_SIZE, RW_MMIO_SIZE);
@@ -154,7 +161,7 @@ static int save(SaveStateOut *out)
     u32 n;
     const u8 *data = xbp_tape_data(&n);
     Mark m = {rw_clock_ms(), rw_clock_system(), xbp_frame_number(),
-              (u32)xbp_deterministic_clock, port_addons_active_mask(), (u32)xbp_rate_taped()};
+              (u32)xbp_deterministic_clock, port_addons_active_mask(), (u32)xbp_rate_taped(), {0}, {0}, {0}};
     release(&quick);
     if (!data || !capture(&quick, RW_QUICK) || !xbp_sha256(quick.memory, BYTES, m.memory) ||
         !xbp_sha256(data, n, m.tape) || !save_state_block(out, "XB-MARK", 1, &m, sizeof m) ||
@@ -325,7 +332,7 @@ static void relaunch(void)
     u32 phys = xbp_alloc(sizeof launch_page, 4096, 0, XBP_KRES, 1);
     if (phys == ~0u) xbp_stop("relaunch", "cannot allocate launch page", frame);
     wr32(launch_slot, phys | XBP_KSEG);
-    memcpy(xbp_mem + phys, launch_page, sizeof launch_page);
+    xbp_dirty(xbp_mem + phys, sizeof launch_page); memcpy(xbp_mem + phys, launch_page, sizeof launch_page);
     port_log("xbox: same-image relaunch at frame %u\n", frame);
 }
 

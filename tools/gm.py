@@ -33,6 +33,7 @@ from pathlib import Path
 
 sys.path.insert(0, str(Path(__file__).resolve().parent))
 import gm_app  # noqa: E402
+import own_stop  # noqa: E402
 import route_check  # noqa: E402
 from gm_app import KIT, STEPS, Fault  # noqa: E402
 
@@ -98,7 +99,7 @@ def fixer(a, gid, n, text, k, game_dir, remote):
             p.stdin.close()
             p.wait(FIX_S)
         except subprocess.TimeoutExpired:
-            subprocess.run(["taskkill", "/PID", str(p.pid), "/T", "/F"], capture_output=True)  # the fixer this script started, by its PID
+            own_stop.tree(p.pid)  # the fixer this script started, by its PID
             print("  fixer ran past %d s and was stopped (log %s)" % (FIX_S, log))
     tail = [ln for ln in log.read_text(encoding="utf-8", errors="replace").splitlines() if ln.startswith(("CAUSE:", "CHANGED:"))]
     print("  " + " | ".join(tail[-2:]) if tail else "  the fixer gave no CAUSE line (log %s)" % log)

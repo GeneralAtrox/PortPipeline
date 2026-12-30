@@ -13,8 +13,8 @@ static u32 s_vm_base[PAGES], s_vm_len[PAGES], s_vm_prot[PAGES];
 u32 xbp_vm_frame[PAGES];
 static u32 s_vm_reserved, s_vm_committed;
 u32 xbp_vm_alias[PAGES]; /* physical frame to virtual address, zero if identity mapped */
-/* Indexed by the full guest page number. Only the first 32 KiB of this
- * zero-initialized table need backing. Track the next page too, so unaligned
+/* Indexed by the full guest page number. Only RAM, KSEG and committed
+ * virtual ranges have nonzero entries. Track the next page too, so unaligned
  * accesses can't spill into a virtual alias. Derived, never serialized.
  * A committed page of the title's virtual range has a span too: xbp_vm is
  * xbp_mem + VM_BASE (xbp_mem.c), so it is read straight at xbp_mem + addr. */
@@ -34,6 +34,11 @@ static void vm_virtual_changed(u32 i)
 
 static void vm_span(u32 page)
 {
+    const u32 data = (XBP_KRES + XBP_K_DATA) >> 12, end = (XBP_KRES + XBP_K_TLS) >> 12;
+    /* Keep the kernel data exports slow, including splits into KeTickCount. */
+    xbp_direct_span[(XBP_KSEG >> 12) + page] =
+        (page >= data && page < end) || xbp_vm_alias[page] ? 0 :
+        page + 1u < PAGES && page + 1u != data && !xbp_vm_alias[page + 1u] ? 8192 : 4096;
     if (page < 16u) return;
     xbp_direct_span[page] = xbp_vm_alias[page] ? 0 :
         page + 1u < PAGES && !xbp_vm_alias[page + 1u] ? 8192 : 4096;
@@ -48,7 +53,7 @@ static void vm_alias(u32 page, u32 address)
 
 static void vm_spans_init(void)
 {
-    for (u32 i = 16; i < PAGES; i++) vm_span(i);
+    for (u32 i = 0; i < PAGES; i++) vm_span(i);
     for (u32 i = 0; i < PAGES; i++) vm_span_virtual(i);
 }
 
@@ -105,6 +110,7 @@ static u32 vm_commit(u32 pb, u32 ps, u32 a, u32 size, u32 prot)
         xbp_vm_frame[i] = frame << 12;
         vm_alias(frame, VM_ADDR(i));
         s_vm_prot[i] = prot;
+        xbp_dirty_offset(VM_ADDR(i), 4096);
         memset(xbp_vm + (i << 12), 0, 4096u);
         vm_virtual_changed(i);
         s_vm_committed++;

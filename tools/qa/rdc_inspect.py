@@ -115,6 +115,7 @@ def capture(argv, frame, out, cmd, timeout):
     exe = Path(argv[0]).resolve()
     if not exe.is_file() or frame < 1:
         raise ValueError("expected a reference executable and positive present number")
+    began = time.time()
     launch = HiddenProcess(capture_command(exe, out, argv[1:], cmd, wait=False), out)
     controller = None
     try:
@@ -129,8 +130,8 @@ def capture(argv, frame, out, cmd, timeout):
         for proc in (controller, launch):
             if proc and proc.poll() is None:
                 proc.stop(0)
-        for child in psutil.process_iter(["ppid", "exe"]):
-            if child.info["ppid"] == launch.pid and child.info["exe"] and Path(child.info["exe"]) == exe:
+        for child in psutil.process_iter(["ppid", "exe", "create_time"]):
+            if child.info["ppid"] == launch.pid and (child.info["create_time"] or 0) >= began and child.info["exe"] and Path(child.info["exe"]) == exe:
                 child.terminate()
     files = list(out.glob("reference*.rdc"))
     if len(files) != 1:

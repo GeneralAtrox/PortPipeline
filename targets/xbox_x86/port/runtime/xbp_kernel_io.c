@@ -48,7 +48,7 @@ static u32 k_full_info(XbCpu *c)
     if (xbp_trace_files()) port_log("file: query full attributes %s\n", full);
     if (xbp_hdd_path(full)) return xbp_hdd_full_info(full, info);
     if (!disc_lookup(full, &e)) return 0xC0000034u;
-    memset(xbp_ram(info, 56u), 0, 56u);
+    memset(xbp_ram_write(info, 56u), 0, 56u);
     wr32(info + 32u, (e.size + 2047u) & ~2047u), wr32(info + 40u, e.size);
     wr32(info + 48u, e.dir ? 0x10u : 0x80u);
     return 0;
@@ -314,7 +314,6 @@ static u32 k_create_device(XbCpu *c)
     return 0;
 }
 
-static u32 k_no_more(XbCpu *c) { (void)c; return 0x80000006u; }          /* STATUS_NO_MORE_FILES */
 static u32 k_bad_request(XbCpu *c) { (void)c; return 0xC0000010u; }      /* STATUS_INVALID_DEVICE_REQUEST */
 static u32 k_not_found(XbCpu *c) { (void)c; return 0xC0000034u; }
 static u32 k_zero(XbCpu *c) { (void)c; return 0; }

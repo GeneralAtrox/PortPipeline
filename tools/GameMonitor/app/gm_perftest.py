@@ -14,6 +14,7 @@ import time
 from pathlib import Path
 
 import gm_onboard
+from gm_plat import own_stop
 
 TOOL = gm_onboard.KIT / "port" / "tools" / "perf_test.py"
 DATA = Path(os.environ.get("GM_DATA") or Path(__file__).resolve().parent.parent / ".data") / "perftest"
@@ -144,7 +145,7 @@ def stop():
     """Ends only the run this page started, by its recorded PID and its tree."""
     st = _state()
     if st.get("pid") and _alive(st):
-        subprocess.run(["taskkill", "/PID", str(st["pid"]), "/T", "/F"], capture_output=True, timeout=60)
+        own_stop.tree(st["pid"], names=st["log"])  # its command line names this run's log: still that run
     return {"ok": 1}
 
 

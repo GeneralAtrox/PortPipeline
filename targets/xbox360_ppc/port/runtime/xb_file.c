@@ -1,6 +1,7 @@
 /* The game's files: the kernel's file calls on the host's file system. XB_GAME_DIR is the package's contents on disk (tools/stfs.py extracts
  * them), and it stands for the "game:" drive. A path on any other drive stops, so each is answered on purpose. Like every import, a call is
  * written when a run stops on it, and its case names that stop. */
+#include "save_trace.h"
 #include <windows.h>
 #include <stdlib.h>
 #include <string.h>
@@ -8,7 +9,7 @@
 #include "xb_game.h"
 #include "console.h"
 #include "qa_force.h"
-
+const char *xb_trace_member(const char *path);
 /* A file the game holds: a token in a range of its own, so that NtClose can tell it from a kernel handle. Its position is the host handle's, so a
  * read or write at an offset (a seek, then the transfer) holds the file's lock: Too Human's loader thread 82767520 and its render thread's stream
  * reads (82a6f128) run at once, and two seeks before two reads gave each the other's data */
@@ -17,13 +18,11 @@
 typedef struct { int used, disc; char path[MAX_PATH]; HANDLE find; int started, listed; HANDLE h; SRWLOCK at; } XbFile;   /* listed: a directory query gave an entry */
 static XbFile s_files[FILE_MAX];
 static SRWLOCK s_files_lock = SRWLOCK_INIT;
-
 /* The last reads, so a stop on an overwritten object can name a read that landed on it: where in guest memory, and from which file
  * and where in it (Too Human's heap was found full of "0000" at a fault) */
 #define READ_RING 4096u   /* the recent reads a stop can name */
 static struct { u32 buf, len, file; u64 at; } s_reads[READ_RING];
 static volatile LONG s_read_n;
-
 void xb_file_reads_over(u32 lo, u32 hi)
 {
     LONG n = s_read_n, i, first = n > (LONG)READ_RING ? n - (LONG)READ_RING : 0, shown = 0;
@@ -34,7 +33,6 @@ void xb_file_reads_over(u32 lo, u32 hi)
                      s_files[s_reads[k].file].path, s_reads[k].at);
     }
 }
-
 /* The reads since the last call, for the run's samples (XB_SAMPLE): how many, how much, and the newest one's file: a load still going, or nothing read */
 void xb_file_reads_since(void)
 {
@@ -46,7 +44,6 @@ void xb_file_reads_since(void)
              n > last ? s_files[s_reads[(unsigned)(n - 1) & (READ_RING - 1)].file].path : "");
     last = n;
 }
-
 static u32 file_new(const char *path, int disc)
 {
     unsigned i;
@@ -277,6 +274,11 @@ int xb_file_import(unsigned ord, const TcArgs *a, u64 *r3)
             SetFilePointerEx(f->h, at, NULL, FILE_BEGIN);
         }
         if (len && !WriteFile(f->h, tc_base + buf, len, &put, NULL)) xb_stop("file_write", "the host's write failed", GetLastError());
+        if (port_save_trace && !f->disc) {
+            LARGE_INTEGER zero = {0}, now;
+            if (SetFilePointerEx(f->h, zero, &now, FILE_CURRENT))
+                SAVE_TRACE("xbox360", "write", xb_trace_member(f->path), MAX_PATH, buf, (u64)now.QuadPart - put, put, "");
+        }
         ReleaseSRWLockExclusive(&f->at);
         io_done((u32)a->r[4], 0, put);
         *r3 = 0;
@@ -309,6 +311,7 @@ int xb_file_import(unsigned ord, const TcArgs *a, u64 *r3)
             zero.QuadPart = 0;
             SetFilePointerEx(f->h, zero, &now, FILE_CURRENT);
             s_reads[k].buf = buf, s_reads[k].len = got, s_reads[k].file = (u32)(f - s_files), s_reads[k].at = (u64)now.QuadPart - got;
+            if (port_save_trace && !f->disc) SAVE_TRACE("xbox360", "read", xb_trace_member(f->path), MAX_PATH, buf, (u64)now.QuadPart - got, got, "");
             if (!f->disc && getenv("XB_SAMPLE"))
                 port_log("content read %lu bytes at %llu from %s\n", got, (u64)now.QuadPart - got, f->path);
         }

@@ -88,6 +88,16 @@ def call_widths(tr, x, s):
     lost = {0} | {int(r[1:]) for r in set(live_after(tr, tgt)) | set(tr.sig.r_out)}
     return tuple((32, 0) if k in lost else w for k, w in enumerate(s))
 
+def table_word(tr, a, v):
+    """Word v of the jump table at a as the 0x8c... target it names. A table of a program linked in the P0 mirror
+    (0x0c...) also leaves its jump in tr.p0_tables: the register holds the mirror form when the jump runs, so the
+    switch needs that form's labels too (translate_branches.py; Spawn's SHC block moves, 8c5f62e0)."""
+    from .translate import fold_p0
+    if v >> 24 == 0x0c:
+        tr.__dict__.setdefault("p0_tables", set()).add(a)
+    return fold_p0(v)
+
+
 def loaded_table(tr, a):
     """Targets of a `jmp @rN` whose rN its own block loads with `mov.l @(r0,rB),rN` from a table at a constant rB
     that the program does not write, r0 bounded by _widths to at most 16 words (an SDK dispatcher in every game:
@@ -113,10 +123,11 @@ def loaded_table(tr, a):
     w, tz = st[0]
     if tz < 2 or w - tz > 4:
         return None
+    base = fold_p0(base)    # the pool word may name the table in the P0 mirror
     words = [(base + (k << tz)) & U32 for k in range(1 << max(w - tz, 0))]
     if any(not tr.img.has(t, 4) or any(t + j in tr.written for j in range(4)) for t in words):
         return None
-    return tuple(fold_p0(tr.img.u32(t)) for t in words)
+    return tuple(table_word(tr, a, tr.img.u32(t)) for t in words)
 
 def width_table(tr, a):
     """Targets of a braf into the code after it whose offset the code before it bounds (hand-written asm: `and #7,r0; shll2 r0; braf
@@ -226,22 +237,11 @@ def extent_table(tr, a):
     (Rune Jade's cases); that run is taken in (tr.ranges) when no other function's entry lies in it. A word past the
     real bound is a dead case; an index the original never takes still leaves by the switch's default (the computed
     tail call, as before). None when anything else."""
-    from .gconst import reaching_def, wide_const
-    from .translate import R, U32, fold_p0
-    i = tr.insns[a]
-    if i.op == "braf":
+    from .translate import U32
+    if tr.insns[a].op == "braf":
         return relative_extent(tr, a)
-    if i.op != "jmp":
-        return None
-    d = reaching_def(tr, a, R(i.m))
-    x = tr.insns.get(d) if d is not None else None
-    if x is None or d not in tr.primary or x.op != "mov.l@r0_ld":
-        return None
-    c0, cm = wide_const(tr, d, "r0"), wide_const(tr, d, R(x.m))
-    if (c0 is None) == (cm is None):
-        return None
-    base = c0 if c0 is not None else cm
-    if base & 3 or tr.local(base) or not tr.img.has(base, 4):
+    base = word_base(tr, a)
+    if base is None:
         return None
     limit = base
     while not tr.local(limit) and limit - base < 0x4000:
@@ -250,7 +250,7 @@ def extent_table(tr, a):
         return None
     out, e = [], base
     while len(out) < 1024 and e + 4 <= limit and not any(e + j in tr.written for j in range(4)):
-        t = fold_p0(tr.img.u32(e))
+        t = table_word(tr, a, tr.img.u32(e))
         if t & 1 or t == tr.entry or not tr.img.has(t, 2) or not (tr.local(t) or base < t < limit):
             break
         out.append(t)
@@ -262,4 +262,27 @@ def extent_table(tr, a):
         if min(gap) < e or any(e <= n < limit for n in tr.entries if n != tr.entry):
             return None
         take_in(tr, e, limit)
+    # Generation must also inspect the first word the local-code test excluded.
+    if hasattr(tr, "extent_sites"):
+        tr.extent_sites[a] = out
     return tuple(out)
+
+
+def word_base(tr, a):
+    """Constant base of an indirect word table, even if its targets are missing from the body."""
+    from .gconst import reaching_def, wide_const
+    from .translate import R, fold_p0
+    i = tr.insns[a]
+    if i.op != "jmp":
+        return None
+    d = reaching_def(tr, a, R(i.m))
+    x = tr.insns.get(d) if d is not None else None
+    if x is None or d not in tr.primary or x.op != "mov.l@r0_ld":
+        return None
+    c0, cm = wide_const(tr, d, "r0"), wide_const(tr, d, R(x.m))
+    if (c0 is None) == (cm is None):
+        return None
+    base = fold_p0(c0 if c0 is not None else cm)    # the pool word may name the table in the P0 mirror
+    if base & 3 or tr.local(base) or not tr.img.has(base, 4):
+        return None
+    return base

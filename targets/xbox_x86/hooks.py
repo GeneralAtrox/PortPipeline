@@ -4,9 +4,9 @@ covers, and the official check (xb_check.py)."""
 import pathlib
 import sys
 
-_here = str(pathlib.Path(__file__).resolve().parent)
-if _here not in sys.path:
-    sys.path.insert(0, _here)
+_core = str(pathlib.Path(__file__).resolve().parents[1] / "x86_core")
+if _core not in sys.path:
+    sys.path.insert(0, _core)
 
 import xb_check  # noqa: E402
 import xb_prepare  # noqa: E402

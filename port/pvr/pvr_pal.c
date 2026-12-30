@@ -16,18 +16,9 @@ static struct {
 } g_pal;
 static u32 g_bank_stamp[PAL_BANKS], g_format_stamp, g_stamp;
 
-/* An in-between frame's palette writes are put back after it (runtime/frame_extra.c): every entry may differ. */
-static void pal_undone(void *p, u32 size)
-{
-    (void)p;
-    (void)size;
-    g_format_stamp = ++g_stamp;
-}
-
 void pvr_set_palette_format(u32 format)
 {
     if ((format & 3u) == g_pal.format) return;
-    port_extra_undo(&g_pal, sizeof g_pal, pal_undone);
     g_pal.format = format & 3u;
     g_format_stamp = ++g_stamp;
 }
@@ -36,15 +27,12 @@ void pvr_set_palette_format(u32 format)
  * kmSetPaletteData) keeps the textures of the banks it left alone. */
 void pvr_set_palette(u32 first, const u32 *entries, u32 count)
 {
-    int saved = 0;
     if (first >= PAL_ENTRIES) return;
     if (count > PAL_ENTRIES - first) count = PAL_ENTRIES - first;
     for (u32 at = first; at < first + count;) {
         u32 n = PAL_BANK - at % PAL_BANK;
         if (n > first + count - at) n = first + count - at;
         if (memcmp(g_pal.entry + at, entries + (at - first), n * sizeof *entries)) {
-            if (!saved) port_extra_undo(&g_pal, sizeof g_pal, pal_undone);
-            saved = 1;
             memmove(g_pal.entry + at, entries + (at - first), n * sizeof *entries);
             g_bank_stamp[at / PAL_BANK] = ++g_stamp;
         }

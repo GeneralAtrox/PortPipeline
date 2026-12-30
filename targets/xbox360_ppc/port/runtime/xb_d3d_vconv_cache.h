@@ -196,7 +196,7 @@ static void vtx_check_draw(const XbDecl *d, unsigned n, unsigned nat, u32 p, u32
     r = (float *)calloc((size_t)n * (nat ? nat : 1) * 4, sizeof(float));
     vtx_convert_old(d, n, nat, p, stride, r);
     if (s_vu.nu) {   /* XB_VTX_UNIQUE: each entry's row rebuilt from the distinct rows and the remap, the stream the host's index buffer draws */
-        if (!(e = (float *)malloc(bytes))) xb_stop("d3d_draw", "no memory for the vertex check", (u32)bytes);
+        if ((e = (float *)malloc(bytes)) == 0) xb_stop("d3d_draw", "no memory for the vertex check", (u32)bytes);
         for (i = 0; i < n; i++) memcpy(e + i * nat * 4u, v + (size_t)s_vu.at[i] * nat * 4u, (size_t)nat * 16u);
         v = e, s_vx_chk.uniq++;
     }

@@ -6,8 +6,7 @@
  * sat_panel.c shades the game's own), cells of the game's text plane as the game named them (its small and large type,
  * at half or whole size: the letters' own dots and colours, read from VDP2 as the composer reads them), the marks
  * the small type lacks (?, % and /, drawn here in its colours) and pictures (robots, sat_robopic.c). The game runs on
- * underneath (its frame start and step, pads, sound and vertical blanks); only the picture is the screen's. In-between
- * frames (sat_inb.c) stop while a screen is up.
+ * underneath (its frame start and step, pads, sound and vertical blanks); only the picture is the screen's.
  *
  * Nearest existing: sat_menus.c's sat_menu_line and sat_menu_frame (the game's type in its own text map, whole cells at
  * the Saturn's size only) and sat_panel.c (the panel's shade); these screens need half-size letters and pictures. */

@@ -29,7 +29,11 @@ static int check_want(u32 addr)
     enum { N = 1 << 15 };
     static u32 *keys;
     static u8 *cnt;
-    if (!keys && (!(keys = (u32 *)calloc(N, sizeof *keys)) || !(cnt = (u8 *)calloc(N, 1)))) return 0;
+    if (!keys) {
+        keys = (u32 *)calloc(N, sizeof *keys);
+        if (!keys) return 0;
+        cnt = (u8 *)calloc(N, 1);
+    }
     if (!cnt) return 0;
     for (u32 i = 0, h = ((addr >> 1) * 2654435761u) >> 17; i < N; i++, h = (h + 1u) & (N - 1u)) {
         if (keys[h] == addr) return cnt[h] < 3u ? (cnt[h]++, 1) : 0;
@@ -59,8 +63,10 @@ static u32 check_call(const SatFn *f, u32 top, const TcArgs *a)
     u8 *h = sat_ram_h(), *l = sat_ram_l();
     u32 e0 = sat_entry_sp, sw = g_switches, vb = sat_vblank_count(), e1, r, ri, nh, nl, fh = 0, fl = 0;
     int ok;
-    for (int i = 0; i < 4; i++)
-        if (!g_ck[i] && !(g_ck[i] = (u8 *)malloc(SAT_WRAM_SIZE))) return run_frame(f, top, a, 1);
+    for (int i = 0; i < 4; i++) {
+        if (!g_ck[i]) g_ck[i] = (u8 *)malloc(SAT_WRAM_SIZE);
+        if (!g_ck[i]) return run_frame(f, top, a, 1);
+    }
     u32 gen = ++g_ck_gen;
     c0 = *c;
     memcpy(g_ck[0], h, SAT_WRAM_SIZE), memcpy(g_ck[1], l, SAT_WRAM_SIZE);
@@ -73,7 +79,7 @@ static u32 check_call(const SatFn *f, u32 top, const TcArgs *a)
     }
     c1 = *c, e1 = sat_entry_sp;
     memcpy(g_ck[2], h, SAT_WRAM_SIZE), memcpy(g_ck[3], l, SAT_WRAM_SIZE);
-    memcpy(h, g_ck[0], SAT_WRAM_SIZE), memcpy(l, g_ck[1], SAT_WRAM_SIZE);
+    memcpy(h, g_ck[0], SAT_WRAM_SIZE), memcpy(l, g_ck[1], SAT_WRAM_SIZE), sat_wram_epoch++;
     *c = c0, sat_entry_sp = e0;
     ri = sat_interp_pure(f->addr, top, &a0, &ok);
     if (!ok) g_ck_hw++;
@@ -94,7 +100,7 @@ static u32 check_call(const SatFn *f, u32 top, const TcArgs *a)
                      nh + nl ? (nh ? h : l)[o] : 0u);
         }
     }
-    memcpy(h, g_ck[2], SAT_WRAM_SIZE), memcpy(l, g_ck[3], SAT_WRAM_SIZE);
+    memcpy(h, g_ck[2], SAT_WRAM_SIZE), memcpy(l, g_ck[3], SAT_WRAM_SIZE), sat_wram_epoch++;
     *c = c1, sat_entry_sp = e1;
     return r;
 }

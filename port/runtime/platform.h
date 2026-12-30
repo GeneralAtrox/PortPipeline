@@ -42,13 +42,13 @@ void port_wide_cull_end(u32 viewport, const f32 saved[4]);
 /* game.json wide_cull "search": true (port/tools/wide_cull_search.py): each wrapper names itself; --wide-cull-only
  * picks which widen */
 int port_wide_cull_fn_begin(u32 fn, u32 viewport, f32 saved[4]);
-/* pvr/pvr_parts.c: game.json part_draw's wrapper brackets each call of the game's per-part 3D draw */
-/* live: each TA list's write position now (PVRX order), from game.json part_draw.lists; NULL for the SDK's */
-void port_part_begin(const void *obj, const void *part, u32 stamp_at, u32 world_at, const u32 *live);
-void port_part_end(const u32 *live);
+/* dc_wide_clip.c, for game.json wide_cull "sdk" (tools/dc_wide_sdk.py): the edge an SDK model or sprite cull's read of
+ * its clip rectangle's L or R returns, the word read moved out to the visible frame's; the other edge is at the address */
+u32 port_dc_wide_left(u32 left, u32 right_at);
+u32 port_dc_wide_right(u32 right, u32 left_at);
 int port_shape_chosen(void);
 /* pvr_state.c: the next render draws over the frame as it is: no background clear and the bars left as the frame's
- * earlier renders set them; no in-between frame is blended from it (a co-op overlay over views in their own renders) */
+ * earlier renders set them (a co-op overlay over views in their own renders) */
 void port_render_keep_frame(void);
 void port_read_whole_frame(int on); /* pvr_read.c: while on, reading the frame buffer gives the whole frame, squeezed to the size read, not the 640x480 screen in its middle */
 #define PORT_VBLANK_HZ 60u
@@ -86,65 +86,12 @@ void port_set_irq_return(void (*fn)(void)); /* scheduler switch after the outerm
  * call, as the console's GD-ROM DMA end interrupt (Shinobi's chain event 0xa40) comes after the transfer. NULL: none. */
 void port_gd_dma_irq(PortVblankFn fn, void *arg);
 
-/* frame_extra.c: in-between frames (--present interp). The simulation keeps the original tick; while a frame the
- * game rendered waits for its vertical blank, the game's draw function draws more frames, which are shown and then
- * undone (guest RAM and the registered host state go back to what the tick left). alpha: the time through the
- * tick, 0..1, for the game's blending. ready: asked once per rendered frame, whether extra frames may follow it. */
-typedef int (*PortExtraDrawFn)(f32 alpha); /* 1 if it showed a frame */
-typedef int (*PortExtraReadyFn)(void);
-void port_set_extra_draw(PortExtraDrawFn draw, PortExtraReadyFn ready);
-/* --interp-scene: a game with no draw function still gets in-between frames, from the scene before this one: the
- * renderer (pvr/pvr_blend.c) blends this scene's vertices toward where they were a tick ago. Nothing runs of the
- * game, so nothing is undone. extra_scene: it is on (the renderer keeps the old scene); pvr_blend_draw draws and shows
- * one at alpha; pvr_blend_ready: whether one can be drawn now. extra_scene_mode: --interp-scene for the menu, 0 off,
- * 1 on, 2 only; -1 when the game's own draw function makes them. */
-int extra_scene(void);
-int extra_scene_mode(void);
-int pvr_blend_draw(f32 alpha);
-int pvr_blend_ready(void);
-void gfx_movie_lay_frame(void); /* gfx/gfx_present.c: a movie's picture on a rendered frame */
-/* frame_copy.c: guest RAM copied in slices by helper threads (--interp-copy-threads) */
-void extra_copy_init(void);
-void extra_copy_ram(u8 *dst, const u8 *src);
-void extra_copy_threads(u32 threads);
-u32 extra_copy_thread_count(void);
-/* --present-thread: in-between frames of a blended scene are drawn and shown by a thread of their own, so a tick takes no
- * time from them. hold: none until the next go; the renderer and gfx_present call it, holding gfx_lock, while the frame
- * target has a frame not yet counted or shown. go: from a vertical blank's wait: they may go on; returns whether that
- * thread is running. */
-void port_extra_thread_hold(void);
-void port_extra_thread_early(int on);  /* --present-thread on: hold does nothing, and rendered starts them */
-void port_extra_thread_rendered(void); /* the renderer, holding gfx_lock, at a render's end */
-void port_extra_thread_counted(void);  /* gfx_frame_done: the frame is counted; the thread wakes */
-u64 port_extra_thread_period(void);    /* --present-thread on: microseconds between the last two renders' ends, 0 unknown */
-int port_extra_thread_is_early(void);
-void port_extra_shown(void);           /* gfx_present, holding gfx_lock: a frame was shown by the tick */
 int gfx_capture_asked(void);           /* a dump of the frame target is asked for */
-int port_extra_thread_go(void);
-void port_extra_thread_own(int wanted); /* a game's own draw function: the thread shows the last frame again */
-void port_extra_thread_shown(void);     /* gfx_show, holding gfx_lock */
-int port_extra_thread_reshow(u64 now_us, u32 fps, u32 *count);
 void gfx_lock_on(void); /* base/present.h */
 void gfx_lock(void);
 void gfx_unlock(void);
 void gfx_lock_present_thread(void);
 int gfx_lock_wanted(void);
-void port_extra_thread_begin(int wanted); /* a frame was rendered; starts the thread the first time it is wanted */
-int port_extra_thread_on(void);
-int port_extra_thread_show(u64 now_us, u64 start_us, int *finished);
-u64 port_extra_cap_wait(u64 now_us, u32 fps, u64 cost_us); /* --fps N: 0 if one started now is in its slot */
-void port_extra_cap_shown(u64 at_us, u32 fps);              /* one was shown at at_us: the next slot */
-/* A flip that does not wait (the game waited for the blank itself, as a Kamui 1 game's loop does) holds its frame instead:
- * port_extra_flip starts the in-between frames for it (1: held, counted and dumped, not shown); the next wait for a
- * vertical blank (port_extra_pending) draws them, then port_extra_land shows the frame if none was drawn. */
-int port_extra_flip(u32 vblanks);
-int port_extra_pending(void);
-void port_extra_land(void);
-void port_extra_state(void *p, u32 size); /* host-side state an in-between frame must leave as it found it */
-typedef void (*PortUndoFn)(void *p, u32 size);
-/* Inside an in-between frame: saves p[0..size) before it is overwritten, to be put back after the frame (then
- * after(p, size), e.g. to drop a cache of it). Outside one it does nothing. */
-void port_extra_undo(void *p, u32 size, PortUndoFn after);
 /* pvr/pvr_state.c: texture memory through its 64-bit window (0x04000000..0x047fffff, any area) for a guest copy into
  * it: the host bytes of [addr, addr + size), NULL outside the window; port_texture_written after the write. */
 u8 *port_texture_window(u32 addr, u32 size);
@@ -153,19 +100,11 @@ void port_vram_sync(void);
 /* pvr/pvr_state.c: texture memory moves to storage (8 MB) the platform also maps for guest code; its bytes go along */
 void pvr_vram_use(u8 *storage);
 void port_texture_written(u32 addr, u32 size);
-int port_extra_begin(u32 vblanks);        /* a rendered frame that waits vblanks: 1 if extra frames follow it */
-u32 port_extra_count(void);               /* in-between frames shown since port_extra_begin */
-int port_extra_idle(u64 deadline_us);     /* host.c, while it waits: draws one if there is time (1 if it did) */
-void port_wait_vblank_extra(void);        /* port_wait_vblank, drawing in-between frames while it waits */
-void port_extra_report(void);             /* logs how many were drawn (at exit) */
 void pvr_tex_report(void); /* pvr/pvr_tex.c: textures decoded, kept and decoded again (at exit) */
 void pvr_oit_report(void); /* pvr/pvr_oit.c: the autosort pool, its largest pass and any overflow (at exit) */
 void *host_map_fixed(u32 addr, u32 size); /* commits read/write host memory at a fixed address; NULL if taken */
 /* one zeroed read/write section at addr (NULL if taken) and its second view at also (best effort, logged if taken) */
 void *host_map_shared(u32 addr, u32 size, u32 also);
-void present_defer_arm(void);       /* base/present_defer.c, for frame_thread.c */
-void present_defer_finish(void);
-void present_defer_line(double secs);
 void host_hold(u32 addr, u32 size); /* reserve a fixed window early, for a view mapped there later */
 void host_unhold(u32 addr);         /* release it (host_map_shared and the register views do, just before mapping) */
 const char *host_taken_by(u32 addr); /* ": taken by ..." for a fixed view that failed, or "" */
@@ -184,6 +123,7 @@ HostCoro *host_coro_self(void);                       /* the running one (the th
 HostCoro *host_coro_create(HostCoroFn fn, void *arg); /* NULL if the host cannot make one */
 void host_coro_switch(HostCoro *to);                  /* resumes to; returns when something switches back */
 void host_coro_delete(HostCoro *c);                   /* one that is not running */
+extern void (*host_coro_deleted)(HostCoro *c);        /* told by it, if set: c never runs again, its address may */
 HostCoro *host_coro_running(void);                    /* stable identity, even before converting the startup thread */
 /* tx/tx_jmp.c: the guest's longjmp back to a translated setjmp call (sdk/guest_jmp.c); does not return. */
 u32 port_guest_longjmp(u32 env, u32 value);
@@ -209,18 +149,12 @@ void host_vmu_lcd(u32 card, const u8 *dots);
 void gfx_clear(u32 argb); /* fills the frame with one colour (the alpha is ignored) */
 void gfx_present(void);   /* shows the frame (dumping it if asked) and handles window events */
 void gfx_hold(int on);    /* on: frames are neither shown, counted nor dumped; the screen keeps the last one */
-int gfx_held(void);       /* gfx_hold is on */
-void gfx_frame_done(void); /* counts the frame and dumps it if asked, without showing it */
-void gfx_show(void);       /* shows the frame without counting it (an in-between frame) */
-void gfx_capture_extra(void); /* an in-between frame: dumps it if --dump-extra asks for it */
 int gfx_can_show(void);    /* 1 if the display would take a frame now without blocking (gfx_show drops it if not) */
 void gfx_show_wait(void);  /* --present-thread: waits a moment for that */
 void gfx_present_nowait(int on); /* --present-thread's thread is up: a Present that would wait comes back (base/present.c) */
 int gfx_present_nowait_wanted(void); /* --present-nowait on (default) */
 int gfx_present_pending(void);   /* a frame whose Present would have waited is in the back buffer */
 int gfx_present_retry(void);     /* that thread, holding no lock: presents it if it can; 1 if it still waits */
-u64 gfx_last_present_us(void); /* the last Present call's duration, microseconds */
-void gfx_lock_split(u64 *copy, u64 *present); /* base/present.c: in-between frames' copies and Presents so far, counter ticks */
 void gfx_set_border(u32 argb); /* the colour around the 4:3 picture */
 u32 gfx_border(void);          /* that colour */
 /* pvr_read.c: one pixel of the displayed 640x480 frame buffer as the console's video memory holds it (RGB565, the

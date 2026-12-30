@@ -10,6 +10,7 @@ import json
 import os
 import time
 
+import gm_plat
 import gm_remote
 import gm_runs
 
@@ -31,7 +32,8 @@ except ValueError:
 rows = [rows] if isinstance(rows, dict) else rows
 mine = [x["ProcessId"] for x in rows if x.get("CommandLine") and "autoonboard.py" in x["CommandLine"] and norm(P["project"]) in norm(x["CommandLine"])]
 if P.get("kill"):
-    k = [subprocess.run(["taskkill", "/PID", str(p), "/T", "/F"], capture_output=True, text=True, timeout=60).returncode for p in mine]
+#OWN
+    k = [0 if OWN["tree"](p, names=P["project"]) else 1 for p in mine]
     print("GM-REMOTE " + json.dumps({"found": mine, "killed": k}))
 else:
     n = None
@@ -42,7 +44,7 @@ else:
         except OSError:
             pass
     print("GM-REMOTE " + json.dumps({"alive": mine, "rows": n}))
-'''
+'''.replace("#OWN", "".join("    " + x + "\n" for x in gm_plat.OWN.splitlines()))
 
 
 def probe_of(rec):

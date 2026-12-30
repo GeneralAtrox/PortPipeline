@@ -6,7 +6,6 @@
 #include "prof.h"
 #include "play_stats.h"
 #include "host.h"
-#include "frame_cost.h"
 #include "show_count.h"
 #include "audio_stems.h"
 #include "netplay_ui.h"
@@ -19,14 +18,14 @@ const PortConsole port_console = {
     "dreamcast", "Dreamcast", "pvr_gpu_replay", "DCTA v1", 640u, 480u, 60u, PORT_CONSOLE_FCAP, 0, NULL,
 };
 
-int pvr_replay_device(int warp)
+int pvr_replay_device(int warp, unsigned w, unsigned h)
 {
     IDXGIFactory2 *factory = NULL;
     int ok;
     g_gfx.headless = 1;
     g_gfx.warp = warp;
     if (FAILED(CreateDXGIFactory2(0, &IID_IDXGIFactory2, (void **)&factory))) return 0;
-    ok = gfx_make_device(factory) && gfx_resize(640, 480);
+    ok = gfx_make_device(factory) && gfx_resize(w, h);
     IDXGIFactory2_Release(factory);
     return ok;
 }
@@ -38,9 +37,9 @@ int main(void)
     return argv ? pvr_gpu_replay(argc, argv) : 1;
 }
 
-/* The executable has no guest, window, interpolation, settings or profiling session. */
+/* The executable has no guest, window, settings or profiling session. */
 int g_prof_on, g_perf_on, g_perf_frames, g_work_on;
-int g_xcost, g_play_stats = -1;
+int g_play_stats = -1;
 u64 g_work_now[WC_N];
 int console_capture_bmp(const char *path) { (void)path; return 0; }
 int console_widens(void) { return 0; }
@@ -48,14 +47,6 @@ u32 port_vblank_count(void) { return g_gfx.frames; }
 void port_exit(const char *why, int code) { fputs(why, stderr); exit(code); }
 void port_vram_sync(void) {}
 void hw_check_vram(u32 offset, u32 size) { (void)offset; (void)size; }
-void port_extra_undo(void *p, u32 n, PortUndoFn fn) { (void)p; (void)n; (void)fn; }
-int port_extra_drawing(void) { return 0; }
-int extra_scene(void) { return 0; }
-int extra_interp(void) { return 0; }
-int extra_scene_mode(void) { return 0; }
-int port_extra_thread_is_early(void) { return 0; }
-void port_extra_thread_hold(void) {}
-void port_extra_thread_rendered(void) {}
 void gfx_lock(void) {}
 void gfx_unlock(void) {}
 int play_stats_loading(void) { return 0; }
@@ -67,8 +58,6 @@ void prof_scene(u32 headers, u32 triangles) { (void)headers; (void)triangles; }
 void perf_kit_timers(const char *const *names, int count) { (void)names; (void)count; }
 u64 perf_timer_clock(void) { return 0; }
 void perf_timer_add(int which, u64 began) { (void)which; (void)began; }
-u64 xcost_now(void) { return 0; }
-void xcost_add_slow(int part, u64 us) { (void)part; (void)us; }
 void play_stats_draw_slow(int on) { (void)on; }
 int host_headless(void) { return 1; }
 const char *host_data_folder(void) { return "."; }
@@ -90,8 +79,6 @@ int port_menu_check_on(const char *setting) { (void)setting; return 0; }
 int pad_style_option(const char *arg, const char *value) { (void)arg; (void)value; return 0; }
 u32 pad_style_serial(void) { return 0; }
 int pad_art_style(void) { return 0; }
-void gfx_capture_extra(void) {}
-void gfx_show(void) {}
 int gfx_movie_on(void) { return 0; }
 int gfx_edges_on(void) { return 0; }
 void gfx_carry_edges(void) {}

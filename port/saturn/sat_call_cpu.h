@@ -1,69 +1,10 @@
-/* Private to sat_call.c. Function lookup, diagnostics and CPU scheduling. */
-int sat_fn_resident(const SatFn *f)
-{
-    return (!f->sig || sat_sig_ok(f->sig)) && (!f->guard || sat_resident(f->addr, f->guard[0], f->guard[1], f->guard[2], f->guard[3]));
-}
-
-/* The table is sorted by address. Overlays that load at the same place (Dragon Force's DF.BIN and FIELD0..7.BIN over /0
- * at 06010000) each have their own translation of an address (gen_saturn.py --overlay): the one whose guard words are in
- * memory now runs; with none of them there, the first, whose guard then hands the call to sat_absent. */
-/* --interp-range LO-HI[,LO-HI...] (hex, HI excluded; a bisecting aid, with --fallback on): the translated functions whose
- * address is in a range are treated as untranslated, so the SH-2 interpreter runs them as it runs code with no translation.
- * Halving the ranges finds the translation behind a fault the interpreter does not have. */
-static u32 g_ir[16][2], g_oir[16][2];
-static int g_nir, g_noir;
-static int parse_ranges(const char *v, u32 r[16][2])
-{
-    int n = 0;
-    while (v && *v && n < 16) {
-        char *e;
-        u32 lo = (u32)strtoul(v, &e, 16), hi;
-        if (*e != '-') break;
-        hi = (u32)strtoul(e + 1, &e, 16);
-        r[n][0] = lo, r[n][1] = hi, n++;
-        v = *e == ',' ? e + 1 : e;
-    }
-    return n;
-}
-void sat_interp_range_option(const char *v) { g_nir = parse_ranges(v, g_ir); }
-/* --ovl-interp LO-HI[,LO-HI...]: the overlay rows (SatFn.ovl) in a range are left out, as the build without translated
- * overlays had them (its interpreter ran that code); the image's rows stay. 0-ffffffff is the live build's table: the same
- * exe then runs as it, the answer key for the overlays' translation, and halving the ranges finds a function that differs. */
-void sat_ovl_interp_option(const char *v) { g_noir = parse_ranges(v, g_oir); }
-static int ovl_out(const SatFn *f)
-{
-    for (int i = 0; f->ovl && i < g_noir; i++)
-        if (f->addr - g_oir[i][0] < g_oir[i][1] - g_oir[i][0]) return 1;
-    return 0;
-}
-
-static const SatFn *find(u32 addr)
-{
-    int lo = 0, hi = sat_nfns;
-    for (int i = 0; i < g_nir; i++)
-        if (addr - g_ir[i][0] < g_ir[i][1] - g_ir[i][0]) return NULL;
-    while (lo < hi) {
-        int mid = (lo + hi) >> 1;
-        if (sat_fns[mid].addr < addr) lo = mid + 1;
-        else hi = mid;
-    }
-    if (lo >= sat_nfns || sat_fns[lo].addr != addr) return NULL;
-    int first = -1, n = 0;
-    for (int i = lo; i < sat_nfns && sat_fns[i].addr == addr; i++)
-        if (!ovl_out(&sat_fns[i])) n++, first = first < 0 ? i : first;
-    if (first < 0) return NULL;
-    if (n > 1)
-        for (int i = lo; i < sat_nfns && sat_fns[i].addr == addr; i++)
-            if (!ovl_out(&sat_fns[i]) && sat_fn_resident(&sat_fns[i])) return &sat_fns[i];
-    return &sat_fns[first];
-}
+/* Private to sat_call.c. Diagnostics and CPU scheduling. */
+#include "sat_call_find.h"
 
 SatCpu *sat_cpu_cur(void) { return cur; }
-const SatFn *sat_find_fn(u32 addr) { return find(addr); }
 
 /* A call with nothing to run for it ends the run (exit code 3), as port_stub.c's does on the Dreamcast, unless it is for
  * bring-up (--allow-stubs) or game.json "saturn" allow_stubs has the address: then it is logged once and returns 0. */
-#include "sat_game.h"
 #ifndef SAT_ALLOW_STUBS
 #define SAT_ALLOW_STUBS
 #endif
@@ -99,29 +40,6 @@ static void stub_why(u32 addr, const char *why, const char *what)
 }
 
 static void stub_named(u32 addr) { stub_why(addr, "no translated function", "FATAL MISSING DISPATCH"); }
-
-/* The guard gen_saturn.py --guard puts at the start of a translation of code the game loads at run time (Dragon Force's
- * /0 carries code that runs at 00210000 in work RAM low; DF.BIN and FIELD0..7.BIN load over /0 at 06010000): the translation is
- * that code only while the 16 bytes at its start are the ones it was made from. Another overlay's code there is never run
- * as this one's: it is a STUB until a translation of it (or an interpreter) is there. */
-int sat_resident(u32 addr, u32 w0, u32 w1, u32 w2, u32 w3)
-{
-    u32 a = addr & ~3u;
-    if (sat_peek32(a) == w0 && sat_peek32(a + 4u) == w1 && sat_peek32(a + 8u) == w2 && sat_peek32(a + 12u) == w3) {
-        sat_interp_resident_seen();
-        return 1;
-    }
-    return 0;
-}
-
-/* Files loaded at one address can start a function with the same 16 bytes and differ after them (Dragon Force's FIELD0..7.BIN
- * at 06010000 share their first 0x64 bytes): such a translation also checks words of its own file the others hold otherwise. */
-int sat_sig_ok(const u32 *sig)
-{
-    for (u32 i = 0; i < sig[0]; i++)
-        if (sat_peek32(sig[1 + 2 * i]) != sig[2 + 2 * i]) return 0;
-    return 1;
-}
 
 u32 sat_absent(u32 addr)
 {
@@ -202,6 +120,7 @@ void sat_busy_poll(void)
 static VOID CALLBACK slave_proc(PVOID unused)
 {
     (void)unused;
+    sat_stack_clean(1);
     for (;;) {
         u32 entry = sat_peek32(0x06000250u);
         SatCpu *s = &g_cpu[SLAVE];
@@ -263,3 +182,26 @@ void sat_slave_off(void)
 }
 
 void sat_sinit(void) { sat_mem_icf(MASTER); }
+
+#if SAT_CALL_HOOKS
+/* the kit's hooks that can run game code of their own: no safe point inside them (sat_state.c) */
+static int hook_logos(const TcArgs *a, u32 *r) { int d; g_hook++, d = sat_logos_skip(a, r), g_hook--; return d; }
+static int hook_movie(const TcArgs *a, u32 *r) { int d; g_hook++, d = sat_movie_play(a, r), g_hook--; return d; }
+static int hook_menus(u32 fn, const TcArgs **a, TcArgs *tmp, u32 *r) { int d; g_hook++, d = sat_menus_enter(fn, a, tmp, r), g_hook--; return d; }
+#endif
+
+/* every 4096th call: pending interrupts and the other CPU's turn (translated code's time, sat.h) */
+static void call_tick(u32 target, u32 ret)
+{
+    SatCpu *c = cur;
+    if (sat_tt.calls_vb && sat_vblank_count() == sat_tt.calls_vb)
+        port_log("tick %s %08x ret %08x depth %d reads %u steps %llu\n", c == &g_cpu[SLAVE] ? "S" : "M", target, ret, c->depth,
+                 sat_mem_reads(), (unsigned long long)sat_steps);
+    if ((++c->calls & 0xfffu) == 0) {
+        if (c == &g_cpu[SLAVE] && g_slave_run && g_slave_budget) g_slave_budget = g_slave_budget > 4096u ? g_slave_budget - 4096u : 0;
+        else {
+            if (c == &g_cpu[MASTER]) sat_tt.callpoll++, sat_irq_poll();
+            sat_cpu_yield();
+        }
+    }
+}

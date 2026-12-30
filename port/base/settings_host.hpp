@@ -152,6 +152,7 @@ void pacing()
             auto name = n ? std::to_string(n) + " FPS" : "Uncapped";
             if (ImGui::Selectable(name.c_str(), fps == n)) {
                 extra_set_fps(n);
+                port_rates.present_hz = extra_fps();
                 host::settings_set("fps", std::to_string(extra_fps()));
             }
         }
@@ -165,7 +166,6 @@ void pacing()
         gfx_set_vsync(vsync);
         host::settings_set("vsync", gfx_vsync() ? "on" : "off");
     }
-    preference("FPS counter", "fps-counter", host::prefs().fps_counter);
 }
 
 bool inputs()

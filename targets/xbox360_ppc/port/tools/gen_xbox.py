@@ -1,14 +1,6 @@
 """Xbox 360 port kit: translate the game, build the runtime, run it, and loop until the next stop is not a missing game function
 (an import, a library function to replace, a fault).
 
-usage: python gen_xbox.py bringup --ws WORKSPACE --out DIR [--game NAME | --game-dir PORT_DIR] [--entry HEX] [--rounds N] [--depth D] [--seconds S]
-       python gen_xbox.py translate --ws WORKSPACE --out DIR ADDR...     (translate, write the tables; no build)
-       python gen_xbox.py translate --all [--jobs N] --ws WORKSPACE --out DIR   (every catalogue function, in worker processes; no build)
-       python gen_xbox.py translate --again REGEX --ws WORKSPACE --out DIR   (the gen/ functions whose C matches, after a translator change)
-       python gen_xbox.py build --ws WORKSPACE --out DIR [--xma-dll DLL] (compile what changed, link DIR/xbox_run.exe)
-       python gen_xbox.py run --ws WORKSPACE --out DIR [--seconds S]     (one bounded run, prints the stop)
-
-Library ranges in boundary.json are replaced. A missing body triggers translation of that function and its callees.
 Outputs include gen/tables.c, xbox_run.exe, run.log, state.json and touched.txt. Nearest existing: port/tools/gen_port.py.
 """
 import argparse
@@ -29,7 +21,6 @@ X360 = KIT.parent
 REPO = X360.parent.parent
 sys.path[:0] = [str(REPO), str(X360), str(X360 / "translator")]
 
-
 def _own_project():
     """core.paths wants a project folder; the kit's build state lives in OUT/project, never in the judged workspace."""
     a = sys.argv
@@ -40,15 +31,17 @@ def _own_project():
     shutil.copyfile(pathlib.Path(a[a.index("--ws") + 1]) / "project.json", out / "project.json")
     os.environ["DECOMP_PROJECT"] = str(out)
 
-
 _own_project()
 from core import check as core_check  # noqa: E402
 from core import paths  # noqa: E402
 import reached  # noqa: E402
 import xb_nativise  # noqa: E402
+import xb_native_c
+import xb_xdk_boundary
 import xb_pool  # noqa: E402
 import x360_check  # noqa: E402
-from xb_build_flags import compile_groups, fence_flags, hot_list, prof_flags, runtime_signature  # noqa: E402
+from xb_build_flags import (O2_FILES, compile_batches, compile_groups, guest_build, fence_flags, hot_list,
+                            prof_flags, runtime_signature, build_options, validate_options, link_command)
 sys.path.insert(0, str(REPO / "port" / "tools"))
 import build_saturn, scene_map  # noqa: E402
 import shader_convert, shader_vpal  # noqa: E402,E401
@@ -62,19 +55,17 @@ BASE_LIBS = ["user32.lib", "gdi32.lib", "winmm.lib", "kernel32.lib", "shell32.li
              "comctl32.lib", "bcrypt.lib", "dbghelp.lib", "ws2_32.lib"]
 CXX_FLAGS = ["/std:c++20", "/EHsc", "/permissive-", "/utf-8", "/DNOMINMAX", "/DWIN32_LEAN_AND_MEAN"]   # build_saturn's: for the base's C++ files
 
-
 def idle_priority():
     if os.name == "nt":
         ctypes.windll.kernel32.SetPriorityClass(ctypes.windll.kernel32.GetCurrentProcess(), 0x40)   # IDLE_PRIORITY_CLASS
 
-
 class Kit(Translation):
-    def write_tables(self):
-        self.open()
-        have = self.have()
-        self.include_kept(have)
+    native_mode = native_manifest = None
+    guest_compiler, pgo, pgo_profile, thin_lto = "auto", "off", None, "off"
+
+    def write_tables(self, *, partial=False):
+        have, imps = self.dispatch_inputs(partial)
         fns = sorted(have)
-        imps = [i for i in self.ws.imports if i.get("thunk")]
         libs = sorted({i["library"] for i in self.ws.imports})
         out = ['#include "xb.h"', ""]
         out += [f"void xg_{a:08x}(const u64 *r, const f64 *f, u64 *out_r3, f64 *out_f1);" for a in fns]
@@ -103,6 +94,10 @@ class Kit(Translation):
         ids = meta["execution"]
         with (self.wsdir / "image.bin").open("rb") as image:
             digest = hashlib.file_digest(image, "sha256").hexdigest()
+        self.nc = xb_native_c.NativeC(self.game, digest, self.native_mode, self.native_manifest)
+        out += self.nc.identity(self.game)
+        out.append(xb_xdk_boundary.declaration(self, meta.get("load_address", 0x82000000)))
+        self.nc.generate(self, have, {i["thunk"] for i in imps})
         out += [f"const u32 xb_xex_system_flags = 0x{meta.get('system_flags') or 0:x}u;",
                 f'const char xb_expected_sha256[] = "{digest}";',
                 f"const u32 xb_expected_entry = {meta['entry_point']}u, xb_expected_title = {ids['title_id']}u,",
@@ -140,9 +135,13 @@ class Kit(Translation):
             raise RuntimeError("cl.exe not found in the Visual Studio environment")
         return cfg, env, cl
 
-    def build(self):
+    def build(self, *, partial=False):
+        try:
+            fns = self.write_tables(partial=partial)
+        except ValueError as exc:
+            return False, [str(exc)], 0
         cfg, env, cl = self.cfg_env()
-        fns = self.write_tables()
+        clang, llvm = guest_build(self.guest_compiler, env, self.out, self.pgo, self.pgo_profile, self.thin_lto)
         text, p = scene_map.scene_map_c({"dir": self.wsdir}, "", "", header=""), self.gen / "scene_map.c"
         if not p.exists() or p.read_text(encoding="utf-8") != text:   # rewritten only when changed: else every round compiles and links
             p.write_text(text, encoding="utf-8")
@@ -155,7 +154,7 @@ class Kit(Translation):
         native = {self.gen / f"fn_{a}.c" for a in manifest}
         options = [v for v in manifest.values() if isinstance(v, dict)] if isinstance(manifest, dict) else []
         game_c = sorted(self.game.glob("*.c"))
-        gen_c = sorted(self.gen.glob("*.c"))
+        gen_c = self.nc.select(sorted(self.gen.glob("*.c")), native)
         gj = self.game / "game.json"   # "native": ["wait_loops"]: the files with a taken wait loop build from a copy (out/wait); off: gen/ as it is
         if gj.exists():
             sys.path.insert(0, str(REPO / "port" / "tools"))
@@ -168,14 +167,14 @@ class Kit(Translation):
             slots = {addr: i for i, addr in enumerate(fns)
                      if addr not in imports and not self.replaced(addr)}
             gen_c = xb_nativise.optimised_sources(gen_c, self.out, self.nativise, slots,
-                                                   {p.name for p in native})
+                                                   {p.name for p in native}, self.wsdir, self.nc.occupied)
         mode = ",".join(self.nativise) or "off"
         mode_path = self.out / "build-nativise.txt"
         mode_changed = mode != xb_nativise.built_mode(self.out)
-        srcs = gen_c + KIT_RUNTIME + SHARED_RUNTIME + base + game_c
+        srcs = gen_c + self.nc.units + KIT_RUNTIME + SHARED_RUNTIME + base + game_c
         incs = [X360 / "runtime", KIT / "runtime", self.game, BASE, sdl / "include", self.gen]
         __import__("xex").write_key_header(self.gen / "xb_retail_key.h", warn="gen_xbox")   # setup's key (x360_setup.c): build output
-        flags = ["/nologo", "/c", "/O1", "/fp:strict", "/W3", "/MP","/DTC_PORT", x360_check.fma_define(cfg),
+        flags = ["/nologo", "/c", "/O1", "/fp:strict", "/W3", "/MP", "/DTC_PORT", x360_check.fma_define(cfg),
                  *prof_flags(), *fence_flags(),
                  *(["/DXB_VERTEX_UPLOAD"] if "vertex_upload" in self.nativise else []),
                  *(f"/I{i}" for i in incs), *CXX_FLAGS, f"/Fo{self.obj}\\"]
@@ -183,12 +182,12 @@ class Kit(Translation):
         hdrs.extend(KIT / "games" / v["kit_header"] for v in options if "kit_header" in v)
         import lua_kit
         newest_h = max(lua_kit.configure("xex_pe", self.out, srcs, flags, self.wsdir / "image.bin", self.game), max(p.stat().st_mtime for p in hdrs))
-        nativise_h = max((KIT / "runtime" / h).stat().st_mtime for h in ("xb_nativise.h", "xb_nativise_vmx.h"))
-        hot = hot_list(self.game)   # games/<game>/hot.txt: built for speed
-        hot_t = (self.game / "hot.txt").stat().st_mtime if hot else 0
+        nativise_h = max((KIT / "runtime" / h).stat().st_mtime for h in ("xb_nativise.h", "xb_nativise_vmx.h", "xb_leaf.h", "xb_crt.h", "xb_dsp.h", "xb_media.h", "xb_xdk_blocks.h"))
+        hot = hot_list(self.game)
         newest_base_h, kit_side = max(p.stat().st_mtime for p in BASE.glob("*.h*")), set(KIT_RUNTIME) | set(base) | set(game_c)
         # Both generated tables include xb.h. Reusing an older XbShader stride
         # makes the shader workers read the next row as a pointer.
+        kit_side.update(self.nc.units)
         kit_side.update((self.gen / "tables.c", self.gen / "shaders.c", self.gen / "vpal_table.c"))
         simd_h = X360 / "runtime" / "xv_simd.h"   # included only by the port-form files with a fast vector helper (vmx.SIMD)
         simd_t = simd_h.stat().st_mtime
@@ -196,7 +195,7 @@ class Kit(Translation):
         # different inlined loads. In particular, a pre-volatile rd8 removes
         # guest completion waits and lets a worker recycle a live job header.
         signature_path = self.obj / "runtime.sha256"
-        signature = runtime_signature((hdrs[0], simd_h))
+        signature = runtime_signature((hdrs[0], simd_h), clang, llvm, hot, self.nc.occupied)
         runtime_changed = not signature_path.is_file() or signature_path.read_bytes() != signature.encode("ascii")
         stale = []
         for s in srcs:
@@ -210,41 +209,36 @@ class Kit(Translation):
                 stale.append(s)
             elif ot < simd_t and s not in kit_side and b"xv_simd.h" in s.read_bytes()[:600]:   # the include sits above the helpers
                 stale.append(s)
-            elif s.stem in hot and ot < hot_t:
-                stale.append(s)
             elif s in native and ot < nat_p.stat().st_mtime:   # listed after its last compile: compiled again under its _tx name
                 stale.append(s)
         if runtime_changed:
             signature_path.unlink(missing_ok=True)  # interrupted builds may leave a mix of old and new objects
         if mode_changed:
             mode_path.write_text("building", encoding="utf-8")
-        groups = compile_groups(flags, stale, native, manifest, hot)
-        for fl, name, part, at in ((fl, name, part, at) for fl, name, part in groups for at in range(0, len(part), 3000)):   # a game can have tens of thousands of files, and each call has a time limit
-            rsp = self.out / name
-            rsp.write_text("\n".join(fl + [str(s) for s in part[at:at + 3000]]), encoding="utf-8")
-            rc, log, reason = paths.run_bounded([cl, f"@{rsp}"], 1500, cwd=self.out, env=env)
-            errs = [ln for ln in log.splitlines() if re.search(r"error C\d+|fatal error", ln)]
+        self.nc.prepare(srcs, stale)
+        groups = compile_groups(flags, stale, native, manifest, hot, self.nc.units, clang, llvm)
+        for cmd in compile_batches(self.out, cl, clang, groups):
+            rc, log, reason = paths.run_bounded(cmd, 1500, cwd=self.out, env=env)
+            errs = [ln for ln in log.splitlines() if re.search(r"error C\d+|fatal error|error:", ln)]
             if rc != 0 or reason:
                 return False, errs[:20] or log.splitlines()[-15:], len(stale)
         objs, exe = [self.obj / (s.stem + ".obj") for s in srcs] + [self.obj / "shader_dxbc.obj", *self.palette_objs], self.out / "xbox_run.exe"   # write_tables' compiled shaders
         if not stale and exe.exists() and max(o.stat().st_mtime for o in objs) <= exe.stat().st_mtime:
             return True, [], len(stale)   # nothing newer than the exe: at 88,000 objects a link is worth skipping
-        rsp = self.out / "link.rsp"
-        rsp.write_text("\n".join(["/nologo", f"/Fe{self.out / 'xbox_run.exe'}", *map(str, objs), *BASE_LIBS, str(sdl / "lib" / "SDL3.lib")]),
-                       encoding="utf-8")
-        # The linker's options on the command line: inside the response file cl ignored /link and every option after it (D9002), so no
-        # build had the map, the 64 MB stack or /LARGEADDRESSAWARE (MAGNUS, 2026-11-07)
-        rc, log, reason = paths.run_bounded([cl, f"@{rsp}", "/link", f"/MAP:{self.out / 'xbox_run.map'}", "/LARGEADDRESSAWARE", "/STACK:67108864"],
-                                            int(os.environ.get("XB_LINK_SEC", "600")), cwd=self.out, env=env)   # XB_LINK_SEC: a loaded machine links 88,000 objects in over 600 s (MAGNUS at 100% CPU, 2026-11-08)
+        cmd = link_command(cl, llvm, exe, objs, [*BASE_LIBS, sdl / "lib" / "SDL3.lib"])
+        rc, log, reason = paths.run_bounded(cmd, int(os.environ.get("XB_LINK_SEC", "600")), cwd=self.out, env=env)
         if rc != 0 or reason:
             return False, [ln for ln in log.splitlines() if "error" in ln][:20] or log.splitlines()[-15:], len(stale)
+        if llvm.pgort: shutil.copy2(llvm.pgort, self.out / "pgort140.dll")
         shutil.copy2(sdl / "bin" / "SDL3.dll", self.out / "SDL3.dll")
         if runtime_changed:
             signature_path.write_bytes(signature.encode("ascii"))
+        self.nc.mark()
         mode_path.write_text(mode, encoding="utf-8")
         return True, [], len(stale)
 
     def run(self, entry, seconds, stop_at=0, fixed_clock=False):
+        xb_native_c.check_run(self)
         if xb_nativise.built_mode(self.out) != (",".join(self.nativise) or "off"):
             raise SystemExit("the requested --nativise setting differs from the executable's build")
         log = self.out / "run.log"
@@ -278,8 +272,7 @@ def bringup(k, a):
     k.refresh()
     last = None
     for n in range(a.rounds):
-        k.write_tables()
-        ok, errs, nstale = k.build()
+        ok, errs, nstale = k.build(partial=True)
         if not ok:
             print(f"round {n}: build failed ({nstale} files compiled)")
             print("\n".join(errs))
@@ -336,6 +329,11 @@ def main():
     ap.add_argument("--fixed-clock", action="store_true", help="run and bringup: the base's fixed clock (--fixed-clock 1), as checks and M1 runs use")
     ap.add_argument("--tries", type=int, default=1, help="bringup: runs per round while the stop is a fault or an address that is no function")
     ap.add_argument("--xma-dll", help="xma_decoder.dll to put beside the exe (a separate work, not in this repository)")
+    ap.add_argument("--native-c", choices=("on", "off"), help="build native_c/manifest.json if present by default")
+    ap.add_argument("--xdk-hle", choices=("on", "off"), help="signature-verified XDK kernels (default off for build)")
+    ap.add_argument("--native-c-manifest", type=pathlib.Path)
+    ap.add_argument("--guest-compiler", choices=("auto", "msvc", "clang-cl"), default="auto", help="clang-cl requires AVX2/FMA, falls back to MSVC when absent")
+    build_options(ap)
     ap.add_argument("--nativise", help="on, off, or a list of xb_nativise.PASSES (build: on when not given; bringup and run: as OUT was built)")
     ap.add_argument("--all", action="store_true", help="translate: every catalogue function outside the boundary")
     ap.add_argument("--jobs", type=int, default=8, help="translate --all and --again: worker processes")
@@ -344,11 +342,14 @@ def main():
     ap.add_argument("--code-pointers", action="store_true", help="translate: function addresses other functions build with lis+addi (ppcscan.code_built_starts), not yet in gen/")
     ap.add_argument("addrs", nargs="*")
     a = ap.parse_args()
+    validate_options(ap, a)
     try:
         passes = xb_nativise.parse_passes(xb_nativise.choose(a.nativise, a.cmd, a.out))
     except ValueError as exc:
         ap.error(str(exc))
-    k = Kit(a.ws, a.out, a.game_dir or a.game, passes)
+    k = Kit(a.ws, a.out, a.game_dir or a.game, xb_nativise.with_xdk(passes, a.xdk_hle))
+    k.native_mode, k.native_manifest, k.guest_compiler = a.native_c, a.native_c_manifest, a.guest_compiler
+    k.pgo, k.pgo_profile, k.thin_lto = a.pgo, a.pgo_profile, a.thin_lto
     if a.cmd == "bringup":
         return bringup(k, a)
     if a.cmd == "translate":
@@ -362,7 +363,7 @@ def main():
             before = dict(k.state["failed"])
             xb_pool.translate_all(k, a.jobs, redo)   # --jobs workers, as --all
             bad = {x: k.state["failed"][f"{x:08x}"] for x in redo if f"{x:08x}" in k.state["failed"] and k.state["failed"][f"{x:08x}"] != before.get(f"{x:08x}")}
-            k.write_tables()
+            k.write_tables(partial=True)
             print(f"translated again {len(redo) - len(bad)} of {len(redo)} matching {a.again!r}; not translated: {bad}")
             return 1 if bad else 0
         if a.holes:   # code between catalogue functions: Too Human's render thread died on 82986630 (after a tail branch) and 82986660 (after a bctr), one per run
@@ -373,7 +374,7 @@ def main():
             a.addrs += [f"{x:08x}" for x in cp if f"{x:08x}" not in a.addrs]
             print(f"{len(cp)} code-built function pointers to translate: {' '.join(f'{x:08x}' for x in cp[:8])}...", flush=True)
         written, failed = k.want([int(x, 16) for x in a.addrs], a.depth) if not a.all else (xb_pool.translate_all(k, a.jobs) or [], k.state["failed"])
-        k.write_tables()
+        k.write_tables(partial=True)
         print(f"translated {len(written)}; not translated: {failed}")
         return 0
     if a.cmd == "build":

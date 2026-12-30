@@ -9,7 +9,6 @@
 #include "save_state.h"
 #include "np_discover.h"
 #include "np_internal.h"
-int port_extra_drawing(void) { return 0; }
 int input_live(void) { return 0; }
 void port_log(const char *fmt, ...) { (void)fmt; }
 int console_lockstep_pad(HostPad *p) { (void)p; return 0; }

@@ -8,7 +8,8 @@
  * Each guest thread stays a host thread (its own stack, TLS and processor block). A baton passes between them:
  * - at the guest call safe point, every SERIAL_SLICE dispatched calls (xb_call.c calls xb_thread_safe_point on each one while
  *   xb_suspends is raised, which the check clock does for the whole run),
- * - where a wait, sleep, critical section, spin lock, suspension or the audio, display or XMA clock would block on the host.
+ * - where a wait, sleep, critical section, spin lock, suspension or the audio, display or XMA clock would block on the host,
+ * - in a check build (XB_CHECK_UNITS=1), where a loop with no call in it only waits for a word to change (xb_serial_spin.h).
  * The next holder is the next live slot in creation order. A blocked thread, given its turn, probes its objects with a zero
  * timeout (only the holder runs, so the answer is the same in every run) and passes the baton on if still blocked. When every
  * live slot fails in a row with nothing run in between, virtual time jumps to the earliest deadline among them and the kernel
@@ -39,10 +40,11 @@ static u64 s_ser_turns, s_ser_jumps;
 static CRITICAL_SECTION s_ser_lock;
 static __declspec(thread) int t_ser = -1;   /* this host thread's slot; -1 outside the ring */
 static __declspec(thread) unsigned t_ser_calls;
-static __declspec(thread) u32 t_spin_a, t_spin_n;   /* xb_check_spin: the last reserved word, how often in a row */
-static __declspec(thread) u64 t_spin_v;
+static volatile int s_ser_holder;   /* the slot whose turn it is, for the stall report (xb_serial_watch.h) */
+static volatile u32 s_spin_last;    /* the word a call-free wait last gave its turn up on */
 static HANDLE s_ser_dying;   /* a thread that gave its last turn; the next holder waits for the host thread to end (its handle is a guest handle) */
 static unsigned s_trace_frames;
+static volatile unsigned s_check_calls;   /* guest calls of a check run: the stall watchdog's progress */
 static s64 check_timer_due(void);   /* xb_check_clock.h */
 static void check_timers(void);
 
@@ -116,6 +118,7 @@ void xb_serial_attach(int slot)
     if (slot < 0) return;
     t_ser = slot;
     WaitForSingleObject(s_ser[slot].go, INFINITE);
+    s_ser_holder = slot;
     ser_reap();
     s_ser_fails = 0;
 }
@@ -166,6 +169,7 @@ static void serial_switch(int blocked, s64 due)
     if (next == self || next < 0) return;
     SetEvent(s_ser[next].go);
     WaitForSingleObject(s_ser[self].go, INFINITE);
+    s_ser_holder = self;
     ser_reap();
 }
 
@@ -259,36 +263,7 @@ static int serial_spin(void)   /* 1: the turn passed on (a serial run); 0: the c
     return 1;
 }
 
-/* The check build's spin hand-over (xb_check_resv.h): SERIAL_SPIN loads with reservation in a row of one word that read one
- * value, with no guest call in between, are a wait (a call-free spin loop): the turn passes on as a blocked one. A guest call
- * starts the count again, so taking and giving back a free lock over and over is no wait. */
-#define SERIAL_SPIN 256u
-
-int xb_check_spin(u32 a, u64 v)
-{
-    if (!s_serial || t_ser < 0) return 0;
-    if (a != t_spin_a || v != t_spin_v) {
-        t_spin_a = a;
-        t_spin_v = v;
-        t_spin_n = 0;
-        return 0;
-    }
-    if (++t_spin_n < SERIAL_SPIN) return 0;
-    t_spin_n = 0;
-    {
-        static unsigned said;
-        if (said < 8) {
-            char st[SER_MAX + 1];
-            int n = s_ser_n < SER_MAX ? s_ser_n : SER_MAX;
-            for (int i = 0; i < n; i++) st[i] = "-HLD"[s_ser[i].state];
-            st[n] = 0;
-            said++;
-            port_log("serial: slot %d spins on %08x reading %08llx at frame %u; slots %s\n", t_ser, a, (unsigned long long)v, xb_frame_number(), st);
-        }
-    }
-    serial_block();
-    return 1;
-}
+#include "xb_serial_spin.h"   /* the check build's hand-over in a call-free wait */
 
 /* XB_TRACE_FRAMES: guest calls per thread, labelled by the thread's start routine and its place among threads with that one. */
 typedef struct { u32 label, nth; volatile LONG64 calls; } TraceRow;
@@ -312,6 +287,7 @@ static void trace_call(void)
 static void check_poll(void);
 static void check_safe_point(void)
 {
+    s_check_calls++;
     if (t_guest) check_poll();
     if (s_trace_frames && xb_frame_number() <= s_trace_frames) trace_call();
     if (!s_serial) return;
@@ -321,7 +297,7 @@ static void check_safe_point(void)
         return;
     }
     s_ser_fails = 0;
-    t_spin_n = 0;
+    spin_reset();
     if (++t_ser_calls % SERIAL_SLICE == 0) serial_switch(0, 0);
 }
 

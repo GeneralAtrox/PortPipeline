@@ -124,7 +124,9 @@ static void vtx_convert_old(const XbDecl *d, unsigned n, unsigned nat, u32 p, u3
  * stream 0 is read where the gather would copy it from (s_lazy), so the copy is skipped, unless an element runs past the stride. Half floats and
  * the 8-bit formats come from tables filled by half_value and fetch_components' own expressions, so every value is the same float.
  * 0: the draw has something the plan does not cover, and the caller uses vtx_convert_old */
+#ifndef __clang__
 #pragma optimize("t", on)   /* the kit builds /O1; these few hot functions for speed (/fp:strict still holds) */
+#endif
 typedef struct { u32 src, base, sz, off, fmt, nc, t; u32 sel[4]; } VxPlan;   /* src: 0 stream 0 at p, 3 stream 0 at the gather's source, 1 another stream, 2 an indexed fetch */
 
 static float s_vx_half[65536], s_vx_byte[4][256];   /* s_vx_byte[signed | integer << 1][byte] */
@@ -344,6 +346,8 @@ old:
     memset(s_ix_reach, 0, sizeof s_ix_reach);
     return 0;
 }
+#ifndef __clang__
 #pragma optimize("", on)
+#endif
 
 #include "xb_d3d_vconv_cache.h"

@@ -7,17 +7,16 @@
 // callees again. ghidraProto reads only the read-only program (no facts, no script argument), and the server's key
 // (core/ghidra_server.key_of) restarts it when the scripts or the catalog change.
 //
-// Off: nothing here runs. On: before a request, the instance's ghidraMemo is filled with deep copies of the entries
-// earlier requests of this JVM computed; after a request that ended ok, its new entries are kept (deep copies). Never
-// kept: a prototype whose `unsupported` starts with "decompile failed" (the decompiler's 60 s limit depends on load).
-// The store is dropped when TcPrepare's class loader changes (a reloaded bundle) and after a failed request.
-// Built-in check: until VERIFY kept entries have been met again, a request is not filled; the script computes them
-// itself and every field (deep, by reflection) is compared with the kept copy. A difference prints
-// "TcServe: proto hold disabled <addr> <field>" and turns the store off for this JVM. A target whose scripts have no
-// ghidraMemo (PowerPC) leaves the store off. Outputs: the same prototypes as a fresh request computes, in no stamp.
-// Trial 2026-11-29, laptop2, PenPen, 155 functions, 8 slots, off then on: packets 468 of 468 and harness files 620 of
-// 620 byte-equal (ghidra.c 156 of 156), steps and runs equal, no "disabled" line; script seconds 600.2 off, 606.6 on
-// (no gain at about 19 requests per JVM), so config.json leaves it off.
+// SH-4 opts in through target.json. The slot's read-only Program owns the image, bodies and
+// decompiler options. key_of restarts the JVM on script, catalogue, slot or JVM option changes.
+// Recheck the Program generation and request options here. A failed or cancelled request poisons
+// the whole generation. Only raw prototypes are shared: TcSig's depth, overrides, and cycle
+// fallback stay request-local. TcSum separately opts in for context-independent register masks.
+//
+// The old PenPen trial filled every request from every prior entry. Copy only a requested prototype,
+// after checking VERIFY repeated results against fresh computations. Bound both stores independently.
+import ghidra.program.model.listing.Program;
+import java.util.LinkedHashMap;
 import java.lang.reflect.Field;
 import java.lang.reflect.Modifier;
 import java.util.ArrayList;
@@ -30,24 +29,59 @@ import java.util.Set;
 final class TcProto {
     static final boolean ON = "1".equals(System.getenv("DP_SERVE_PROTO"));
     static final int VERIFY = 8;  // kept entries compared with a fresh compute before the store fills a request
-    private final Map<Object, Object> kept = new HashMap<>();
-    private final Set<Object> given = new HashSet<>(), hit = new HashSet<>();
+    private static <V> Map<Object, V> bounded(int limit) {
+        return new LinkedHashMap<>(64, 0.75f, true) {
+            @Override protected boolean removeEldestEntry(Map.Entry<Object, V> eldest) {
+                return size() > limit;
+            }
+        };
+    }
+
+    private final Map<Object, Object> kept = bounded(512);
+    private final Map<Object, List<Integer>> summaries = bounded(4096);
+    private final Set<Object> given = new HashSet<>();
     private ClassLoader loader;
+    private Program program;
+    private long version;
+    private List<String> options;
     private Map<Object, Object> live;
     private boolean pending, off;
     private int compared;
-    private long filled, reused, made;
+    private long reused, made;
 
-    /** Before TcPrepare runs: the instance's ghidraMemo, wrapped to count hits, filled from the store once verified. */
-    @SuppressWarnings("unchecked")
-    void fill(Object script) {
+    private void clear() {
+        kept.clear();
+        summaries.clear();
+        compared = 0;
         live = null;
+    }
+
+    // The scripts and TcServe are different OSGi bundles. Opt in by field, as for ghidraMemo.
+    private static Field summaryStore(ClassLoader cl) {
+        try {
+            return field(Class.forName("TcSum", false, cl), "servedMasks");
+        } catch (ClassNotFoundException e) {
+            return null;
+        }
+    }
+
+    private static String arg(String[] args, int i) {
+        return args.length > i ? args[i] : "-";
+    }
+
+    @SuppressWarnings("unchecked")
+    void fill(Object script, Program p, String[] args) {
         if (!ON || off) return;
         ClassLoader cl = script.getClass().getClassLoader();
-        if (cl != loader || pending) {  // a reloaded bundle, or the last request failed: start again
-            kept.clear();
-            compared = 0;
+        // TcPrepare's content-addressed ABI facts, FPSCR.SZ and return overrides. Per-entry
+        // vector, hardware and hint arguments don't enter ghidraProto or pure TcFlow summaries.
+        List<String> opts = List.of(arg(args, 9), arg(args, 13), arg(args, 15));
+        if (pending || cl != loader || program != p || version != p.getModificationNumber() || !opts.equals(options)) {
+            clear();
             loader = cl;
+            program = p;
+            version = p.getModificationNumber();
+            options = opts;
         }
         Field f = field(script.getClass(), "ghidraMemo");
         if (f == null) {
@@ -55,22 +89,29 @@ final class TcProto {
             return;
         }
         given.clear();
-        hit.clear();
         try {
             Map<Object, Object> m = new HashMap<>() {
-                @Override
-                public Object get(Object k) {
-                    if (given.contains(k)) hit.add(k);
-                    return super.get(k);
+                @Override public Object get(Object k) {
+                    Object v = super.get(k);
+                    if (v != null || compared < VERIFY || off) return v;
+                    Object stored = kept.get(k);
+                    if (stored == null) return null;
+                    try {
+                        v = thaw(stored);
+                        put(k, v);
+                        given.add(k);
+                        reused++;
+                        return v;
+                    } catch (ReflectiveOperationException | RuntimeException e) {
+                        disable(String.valueOf(k), "restore " + e);
+                        return null;
+                    }
                 }
             };
             m.putAll((Map<Object, Object>) f.get(script));
-            if (compared >= VERIFY) {
-                for (Map.Entry<Object, Object> e : kept.entrySet()) m.put(e.getKey(), copy(e.getValue()));
-                given.addAll(kept.keySet());
-                filled += kept.size();
-            }
             f.set(script, m);
+            Field masks = summaryStore(cl);
+            if (masks != null) masks.set(null, summaries); // resetStatics puts null back before each request
             live = m;
             pending = true;
         } catch (ReflectiveOperationException | RuntimeException e) {
@@ -78,27 +119,29 @@ final class TcProto {
         }
     }
 
-    /** After a request that ended ok: its new entries kept; before verification, each kept one compared. */
-    void harvest() {
+    // The script puts a placeholder into ghidraMemo before decompilation. Never publish it mid-request.
+    void harvest(boolean cancelled) {
         if (live == null || off) return;
+        if (cancelled || version != program.getModificationNumber()) {
+            clear();
+            return;
+        }
         pending = false;
-        reused += hit.size();
         try {
             for (Map.Entry<Object, Object> e : live.entrySet()) {
                 Object k = e.getKey(), v = e.getValue();
                 if (given.contains(k)) continue;
-                Object old = kept.get(k);
-                if (old != null) {
-                    String d = diff(old, v, "proto");
-                    if (d != null) {
-                        disable(String.valueOf(k), d);
-                        return;
-                    }
-                    compared++;
-                } else if (!(field(v, "unsupported") instanceof String u && u.startsWith("decompile failed"))) {
-                    kept.put(k, copy(v));
-                    made++;
+                if (field(v, "unsupported") instanceof String u && u.startsWith("decompile failed")) {
+                    kept.remove(k);
+                    continue;
                 }
+                Object frozen = freeze(v);
+                Object old = kept.put(k, frozen);
+                if (old == null) made++;
+                else if (!old.equals(frozen)) {
+                    disable(String.valueOf(k), "prototype mismatch");
+                    return;
+                } else compared++;
             }
         } catch (ReflectiveOperationException | RuntimeException e) {
             disable("-", "harvest " + e);
@@ -107,58 +150,46 @@ final class TcProto {
     }
 
     String report() {
-        return ON ? " (proto hold: " + (off ? "off, " : "") + "kept " + kept.size() + ", made " + made + ", filled "
-            + filled + ", reused " + reused + ", compared " + compared + ")" : "";
+        return ON ? " (proto hold: " + (off ? "off, " : "") + "kept " + kept.size() + ", made " + made
+            + ", reused " + reused + ", compared " + compared + ", summaries " + summaries.size() + ")" : "";
     }
 
     private void disable(String addr, String why) {
         off = true;
-        kept.clear();
-        live = null;
+        clear();
         System.out.println("TcServe: proto hold disabled " + addr + " " + why.replace('\n', ' '));
         System.out.flush();
     }
 
-    private static boolean script(Object o) {
-        return o.getClass().getName().indexOf('.') < 0;  // the scripts are in the default package
-    }
+    private record Member(Field field, Object value) {}
+    private record Snapshot(Class<?> type, List<Member> members) {}
 
-    /** A deep copy: lists and script objects copied, field by field; everything else (strings, boxes) shared. */
-    static Object copy(Object o) throws ReflectiveOperationException {
-        if (o == null) return null;
+    // Freeze the small, acyclic Proto and Param records. Refuse new mutable field types.
+    private static Object freeze(Object o) throws ReflectiveOperationException {
+        if (o == null || o instanceof String || o instanceof Boolean || o instanceof Integer) return o;
         if (o instanceof List<?> l) {
-            List<Object> c = new ArrayList<>(l.size());
-            for (Object x : l) c.add(copy(x));
-            return c;
+            List<Object> items = new ArrayList<>(l.size());
+            for (Object x : l) items.add(freeze(x));
+            return List.copyOf(items);
         }
-        if (o instanceof Map || o instanceof Set) throw new IllegalStateException("unexpected " + o.getClass());
-        if (!script(o)) return o;
-        var ctor = o.getClass().getDeclaredConstructor();
-        ctor.setAccessible(true);
-        Object c = ctor.newInstance();
-        for (Field f : fields(o.getClass())) f.set(c, copy(f.get(o)));
-        return c;
+        if (o.getClass().getName().contains(".")) throw new IllegalStateException("unexpected " + o.getClass());
+        List<Member> members = new ArrayList<>();
+        for (Field f : fields(o.getClass())) members.add(new Member(f, freeze(f.get(o))));
+        return new Snapshot(o.getClass(), List.copyOf(members));
     }
 
-    /** null when a and b are equal field by field, else the path of the first difference. */
-    static String diff(Object a, Object b, String at) throws ReflectiveOperationException {
-        if (a == b) return null;
-        if (a == null || b == null || a.getClass() != b.getClass()) return at;
-        if (a instanceof List<?> x) {
-            List<?> y = (List<?>) b;
-            if (x.size() != y.size()) return at + ".size";
-            for (int i = 0; i < x.size(); i++) {
-                String d = diff(x.get(i), y.get(i), at + "[" + i + "]");
-                if (d != null) return d;
-            }
-            return null;
+    private static Object thaw(Object o) throws ReflectiveOperationException {
+        if (o instanceof List<?> l) {
+            List<Object> items = new ArrayList<>(l.size());
+            for (Object x : l) items.add(thaw(x));
+            return items;
         }
-        if (!script(a)) return a.equals(b) ? null : at;
-        for (Field f : fields(a.getClass())) {
-            String d = diff(f.get(a), f.get(b), at + "." + f.getName());
-            if (d != null) return d;
-        }
-        return null;
+        if (!(o instanceof Snapshot s)) return o;
+        var ctor = s.type().getDeclaredConstructor();
+        ctor.setAccessible(true);
+        Object out = ctor.newInstance();
+        for (Member m : s.members()) m.field().set(out, thaw(m.value()));
+        return out;
     }
 
     private static List<Field> fields(Class<?> c) {

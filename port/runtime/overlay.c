@@ -83,7 +83,7 @@ static const PortDispatch *search(const PortDispatch *rows, u32 n, u32 a)
 
 static const PortDispatch *row_at(const PortOverlay *o, u32 a) { return search(o->rows, o->nrows, a); }
 
-static int outside(u32 a)
+int overlay_outside(u32 a)
 {
     if (!g_hi) {
         g_lo = 0xffffffffu;
@@ -255,7 +255,7 @@ static const PortDispatch *miss(const PortOverlay *o, u32 a)
 /* The unit claiming a (units covering one address share a group), NULL if none */
 static const PortOverlay *claimed(u32 a, Cached **e)
 {
-    if (outside(a)) return NULL;
+    if (overlay_outside(a)) return NULL;
     *e = cached(a);
     return (*e)->claim == NO_UNIT ? NULL : &port_overlays[(*e)->claim - 1u];
 }

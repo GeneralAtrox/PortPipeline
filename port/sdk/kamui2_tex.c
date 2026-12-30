@@ -41,15 +41,8 @@ static u32 g_block_count, g_stride_width;
 static int g_async_copy;
 static u32 g_dma_pending;
 
-/* After an in-between frame puts texture memory back (runtime/frame_extra.c): pvr/ decodes it again. */
-static void vram_undone(void *p, u32 size) { pvr_vram_written((u32)((u8 *)p - pvr_vram()), size); }
-
 void k2_tex_init(const K2SysConfig *config)
 {
-    port_extra_state(g_blocks, sizeof g_blocks);
-    port_extra_state(&g_block_count, sizeof g_block_count);
-    port_extra_state(&g_stride_width, sizeof g_stride_width);
-    port_extra_state(&g_async_copy, sizeof g_async_copy);
     g_async_copy = 0;
     g_dma_pending = 0;
     u32 base = (config->frame_buffer_count ? config->frame_buffer_count : 2u) * FRAME_BUFFER_BYTES;
@@ -212,7 +205,6 @@ s32 kmQueryFinishLastTextureDMA(void)
 
 static void load(u32 at, const void *data, u32 size)
 {
-    port_extra_undo(pvr_vram() + at, size, vram_undone);
     memmove(pvr_vram() + at, data, size);
     pvr_vram_written(at, size);
 }

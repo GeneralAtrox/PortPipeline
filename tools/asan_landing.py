@@ -28,13 +28,19 @@ A commit can't carry a line naming a merge of itself, so these lines go on a lat
 the kit lines merge the landing before it lands), and the named commit must be in the checkout: push the kit line.
 check fails on a commit in the range that changes kit host C and is not covered: for every console it touches, it or a later
 commit of the range carries that console's line on that later commit's own tree, or a line per core game on a commit that
-contains it. An n/a line covers its own commit only.
+contains it. An n/a line covers its own commit only. Malformed notes require proof on a strict descendant for every
+touched console (both consoles if no host C changed).
 """
 import argparse
 import pathlib
 import re
 import subprocess
 import sys
+
+if __package__:
+    from .route_landing import landing_commits
+else:
+    from route_landing import landing_commits
 
 ROOT = pathlib.Path(__file__).resolve().parents[1]
 TRAILER = "ASan:"
@@ -89,6 +95,17 @@ def lines_of(msg):
     return [ln[len(TRAILER):].strip() for ln in msg.splitlines() if ln.startswith(TRAILER)]
 
 
+def clean_replays(runs, games):
+    """Require the generator's zero-error records, not just game names in prose."""
+    seen = set()
+    for run in runs.split("; "):
+        match = re.fullmatch(r"([^_\s]+)_\S+ 0 errors", run)
+        if not match or match[1] not in games:
+            return False
+        seen.add(match[1])
+    return seen == set(games)
+
+
 def covers(lines, tree, cwd=ROOT):
     """The consoles a commit's lines cover on its tree, the (console, game, commit) runs on kit-line merges, and whether it
     says n/a (with a reason); bad lines are problems."""
@@ -107,6 +124,8 @@ def covers(lines, tree, cwd=ROOT):
                 bad.append(f"{game} is not a core game of {console}")
             elif f"{game}_" not in runs:
                 bad.append(f"{console} {game}'s line names no {game} replay")
+            elif not clean_replays(runs, (game,)):
+                bad.append(f"{console} {game}'s line requires clean replays")
             elif not full:
                 bad.append(f"{console} {game}'s run was on {rev}, which is not in this checkout (push and fetch its kit line)")
             else:
@@ -119,6 +138,8 @@ def covers(lines, tree, cwd=ROOT):
             bad.append(f"{m.group(1)}'s run was on tree {m.group(2)}, not this commit's {tree[:12]}")
         elif any(f"{gm}_" not in m.group(3) for gm in CORE[m.group(1)]):
             bad.append(f"{m.group(1)}'s line leaves out a core game")
+        elif not clean_replays(m.group(3), CORE[m.group(1)]):
+            bad.append(f"{m.group(1)}'s line requires clean replays")
         else:
             got.add(m.group(1))
     return got, merged, na, bad
@@ -129,34 +150,35 @@ def contains(rev, sha, cwd=ROOT):
     return git("merge-base", "--is-ancestor", sha, rev, cwd=cwd).returncode == 0
 
 
+def proven(console, sha, proofs, cwd):
+    """One tree proof or a complete batch of kit-line runs that all contain sha."""
+    if (console, ()) in proofs:
+        return True
+    for c, runs in proofs:
+        if c == console and all(any(game == g and contains(rev, sha, cwd) for game, rev in runs)
+                                for g in CORE[c]):
+            return True
+    return False
+
+
 def problems(rng, cwd=ROOT):
-    bad, pending = [], []  # pending: (sha, subject, consoles) not yet covered
-    for sha in git("rev-list", "--reverse", "--no-merges", rng, cwd=cwd).stdout.split():
-        msg = git("log", "-1", "--format=%B", sha, cwd=cwd).stdout
-        files = git("show", "--name-only", "--format=", sha, cwd=cwd).stdout.split("\n")
-        tree = git("rev-parse", f"{sha}^{{tree}}", cwd=cwd).stdout.strip()
-        need = touched(files)
-        if need:
-            pending.append((sha, msg.split("\n")[0], need, need))  # (sha, subject, consoles it needs, not yet covered)
-        lines = lines_of(msg)
-        if not lines:
+    bad = []
+    for sha, tree, msg, files, proofs in landing_commits(rng, cwd):
+        need = touched(files or ())
+        subject = msg.partition("\n")[0][:60]
+        got, merged, na, why = covers(lines_of(msg), tree, cwd)
+        if why and not all(proven(c, sha, proofs, cwd) for c in (need or CORE)):
+            bad.extend(f"{sha[:12]} {subject}: {w}" for w in why)
+        if files is None:
             continue
-        got, merged, na, why = covers(lines, tree, cwd)
-        bad += [f"{sha[:12]} {msg.splitlines()[0][:60]}: {w}" for w in why]
-        if na and need:
-            pending = [p for p in pending if p[0] != sha]
-        left = []
-        for p in pending:
-            def done(c, p=p):  # this commit's tree line, or a run per core game on a commit containing p
-                return c in got or all(any(mc == c and mg == g and contains(rev, p[0], cwd) for mc, mg, rev in merged)
-                                       for g in CORE[c])
-            still = {c for c in p[3] if not done(c)}
-            if still:
-                left.append((*p[:3], still))
-        pending = left
-    for sha, subject, need, still in pending:
-        what = "it" if still == need else ", ".join(sorted(still))
-        bad.append(f"{sha[:12]} {subject[:60]}: changes the kit's host C ({', '.join(sorted(need))}) and no {TRAILER} line covers {what}")
+        if not why:
+            proofs.update((c, ()) for c in got)
+            for c in {mc for mc, _, _ in merged}:
+                proofs.add((c, tuple((g, rev) for mc, g, rev in merged if mc == c)))
+        still = {c for c in need if not proven(c, sha, proofs, cwd)}
+        if still and not na:
+            what = "it" if still == need else ", ".join(sorted(still))
+            bad.append(f"{sha[:12]} {subject}: changes the kit's host C ({', '.join(sorted(need))}) and no {TRAILER} line covers {what}")
     return bad
 
 

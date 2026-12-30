@@ -25,7 +25,6 @@ const PortConsole port_console = {"@ID@", "@NAME@", "@GAME@", "@ID@ kit 1", 320u
 
 /* ---- run state ---- */
 u32 port_vblank_count(void) { return g_ticks; }
-int port_extra_drawing(void) { return 0; }
 
 /* ---- the scene dump ---- */
 /* TODO: the host address of size bytes at the game's address addr, or NULL if they are not all in the game's memory
@@ -128,7 +127,6 @@ int console_present_option(const char *arg, const char *value)
 void console_present_over(void *back_buffer) { (void)back_buffer; }
 void console_present_release(void) {}
 int console_widens(void) { return 0; }
-int extra_interp(void) { return 0; }
 void extra_set_fps(unsigned fps) { (void)fps; }
 unsigned extra_fps(void) { return 0; }
 

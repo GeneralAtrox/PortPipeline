@@ -349,7 +349,7 @@ int main()
     CHECK(page == SettingsTab::Rendering && !shown("Gameplay Rewind") && !shown("Playable Humans"));
     CHECK(shown("Aspect ratio") && shown("Internal resolution") && shown("Output resolution"));
     CHECK(shown("MSAA") && shown("Frame pacing") && shown("FPS cap") && shown("Present mode / VSync"));
-    CHECK(shown("Windowed") && shown("FPS counter"));
+    CHECK(shown("Windowed") && !shown("FPS counter"));
     click("##cap");
     frame(1100);
     click("120 FPS");
@@ -362,10 +362,10 @@ int main()
     frame(1100);
     click("Fullscreen");
     CHECK(full);
-    click("FPS counter");
     CHECK(host::prefs().fps_counter);
     args = host::settings_args(host::g_file);
-    for (auto key : {"--fps", "--vsync", "--fps-counter"}) {
+    CHECK(std::find(args.begin(), args.end(), "--fps-counter") == args.end());
+    for (auto key : {"--fps", "--vsync"}) {
         auto it = std::find(args.begin(), args.end(), key);
         CHECK(it != args.end() && it + 1 != args.end() && it[1] == (std::string_view(key) == "--fps" ? "120" : "on"));
     }

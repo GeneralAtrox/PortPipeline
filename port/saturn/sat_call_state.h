@@ -53,7 +53,9 @@ const char *sat_call_unsafe(int saving, u32 site, u32 csp)
     SatCpu *c = cur, *s = &g_cpu[SLAVE];
     if (c != &g_cpu[MASTER]) return "the slave SH-2 is running";
     if (g_irq) return "an interrupt handler is running";
+#if SAT_CALL_HOOKS
     if (g_hook) return "a kit hook is running (a movie, the logos, a kit menu)";
+#endif
     if (check_busy()) return "--fallback check is comparing a call";
     if (!saving) return NULL;
     if (c->tail) return "a jump is waiting";
@@ -121,7 +123,10 @@ void sat_call_loaded(void)
     SatCpu *m = &g_cpu[MASTER], *s = &g_cpu[SLAVE];
     cur = m, sat_interp_depth[0] = sat_interp_depth[1] = 0; /* a load left frames open */
     sat_mem_cpu(MASTER);
-    sat_ret = SAT_PR_NONE, g_call_sp = 0, g_ck_open = 0, g_irq = 0, g_hook = 0;
+    sat_ret = SAT_PR_NONE, g_call_sp = 0, g_ck_open = 0, g_irq = 0;
+#if SAT_CALL_HOOKS
+    g_hook = 0;
+#endif
     m->tail = 0, s->tail = 0, m->ret_next = 0, s->ret_next = 0;
     if (g_dead) {
         DeleteFiber(g_dead);

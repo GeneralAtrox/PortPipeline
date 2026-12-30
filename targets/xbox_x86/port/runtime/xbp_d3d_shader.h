@@ -138,6 +138,7 @@ static const char XBP_DRAW_SHADER[] =
     "    } else for (uint j = 0; j < 4; j++) {\n"
     "      uint4 rgb = stage[2*j], alpha = stage[2*j+1]; if (rgb.x <= 1) break;\n"
     "      float2 xy = j == 0 ? i.uv : j == 1 ? i.uv1 : j == 2 ? i.uv2 : i.uv3;\n"
+    "      if (j == 0 && (misc.w & 512)) xy = clamp(xy, i.texZ.xy, i.texZ.zw);\n" /* xbp_d3d_rects.h */
     "      float4 t = sampleStage(j, float3(xy, i.texZ[j]));\n"
     "      float4 a = arg(rgb.y, i, r, t, tmp), b = arg(rgb.z, i, r, t, tmp), c = arg(rgb.w, i, r, t, tmp);\n"
     "      float4 next = op(rgb.x, a, b, c, i, t, r);\n"

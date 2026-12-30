@@ -308,12 +308,10 @@ static void check_mips(void)
     ID3D11Resource *res;
     ID3D11SamplerState *samp;
     ID3D11ShaderResourceView *srv;
-    u64 key, changed;
+    u64 key, changed, base;
     u8 *mem = gc_ram(0x10000, 96);
     CHECK(mem);
-    memset(mem, 0x11, 32);
-    memset(mem + 32, 0x44, 32);
-    memset(mem + 64, 0x77, 32);
+    for (u32 i = 0; i < 3; ++i) memset(mem + 32u * i, 0x11 + 0x33 * (int)i, 32);
     g_gx.bp[0x80] = 0xd0 | (0xf0u << 9);
     g_gx.bp[0x84] = 0x2008;
     g_gx.bp[0x88] = 0x100403;
@@ -331,6 +329,10 @@ static void check_mips(void)
     u8 *out = gx_read_pixels(g_gxd.efb, 0, 0, 1, 1);
     CHECK(out && out[0] == 0x77);
     free(out);
+    g_gx.bp[0x84] = 0;
+    CHECK(gx_tex_bind(0, &samp, &base) && base != key);
+    g_gx.bp[0x84] = 0x2008;
+    CHECK(gx_tex_bind(0, &samp, &changed) && changed == key);
     mem[64] = 0xee;
     gx_tex_invalidate();
     CHECK(gx_tex_bind(0, &samp, &changed) && changed != key);

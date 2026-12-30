@@ -73,12 +73,22 @@ static void lw_report(double secs, DWORD n, const HANDLE *objects, DWORD ms, DWO
              ws_me(), GetCurrentThreadId(), xb_caller(0), xb_caller(1), xb_caller(2), xb_caller(3), xb_frame_number());
 }
 
-static __declspec(thread) int t_pacer;             /* this thread swaps with XB_SINGLE_PACER (xb_pace_single.h) */
 static __declspec(thread) LONG64 t_pacer_waited;   /* its guest waits since the last Swap, in counter ticks */
+
+static void wait_elapsed(LARGE_INTEGER a, LONG64 lim, DWORD n, const HANDLE *asked, DWORD ms, DWORD got)
+{
+    LARGE_INTEGER b, f;
+    QueryPerformanceCounter(&b);
+    if (t_pacer) t_pacer_waited += b.QuadPart - a.QuadPart;
+    if (lim && b.QuadPart - a.QuadPart > lim) {
+        QueryPerformanceFrequency(&f);
+        lw_report((double)(b.QuadPart - a.QuadPart) / (double)f.QuadPart, n, asked, ms, got);
+    }
+}
 
 static DWORD guest_wait(HANDLE signal, DWORD n, const HANDLE *objects, BOOL all, DWORD ms)
 {
-    LARGE_INTEGER a, b, f;
+    LARGE_INTEGER a;
     LONG64 lim = s_check ? 0 : lw_limit();
     DWORD got, i;
     HANDLE done[64];
@@ -90,11 +100,6 @@ static DWORD guest_wait(HANDLE signal, DWORD n, const HANDLE *objects, BOOL all,
     if (!lim && !t_pacer) return guest_wait_body(signal, n, objects, all, ms);
     QueryPerformanceCounter(&a);
     got = guest_wait_body(signal, n, objects, all, ms);
-    QueryPerformanceCounter(&b);
-    if (t_pacer) t_pacer_waited += b.QuadPart - a.QuadPart;
-    if (lim && b.QuadPart - a.QuadPart > lim) {
-        QueryPerformanceFrequency(&f);
-        lw_report((double)(b.QuadPart - a.QuadPart) / (double)f.QuadPart, n, asked, ms, got);
-    }
+    wait_elapsed(a, lim, n, asked, ms, got);
     return got;
 }

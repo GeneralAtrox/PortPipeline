@@ -23,9 +23,16 @@
 #include "gc_rewind_internal.h"
 #include <string.h>
 #include "gc.h"
+#include "gc_dsp_simd.h"
 #include "gc_hook.h"
 #include "base.h"
 #include "audio_stems.h"
+#if __has_include("gc_native_c.h")
+#include "gc_native_c.h"
+#endif
+#ifdef GC_B2_PCM
+int gc_b2_pcm_sample(u32 cur, u32 end, GcPcmOverride *out);
+#endif
 
 #define N 160u
 #define SUB 32u
@@ -103,11 +110,22 @@ static s32 fetch(u16 *pb, Acc *a)
     return s;
 }
 
-static s32 catmull(const s16 *h, u32 t) /* between h[1] and h[2], t of 65536 */
+/* Four independent Catmull-Rom evaluations. Each fixed-point shift
+ * precedes the next addition, just as in the scalar Horner polynomial. */
+static void catmull(s32 h[4][SUB], const s32 *phase, const s32 *env, s32 *samples)
 {
-    s64 p0 = h[0], p1 = h[1], p2 = h[2], p3 = h[3], x = t;
-    s64 a = -p0 + 3 * p1 - 3 * p2 + p3, b = 2 * p0 - 5 * p1 + 4 * p2 - p3, c = p2 - p0;
-    return clamp((s32)(p1 + (((((a * x >> 16) + b) * x >> 16) + c) * x >> 17)), -32768, 32767);
+    for (u32 i = 0; i < SUB; i += 4) {
+        __m128i p0 = dsp_load(h[0] + i), p1 = dsp_load(h[1] + i), p2 = dsp_load(h[2] + i), p3 = dsp_load(h[3] + i);
+        __m128i t = dsp_load(phase + i), d = _mm_sub_epi32(p1, p2);
+        __m128i a = _mm_add_epi32(_mm_sub_epi32(p3, p0), _mm_add_epi32(d, _mm_slli_epi32(d, 1)));
+        __m128i b = _mm_sub_epi32(_mm_sub_epi32(_mm_slli_epi32(p0, 1), _mm_add_epi32(p1, p3)), _mm_slli_epi32(d, 2));
+        __m128i v = _mm_add_epi32(dsp_scale(a, t, 16), b);
+        v = _mm_add_epi32(dsp_scale(v, t, 16), _mm_sub_epi32(p2, p0));
+        v = _mm_add_epi32(p1, dsp_scale(v, t, 17));
+        v = _mm_packs_epi32(v, v);
+        v = _mm_srai_epi32(_mm_unpacklo_epi16(v, v), 16);
+        dsp_store(samples + i, dsp_scale(v, dsp_load(env + i), 15));
+    }
 }
 
 /* The buses a voice's mixer control sends to: main L, R, aux A L, R, aux B L, R, aux B S, main S, aux A S (the _PBMIX order) */
@@ -147,32 +165,42 @@ static void voice(u32 addr)
             if (w == P_CURADDR || w == P_CURADDR + 1u) a.cur = w32(pb, P_CURADDR);
         }
         if (!pb[P_STATE]) continue;
+#ifdef GC_B2_PCM
+        if (!k || pb[P_UPD + k] || !a.sample.pcm) {
+            a.sample.pcm = NULL;
+            if (!pb[P_FORMAT] && !pb[P_LOOPTYPE]) gc_b2_pcm_sample(a.cur, a.end, &a.sample);
+        }
+#else
         if (gc_dsp_sample_hook && (!k || pb[P_UPD + k] || !a.sample.pcm)) {
             a.sample.pcm = NULL;
             if (!pb[P_FORMAT] && !pb[P_LOOPTYPE] &&
                 !gc_dsp_sample_hook(a.cur, a.end, a.loop, pb + P_COEF, &a.sample)) a.sample.pcm = NULL;
         }
+#endif
         s_live += k == 0;
         step = pb[P_SRCSEL] == 2u ? 0x10000u : w32(pb, P_RATIO);
         sends(pb[P_CTRL], on);
-        for (u32 i = k * SUB; i < (k + 1u) * SUB; i++) {
-            s32 s, ve = (s16)pb[P_VE];
+        s32 h[4][SUB], phase[SUB], env[SUB], samples[SUB];
+        for (u32 i = 0; i < SUB; i++) {
+            s32 ve = (s16)pb[P_VE];
             frac += step;
             for (u32 m = frac >> 16; m; m--) hist[0] = hist[1], hist[1] = hist[2], hist[2] = hist[3], hist[3] = (s16)fetch(pb, &a);
             frac &= 0xFFFFu;
-            s = (s32)((s64)catmull(hist, frac) * clamp(ve, 0, 0x7FFF) >> 15);
+            for (u32 j = 0; j < 4; j++) h[j][i] = hist[j];
+            phase[i] = (s32)frac, env[i] = clamp(ve, 0, 0x7FFF);
             pb[P_VE] = (u16)clamp(ve + (s16)pb[P_VE + 1], 0, 0x7FFF);
+        }
+        catmull(h, phase, env, samples);
+        for (u32 i = 0; i < SUB; i++) {
+            s32 s = samples[i];
             if ((u32)(s < 0 ? -s : s) > s_peak_voice) s_peak_voice = (u32)(s < 0 ? -s : s);
-            /* The source feeds both dry and effect sends. Clock and write back
-             * the decoder, pitch, envelope and mix ramps even for a muted voice. */
-            if (gain != 1) s = (s32)(s * gain);
-            for (u32 b = 0; b < 9; b++) {
-                u16 *v = &pb[P_MIX + 2u * b];
-                if (!on[b]) continue;
-                last[b] = (s32)((s64)s * v[0] >> 15);
-                (bus_of[b][0] ? &s_aux[bus_of[b][0] - 1u] : &s_main)->v[bus_of[b][1]][i] += last[b];
-                if (pb[P_CTRL] & 8u) v[0] = (u16)(v[0] + v[1]);
-            }
+            if (gain != 1) samples[i] = (s32)(s * gain);
+        }
+        for (u32 b = 0; b < 9; b++) {
+            if (!on[b]) continue;
+            u16 *v = &pb[P_MIX + 2u * b];
+            Bus *bus = bus_of[b][0] ? &s_aux[bus_of[b][0] - 1u] : &s_main;
+            last[b] = dsp_send(bus->v[bus_of[b][1]] + k * SUB, samples, v, pb[P_CTRL] & 8u ? v[1] : 0, 1, 0);
         }
     }
     pb[P_CURADDR] = (u16)(a.cur >> 16), pb[P_CURADDR + 1] = (u16)a.cur, pb[P_FRAC] = (u16)frac;

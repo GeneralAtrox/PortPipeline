@@ -122,7 +122,7 @@ static int vcache_keep(unsigned long long key, unsigned n, unsigned nat, float *
     size_t bytes = vc_size(n, nat, nu);
     unsigned i, j, at = VC_SLOTS;
     u32 *own = 0;
-    if (nu && !(own = (u32 *)draw_alloc((size_t)n * 4u))) return 0;   /* the remap is the pool's: a kept draw has its own copy */
+    if (nu && (own = (u32 *)draw_alloc((size_t)n * 4u)) == 0) return 0;   /* the remap is the pool's: a kept draw has its own copy */
     if (own) memcpy(own, ix, (size_t)n * 4u);
     AcquireSRWLockExclusive(&s_vc_lock);
     if ((s_vc_bytes + bytes > VC_BUDGET || vc_recycle()) && s_vc_swept != s_frame) {   /* XB_VC_RECYCLE: every frame */   /* once a frame: give up what the last two frames did not draw */

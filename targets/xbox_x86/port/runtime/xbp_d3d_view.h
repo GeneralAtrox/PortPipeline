@@ -6,7 +6,7 @@ static u32 s_xf_guest;
 
 void xbp_restore_transforms(void)
 {
-    if (s_xf_guest) memcpy(xbp_ram(s_xf_guest, sizeof g_xd.xf), g_xd.xf, sizeof g_xd.xf);
+    if (s_xf_guest) memcpy(xbp_ram_write(s_xf_guest, sizeof g_xd.xf), g_xd.xf, sizeof g_xd.xf);
 }
 
 static void init_transforms(void)
@@ -51,7 +51,7 @@ static int h_set_transform(XbCpu *c, u32 *r)
     const u8 *m = xbp_ram(D3A(1), 64u);
     if (D3A(0) < 10u && m) {
         memcpy(g_xd.xf[D3A(0)], m, 64u);
-        if (s_xf_guest) memcpy(xbp_ram(s_xf_guest + D3A(0) * 64u, 64u), g_xd.xf[D3A(0)], 64u);
+        if (s_xf_guest) memcpy(xbp_ram_write(s_xf_guest + D3A(0) * 64u, 64u), g_xd.xf[D3A(0)], 64u);
         XBP_MARK(g_xd.xf[D3A(0)]);
     }
     *r = 0;
@@ -62,7 +62,7 @@ static int h_get_transform(XbCpu *c, u32 *r)
 {
     sync_transforms();
     u8 *m = xbp_ram(D3A(1), 64u);
-    if (D3A(0) < 10u && m) memcpy(m, g_xd.xf[D3A(0)], 64u);
+    if (D3A(0) < 10u && m) xbp_dirty(m, 64), memcpy(m, g_xd.xf[D3A(0)], 64u);
     *r = 0;
     return 1;
 }
@@ -132,7 +132,7 @@ static int h_get_viewport(XbCpu *c, u32 *r)
     u8 *out = xbp_ram(p, 24u);
     if (!p || !out) return *r = 0x8876086Cu, 1;
     for (u32 k = 0; k < 4u; k++) wr32(p + 4u * k, (u32)g_xd.vp[k]);
-    memcpy(out + 16u, g_xd.vp + 4u, 8u);
+    xbp_dirty(out, 24u); memcpy(out + 16u, g_xd.vp + 4u, 8u);
     return *r = 0, 1;
 }
 
@@ -142,8 +142,8 @@ static int h_vp_offset_scale(XbCpu *c, u32 *r)
     f32x o[4] = {g_xd.vp[0] + g_xd.vp[2] * 0.5f, g_xd.vp[1] + g_xd.vp[3] * 0.5f, g_xd.vp[4] * 16777215.0f, 0};
     f32x s[4] = {g_xd.vp[2] * 0.5f, -g_xd.vp[3] * 0.5f, (g_xd.vp[5] - g_xd.vp[4]) * 16777215.0f, 1.0f};
     u8 *po = xbp_ram(D3A(0), 16u), *ps = xbp_ram(D3A(1), 16u);
-    if (po) memcpy(po, o, 16u);
-    if (ps) memcpy(ps, s, 16u);
+    if (po) xbp_dirty(po, 16), memcpy(po, o, 16u);
+    if (ps) xbp_dirty(ps, 16), memcpy(ps, s, 16u);
     *r = 0;
     return 1;
 }

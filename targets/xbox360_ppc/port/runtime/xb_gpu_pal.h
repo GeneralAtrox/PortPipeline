@@ -79,7 +79,7 @@ void *xb_gpu_pal_make(const float *rows, unsigned nrows, unsigned nat, const u32
     GpalStatic *g;
     UINT rb = nrows * nat * 16u, ib = nrows * npal * 4u;
     gpu_init();
-    if (!s_gpal_cs || !rb || !ib || !(g = (GpalStatic *)calloc(1, sizeof *g))) return 0;
+    if (!s_gpal_cs || !rb || !ib || (g = (GpalStatic *)calloc(1, sizeof *g)) == 0) return 0;
     g->rows = gpal_buffer(rb, D3D11_USAGE_IMMUTABLE, D3D11_BIND_SHADER_RESOURCE, D3D11_RESOURCE_MISC_BUFFER_ALLOW_RAW_VIEWS, rows);
     g->ix = gpal_buffer(ib, D3D11_USAGE_IMMUTABLE, D3D11_BIND_SHADER_RESOURCE, D3D11_RESOURCE_MISC_BUFFER_ALLOW_RAW_VIEWS, ix);
     g->rows_v = g->rows ? gpal_raw_view(g->rows, rb) : 0, g->ix_v = g->ix ? gpal_raw_view(g->ix, ib) : 0;

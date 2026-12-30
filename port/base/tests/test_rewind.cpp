@@ -210,8 +210,8 @@ static void check_visual_history()
         frame_diag_cpu(pixels, 1, 1, 1);
         frame_diag_poll(i);
     }
-    CHECK(frame_history_count() == 601);
-    CHECK(frame_history(0, nullptr)->time_ms - frame_history(600, nullptr)->time_ms == 300000);
+    CHECK(frame_history_count() == 3001);
+    CHECK(frame_history(0, nullptr)->time_ms - frame_history(3000, nullptr)->time_ms == 300000);
     frame_diag_reset();
     CHECK(!frame_history_count());
     console_rewind_ops = nullptr;

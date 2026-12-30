@@ -1,8 +1,9 @@
 /* Private registration and lifetime of display callbacks, included by gc_gx_display.c. */
 GxSceneFn gx_scene_hook;
 GxEditFn gx_scene_edit;
-static struct SceneLayer { u32 owner; GxSceneFn select; } layers[8];
-static unsigned layer_count;
+static GxDrawNeedCpuFn skip_filter;
+static struct SceneLayer { u32 owner; GxSceneFn select; GxDrawNeedCpuFn filter; void *ctx; } layers[8];
+static unsigned layer_count, unfiltered_layers;
 
 /* Each primitive belongs to at most one replacement. An unrelated layer
  * returning the empty pass leaves it available to subsequent selectors. */
@@ -18,13 +19,27 @@ static GxScenePass select_layer(u64 key, const GxVtx *v, u32 n)
 
 int gx_scene_add(u32 owner, GxSceneFn select)
 {
+    return gx_scene_add_ex(owner, select, NULL, NULL);
+}
+
+int gx_scene_add_ex(u32 owner, GxSceneFn select, GxDrawNeedCpuFn filter, void *ctx)
+{
     if (!owner || !select || layer_count == _countof(layers)) return 0;
     for (unsigned i = 0; i < layer_count; ++i)
         if (layers[i].owner == owner || layers[i].select == select) return 0;
-    struct SceneLayer layer = {owner, select};
+    struct SceneLayer layer = {owner, select, filter, ctx};
     layers[layer_count++] = layer;
+    if (!filter) ++unfiltered_layers;
     gx_scene_hook = select_layer;
     return 1;
+}
+
+int gx_hooks_need_cpu(u32 prim, u32 count, u64 key)
+{
+    if (gx_draw_skip_hook && (!skip_filter || skip_filter(prim, count, key, skip_ctx))) return 1;
+    for (unsigned i = 0; i < layer_count; ++i)
+        if (!layers[i].filter || layers[i].filter(prim, count, key, layers[i].ctx)) return 1;
+    return 0;
 }
 
 int gx_span_add(u32 owner, GxSpanFn span)
@@ -45,12 +60,18 @@ int gx_projection_add(u32 owner, GxProjectionFn fn, GxSpanFn span)
 
 int gx_overlay_register(u32 owner, GxOverlayDrawFn fn, GxDrawSkipFn skip, void *ctx)
 {
+    return gx_overlay_register_ex(owner, fn, skip, ctx, NULL);
+}
+
+int gx_overlay_register_ex(u32 owner, GxOverlayDrawFn fn, GxDrawSkipFn skip, void *ctx, GxDrawNeedCpuFn filter)
+{
+    if (filter && !skip) return 0;
     if (!owner || !fn || gx_overlay_count == _countof(overlays) || (skip && gx_draw_skip_hook)) return 0;
     for (unsigned i = 0; i < gx_overlay_count; i++)
         if (overlays[i].owner == owner) return 0;
     Overlay o = {owner, fn, ctx};
     overlays[gx_overlay_count++] = o;
-    if (skip) gx_draw_skip_hook = skip, skip_ctx = ctx, skip_owner = owner;
+    if (skip) gx_draw_skip_hook = skip, skip_ctx = ctx, skip_owner = owner, skip_filter = filter;
     return 1;
 }
 
@@ -82,9 +103,9 @@ int gx_overlay_draw(void)
 
 void gx_display_remove(u32 owner)
 {
-    between_remove(owner);
     for (unsigned i = 0; i < layer_count; ++i) {
         if (layers[i].owner != owner) continue;
+        if (!layers[i].filter) --unfiltered_layers;
         --layer_count;
         memmove(layers + i, layers + i + 1, (layer_count - i) * sizeof *layers);
         memset(layers + layer_count, 0, sizeof *layers);
@@ -94,7 +115,7 @@ void gx_display_remove(u32 owner)
     }
     if (owner == proj_owner) gx_proj_hook = NULL, proj_owner = 0;
     if (owner == span_owner) span_draw = NULL, span_owner = 0;
-    if (owner == skip_owner) gx_draw_skip_hook = NULL, skip_ctx = NULL, skip_owner = 0;
+    if (owner == skip_owner) gx_draw_skip_hook = NULL, skip_ctx = NULL, skip_owner = 0, skip_filter = NULL;
     for (unsigned i = 0; i < gx_overlay_count; i++) {
         if (overlays[i].owner != owner) continue;
         if (overlays[i].draw == simple_draw) gx_overlay_hook = NULL;

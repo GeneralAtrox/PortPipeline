@@ -118,6 +118,7 @@ extern u32 xb_tex_gamma[XB_TEX_SLOTS];   /* each fetch slot's gamma channels, 4 
 extern u32 xb_tex_bias[XB_TEX_SLOTS];    /* each fetch slot's unsigned-biased channels, in sampled lane order */
 extern u32 xb_slot_fetch[XB_TEX_SLOTS][4];   /* fetch words 1..3, then 1 decoded or 2 for a resolve copy */
 extern u32 xb_slot_fetch_w05[XB_TEX_SLOTS][3];   /* fetch words 0 and 5, then 1 when bound from the fetch constant */
+void xb_profile_load(u32 entry);   /* initialized local XUSER_PROFILE_SETTING */
 int xb_content_import(unsigned ord, const TcArgs *a, u64 *r3);   /* runtime/xb_content.c: saved content */
 u32 xb_overlapped_finish(u32 overlapped, u32 error, u32 information);   /* runtime/xb_content.c: what a call that finishes now returns */
 int xb_content_path(const char *name, char *out, unsigned room);
@@ -213,6 +214,7 @@ void xb_rate_tick(void);        /* runtime/xb_d3d.c: XB_RATE, the game's clock w
 void xb_threads_dump(void);         /* every guest thread's call stack, for a run the watchdog ends */
 u32 xb_thread_entry(void);           /* runtime/xb_call.c: the guest function this thread started in (XB_WAIT_STATS), 0 if none yet */
 u32 xb_thread_entry_of(unsigned long tid);   /* the same for a host thread id */
+u32 xb_thread_inner_of(unsigned long tid);   /* the guest function a host thread is in now */
 unsigned xb_thread_ids(unsigned long *out, unsigned max);   /* runtime/xb_call.c */
 u32 xb_watch_resolve(const char *chain);                    /* runtime/xb_d3d.c: an XB_WATCH address, pointers followed */
 void xb_databp_frame(unsigned frame);                       /* runtime/xb_mem.c: arms an XB_DATABP given as a pointer chain, at its frame */
@@ -246,6 +248,7 @@ typedef struct {
     u32 fetch_divisor, fetch_quotient;   /* indexed particle mesh: divisor and mask of fetches that use the quotient */
     u32 ucode_hash, memexport;   /* FNV-1a of the microcode (shaders.json's ucode_hash); 1: a vertex shader that writes memory (o32..o37, shader_extra.py) */
     u32 pixel_texture16;   /* The pixel shader samples the extra 2D texture without consuming a host sampler slot. */
+    u32 vs_prefix;   /* relative VS constants in 16-slot units (slot count, zero if absent) */
 } XbShader;   /* why: the converter's reason when hlsl is NULL;
                                                                                 * cgrp: the groups of four constant registers the HLSL reads, when cgrp_ok (XB_CONST_USE) */
 extern const XbShader xb_shader_table[];
@@ -352,6 +355,7 @@ u32 xb_flow_auto_a(void);                 /* the buttons XB_AUTO_A holds now (A,
 void xb_flow_call(u32 target, const TcArgs *a);   /* XB_FLOW_CALLS: a call into the game's script functions */
 void xb_prof_start(void);   /* xb_prof.c: XB_PROF, the real-clock sampler */
 void xb_prof_write(void);
+u32 xb_exe_offset(unsigned long tid);   /* where a host thread is now, as an offset into the exe (xbox_run.map); ffffffff if unknown */
 int xb_gpu_capture(const char *path);   /* the frame as shown, to a 24-bit BMP; 0 on failure */
 int xb_gpu_capture_png(const char *path);   /* replay screenshot of the same presented frame */
 void xb_tick_end(void);                 /* xb_main.c: a shown frame's end, the base's per-frame work and the wait for the blank */

@@ -107,7 +107,11 @@ class SwitchTests(unittest.TestCase):
             self.assertEqual(i.ops, (("r", n, 32),))
             self.assertEqual(i.mn, "bswap")
             self.assertEqual(func.lift_one(i)[1], lift.NONE)
-        self.assertIsNone(func.decode(bytes.fromhex("66 0f c8"), 0, 0x1000).mn)
+            # Undefined in the ISA. The reference Intel CPU clears the low word.
+            word = func.decode(bytes([0x66, 15, 200 + n]), 0, 0x1000)
+            self.assertEqual(word.mn, "bswap")
+            self.assertEqual(word.ops, (("r", n, 16),))
+            self.assertEqual(func.lift_one(word), (lift.wr(word.ops[0], "0u"), lift.NONE))
 
 
 class BoundaryTests(unittest.TestCase):

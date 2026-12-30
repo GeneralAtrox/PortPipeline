@@ -104,6 +104,7 @@ void arm7_write(Arm7 *a, u32 addr, u32 value, u32 size)
             p[2] = (u8)(value >> 16);
             p[3] = (u8)(value >> 24);
         }
+        arm7_wrote(a, addr);
         return;
     }
     a->bus++;
@@ -372,6 +373,7 @@ void arm7_step_op(Arm7 *a, u32 op, u32 pc)
 void arm7_run(Arm7 *a, s64 cycles)
 {
     a->cycles += cycles;
+    if (a->native && !a->ram_held) arm7_native_stretch();
     while (a->cycles > 0) {
         if (a->fiq && !(a->psr & ARM_PSR_F)) {
             a->fiqs++;

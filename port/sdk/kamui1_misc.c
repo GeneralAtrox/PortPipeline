@@ -90,25 +90,30 @@ KMSTATUS Km_SetInterruptCallback(KmCallbackFunc func, void *arg)
     return K1_OK;
 }
 
-/* The display is the kit's window: these two answer as the library does and set up nothing. */
+/* Fallbacks only. Guest setup registers the interrupt handler used by kamui_hw.c
+ * and programs the display through the guest driver. Keep each available body. */
 #define VIDEO_MODES 3 /* 0 NTSC, 1 VGA, 2 PAL */
 #define BPP_MODES 6u  /* the frame buffer formats; 2 is none */
 #define BPP_NONE 2u
 #define INVALID_DISPLAY_MODE 1
 #define INVALID_VIDEO_MODE 2
 
+#ifndef PORT_GUEST_INIT_kmInitDevice
 KMSTATUS kmInitDevice(s32 videoMode)
 {
     port_log("kamui1: video mode %d\n", videoMode);
     return videoMode < 0 || videoMode >= VIDEO_MODES ? INVALID_VIDEO_MODE : K1_OK;
 }
+#endif
 
+#ifndef PORT_GUEST_INIT_kmSetDisplayMode
 KMSTATUS kmSetDisplayMode(u32 mode, u32 bpp, u32 dither, u32 antiAlias)
 {
     port_log("kamui1: display mode %02x, pixel format %u, dither %u, anti-alias %u\n", mode, bpp, dither != 0,
              antiAlias != 0);
     return bpp >= BPP_MODES || bpp == BPP_NONE || (mode & 3u) == 3u ? INVALID_DISPLAY_MODE : K1_OK;
 }
+#endif
 
 void kmSetHSyncLine(s32 line) { g_hsync_line = line; }
 

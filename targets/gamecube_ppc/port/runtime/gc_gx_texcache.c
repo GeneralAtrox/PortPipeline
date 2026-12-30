@@ -129,6 +129,7 @@ static u64 efb_full_now(EfbTex *e)
 static void efb_untrack(EfbTex *e)
 {
     for (u32 p = e->pg0; p < e->pg1; p++) gc_efb_pages[p] &= ~(1ull << (e - s_efb));
+    gc_pages_trace(e->pg0, e->pg1);
     free(e->dirty);
     e->dirty = NULL, e->pg0 = e->pg1 = 0;
 }
@@ -161,28 +162,52 @@ static void efb_writeback_range(u32 lo, u32 hi, const EfbTex *keep, const char *
         if (&s_efb[i] != keep && s_efb[i].srv && s_efb[i].dirty && s_efb[i].addr < hi && lo < efb_end(&s_efb[i])) efb_writeback(&s_efb[i], why);
 }
 
+u32 gc_efb_gen = 1;
+GcDirtyGroup gc_efb_marked[GC_MEM1_SIZE >> 10];
+
+static void reset_marks(void)
+{
+    if (!++gc_efb_gen) {
+        memset(gc_efb_marked, 0, sizeof gc_efb_marked);
+        gc_efb_gen = 1;
+    }
+}
+
 /* Index by page so each store only visits the copies it can overlap. */
 static void efb_track(EfbTex *e)
 {
     u32 end = efb_end(e);
+    reset_marks();
     efb_untrack(e);
     if (!e->rows || e->seg < 32u || !gc_ram_read(e->addr, 1) || end - 1u >= GC_MEM1_SIZE) return;
     e->dirty = (u8 *)calloc(((size_t)e->rows * e->seg / 32u + 7u) / 8u, 1);
     if (!e->dirty) return;
     e->pg0 = e->addr >> 12, e->pg1 = ((end - 1u) >> 12) + 1u;
     for (u32 p = e->pg0; p < e->pg1; p++) gc_efb_pages[p] |= 1ull << (e - s_efb);
+    gc_pages_trace(e->pg0, e->pg1);
 }
 
 void gx_tex_efb_dirty(u32 a, u32 n)
 {
     unsigned long i;
+    if (!n) return;
+    /* A store claims a whole 32-byte tile for every overlapping copy. Only
+     * repeat stores to that same tile can skip the scan until the next copy. */
+    int single = (a ^ (a + n - 1u)) < 32u;
+    if (single) {
+        GcDirtyGroup *g = &gc_efb_marked[a >> 10];
+        u32 mask = 1u << ((a >> 5) & 31u);
+        if (g->gen != gc_efb_gen) g->gen = gc_efb_gen, g->tiles = 0;
+        else if (g->tiles & mask) return;
+        g->tiles |= mask;
+    }
     u64 slots = gc_efb_pages[a >> 12];
     for (u32 p = (a >> 12) + 1u; p < ((a + n + 4095u) >> 12); p++) slots |= gc_efb_pages[p];
     for (; _BitScanForward64(&i, slots); slots &= slots - 1u) {
         EfbTex *e = &s_efb[i];
         if (a + n <= e->addr || efb_end(e) <= a) continue;
         /* Contiguous copies need no row division for a single-tile store. */
-        if (n && e->row == e->seg && (a ^ (a + n - 1u)) < 32u) {
+        if (single && e->row == e->seg) {
             u32 t = (a - e->addr) >> 5;
             e->dirty[t >> 3] |= (u8)(1u << (t & 7u));
             continue;
@@ -199,6 +224,7 @@ void gx_tex_efb_copy(u32 addr, u32 ctl, void *efb_tex, u32 x, u32 y, u32 w, u32 
     EfbTex *e = efb_find(addr), probe;
     D3D11_BOX box = {x, y, 0, x + w, y + h, 1};
     if (!w || !h || !g_gfx.dev) return;
+    gx_submit_sync(); /* finish draws to the source and reads of the previous copy */
     memset(&probe, 0, sizeof probe);
     probe.addr = addr;
     efb_layout(&probe, ctl, w, h); /* what it covers; older copies under it are written first, as they were */
@@ -229,9 +255,9 @@ ID3D11ShaderResourceView *gx_tex_bind(u32 map, ID3D11SamplerState **samp, u64 *k
 {
     u32 img0 = map_reg(map, 0x08), addr = (map_reg(map, 0x14) & 0xFFFFFFu) << 5, tl = map_reg(map, 0x18);
     u32 w = (img0 & 0x3FFu) + 1u, h = (img0 >> 10 & 0x3FFu) + 1u, fmt = img0 >> 20 & 15u;
-    u32 n = gx_tex_bytes(fmt, w, h), pal = fmt == 8u || fmt == 9u || fmt == 10u;
-    u32 mode = map_reg(map, 0), lod = map_reg(map, 4), bytes = n;
-    u32 levels = mip_chain(fmt, w, h, mode, lod, &bytes);
+    u32 n, pal = fmt == 8u || fmt == 9u || fmt == 10u;
+    u32 mode = map_reg(map, 0), lod = map_reg(map, 4), bytes;
+    u32 levels = mip_layout(img0, mode, lod, &n, &bytes);
     const u8 *src = gx_mem(addr, bytes), *tlut = pal ? gx_tmem((tl & 0x3FFu) << 9) : NULL;
     EfbTex *e = efb_find(addr);
     Tex *t;
@@ -359,12 +385,14 @@ void gx_tex_report(void)
 
 void gc_state_gx_texcache(GcState *s)
 {
+    if (s->load) reset_marks();
     GC_FIELD(s_frame); GC_FIELD(s_epoch); GC_FIELD(gc_efb_pages);
+    if (s->load) gc_pages_trace(0, GC_PAGES);
     memset(s_pal, 0, sizeof s_pal); /* a restored TMEM can have an older generation's number */
 }
 
 EfbTex *gx_rewind_textures(int invalidate)
 {
-    if (invalidate) gx_store_clear(), s_flushes++;
+    if (invalidate) reset_marks(), gx_store_clear(), s_flushes++;
     return s_efb;
 }

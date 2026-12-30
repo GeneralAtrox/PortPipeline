@@ -3,17 +3,6 @@
 
 static int offline_import(const XbImp *imp, const TcArgs *a, u64 *r3, f64 *f1)
 {
-    if (imp->ord == 537 && !a->r[0] && !a->r[1] && a->r[7]) {
-        /* Populate the profile before signaling the caller's event. */
-        TcArgs sync = *a;
-        sync.s[0] = 0;
-        if (!xam_call(imp, &sync, r3, f1)) return 0;
-        if (!*r3) {
-            xb_content_import(537, a, r3);
-            *r3 = xb_overlapped_finish((u32)a->s[0], 0, 0);
-        }
-        return 1;
-    }
     if (imp->ord == 490 && !a->r[0]) {   /* XamAlloc, normal memory */
         u32 block = xb_alloc_block((u32)a->r[1], 16);
         wr32((u32)a->r[2], block);

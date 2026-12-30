@@ -20,4 +20,3 @@ void dc_net_release(void *ctx, void *token);
 void dc_net_remember(u32 tick);
 u32 dc_net_recover_prefix(u32 prefix);
 void dc_net_forget(void);
-void dc_net_reset_talks(void);

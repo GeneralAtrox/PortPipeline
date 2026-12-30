@@ -1,7 +1,7 @@
 """Game Monitor: the supervisor of one run. Starts the command, keeps a heartbeat, enforces the time limit, writes how it ended.
 
 Nearest existing: tools/bounded.py - it bounds a command and kills its tree, but writes no heartbeat or end record, so the helper
-could not tell after a restart whether a run is still alive. This file does only that; the kill is the same taskkill by PID (gm_plat.py: /proc on Linux).
+could not tell after a restart whether a run is still alive. This file does only that; the kill is by PID (gm_plat.kill_tree).
 usage: py -3.12 gm_runner.py STATE_JSON LOG LIMIT_SECONDS [NAME=VALUE ...] -- CMD [ARG ...]   (started by gm_runs.py, detached, no window;
 on laptop2 and MAGNUS by gm_remote.py). NAME=VALUE: environment for the command (TEMP, TMP, ...).
 CMD may be several commands joined by --and--: they run in turn under the one time limit, and the first that fails ends the run.
@@ -27,7 +27,7 @@ AND = "--and--"  # between two commands of one run (the Black & White 1 check: c
 BEAT = 5
 
 
-kill_tree = gm_plat.kill_tree  # by PID and its tree, never by name (Windows: taskkill /T /F; Linux: /proc parent links)
+kill_tree = gm_plat.kill_tree  # by PID and its tree, never by name (Windows: tools/own_stop.py; Linux: /proc parent links)
 
 
 def main():
@@ -108,7 +108,7 @@ def main():
                 if time.time() - t0 > limit and stalled():
                     st["timeout"] = True
                     G.trace("time limit %d s%s: killing child %d's tree" % (limit, ", no followed file grew for %d s" % stall if follow else "", p.pid))
-                    kill_tree(p.pid)
+                    kill_tree(p.pid, log=G.trace)
                     break
                 time.sleep(1)
             rc = p.wait()

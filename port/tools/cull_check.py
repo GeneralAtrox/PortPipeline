@@ -34,6 +34,8 @@ from pathlib import Path
 HERE = Path(__file__).resolve().parent
 ROOT = HERE.parents[1]
 sys.path[:0] = [str(HERE), str(ROOT)]
+sys.path.append(str(ROOT / "tools"))
+import own_stop  # noqa: E402
 import wide_cull_check as W  # noqa: E402  the analysis: reads objects.bin only
 import wide_cull_signals as S  # noqa: E402  the three-way verdict from a wide and a 4:3 run
 
@@ -114,7 +116,7 @@ def run(r, folder, stop, extra, timeout):
         try:
             code = p.wait(timeout=timeout)
         except subprocess.TimeoutExpired:  # this run's own process tree, by its PID
-            subprocess.run(["taskkill", "/PID", str(p.pid), "/T", "/F"], capture_output=True)
+            own_stop.tree(p.pid)
             code = "timeout"
     shutil.rmtree(tmp, ignore_errors=True)
     if save:

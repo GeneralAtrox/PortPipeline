@@ -110,74 +110,16 @@ static void xform(const Layout *l, const u8 *v, const f32x *m, XbpHv *o)
     }
 }
 
-/* The primitive's vertex order as a host list: out[k] indexes 0..n-1; the count written */
-static u32 build(u32 prim, u32 n, u32 *out, int *topo)
-{
-    u32 k = 0;
-    *topo = prim <= 1u ? XG_POINTS : prim <= 4u ? XG_LINES : XG_TRIS;
-    switch (prim) {
-    case 1: case 2: case 5:
-        if (prim == 2u) n &= ~1u;
-        if (prim == 5u) n -= n % 3u;
-        for (u32 i = 0; i < n; i++) out[k++] = i;
-        break;
-    case 3: case 4:
-        for (u32 i = 0; i + 1u < n; i++) out[k++] = i, out[k++] = i + 1u;
-        if (prim == 3u && n > 2u) out[k++] = n - 1u, out[k++] = 0;
-        break;
-    case 6:
-        for (u32 i = 0; i + 2u < n; i++) {
-            out[k++] = (i & 1u) ? i + 1u : i, out[k++] = (i & 1u) ? i : i + 1u, out[k++] = i + 2u;
-        }
-        break;
-    case 7: case 10:
-        for (u32 i = 1; i + 1u < n; i++) out[k++] = 0, out[k++] = i, out[k++] = i + 1u;
-        break;
-    case 8:
-        for (u32 i = 0; i + 3u < n; i += 4u) {
-            out[k++] = i, out[k++] = i + 1u, out[k++] = i + 2u, out[k++] = i, out[k++] = i + 2u, out[k++] = i + 3u;
-        }
-        break;
-    case 9:
-        for (u32 i = 0; i + 3u < n; i += 2u) {
-            out[k++] = i, out[k++] = i + 1u, out[k++] = i + 2u, out[k++] = i + 1u, out[k++] = i + 3u, out[k++] = i + 2u;
-        }
-        break;
-    default: break;
-    }
-    return k;
-}
-
 static XbpHv *s_hv;
-static u32 *s_order, s_hv_cap, s_order_cap;
+static u32 s_hv_cap;
 
-static int room(u32 nv, u32 ni)
-{
-    if (nv > s_hv_cap) {
-        free(s_hv);
-        s_hv_cap = nv + 1024u;
-        if (!(s_hv = (XbpHv *)malloc(sizeof *s_hv * s_hv_cap))) return s_hv_cap = 0, 0;
-    }
-    if (ni > s_order_cap) {
-        free(s_order);
-        s_order_cap = ni + 4096u;
-        if (!(s_order = (u32 *)malloc(4u * s_order_cap))) return s_order_cap = 0, 0;
-    }
-    return 1;
-}
-
-/* hv[0..nv) made by a vertex program; idx: count u16 indices into them, or NULL for them in order; pre: the program
- * wrote screen positions (no viewport step), which take the whole back buffer, not the D3D viewport again */
+/* The CPU program path has already remapped indices to its dense vertex list. */
 void xbp_d3d_submit(u32 prim, const XbpHv *hv, u32 nv, const u16 *idx, u32 count, int pre, const XbpVshBatch *job)
 {
-    u32 ni;
-    int topo;
-    if (!count || !room(0, count * 3u + 6u)) return;
-    ni = build(prim, count, s_order, &topo);
-    if (idx)
-        for (u32 k = 0; k < ni; k++) s_order[k] = idx[s_order[k]] < nv ? idx[s_order[k]] : 0;
+    XbpIndices ix = {idx, prim, count, 0, nv, ~0u};
+    if (!count) return;
     g_xd.draws++;
-    xbp_gpu_draw(topo, hv, nv, s_order, ni, pre, job);
+    xbp_gpu_draw(&ix, hv, nv, pre, job);
 }
 
 static int program(void) { return (g_xd.vshader & 1u) != 0; }
@@ -198,28 +140,22 @@ static int can_draw(void)
 
 #include "xbp_d3d_draw_gv.h"
 
-/* n vertices at src (stride from the layout), drawn as prim; idx: u16 indices into them (ni of them), or NULL */
-static void draw(u32 prim, const u8 *src, u32 nsrc, const Layout *l, const u16 *idx, u32 count)
+static void draw(XbpIndices ix, const u8 *src, const Layout *l)
 {
     f32x wvp[16];
-    u32 lo = 0, hi = nsrc, ni;
-    int topo;
-    if (!src || !count || draw_gv(prim, src, nsrc, l, idx, count) || !room(nsrc ? nsrc : count, count * 3u + 6u)) return;
-    if (idx) {
-        lo = 0xFFFFu, hi = 0;
-        for (u32 i = 0; i < count; i++) lo = idx[i] < lo ? idx[i] : lo, hi = idx[i] > hi ? idx[i] : hi;
-        hi++;
-        if (!room(hi - lo, count * 3u + 6u)) return;
+    u32 lo = ix.lo, hi = ix.hi;
+    if (!src || !ix.count || draw_gv(ix, src, l)) return;
+    if (hi - lo > s_hv_cap) {
+        free(s_hv);
+        s_hv_cap = hi - lo + 1024u;
+        if ((s_hv = (XbpHv *)malloc(sizeof *s_hv * s_hv_cap)) == NULL) { s_hv_cap = 0; return; }
     }
     if (!l->rhw) xbp_d3d_wvp(wvp);
     xbp_fixed_prepare();
     for (u32 i = lo; i < hi; i++) xform(l, src + (size_t)i * l->stride, wvp, &s_hv[i - lo]);
     if (!l->rhw) xbp_pace_fvf(src + (size_t)lo * l->stride, l->stride, s_hv, hi - lo);
-    ni = build(prim, count, s_order, &topo);
-    if (idx)
-        for (u32 k = 0; k < ni; k++) s_order[k] = idx[s_order[k]] - lo;
     g_xd.draws++;
-    xbp_gpu_draw(topo, s_hv, hi - lo, s_order, ni, l->rhw != 0, NULL);
+    xbp_gpu_draw(&ix, s_hv, hi - lo, l->rhw != 0, NULL);
 }
 
 static const u8 *stream0(u32 first, u32 n, Layout *l)
@@ -236,9 +172,10 @@ static int h_draw(XbCpu *c, u32 *r)
     const u8 *src;
     *r = 0;
     if (!can_draw()) return 1;
-    if (program()) return xbp_vsh_draw(D3A(0), D3A(1), D3A(2), NULL, 0, NULL, D3A(2)), 1;
-    src = stream0(D3A(1), D3A(2), &l);
-    draw(D3A(0), src, D3A(2), &l, NULL, D3A(2));
+    XbpIndices ix = {NULL, D3A(0), D3A(2), 0, D3A(2), ~0u};
+    if (program()) return xbp_vsh_draw(ix, D3A(1), NULL, 0), 1;
+    src = stream0(D3A(1), ix.hi, &l);
+    draw(ix, src, &l);
     return 1;
 }
 
@@ -249,7 +186,6 @@ static int h_draw_indexed(XbCpu *c, u32 *r)
     u32 count = D3A(1);
     const u16 *idx;
     const u8 *src;
-    u32 hi = 0;
     *r = 0;
     if (!count || !can_draw()) return 1;
     idx = count <= XBP_RAM_SIZE / 2u ? (const u16 *)xbp_ram(D3A(2), count * 2u) : NULL;
@@ -257,10 +193,10 @@ static int h_draw_indexed(XbCpu *c, u32 *r)
         if (g_fcap_on) xbp_fcap_skip("indexed draw has no readable index data", 0);
         return 1;
     }
-    for (u32 i = 0; i < count; i++) hi = idx[i] > hi ? idx[i] : hi;
-    if (program()) return xbp_vsh_draw(D3A(0), g_xd.base_vertex, hi + 1u, NULL, 0, idx, count), 1;
-    src = stream0(g_xd.base_vertex, hi + 1u, &l);
-    draw(D3A(0), src, hi + 1u, &l, idx, count);
+    XbpIndices ix = xbp_index_bounds(D3A(0), idx, count);
+    if (program()) return xbp_vsh_draw(ix, g_xd.base_vertex, NULL, 0), 1;
+    src = stream0(g_xd.base_vertex, ix.hi, &l);
+    draw(ix, src, &l);
     return 1;
 }
 
@@ -270,9 +206,10 @@ static int h_draw_up(XbCpu *c, u32 *r)
     Layout l;
     *r = 0;
     if (!can_draw()) return 1;
-    if (program()) return xbp_vsh_draw(D3A(0), 0, D3A(1), xbp_ram(D3A(2), D3A(1) * D3A(3)), D3A(3), NULL, D3A(1)), 1;
+    XbpIndices ix = {NULL, D3A(0), D3A(1), 0, D3A(1), ~0u};
+    if (program()) return xbp_vsh_draw(ix, 0, xbp_ram(D3A(2), ix.hi * D3A(3)), D3A(3)), 1;
     if (!fvf_layout(g_xd.vshader, D3A(3), &l)) return 1;
-    draw(D3A(0), xbp_ram(D3A(2), D3A(1) * l.stride), D3A(1), &l, NULL, D3A(1));
+    draw(ix, xbp_ram(D3A(2), ix.hi * l.stride), &l);
     return 1;
 }
 
@@ -287,8 +224,8 @@ static int h_draw_indexed_up(XbCpu *c, u32 *r)
     if (!count || count > XBP_RAM_SIZE / 2u || !can_draw()) return 1;
     idx = (const u16 *)xbp_ram(D3A(2), count * 2u);
     if (!idx) return 1;
-    for (u32 i = 0; i < count; i++)
-        if (idx[i] >= vertices) vertices = idx[i] + 1u;
+    XbpIndices ix = xbp_index_bounds(D3A(0), idx, count);
+    vertices = ix.hi;
     if (!program()) {
         if (!fvf_layout(g_xd.vshader, stride, &l)) return 1;
         stride = l.stride;
@@ -296,8 +233,8 @@ static int h_draw_indexed_up(XbCpu *c, u32 *r)
     if (!stride || stride > XBP_RAM_SIZE / vertices) return 1;
     src = xbp_ram(D3A(3), vertices * stride);
     if (!src) return 1;
-    if (program()) xbp_vsh_draw(D3A(0), 0, vertices, src, stride, idx, count);
-    else draw(D3A(0), src, vertices, &l, idx, count);
+    if (program()) xbp_vsh_draw(ix, 0, src, stride);
+    else draw(ix, src, &l);
     return 1;
 }
 
@@ -366,16 +303,31 @@ static int h_end(XbCpu *c, u32 *r)
         memset(&l, 0, sizeof l);
         if (point) l.point = offsetof(ImV, point);
         l.stride = sizeof(ImV), l.pos_n = rhw ? 4u : 3u, l.rhw = rhw, l.diff = 16u, l.spec = ~0u, l.tex = 20u, l.tex_count = 1u;
-        draw(s_im_prim, (const u8 *)s_im, s_im_n, &l, NULL, s_im_n);
+        draw((XbpIndices){NULL, s_im_prim, s_im_n, 0, s_im_n, ~0u}, (const u8 *)s_im, &l);
     }
     s_im_n = 0, s_cur.c = 0xFFFFFFFFu;
     return 1;
 }
 
+/* Time the handler itself: the cached HLE dispatch skips the name lookup on subsequent calls. */
+static int timed_draw(XbpD3dHandler handler, XbCpu *c, u32 *ret)
+{
+    XBP_DRAW_TIME(1);
+    int done = handler(c, ret);
+    XBP_DRAW_TIME(0);
+    return done;
+}
+
+static int timed_vertices(XbCpu *c, u32 *r) { return timed_draw(h_draw, c, r); }
+static int timed_indexed(XbCpu *c, u32 *r) { return timed_draw(h_draw_indexed, c, r); }
+static int timed_up(XbCpu *c, u32 *r) { return timed_draw(h_draw_up, c, r); }
+static int timed_indexed_up(XbCpu *c, u32 *r) { return timed_draw(h_draw_indexed_up, c, r); }
+static int timed_end(XbCpu *c, u32 *r) { return timed_draw(h_end, c, r); }
+
 const XbpD3dEntry xbp_draw_entries[] = {
-    {"D3DDevice_DrawVertices", h_draw}, {"D3DDevice_DrawIndexedVertices", h_draw_indexed}, {"D3DDevice_DrawVerticesUP", h_draw_up},
-    {"D3DDevice_DrawIndexedVerticesUP", h_draw_indexed_up},
-    {"D3DDevice_Begin", h_begin}, {"D3DDevice_End", h_end}, {"D3DDevice_SetVertexData4f", h_vdata4f},
+    {"D3DDevice_DrawVertices", timed_vertices}, {"D3DDevice_DrawIndexedVertices", timed_indexed}, {"D3DDevice_DrawVerticesUP", timed_up},
+    {"D3DDevice_DrawIndexedVerticesUP", timed_indexed_up},
+    {"D3DDevice_Begin", h_begin}, {"D3DDevice_End", timed_end}, {"D3DDevice_SetVertexData4f", h_vdata4f},
     {"D3DDevice_SetVertexData2f", h_vdata2f}, {NULL, NULL}};
 
 int xbp_d3d_draw_call(const char *name, XbCpu *c, u32 *ret)

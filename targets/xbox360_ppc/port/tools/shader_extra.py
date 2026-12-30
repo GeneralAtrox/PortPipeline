@@ -289,6 +289,12 @@ def vs_decls(sh, text):
     return out
 
 
+def interpolator_fields():
+    """All 16 interpolators, whatever the shader exports: the vertex stage's struct starts at zero, so a pixel shader that reads one the vertex
+    shader never writes gets 0 on every run. Undeclared, the value is undefined: WARP gives what an earlier draw left there (Kameo, Viva Pinata)."""
+    return ["    float4 i%d : TEXCOORD%d;" % (i, i) for i in range(16)]
+
+
 def vertex_misc_fields(mask):
     """Vertex export 63 carries point size in X and a primitive cull flag in Z."""
     fields = []
@@ -301,13 +307,12 @@ def vertex_misc_fields(mask):
 
 def gs_rect(shader):
     """The geometry shader that turns the three vertices of a rectangle list into a quad: the fourth corner is
-    the two ends of the longest edge minus the third corner, in every output the vertex shader writes (the platform derives it after the vertex shader)."""
-    outs = sorted(i for i in shader.outs if i != "pos")
-    st = (["struct VSOut {", "    float4 pos : SV_Position;"] + ["    float4 i%d : TEXCOORD%d;" % (i, i) for i in outs]
+    the two ends of the longest edge minus the third corner, in every interpolator (the platform derives it after the vertex shader)."""
+    st = (["struct VSOut {", "    float4 pos : SV_Position;"] + interpolator_fields()
           + vertex_misc_fields(shader.vertex_misc) + ["};"])
-    fields = ["pos"] + ["i%d" % i for i in outs]
+    fields = ["pos"] + ["i%d" % i for i in range(16)]
     # The game gives the corners in either order: top left, top right, bottom left (82093a98) or top left, top right, bottom right (8209e9c0). The right angle is opposite the longest edge
-    body = ["[maxvertexcount(4)] void main(triangle VSOut v[3], inout TriangleStream<VSOut> s)", "{", "    VSOut d;",
+    body = ["[maxvertexcount(4)] void main(triangle VSOut v[3], inout TriangleStream<VSOut> s)", "{", "    VSOut d = (VSOut)0;",
             "    float2 p0 = v[0].pos.xy / v[0].pos.w, p1 = v[1].pos.xy / v[1].pos.w, p2 = v[2].pos.xy / v[2].pos.w;",
             "    float l01 = dot(p0 - p1, p0 - p1), l12 = dot(p1 - p2, p1 - p2), l20 = dot(p2 - p0, p2 - p0);",
             "    int j = 0, a = 1, b = 2;",

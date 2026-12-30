@@ -12,11 +12,7 @@
 
 XbpD3d g_xd;
 extern const u32 xbp_d3d_device_layout[4]; /* CDevice address, singleton slot, buffer array offset and capacity */
-typedef int (*D3dH)(XbCpu *c, u32 *r);
-typedef struct D3dEnt {
-    const char *name;
-    D3dH h;
-} D3dEnt;
+
 
 static u32 s_slab, s_slab_left;
 static u32 s_unknown_first;
@@ -201,7 +197,7 @@ static int h_create_ps(XbCpu *c, u32 *r)
     wr32(obj, 1u);
     wr32(obj + 4u, 1u);
     wr32(obj + XBP_PS_DEF_PTR, obj + 12u);
-    memcpy(xbp_ram(obj + 12u, XBP_PS_DEF_WORDS * sizeof(u32)), def, XBP_PS_DEF_WORDS * sizeof(u32));
+    memcpy(xbp_ram_write(obj + 12u, XBP_PS_DEF_WORDS * sizeof(u32)), def, XBP_PS_DEF_WORDS * sizeof(u32));
     wr32(D3A(1), obj);
     return *r = 0, 1;
 }
@@ -281,7 +277,7 @@ static int h_switch_texture(XbCpu *c, u32 *r)
     return *r = 0, 1;
 }
 
-static const D3dEnt DEVICE[] = {
+static const XbpD3dEntry DEVICE[] = {
     {"D3DDevice_SwitchTexture", h_switch_texture},
     {"Direct3DCreate8", h_create8}, {"Direct3D_CreateDevice", h_create_device}, {"D3DDevice_GetBackBuffer2", h_backbuffer2},
     {"D3DDevice_GetBackBuffer", h_backbuffer}, {"D3DDevice_CopyRects", h_copy_rects},
@@ -294,87 +290,65 @@ static const D3dEnt DEVICE[] = {
     {"D3DDevice_GetPixelShader", h_get_ps}, {"D3DDevice_DeletePixelShader", h_delete_ps},
     {"D3D_AllocContiguousMemory", h_alloc_contig}, {NULL, NULL}};
 
-typedef int (*D3dTable)(const char *name, XbCpu *c, u32 *ret);
+typedef int (*D3dTable)(XbpOp, XbCpu *, u32 *);
+typedef struct D3dBinding {
+    XbpD3dHandler handler;
+    D3dTable table;
+    XbpOp op;
+    const char *name;
+} D3dBinding;
+static D3dBinding *s_which;
 
-static int device_call(const char *name, XbCpu *c, u32 *ret)
+static D3dBinding resolve(const char *name)
 {
-    for (const D3dEnt *e = DEVICE; e->name; e++)
-        if (!strcmp(e->name, name)) return e->h(c, ret);
-    return -1;
+    const XbpD3dEntry *tables[] = {DEVICE, xbp_res_entries, xbp_state_entries, xbp_draw_entries, xbp_vsh_entries};
+#define XBP_BIND(id, text, fn) {text, fn, id},
+    static const struct { const char *text; D3dTable fn; XbpOp id; } ops[] = {XBP_D3D_OPS(XBP_BIND)};
+#undef XBP_BIND
+    if (!name) return (D3dBinding){0};
+    for (u32 i = 0; i < _countof(tables); i++)
+        for (const XbpD3dEntry *e = tables[i]; e->name; e++)
+            if (!strcmp(name, e->name)) return (D3dBinding){e->h, NULL, OP_UNKNOWN, name};
+    for (u32 i = 0; i < _countof(ops); i++)
+        if (!strcmp(name, ops[i].text)) return (D3dBinding){NULL, ops[i].fn, ops[i].id, name};
+    if (!strncmp(name, "D3DDevice_SetRenderState_", 25) || !strncmp(name, "D3DDevice_SetTextureState_", 26))
+        return (D3dBinding){NULL, xbp_d3d_state_call, OP_IGNORED, name};
+    return (D3dBinding){0};
 }
 
-static const D3dTable k_tables[] = {device_call, xbp_d3d_res_call, xbp_d3d_state_call, xbp_push_call, xbp_query_call,
-                                      xbp_block_call, xbp_overlay_call};
-#define D3D_TABLES ((u32)(sizeof k_tables / sizeof k_tables[0]))
-#define D3D_UNKNOWN (D3D_TABLES + 1u)
-
-/* A D3D8 function by name, as the replay calls it. Frame capture and the GPU pack see it. */
-int xbp_d3d_call(const char *name, XbCpu *c, u32 *ret)
+static int dispatch(const char *name, D3dBinding b, XbCpu *c, u32 *ret)
 {
     xbp_block_sync_recording();
     xbp_push_flush();
     if (g_xbp_pack_on) xbp_pack_call(name, c);
     xbp_qasnap_call(name, c);
-    for (u32 k = 0; k < D3D_TABLES; k++) {
-        int done = k_tables[k](name, c, ret);
-        if (done >= 0) {
-            if (g_fcap_on) xbp_fcap_call(name, 1);
-            return done > 0;
-        }
-    }
-    if (g_fcap_on) xbp_fcap_call(name, 0);
-    return 0;
+    int done = b.handler ? b.handler(c, ret) : b.table ? b.table(b.op, c, ret) : -1;
+    if (g_fcap_on) xbp_fcap_call(name, done >= 0);
+    return done > 0;
 }
 
-/* Cut functions have immutable names. Resolve exact state/draw entries
- * once, including the vertex constant setters at the end of that chain. */
-typedef struct D3dBinding {
-    u32 table;
-    XbpD3dHandler handler;
-} D3dBinding;
-static D3dBinding *s_which;
-
-static XbpD3dHandler state_handler(const char *name)
+int xbp_d3d_call(const char *name, XbCpu *c, u32 *ret)
 {
-    const XbpD3dEntry *tables[] = {xbp_state_entries, xbp_draw_entries, xbp_vsh_entries};
-    for (u32 i = 0; i < sizeof tables / sizeof tables[0]; i++)
-        for (const XbpD3dEntry *e = tables[i]; e->name; e++)
-            if (!strcmp(name, e->name)) return e->h;
-    return NULL;
+    return dispatch(name, resolve(name), c, ret);
+}
+
+void xbp_d3d_bind(u32 index, const char *name)
+{
+    if (!s_which && (s_which = calloc(xbp_fn_count, sizeof *s_which)) == NULL)
+        xbp_stop("memory", "the D3D dispatch", 0);
+    s_which[index] = resolve(name);
 }
 
 int xbp_d3d_role(const XbpFn *f, XbCpu *c, u32 *ret)
 {
     u32 i = (u32)(f - xbp_fn_table);
-    int done;
     if (!f->name) return 0;
-    if (!s_which && !(s_which = (D3dBinding *)calloc(xbp_fn_count, sizeof *s_which))) xbp_stop("memory", "the D3D dispatch", 0);
-    D3dBinding *binding = &s_which[i];
-    xbp_block_sync_recording();
-    xbp_push_flush();
-    if (g_xbp_pack_on) xbp_pack_call(f->name, c);
-    xbp_qasnap_call(f->name, c);
-    if (binding->table == D3D_UNKNOWN) {
-        if (g_fcap_on) xbp_fcap_call(f->name, 0);
-        return 0;
+    D3dBinding *b = &s_which[i];
+    if (!b->handler && !b->table && !b->op) {
+        b->op = OP_IGNORED;
+        if (s_unknown_first++ < 64) port_log("d3d: %s answered 0 (not modelled)\n", f->name);
     }
-    if (binding->table) {
-        done = (binding->handler ? binding->handler(c, ret) : k_tables[binding->table - 1](f->name, c, ret)) > 0;
-        if (g_fcap_on) xbp_fcap_call(f->name, 1);
-        return done;
-    }
-    for (u32 k = 0; k < D3D_TABLES; k++) {
-        if ((done = k_tables[k](f->name, c, ret)) >= 0) {
-            binding->table = k + 1;
-            if (k_tables[k] == xbp_d3d_state_call) binding->handler = state_handler(f->name);
-            if (g_fcap_on) xbp_fcap_call(f->name, 1);
-            return done > 0;
-        }
-    }
-    binding->table = D3D_UNKNOWN;
-    if (s_unknown_first++ < 64) port_log("d3d: %s answered 0 (not modelled)\n", f->name);
-    if (g_fcap_on) xbp_fcap_call(f->name, 0);
-    return 0;
+    return dispatch(b->name ? b->name : f->name, *b, c, ret);
 }
 
 void xbp_d3d_report(void)
@@ -391,6 +365,9 @@ void xbp_d3d_report(void)
 #include "xbp_rewind_internal.h"
 void rw_device(RwState *s)
 {
+#if XBP_TRACK_RAM
+    if (s->load) xbp_tss_dirty = xbp_light_dirty = 1;
+#endif
     RW(g_xd); RW(s_slab); RW(s_slab_left);
     RW(front); RW(persisted);
 }

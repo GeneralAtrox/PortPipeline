@@ -12,10 +12,10 @@ import sys
 import time
 import region_config
 import tx_edits  # noqa: E402 (game.json extra_ram, move_tables, tx_edits)
-import part_draw  # noqa: E402 (beside this file, as every importer of game_config has it on the path)
 import play_keys  # noqa: E402 (game.json coop, pads, game_menu)
 import media_table  # noqa: E402 (game.json media: the clip table, port_media.c)
 import stub_gate  # noqa: E402 (game.json allow_stubs, dead_hw, sdk_auto)
+import wide_cull  # noqa: E402 (game.json wide_cull)
 import pack_builds as _pack_builds  # noqa: E402 (game.json pack_builds, vram_init)
 from contract_doc import GAME_KEYS, SATURN_KEYS  # noqa: E402,F401 (each kit's game.json keys with their meanings)
 
@@ -138,7 +138,11 @@ def load(game_dir):
     game_dir = pathlib.Path(game_dir).resolve()
     raw = json.loads((game_dir / "game.json").read_text(encoding="utf-8"))
     missing = [k for k in REQUIRED if k not in raw]
-    if "present_pace" in raw:  # 2.14.0: one presenting behaviour for every game (runtime/frame_thread.c)
+    for key in ("interp_scene", "interp_frames", "part_draw", "present_thread"):
+        if key in raw:
+            print(f"warning: {game_dir / 'game.json'}: deprecated {key} ignored", file=sys.stderr)
+            del raw[key]
+    if "present_pace" in raw:
         raise ConfigError("game.json present_pace: removed in contract 2.14.0, every game presents the same way; delete the key")
     unknown = sorted(set(raw) - KNOWN)
     if missing or unknown:
@@ -164,21 +168,7 @@ def load(game_dir):
     bad = [n for n in wrap.values() if not NAME.fullmatch(str(n))]
     if bad or set(wrap) & set(hardware):
         raise ConfigError(f"game.json wrap: {{addr: C name}} of readable functions (not hardware ones); bad {bad}")
-    # wide_cull: the functions that drop what falls outside the viewport (four floats W, H, X, Y at one guest address);
-    # gen_port wraps each so a full-screen viewport is the frame's rectangle for the call (port_wide_cull_begin)
-    wide_cull = raw.get("wide_cull")
-    if wide_cull is not None:
-        if (not isinstance(wide_cull, dict) or not {"viewport", "functions"} <= set(wide_cull) <= {"viewport",
-                                                                                         "functions", "search"}
-                or not isinstance(wide_cull["functions"], list) or not wide_cull["functions"]):
-            raise ConfigError('game.json wide_cull: {"viewport": the guest address of its four floats W, H, X, Y, '
-                              '"functions": [the guest addresses of the functions that cull against them]}')
-        wide_cull = {"viewport": _addr(wide_cull["viewport"], "wide_cull.viewport"),
-                     "functions": sorted({_addr(a, "wide_cull.functions") for a in wide_cull["functions"]}),
-                     "search": bool(wide_cull.get("search"))}  # wide_cull_search.py's build: each one switchable
-        both = sorted(set(wide_cull["functions"]) & (set(wrap) | set(hardware)))
-        if both:
-            raise ConfigError(f"game.json wide_cull: {', '.join(both)} also in wrap or hardware")
+    wide = wide_cull.config(raw.get("wide_cull"), _addr, set(wrap) | set(hardware), ConfigError)
     boot = raw.get("boot_file") or ""
     if not re.fullmatch(r"[A-Za-z0-9_.]{0,31}", boot):
         raise ConfigError(f"game.json boot_file: {boot!r} (an ISO 9660 name at the disc's root, up to 31 chars)")
@@ -195,13 +185,6 @@ def load(game_dir):
     if not isinstance(widescreen, bool):
         raise ConfigError(f"game.json widescreen: {widescreen!r} "
                           "(true: the game widens its culling by port_widescreen())")
-    present_thread = raw.get("present_thread", False)
-    if not isinstance(present_thread, bool):
-        raise ConfigError(f"game.json present_thread: {present_thread!r} (true or false)")
-    interp_scene = raw.get("interp_scene", False)
-    if not isinstance(interp_scene, bool):
-        raise ConfigError(f"game.json interp_scene: {interp_scene!r} "
-                          "(true: in-between frames blend the scenes, not the game's draw function: runtime/frame_extra.c)")
     if raw.get("loose_dir") is not None and (not isinstance(raw["loose_dir"], str) or not raw["loose_dir"]):
         raise ConfigError("game.json loose_dir: a folder name")
     if raw.get("texture_pack") is not None and not isinstance(raw["texture_pack"], str):
@@ -214,13 +197,13 @@ def load(game_dir):
     for key, means in (("sq_queue_only", "a store into the store-queue window 0xe0000000.. stays in the queue the translated "
                                          "code models, it does not also land in RAM"),
                        ("sq_fast", "the translated store-queue helpers a block at a time, tools/tx_sqfast.py"),
-                       ("game_o2", "the game's own C at /O2, not the judge's /O1; build.py"),
+                       ("game_o2", "the game's own C at /O2, the default; false: the judge's /O1; build.py"),
                        ("aica_arm", "the game's own sound driver runs on the kit's AICA ARM7, runtime/aica_arm.c"),
                        ("audio_catchup", "a voice read mid-blank first mixes the blank up to it, runtime/aica.c"),
                        ("border_edges", "bars beside the screen take its edge pixels, base/present_edges.c")):
         if not isinstance(raw.get(key, False), bool):
             raise ConfigError(f"game.json {key}: {raw[key]!r} (true: {means})")
-    sq_queue_only, sq_fast, game_o2, aica_arm, audio_catchup, border_edges = (raw.get(k, False) for k in (
+    sq_queue_only, sq_fast, game_o2, aica_arm, audio_catchup, border_edges = (raw.get(k, k == "game_o2") for k in (
         "sq_queue_only", "sq_fast", "game_o2", "aica_arm", "audio_catchup", "border_edges"))
     players = play_keys.config(raw, ConfigError)  # coop, pads, game_menu, keys, key_ramp
     aica_arm_fast = raw.get("aica_arm_fast", False)
@@ -283,9 +266,8 @@ def load(game_dir):
             "entry": {"name": entry["name"], "addr": _addr(entry.get("addr"), "entry.addr")},
             "image_base": _addr(raw["image_base"], "image_base"), "boot_file": boot, "disc": path("disc"),
             "fsca_table": path("fsca_table"), "must_work": path("must_work"), **stub_gate.keys(raw, game_dir, ConfigError),
-            "sdk": [mods[m] for m in sdk], "sources": sources, "hardware": hardware, "wrap": wrap, "wide_cull": wide_cull,
-            "part_draw": part_draw.config(raw.get("part_draw"), wrap, hardware, wide_cull, ConfigError),
-            "sq_fast": sq_fast, "game_o2": game_o2, **players, "arrows": arrows, "left_stick": left_stick, "widescreen": widescreen, "interp_scene": interp_scene, "present_thread": present_thread, "audio_catchup": audio_catchup, "border_edges": border_edges, "loose_dir": raw.get("loose_dir"), "texture_pack": path("texture_pack"), "pack_builds": pack_builds, "texture_pack_choice": texture_pack_choice, "aica_arm": aica_arm, "aica_arm_fast": aica_arm_fast, "aica_arm_native": native_c, **tx_edits.configs(raw, game_dir, ConfigError), "kamui1": kamui1, "vram_init": vram_init, "sprite_fields": sprite_fields, "sq_queue_only": sq_queue_only,
+            "sdk": [mods[m] for m in sdk], "sources": sources, "hardware": hardware, "wrap": wrap, **wide,
+            "sq_fast": sq_fast, "game_o2": game_o2, **players, "arrows": arrows, "left_stick": left_stick, "widescreen": widescreen, "audio_catchup": audio_catchup, "border_edges": border_edges, "loose_dir": raw.get("loose_dir"), "texture_pack": path("texture_pack"), "pack_builds": pack_builds, "texture_pack_choice": texture_pack_choice, "aica_arm": aica_arm, "aica_arm_fast": aica_arm_fast, "aica_arm_native": native_c, **tx_edits.configs(raw, game_dir, ConfigError), "kamui1": kamui1, "vram_init": vram_init, "sprite_fields": sprite_fields, "sq_queue_only": sq_queue_only,
             "lockstep_sample_pcs": pcs, "lockstep_rtc_pcs": rtc, "lockstep_scene_pcs": scene,
             "translator_c": tc, "tx_first": first, "spin_words": spin, "not_code": not_code, "contract": contract, "media": media_table.parse(raw.get("media"), ConfigError)}
 
@@ -307,7 +289,7 @@ def port_config_h(cfg, own_crt=(), bu_image=False, guest_init=(), gdfs_server=No
     lines.append(f"#define PORT_ARROWS_STICK {stick} /* 1: the arrow keys move only the stick (game.json arrows) */")
     left_stick = ("off", "choice", "on").index(cfg.get("left_stick", "off"))
     lines.append(f"#define PORT_LEFT_STICK {left_stick} /* the left stick as movement: 0 not offered, 1 a choice, 2 on until changed (game.json left_stick) */")
-    lines += [f"#define PORT_WIDESCREEN {int(bool(cfg.get('widescreen')))} /* 1: Hor+ in play runs (game.json) */", f"#define PORT_INTERP_SCENE {int(bool(cfg.get('interp_scene')))} /* 1: in-between frames by scene blending (game.json) */", f"#define PORT_PART_DRAW {int(bool(cfg.get('part_draw')))} /* 1: those frames from object parts (game.json part_draw) */", f"#define PORT_PRESENT_THREAD {int(bool(cfg.get('present_thread')))} /* 1: those frames on a thread of their own (game.json) */", f"#define PORT_AUDIO_CATCHUP {int(bool(cfg.get('audio_catchup')))} /* 1: a voice read mid-blank mixes up to it first (game.json) */", f"#define PORT_BORDER_EDGES {int(bool(cfg.get('border_edges')))} /* 1: bars beside the screen take its edge pixels (game.json) */"] + play_keys.defines(cfg) + stub_gate.defines(cfg)
+    lines += [f"#define PORT_WIDESCREEN {int(bool(cfg.get('widescreen')))} /* 1: Hor+ in play runs (game.json) */", f"#define PORT_AUDIO_CATCHUP {int(bool(cfg.get('audio_catchup')))} /* 1: a voice read mid-blank mixes up to it first (game.json) */", f"#define PORT_BORDER_EDGES {int(bool(cfg.get('border_edges')))} /* 1: bars beside the screen take its edge pixels (game.json) */"] + play_keys.defines(cfg) + stub_gate.defines(cfg)
     if cfg.get("vram_init"):  # pvr/pvr_state.c: texture memory starts with these bytes (game.json vram_init)
         lines.append("#define PORT_VRAM_INIT " + ", ".join(
             "{0x%xu, %s}" % (at, c_string(h)) for at, h in cfg["vram_init"]) + ", {0, 0}")

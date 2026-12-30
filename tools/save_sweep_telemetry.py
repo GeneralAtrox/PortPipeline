@@ -33,6 +33,10 @@ NEAR_RGB_L1 = 4.0
 
 def execute(cmd, run_dir, timeout, asan, perf_mode):
     env = os.environ.copy()
+    # A parent process may point at an installed profile. Keep each run isolated.
+    if "--save-dir" in cmd:
+        for name in ("XB_SAVE_DIR", "GENESIS_SAVE_DIR"):
+            env.pop(name, None)
     if asan:
         env["ASAN_OPTIONS"] = "continue_on_error=1:halt_on_error=0"
     claimed = time.monotonic()

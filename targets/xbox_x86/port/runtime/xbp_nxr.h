@@ -9,13 +9,20 @@
 #define XBP_NXR_H
 #include "xbp_nx.h"
 
+/* XB_SAVE/LOAD touch only the guest integer register file. The x87 stack
+ * remains speculative in Nx until commit. Only check mode snapshots XbCpu. */
+typedef struct NxRegs {
+    u32 eax, ecx, edx, ebx, esp, ebp, esi, edi, cf, pf, af, zf, sf, of, df;
+} NxRegs;
+typedef char NxRegsFit[sizeof(NxRegs) <= 64 ? 1 : -1];
+
 enum { NXR_TX, NXR_NATIVE, NXR_TX_TIMED, NXR_NATIVE_TIMED, NXR_CHECK = 5, NXR_CHECKING = 6 };
 
 extern int xbp_nxr_mode; /* -1 not read yet, 0 off, 1 on (measured), 2 check, 3 native (always) */
 u32 xbp_nxr_slow(XbpNxStat *s, u64 *t, int fallback);
-void xbp_nxr_check_in(const XbCpu *c, const XbCpu *regs);
-void xbp_nxr_check_native(XbpNxStat *s, u32 exit, XbCpu *c, Nx *x, const XbCpu *regs);
-void xbp_nxr_check_tx(XbpNxStat *s, u32 exit, const XbCpu *c, const XbCpu *regs);
+void xbp_nxr_check_in(const XbCpu *c, const NxRegs *regs);
+void xbp_nxr_check_native(XbpNxStat *s, u32 exit, XbCpu *c, Nx *x, const NxRegs *regs);
+void xbp_nxr_check_tx(XbpNxStat *s, u32 exit, const XbCpu *c, const NxRegs *regs);
 
 /* Odd results run the native copy. */
 static __forceinline u32 xbp_nxr_path(XbpNxStat *s, u64 *t, int fallback)

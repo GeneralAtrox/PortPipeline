@@ -6,8 +6,7 @@
  * with their arguments and made again, in order, on the thread that runs the buffer. What a call points at (a viewport, constants,
  * rects, a colour) is copied when it is recorded, as the packets would hold it. Calls that make, lock or read something back still run
  * at once: the game uses their answers while it records. */
-
-typedef struct { u32 entry, snap, dc, dw[3], up[3], parts; TcArgs a; } CbCall;   /* parts: which of a.f, a.s and a.ip hold something (cb_parts) */   /* dw: its colour mask, colour control and mode control words (XB_DEV_COLORMASK ..) */   /* dc: the device's depth-control word when it was recorded (XB_DEV_DEPTHCONTROL) */   /* snap: cb_snap's copy of the device's constants, or with cb_delta (XB_CB_DELTA) where its difference is kept, or 0; up: the guest callers as recorded (lib_up) */
+typedef struct { u32 entry, snap, dc, dw[3], up[3], parts, next_draw; TcArgs a; } CbCall;   /* parts: which of a.f, a.s and a.ip hold something (cb_parts) */   /* dw: its colour mask, colour control and mode control words (XB_DEV_COLORMASK ..) */   /* dc: the device's depth-control word when it was recorded (XB_DEV_DEPTHCONTROL) */   /* snap: cb_snap's copy of the device's constants, or with cb_delta (XB_CB_DELTA) where its difference is kept, or 0; up: the guest callers as recorded (lib_up) */
 #define CB_CHUNKS 16        /* a buffer's copies grow a chunk at a time, up to 16 (1 MB); the chunks are kept for its next recording */
 #define CB_SNAPS 64
 #define CB_SNAP_CHUNK 0x100000u   /* cb_snap's copies, a megabyte (113 draws) at a time */
@@ -46,7 +45,6 @@ typedef struct {
 static CbList s_cb[CB_LISTS];
 static SRWLOCK s_cb_lock = SRWLOCK_INIT;
 static __declspec(thread) CbList *t_rec;   /* the buffer this thread records, between its Begin and End */
-
 /* The kit's chunks of guest memory for buffers' copies, pooled. xb_alloc never frees, and until 2026-11-13 every buffer kept the most it had ever needed
  * for good: Too Human's kit memory rose from 55 MB to 183 MB over vertical blanks 1000..1250 (the airport foyer's first frames, about 120 constant chunks
  * of a megabyte) and stayed there to its out-of-memory stop at 4847 (tx1112 census). A chunk goes back to the pool when a recording needs fewer than its
@@ -201,7 +199,7 @@ static CbList *cb_begin(u32 cb, u32 dev)
     l->dev = dev, l->tid = GetCurrentThreadId();
     l->hdr0 = rd32(cb);
     if (cb_delta_on()) {   /* cb_delta's starting point: the baseline and an empty mask, as a run's scratch copy starts (cb_delta_start) */
-        if (!l->dprev && !(l->dprev = (u8 *)malloc(CB_SNAP_SIZE + 64u))) xb_stop("d3d_cb", "out of host memory for a command buffer's constants", cb);
+        if (!l->dprev && (l->dprev = (u8 *)malloc(CB_SNAP_SIZE + 64u)) == 0) xb_stop("d3d_cb", "out of host memory for a command buffer's constants", cb);
         memcpy(l->dprev, tc_base + l->baseg, CB_SNAP_SIZE);
         memset(l->dprev + CB_SNAP_SIZE, 0, 64);
         l->dcur = 0, l->dused = 0, l->dbytes = 0;
@@ -209,11 +207,13 @@ static CbList *cb_begin(u32 cb, u32 dev)
     return l;
 }
 
+#include "xb_d3d_cb_batch.h"
 /* EndCommandBuffer's: the chunks this recording did not reach go back to the pool (its earlier recording's calls were dropped at its Begin, so nothing
  * points into them), and it is numbered for the deferred frees (xb_d3d_res.h res_drain) */
 static void cb_end(CbList *l)
 {
     AcquireSRWLockExclusive(&s_cb_lock);
+    cb_link_draws(l);
     l->recording = 0;
     l->end_seq = (u32)++s_cb_end_n;
     if (cb_pool_on()) {
@@ -380,7 +380,9 @@ static int cb_entry(u32 target, const TcArgs *a, u64 *r3)
         s_cb_run = l->cb, s_cb_at = i, s_cb_n = l->n, s_cb_at_entry = l->call[i].entry;
         if (snap && scratch) cb_delta_apply(l, snap, scratch), snap = scratch - CB_SNAP_AT;   /* this draw's copy, as cb_snap would have kept it */
         t_snap = snap, t_up = l->call[i].up, t_dc = l->call[i].dc, t_dc_on = 1, memcpy(t_dw, l->call[i].dw, sizeof t_dw);
+        t_batch_list = scratch && snap ? l : NULL, t_batch_at = i;
         if (!xb_lib_entry(l->call[i].entry, &c, &r, &f)) xb_stop("d3d_cb", "a kept command buffer call has no case", l->call[i].entry);
+        t_batch_list = NULL;
         if (t_snap) s_fetch_dev = (u32)c.r[0], s_snap_mask = 0;   /* a later draw outside the run reads the device again, not this copy */
     }
     t_replay--;

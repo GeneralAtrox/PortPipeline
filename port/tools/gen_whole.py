@@ -35,12 +35,13 @@ import random
 
 import gen_inputs
 from sha_stat import DirStat
+import tx_direct
 from tx_port import KEPT
 
 FILE, SAMPLE = "whole_keep.json", 20
 BY_PATTERN = (("", ("stubs_*.c", "dispatch_*.c", "txcall_*.c")), ("fnv", ("*.c",)))
-SKIP_TOP = {"tx", "tx_move", "tx_edit", "tx_sq"}  # written before the region, by the per-function keepers
-SKIP_FILES = {FILE, "glue_keep.json", "pass_keep.json", "meta_cache.json", "src_keep.json", "rawdecl_keep.json", *gen_inputs.OWN}
+SKIP_TOP = {"tx", "tx_shard", "tx_move", "tx_edit", "tx_sq", "tx_frame"}  # written before the region, by the per-function keepers
+SKIP_FILES = {FILE, "glue_keep.json", "pass_keep.json", "meta_cache.json", "src_keep.json", "rawdecl_keep.json", "tx_shards.cmake", "tx_shards.txt", *gen_inputs.OWN}
 
 
 NAMES = None  # gen_port.defined_names (set by gen_port.py)
@@ -88,7 +89,8 @@ class Whole:
         kept = sorted(x for x in txs if KEPT in tx_texts[x].split("\n", 1)[0])
         env = sorted((k, os.environ[k]) for k in list(os.environ) if k.startswith("DP_") and k not in NOT_INPUTS)
         self.key = sha(glue_keep.base, reg.globals, cfg, [args.engine, args.sq_fast, args.tx, args.tx_mode, str(tx)], env,
-                       str(self.out), files, sorted(txs), tx_why, kept, meta_cache.fingerprints())
+                       str(self.out), files, sorted(txs), tx_why, kept, meta_cache.fingerprints(),
+                       tx_direct.refs({x: tx_texts[x] for x in txs}))  # txcall_index.c names the ones without glue
         self.pre = set(meta_cache.rows)
         self.file = self.out / FILE
         try:

@@ -336,8 +336,17 @@ def ovl_calls(text):
 TX_CALL_DEF = re.compile(r"(?:/\*\s*A call:.*?\*/\s*)?static u32 tx_call\([^)]*\)\s*\{.*?return [^;]*;\s*\}", re.S)
 
 
+# TcArgs is the SH-4's too: its 8 float registers are left out of a Saturn port (tc_rt.h TC_ARGS_NO_FR)
+ARGS_INIT = re.compile(r"(\bTcArgs a\s*=\s*\{\{0(?:,\s*0){3}\}),\s*\{0(?:,\s*0){7}\}(?=,\s*\{0(?:,\s*0){7}\})")
+ARGS_FLOAT = re.compile(r"\b[ab]\.fr\[i\]\s*=\s*0\.0f;")
+
+
+def integer_args(text):
+    return ARGS_FLOAT.sub("", ARGS_INIT.sub(r"\1", text))
+
+
 def unit(out, name, texts):
-    defs = []
+    defs, texts = [], [integer_args(t) for t in texts]
 
     def take(m):
         defs.append(m.group(0))

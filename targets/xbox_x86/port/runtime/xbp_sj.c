@@ -9,6 +9,7 @@
 #include <string.h>
 #include "xbp.h"
 #include "base.h"
+#include "stack_clean.h"
 
 #define SJ_N 64u
 
@@ -43,6 +44,7 @@ void xb_sj_mark(XbCpu *c)
 void xb_sj_landed(XbCpu *c)
 {
     Sj *s = s_land;
+    stack_clean(0); /* the frames the longjmp left */
     c->esp = s->esp, c->ebp = s->ebp, c->ebx = s->ebx, c->esi = s->esi, c->edi = s->edi, c->eax = s->val;
     xbp_call_depth_set(s->depth);
 }

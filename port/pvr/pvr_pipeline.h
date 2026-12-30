@@ -8,8 +8,16 @@ extern ID3D11Buffer *g_pvr_frame_cb;
 extern ID3D11DepthStencilView *g_pvr_dsv;
 extern ID3D11ShaderResourceView **g_pvr_batch_srvs;
 
-int pvr_upload_scene(PvrScene *s, int reuse, ID3D11ShaderResourceView **kept, f32 *scale);
-void pvr_bind_pipeline(int gpu_blend);
+/* pvr_uv_clamp.c: the scene's triangles as runs with the same texture coordinate limits (lowest u, v, highest u, v), in
+ * the scene's order; one run per batch unless a batch's pictures differ. srv: each batch's texture. */
+typedef struct PvrUvRun {
+    u32 batch, first, count; /* vertices */
+    f32 lim[4];
+} PvrUvRun;
+const PvrUvRun *pvr_uv_runs(const PvrScene *s, ID3D11ShaderResourceView *const *srv, u32 *count);
+
+int pvr_upload_scene(PvrScene *s, f32 *scale);
+void pvr_bind_pipeline(void);
 
 /* pvr_scrub.c: the Scrubber's draw-id recording (scrub_pick.h) */
 void pvr_scrub_begin(void), pvr_scrub_end(void);

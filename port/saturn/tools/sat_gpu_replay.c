@@ -50,7 +50,7 @@ static u32 le32(const u8 *p) { return (u32)p[0] | (u32)p[1] << 8 | (u32)p[2] << 
 static void member(const char *man, const char *key, char *out, size_t cap)
 {
     const char *p = strstr(man, key), *e;
-    if (!p || !(p = strchr(p + strlen(key), '"')) || !(e = strchr(p + 1, '"')) || (size_t)(e - p - 1) >= cap) return;
+    if (!p || (p = strchr(p + strlen(key), '"')) == NULL || (e = strchr(p + 1, '"')) == NULL || (size_t)(e - p - 1) >= cap) return;
     memcpy(out, p + 1, (size_t)(e - p - 1)), out[e - p - 1] = 0;
 }
 

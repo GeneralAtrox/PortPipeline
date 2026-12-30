@@ -12,6 +12,17 @@ static bool have_diffs, gpu_pending;
 struct SaveStateIn { u32 vb; };
 
 extern "C" {
+// No GPU picking or interactive preview in these in-memory fixtures.
+volatile int g_scrub_arm_next;
+int g_scrub_replaying;
+void scrub_pick_close() {}
+int scrub_pick_option(const char *, const char *) { return 0; }
+int scrub_pick_hold() { return 0; }
+void scrub_pick_headless_select() {}
+int rewind_preview_pending() { return 0; }
+void rewind_preview_select(int, u32) {}
+int rewind_preview_shot(const char *) { return 0; }
+void rewind_preview_from_pause() {}
 volatile long save_state_pending;
 u32 port_vblank_count() { return now; }
 int host_fixed_clock() { return 0; }
@@ -22,7 +33,7 @@ int input_bind_held(unsigned, const HostPad *) { return 0; }
 void rewind_modal(const char *) {}
 void np_ui_modal(const char *) {}
 GfxState g_gfx;
-FILE *g_port_log;
+u64 port_log_offset() { return 0; }
 f32 port_widescreen() { return 1; }
 void frame_gpu_reset() { ++resets; gpu_pending = false; }
 void frame_gpu_release() { ++gpu_releases; }

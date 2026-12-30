@@ -144,10 +144,14 @@ copyable agent prompt. The result is in `tools/GameMonitor/.data/selfupdate_stat
 **His route is proven before a change reaches him** (2026-12-07: three stops in a row on Dynamite Cop's Boot step, two of them
 tool faults that agents' own runs off his route never saw). `py -3.12 tools/route_check.py --disc <disc>` (machine: the wizard's own first offer, laptop2 for Dreamcast) starts
 a private copy of the app from this kit (its own data folder; his `machines.local.json` with only the games folder moved to a
-fresh folder in `.work/route-check/runs`) and presses his page's own routes in his order: the wizard's Onboard, Raw C (the
+fresh folder in the main checkout's `.work/rr`, short on purpose) and presses his page's own routes in his order: the wizard's Onboard, Raw C (the
 chain carries the passes on), Boot to main menu. Each step comes back as pass, fault (the first error) or edge (a known kit gap
 from `tools/AutoOnboard/support.json`); nothing is set by hand, and both fresh folders are deleted at the end (verdict in
-`.work/route-check/last/<console>.json`). A landing on `join4` that changes the route (the app, `tools/AutoOnboard`, a
+`.work/route-check/last/<console>.json`). It runs on its own and outlives the shell that starts it (`--status` shows it,
+`--attached` keeps it in the shell); a killed one is cleared by the next start; `--threads 10-19` keeps the build machine's jobs
+on those threads (`tools/route_left.py`, `tools/AutoOnboard/onboard_room.py`). A step whose test tools failed (a runner that did
+not compile, a full disk) is a fault with the first real error, never a verdict on the functions (`tools/tool_fault.py`), and
+onboarding refuses a project folder too long for the Windows compiler before any work. A landing on `join4` that changes the route (the app, `tools/AutoOnboard`, a
 translator, `port/tools`, the port's host C, the job registry) carries `Route: <console> tree <T>: ...` from
 `tools/route_landing.py trailer <verdict>` for each console with a route (Dreamcast now), and `tools/merge_check.py` refuses
 it without one, beside the ASan line and the three replays. A stop that matches a row of `support.json` shows on the Boot step as
@@ -350,4 +354,5 @@ Any change to the judge (`core/check.py`, `core/lint.py`, `targets/*/runtime/`, 
 input template) must never weaken it: it lands only with 0 lost mutant kills (`tools/mutation_check.py`) and
 other games' verdicts unchanged unless explained. Run the regression gate in docs/TOOLS.md ("the gate for every
 checker change") before any restart. A script change moves the oracle stamp of every harness; re-prepare only the
-functions it can alter (`tools/selective_restamp.py --change <name>`).
+functions it can alter (`tools/selective_restamp.py --change <name>`). A change that moves the judge or a translator stamp
+also takes the waiting fixes listed in docs/LESSONS.md, "Stops still by parent id".

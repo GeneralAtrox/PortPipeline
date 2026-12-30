@@ -1,9 +1,35 @@
 """SH-4 FunctionTranslator methods, ControlFlow."""
 from __future__ import annotations
 
+import re
+
 from .translate_model import (
     F, SCRATCH, STATE, TranslateError, disasm, h, reads, regkey, writes
 )
+
+PR_TEST = re.compile(r"^(\s*)if \(pr == (0x[0-9a-f]+u)\) goto (L_\w+);$")
+
+
+def pr_switches(body):
+    """The finished body with each run of two or more of pr_dispatch's tests (distinct addresses) as one switch, so a
+    return costs one jump however many places the function returns to. The loops and if blocks are laid out before
+    this, from the plain tests."""
+    out, k = [], 0
+    while k < len(body):
+        run = []
+        while k + len(run) < len(body):
+            m = PR_TEST.match(body[k + len(run)])
+            if not m or (run and m.group(1) != run[0].group(1)) or m.group(2) in [x.group(2) for x in run]:
+                break
+            run.append(m)
+        if len(run) < 2:
+            out.append(body[k])
+            k += 1
+            continue
+        out.append(run[0].group(1) + "switch (pr) { " + " ".join(f"case {m.group(2)}: goto {m.group(3)};" for m in run) +
+                   " default: break; }")
+        k += len(run)
+    return out
 
 
 class ControlFlow:
@@ -216,5 +242,12 @@ class ControlFlow:
         return sorted(d & self.handover.get(a, d), key=regkey)
 
     def pr_dispatch(self, targets=None):
-        """A return goes to PR: to one of this body's addresses that lds Rm,pr put there, else out of the function."""
+        """A return goes to PR: to one of this body's addresses that lds Rm,pr put there, else out of the function.
+        (Several become one switch when the body is laid out: pr_switches.)"""
         return [f"if (pr == {h(v)}) goto {self.label(v)};" for v in sorted(self.pr_targets if targets is None else targets)]
+
+    def returns_first(self, a):
+        """Return node a may test PR before it hands the state over: a return into the body leaves the variables as they
+        are, and dataflow counts what they hold as still dirty on every edge from a to pr_targets, so the next call or
+        exit hands it over. Not a node that also calls or swaps the float banks: its edges carry the state after that."""
+        return a not in self.direct_rets and not self.eff[a][2] and a not in self.handover

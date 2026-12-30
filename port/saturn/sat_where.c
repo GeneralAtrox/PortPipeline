@@ -1,12 +1,17 @@
 /* Reports on where the game is: the --profile sampler and the call chain a halt, a stub or the watchdog prints. */
 #include "sat_cpu.h"
 #include "sat_sys.h"
+#include "sat_wram.h"
 
 /* --profile: each vertical blank samples what the master was running (its innermost function and last read); the
  * counts print at exit. A stuck wait shows as one signature. */
 static struct { u32 fn, rd, n; } g_prof[64];
 static int g_nprof, g_profile;
-void sat_set_profile(int on) { g_profile = on; }
+void sat_set_profile(int on)
+{
+    g_profile = on;
+    if (on) sat_rd_mask = 0; /* every read in the ring (sat_wram.h) */
+}
 void sat_sample(void)
 {
     const SatCpu *c = &g_cpu[MASTER];

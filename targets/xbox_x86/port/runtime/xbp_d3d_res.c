@@ -22,7 +22,7 @@ static u32 contig(u32 bytes)
         port_log("d3d: no contiguous memory for %u bytes\n", bytes);
         return 0;
     }
-    memset(xbp_ram(XBP_KSEG | p, bytes ? bytes : 1u), 0, bytes ? bytes : 1u);
+    memset(xbp_ram_write(XBP_KSEG | p, bytes ? bytes : 1u), 0, bytes ? bytes : 1u);
     return p;
 }
 
@@ -308,11 +308,6 @@ static int h_get_type(XbCpu *c, u32 *r)
     return 1;
 }
 
-typedef struct ResEnt {
-    const char *name;
-    int (*h)(XbCpu *c, u32 *r);
-} ResEnt;
-
 /* LTCG buffer lock returns the resource's backing address directly in EAX.
  * EDI holds the buffer header; the flags only affect hardware synchronization. */
 static int h_lock_buffer(XbCpu *c, u32 *r)
@@ -363,7 +358,16 @@ static int h_lock_vertex_buffer(XbCpu *c, u32 *r)
     return 1;
 }
 
-static const ResEnt RES[] = {
+static int h_stream_source2(XbCpu *c, u32 *ret)
+{
+    u32 i = D3A(0) & 15u, vb = g_xd.stream[i];
+    wr32(D3A(1), vb ? g_xd.stride[i] : 0);
+    if (vb) wr32(vb, (rd32(vb) & 0xffff0000u) | ((rd32(vb) + 1u) & 0xffffu));
+    return *ret = vb, 1;
+}
+
+const XbpD3dEntry xbp_res_entries[] = {
+    {"D3DDevice_GetStreamSource2", h_stream_source2},
     {"D3DDevice_CreateDepthStencilSurface", h_create_depth},
     {"D3DDevice_CreateTexture2", h_create_texture2}, {"D3DDevice_CreateTexture", h_create_texture},
     {"D3DDevice_CreateCubeTexture", h_create_cube}, {"D3DCubeTexture_GetLevelDesc", h_level_desc},
@@ -377,19 +381,6 @@ static const ResEnt RES[] = {
     {"D3DDevice_CreateVertexBuffer", h_create_vertex_buffer}, {"D3DVertexBuffer_Lock", h_lock_vertex_buffer},
     {"D3DDevice_CreateIndexBuffer2", h_create_index_buffer2},
     {"D3D::LockBuffer", h_lock_buffer}, {NULL, NULL}};
-
-int xbp_d3d_res_call(const char *name, XbCpu *c, u32 *ret)
-{
-    if (!strcmp(name, "D3DDevice_GetStreamSource2")) {
-        u32 i = D3A(0) & 15u, vb = g_xd.stream[i];
-        wr32(D3A(1), vb ? g_xd.stride[i] : 0);
-        if (vb) wr32(vb, (rd32(vb) & 0xffff0000u) | ((rd32(vb) + 1u) & 0xffffu));
-        return *ret = vb, 1;
-    }
-    for (const ResEnt *e = RES; e->name; e++)
-        if (!strcmp(e->name, name)) return e->h(c, ret);
-    return -1;
-}
 
 #ifndef XBP_GPU_REPLAY
 #include "xbp_rewind_internal.h"

@@ -25,6 +25,18 @@ struct Arm7Native {
     const Arm7Block *blocks;
 };
 
+/* Which blocks' words are known to be in the sound RAM still, so running one again does not read them all again. The ARM
+ * runs in stretches in which nobody else writes the RAM (aica_arm.c's run_samples): a stretch forgets every check, as
+ * the SH-4 writes the RAM by plain stores, DMA and disc reads that nothing here sees. Within it the only writes are the
+ * ARM's own (arm7_write, n_wr8, n_wr32), and each stamps its page with the clock. A block checked at clock t is still
+ * good while the stretch began before t and each of its pages was last written before t. */
+#define ARM7_PAGE_SHIFT 8u
+#define ARM7_PAGES (0x200000u >> ARM7_PAGE_SHIFT)
+extern u32 g_sram_gen[ARM7_PAGES]; /* by page: the clock at the ARM's last store there */
+extern u32 g_sram_clock;           /* checks made */
+static inline void arm7_wrote(const Arm7 *a, u32 addr) { g_sram_gen[(addr & a->ram_mask) >> ARM7_PAGE_SHIFT & (ARM7_PAGES - 1u)] = g_sram_clock; }
+void arm7_native_stretch(void); /* arm7_run calls it itself unless a->ram_held says a stretch is open */
+
 /* What the generated blocks use: the interpreter's own memory and arithmetic. */
 static inline u32 n_rd8(Arm7 *a, u32 addr) { return addr < a->ram_size ? (u32)a->ram[addr & a->ram_mask] : arm7_read(a, addr, 1); }
 
@@ -42,7 +54,7 @@ static inline u32 n_rd32(Arm7 *a, u32 addr) /* a word load: the aligned word rot
 
 static inline void n_wr8(Arm7 *a, u32 addr, u32 v)
 {
-    if (addr < a->ram_size) a->ram[addr & a->ram_mask] = (u8)v;
+    if (addr < a->ram_size) a->ram[addr & a->ram_mask] = (u8)v, arm7_wrote(a, addr);
     else arm7_write(a, addr, v & 0xffu, 1);
 }
 
@@ -51,6 +63,7 @@ static inline void n_wr32(Arm7 *a, u32 addr, u32 v) /* addr is a multiple of 4 *
     if (addr < a->ram_size) {
         u8 *p = a->ram + (addr & a->ram_mask);
         p[0] = (u8)v, p[1] = (u8)(v >> 8), p[2] = (u8)(v >> 16), p[3] = (u8)(v >> 24);
+        arm7_wrote(a, addr);
     } else {
         arm7_write(a, addr, v, 4);
     }

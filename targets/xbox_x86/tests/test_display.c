@@ -7,6 +7,14 @@
 #include "present.h"
 #include "xbp_d3dx_upload.h"
 
+#ifdef XBP_GPU_REPLAY
+/* Drive the production checkpoint implementation on the windowless replay device. */
+#include "xbp_d3d_gpu.c"
+#include "xbp_rewind_gpu.h"
+int xbp_state_loading, g_scrub_replaying;
+void rw_bytes(RwState *s, void *p, size_t n) { (void)p; (void)n; s->failed = 1; }
+#endif
+
 int xbp_replay_device(int warp);
 
 static u32 call(const char *name, u32 a, u32 b, u32 d)
@@ -76,7 +84,7 @@ static void test_front(void)
 
 static void quad(void)
 {
-    static const u32 idx[] = {0, 1, 2, 0, 2, 3};
+    static const u16 idx[] = {0, 1, 2, 0, 2, 3};
     XbpHv v[4] = {0};
     for (unsigned i = 0; i < 4; ++i) {
         v[i].p[0] = i == 1 || i == 2 ? 0.05f : 0;
@@ -84,7 +92,7 @@ static void quad(void)
         v[i].p[3] = 1;
         v[i].c = ~0u;
     }
-    xbp_gpu_draw(XG_TRIS, v, 4, idx, 6, 1, NULL);
+    xbp_d3d_submit(5, v, 4, idx, 6, 1, NULL);
 }
 
 static void test_visibility(void)
@@ -118,6 +126,35 @@ static void test_visibility(void)
     assert(rd32(out) == 512);
 }
 
+#ifdef XBP_GPU_REPLAY
+static void test_scanout(int independent)
+{
+    RwState s = {0};
+    u32 w, h, w2, h2;
+    xbp_gpu_clear(0xf3, 0xff00ff00, 1, 0);
+    quad();
+    xbp_gpu_present();
+    u8 *ref = xbp_passes_read(g_gfx.frame_rtv, &w, &h);
+    assert(ref && w && h);
+    if (independent) xbp_gpu_clear(0xf3, 0xff0000ff, 1, 0);
+    rw_gpu(&s);
+    assert(!s.failed && s_gpu[0].scanout.valid == !independent && !!s_gpu[0].frame == independent);
+    xbp_gpu_clear(0xf3, 0xffff0000, 1, 0);
+    xbp_gpu_present();
+    u8 *changed = xbp_passes_read(g_gfx.frame_rtv, &w2, &h2);
+    assert(changed && w == w2 && h == h2 && memcmp(changed, ref, w * h * 4u));
+    free(changed);
+    s.load = 1;
+    rw_gpu(&s);
+    u8 *got = xbp_passes_read(g_gfx.frame_rtv, &w2, &h2);
+    assert(!s.failed && got && w == w2 && h == h2 && !memcmp(got, ref, w * h * 4u));
+    if (independent) assert(color(g_xd.backbuffer) == 0xff0000ff);
+    free(got);
+    free(ref);
+    rw_gpu_drop(0);
+}
+#endif
+
 int xbp_gpu_replay(int argc, char **argv)
 {
     assert(argc == 2 && xbp_mem_init() && xbp_replay_device(1));
@@ -127,5 +164,11 @@ int xbp_gpu_replay(int argc, char **argv)
     test_upload();
     test_front();
     test_visibility();
+#ifdef XBP_GPU_REPLAY
+    assert(s_draw_pipeline_bound && !call("D3DDevice_Reset", 0, 0, 0));
+    assert(!s_draw_pipeline_bound && !s_constants_valid);
+    test_scanout(0);
+    test_scanout(1);
+#endif
     return 0;
 }

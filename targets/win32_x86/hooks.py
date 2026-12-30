@@ -1,0 +1,43 @@
+"""Win32 x86 hooks (core/target_hooks): the shared x86 core's prepare, check and oracle files, as on the original Xbox.
+
+Nearest existing: targets/xbox_x86/hooks.py - the same hooks; a target folder must hold its own."""
+import pathlib
+import sys
+
+_core = str(pathlib.Path(__file__).resolve().parents[1] / "x86_core")
+if _core not in sys.path:
+    sys.path.insert(0, _core)
+
+import xb_check  # noqa: E402
+import xb_prepare  # noqa: E402
+import xb_readable  # noqa: E402
+
+
+def run_check(cfg, addr, work_file, sets=("dev", "hidden"), build_dir=None, harness_dir=None):
+    return xb_check.run_check(cfg, addr, work_file, sets=sets, build_dir=build_dir, harness_dir=harness_dir)
+
+
+def prepare(cfg, addr, on_line=None):
+    return xb_prepare.prepare(cfg, addr, on_line)
+
+
+def readable_check(cfg, addr, src_file, build_dir, sets=("dev", "hidden"), reg=None, harness_dir=None, **kw):
+    return xb_readable.check(cfg, addr, src_file, build_dir, sets, harness_dir)
+
+
+def readable_check_raw(cfg, addr, work_file, build_dir, sets=("dev", "hidden"), harness_dir=None):
+    return run_check(cfg, addr, work_file, sets=sets, build_dir=build_dir, harness_dir=harness_dir)
+
+
+def prepare_batch(cfg, addrs):
+    return xb_prepare.prepare_batch(cfg, addrs)
+
+
+def oracle_files():
+    return xb_prepare.kit_harness.oracle_files()
+
+
+def uninit_stack(packet, meta):
+    """core/stack_uninit reads SH-4 asm. Here the stack is painted the same in every executor, so a word read
+    before it is written is equal on both sides."""
+    return []

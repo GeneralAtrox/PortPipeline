@@ -1,0 +1,41 @@
+enum { W_DS=6, W_BUFFER, W_LISTENER=33, W_EMITTER };
+typedef struct {
+    u32 duration,position,stop,status,complete,event_id,window,message,cookie,disabled;
+    u32 volume,balance,video[16],renderer,name;
+} WMovie;
+typedef struct {
+    u32 rate,channels,bits,cursor,fraction,playing,loop,offset,length,lost,gain,device,write_primary;
+    u32 original,attenuation,owns_samples;
+    s32 volume,pan;
+    u32 spatial[16],pending[16],deferred;
+} WState_audio;
+WHandler w_acm,w_mci,w_mmio;
+void w_state_acm(struct Snapshot *s);
+void w_state_mmio(struct Snapshot *s);
+void w_state_mci(struct Snapshot *s);
+int w_music_mix(s32 mix[][2],u32 n,u32 rate);
+void w_music_close(void);
+WHandler w_create_audio,w_wave,w_mixer,w_sound_class;
+enum { W_FACTORY=90, W_KS, W_GRAPH, W_CONTROL, W_EVENT_IF, W_VIDEO, W_BASIC, W_AUDIO_IF,
+       W_SEEK, W_POSITION, W_SOURCE=103, W_PIN };
+WMethod w_factory,w_graph;
+u32 w_graph_create(u32 cls,u32 iid,u32 out);
+void w_graph_drop(WObject *o);
+void w_graph_tick(void);
+u32 w_wave_gain(u32 channel);
+void w_state_mixer(struct Snapshot *s);
+void w_state_wave(struct Snapshot *s);
+int w_wave_mix(s32 mix[][2],u32 n);
+WMethod w_dsound,w_buffer,w_spatial;
+void w_spatial_init(WObject *b);
+void w_spatial_drop(WObject *v);
+u32 w_sound_query(WObject *o,const u32 *a);
+u32 w_spatial_gain(WObject *b,float gain[2]);
+int w_format(WObject *o,u32 p);
+u32 w_stride(WObject *o);
+void w_mix_format(u32 rate,u32 channels,u32 bits);
+u32 w_audio_lead(u32 rate);
+void w_audio(u32 ms);
+void w_audio_close(void);
+void w_audio_pause(void);
+void w_state_mix(struct Snapshot *s);

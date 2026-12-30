@@ -1,0 +1,68 @@
+{
+  "fallout": {
+    "Falldemo.exe": "2a123702fed34517447b2e7bb6cc81123e1be49fbe4bc4b6328e1c6d8365924d"
+  },
+  "q2": {
+    "q2test.exe": "f7267df837f6c4ed4ceb95e6bcea07833c4254369281ea6fc1f1e619349c39e3",
+    "ref_soft.dll": "d3cd1682df4b1c2bcd70cdb51ea71a6e051c9a3802cb82c3981b32b7af4fcb23",
+    "ref_gl.dll": "612ef44418109f5afe73edce4acc4b52f52defd913111b652c5fe0277734bf30",
+    "gamex86.dll": "576caf2e06ac7eccd3b0b62a8d2a3af2afcb671963d6dea1a486e1a53af44203"
+  },
+  "igi": {
+    "igi.exe": "2b1673443e2635d97787344da5fab9d1ac6b717d34d18c5bab7f30749b1174c2"
+  },
+  "halo": {
+    "halo.exe": "4875cd296af16e708093d6a956b44ae87cf54e926b5478a44c3ee41af4262d0b",
+    "binkw32.dll": "2d0ae23a6175dc7b635c402a5e7e9542e923c0d1c376a8c5ef876ca0d5959d23",
+    "vorbisfile.dll": "831edb6f7a6fa7bba81f2783931d26cbdb79cb65ddc91dfa0a6199d079bd8e4c",
+    "ogg.dll": "428183893fd6c2e6933d3b55fa498ee9178e5d152d93596a61e4dd1c4a6a47b9",
+    "vorbis.dll": "c1644d294d97456bf2c82a3fc573ab1dbe15d4b930e03018eec24dc764caf993",
+    "msvcr71.dll": "8094af5ee310714caebccaeee7769ffb08048503ba478b879edfef5f1a24fefe",
+    "Strings.dll": "1c5671574520fa8af1215c065ea0681b671c800cacddab47eb1c7df59e5e83b4",
+    "Eula.dll": "e28486f9977e9b595b404f496c9c9038a5536755bbbf13c7e23c0f02289589a7",
+    "Keystone.dll": "b12f15f94896efc74d03dab6504534ea640fd62909377a4b9c154281a20a1501",
+    "ksimeui.dll": "ae238ebbb61a363a86fb20cd1cb7e07df2f6d2e07e456bdf1f0b75a79e7cc81c",
+    "controls/Controls.dll": "ab96837c2886a701a79179be6f98b5ae53e4972ef5403592ce625514767af646",
+    "SETUPENU.DLL": "6308df77f38ca8f4b0d6f767619342dee9829570b0990223da7c6f26e5d7de04"
+  },
+  "fable": {
+    "Fable.exe": "41dc91090ae853715ac06d2e9fc96e5d545381d197ed55d624c642f34509ac10",
+    "ConfigDetect.dll": "d5714938af8f9378557648b7701f0a704e569970a7afb4c33e6313a3c269eaf1",
+    "Eula.dll": "b21ab97e0dd830d240e3f5de46df25f6817c98f2479e1b713f46ec51395ac7a1",
+    "strings.dll": "6591f93ea78b4d6817c688760a6860f8685727324cdaf44d06de848dae0cfb6c",
+    "msvcp71.dll": "df96156f6a548fd6fe5672918de5ae4509d3c810a57bffd2a91de45a3ed5b23b",
+    "msvcr71.dll": "8094af5ee310714caebccaeee7769ffb08048503ba478b879edfef5f1a24fefe"
+  },
+  "w3": {
+    "Darklord.exe": "1bd5eaa0e199ef1f23bed4a79a3fcdc0f11c9166424e58b5e06f4470befa2a07",
+    "MFC40.DLL": "0c93f90d576fa6e157d3800411101a121bb067eb4fd0ce2df8e122e1ba948710",
+    "MSVCRT40.DLL": "ab55a2de2b6faf3daacd3e69473d385ceaead8033f7c79beb6bbf802f230f030",
+    "SMACKW32.DLL": "ab21e93c78f8ffdd88585b5bcf71d846eb11ca72f274e17beac240bcc3334438"
+  },
+  "bw1": {
+    "runblack.exe": "9d879322dac5b9adbbda92db188dd6b4171866ec4d2438eb24976f0ae2b81348",
+    "binkw32.dll": "f2ad88706cf898ff489c5b3f19fac5a4d51dd59110b8e919b518c1d0f9a9b73a",
+    "IFC22.dll": "98ffafcd7f22e57e10bc28cfb5a70c1e2426cd9fa7f908c78ccf692d83a7f7d4",
+    "LHaudiodllR.dll": "67d5623969a72e9f4761f59859e089f2980121b863cdd7467066a4001f8c0f67",
+    "LHDialogLib.dll": "b24cf8e8945e69f013b37880c517504e9d402f469ca4be3f5a037730259c5cb5",
+    "LHLogR.dll": "8cae8abc42b14732d00a979bd6cf3420b0fdc5b030ecfe40365ac5e6993a6afd",
+    "LHMultiplayerR.dll": "7b6e099afa2b9f29b4d2a93d2b5810e4b88397d1545783e7a98f43be409ea1d2",
+    "MFC42D.DLL": "f21ea77d3fefbc3e1c9174234e498f0ff6d16a85c7146c8362140da2eb4a6d9f",
+    "MSVCRTD.DLL": "df5feadc91d74d3e4b5cd77180ce80b31427b0f2c7a171b05c0cfdd669c6ef5c",
+    "QMixer.dll": "22d478e72d26d7346fbc1725b341934dfa0eae498dd6126a33db191e5fc4b1f0",
+    "Plug Ins/ScriptLibraryR.dll": "047b1d7cd967fb653f214a67a23a688e9f57558c102b80e5706d44e9221b79a1",
+    "wearasr.dll": "21a58f920fb15797c32ff62274d7328203f47b87ee8dcbcbb87e56112e2737db"
+  },
+  "bw2": {
+    "white.exe": "960cf90443e6f03602f3ba94cb7a3563529ce0cc974cabc488808b5fcde22821",
+    "dbghelp.dll": "c33e7ecbf0903fa279dd7ec6b0395e33568b2581d8d5d2797839d876b6e1ef81",
+    "PlugIns/ScriptLibraryR.dll": "f9670f04b8d4cf435cf71397927a17fa6dba0351a2596fdeb8723453600e84b3",
+    "binkw32.dll": "b0a26df589edc62a660fc53649ad0f2ecb5f01cff9ec5ba8b21c917627f5e826"
+  },
+  "usm": {
+    "USM.exe": "5d554ef69e8066eed9e327a4fe331992124aee6de16af54bd7ac5c5dcb0488b8",
+    "binkw32.dll": "c6c06e2d21f2179f0b7fbe829a4b17a7b371440d2c679253ec86b64d421185bd",
+    "msvcr71.dll": "8094af5ee310714caebccaeee7769ffb08048503ba478b879edfef5f1a24fefe",
+    "MSVCP71.DLL": "df96156f6a548fd6fe5672918de5ae4509d3c810a57bffd2a91de45a3ed5b23b"
+  }
+}

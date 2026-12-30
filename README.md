@@ -10,12 +10,26 @@ Start with the **[Porting Wiki](docs/README.md)** for setup, console playbooks, 
 - **Translator first.** Each CPU's translator writes C for every function. A judge runs the original code in an
   emulator and the C on the same inputs, and gives one verdict: PASS or FAIL. Locked-down agents only fix what fails.
   No particular agent program is needed: without one, each fix is a job folder any agent or person can take.
-- **Targets:** Dreamcast SH-4, Saturn SH-2, GameCube PowerPC, Original Xbox x86, Xbox 360 PowerPC,
-  [Nintendo 64 VR4300](docs/N64_TARGET.md), [Mega Drive / Genesis 68000](targets/genesis_m68k/README.md) and Game Boy Advance ARM7.
+- **Targets:** [Win32 x86](targets/win32_x86/README.md), [Win64 x86-64](targets/win64_x64/README.md), Dreamcast SH-4,
+  Saturn SH-2, GameCube PowerPC, Original Xbox x86, Xbox 360 PowerPC,
+  [Nintendo 64 VR4300](docs/N64_TARGET.md), [Mega Drive / Genesis 68000](targets/genesis_m68k/README.md),
+  Game Boy Advance ARM7 and [PlayStation 2 Emotion Engine](targets/ps2_ee/README.md) (translator only, no port runtime).
 - **Port kit:** `port/` builds a game's C as a native program ([port/README.md](port/README.md)).
 - **No game data here.** Each game is its own workspace folder.
 
-### Supported Console Examples
+### Supported Platform Examples
+
+| Win64 (`win64_x64`) — *The Witcher 3: Wild Hunt* | Win32 (`win32_x86`) — *Black & White* |
+| :---: | :---: |
+| ![Win64 — The Witcher 3: Wild Hunt](docs/screenshots/win64_witcher3.jpg) | ![Win32 — Black & White](docs/screenshots/win32_black_and_white.jpg) |
+
+| Win32 (`win32_x86`) — *Black & White 2* | Win32 (`win32_x86`) — *Fable: The Lost Chapters* |
+| :---: | :---: |
+| ![Win32 — Black & White 2](docs/screenshots/win32_black_and_white_2.jpg) | ![Win32 — Fable: The Lost Chapters](docs/screenshots/win32_fable.jpg) |
+
+| Win32 (`win32_x86`) — *Halo Trial* | Win32 (`win32_x86`) — *Fallout Demo* |
+| :---: | :---: |
+| ![Win32 — Halo Trial](docs/screenshots/win32_halo.jpg) | ![Win32 — Fallout Demo](docs/screenshots/win32_fallout.jpg) |
 
 | Dreamcast (`dreamcast_sh4`) — *Power Stone 2* | Sega Saturn (`saturn_sh2`) — *Blast Chamber* |
 | :---: | :---: |
@@ -29,9 +43,9 @@ Start with the **[Porting Wiki](docs/README.md)** for setup, console playbooks, 
 | :---: | :---: |
 | ![Xbox 360 — Soulcalibur IV](docs/screenshots/xbox360_soulcalibur4.jpg) | ![Nintendo 64 — Super Mario 64](docs/screenshots/n64_super_mario_64.jpg) |
 
-| Mega Drive / Genesis (`genesis_m68k`) — *Sonic the Hedgehog 3* | Game Boy Advance (`gba_arm7`) — *Pokémon Pinball: Ruby & Sapphire* |
+| Genesis (`genesis_m68k`) — *Sonic the Hedgehog 3* | Game Boy Advance (`gba_arm7`) — *Pokémon Pinball: Ruby & Sapphire* |
 | :---: | :---: |
-| ![Mega Drive / Genesis — Sonic the Hedgehog 3](docs/screenshots/megadrive_sonic3.png) | ![Game Boy Advance — Pokémon Pinball: Ruby & Sapphire](docs/screenshots/gba_pokemon_pinball.png) |
+| ![Genesis — Sonic the Hedgehog 3](docs/screenshots/megadrive_sonic3.png) | ![Game Boy Advance — Pokémon Pinball: Ruby & Sapphire](docs/screenshots/gba_pokemon_pinball.png) |
 
 ### Extra tooling
 - **Console frontends (`console frontends/`):** standalone Dreamcast and Saturn BIOS/system menu frontends.

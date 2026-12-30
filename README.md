@@ -27,7 +27,7 @@ Start with the **[Porting Wiki](docs/README.md)** for setup, console playbooks, 
 | :---: | :---: |
 | ![Win32 — Black & White 2](docs/screenshots/win32_black_and_white_2.jpg) | ![Win32 — Fable: The Lost Chapters](docs/screenshots/win32_fable.jpg) |
 
-| Win32 (`win32_x86`) — *Halo Trial* | Win32 (`win32_x86`) — *Fallout Demo* |
+| Win32 (`win32_x86`) — *Halo* | Win32 (`win32_x86`) — *Fallout* |
 | :---: | :---: |
 | ![Win32 — Halo Trial](docs/screenshots/win32_halo.jpg) | ![Win32 — Fallout Demo](docs/screenshots/win32_fallout.jpg) |
 

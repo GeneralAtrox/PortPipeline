@@ -387,7 +387,7 @@ void xb_fxtract(XbCpu *c)
 void xb_fldcw(XbCpu *c, u32 v)
 {
     if (((v >> 8) & 3u) == 1u)
-        xb_x87_stop(c, "reserved x87 precision");
+        xb_x87_stop(c, "x87 control word holds the reserved precision");
     c->fcw = XB_FCW(v);
     xb_x87_check(c);
 }

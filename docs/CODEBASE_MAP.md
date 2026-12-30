@@ -222,7 +222,7 @@ Both merge gates check each section’s source fingerprint. See [TOOLS.md](TOOLS
 - `targets/saturn_sh2/translator/tools/cdiff.py` (109) Which functions' C a translator change moves `main, load`
 
 ## targets/win32_x86 (363 files)
-<!-- acb484b8ef5e39c1 -->
+<!-- e555689e5f0fd04c -->
 - `targets/win32_x86/hooks.py` (43) Win32 x86 hooks (core/target_hooks) `run_check, prepare`
 - `targets/win32_x86/translate.py` (40) The kit's translator contract `main`
 - `targets/win32_x86/port/runtime/audio/api.inc` (66) api module
@@ -281,7 +281,7 @@ Both merge gates check each section’s source fingerprint. See [TOOLS.md](TOOLS
 - `targets/x64_core/translator/x64/bits.py` (129) Scalar extensions, traps and feature discovery. `modern, string_op`
 
 ## targets/x86_core (125 files)
-<!-- 624e14c05298d59f -->
+<!-- 7ad49bbe5a739151 -->
 - `targets/x86_core/forward.py` (85) Keeps the console folders that use the shared x86 core in step… `main, wanted`
 - `targets/x86_core/runtime/xb_seg.c` (44) Flat user-mode GDT. `xb_selector, xb_readable`
 - `targets/x86_core/runtime_rd/rd_rt.h` (7) rd rt interface
@@ -317,7 +317,7 @@ Both merge gates check each section’s source fingerprint. See [TOOLS.md](TOOLS
 - `targets/xbox360_ppc/xemu/xe_fpu.c` (120) xemu (Xenon): the floating-point instructions `xe_lfs_bits, xe_exec_fpu`
 
 ## targets/xbox_x86 (343 files)
-<!-- 8fdb29d65770e8bb -->
+<!-- bac9904cb3322d74 -->
 - `targets/xbox_x86/hooks.py` (43) Original Xbox hooks `run_check, prepare`
 - `targets/xbox_x86/translate.py` (43) DP's translator contract `main`
 - `targets/xbox_x86/ghidra_scripts/XbFloat.java` (25) The xmm side of the slice judge's answer key `XbFloat`

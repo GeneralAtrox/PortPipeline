@@ -15,17 +15,27 @@ Start with the **[Porting Wiki](docs/README.md)** for setup, console playbooks, 
 
 ### Supported Platform Examples
 
-| [Win64 (`win64_x64`)](targets/win64_x64/README.md) — *The Witcher 3: Wild Hunt* | [Win32 (`win32_x86`)](targets/win32_x86/README.md) — *Black & White* |
-| :---: | :---: |
-| ![Win64 — The Witcher 3: Wild Hunt](docs/screenshots/win64_witcher3.jpg) | ![Win32 — Black & White](docs/screenshots/win32_black_and_white.jpg) |
+#### [Win64 (`win64_x64`)](targets/win64_x64/README.md)
 
-| [Win32 (`win32_x86`)](targets/win32_x86/README.md) — *Black & White 2* | [Win32 (`win32_x86`)](targets/win32_x86/README.md) — *Fable: The Lost Chapters* |
+| *The Witcher 3: Wild Hunt* | *Factorio* |
 | :---: | :---: |
-| ![Win32 — Black & White 2](docs/screenshots/win32_black_and_white_2.jpg) | ![Win32 — Fable: The Lost Chapters](docs/screenshots/win32_fable.jpg) |
+| ![Win64 — The Witcher 3: Wild Hunt](docs/screenshots/win64_witcher3.jpg) | ![Win64 — Factorio](docs/screenshots/win64_factorio.jpg) |
 
-| [Win32 (`win32_x86`)](targets/win32_x86/README.md) — *Halo* | [Win32 (`win32_x86`)](targets/win32_x86/README.md) — *Fallout* |
+#### [Win32 (`win32_x86`)](targets/win32_x86/README.md)
+
+| *Black & White* | *Black & White 2* |
 | :---: | :---: |
-| ![Win32 — Halo Trial](docs/screenshots/win32_halo.jpg) | ![Win32 — Fallout Demo](docs/screenshots/win32_fallout.jpg) |
+| ![Win32 — Black & White](docs/screenshots/win32_black_and_white.jpg) | ![Win32 — Black & White 2](docs/screenshots/win32_black_and_white_2.jpg) |
+
+| *Fable: The Lost Chapters* | *Halo* |
+| :---: | :---: |
+| ![Win32 — Fable: The Lost Chapters](docs/screenshots/win32_fable.jpg) | ![Win32 — Halo](docs/screenshots/win32_halo.jpg) |
+
+| *Fallout* | *Project I.G.I.* |
+| :---: | :---: |
+| ![Win32 — Fallout](docs/screenshots/win32_fallout.jpg) | ![Win32 — Project I.G.I.](docs/screenshots/win32_igi.jpg) |
+
+#### Consoles
 
 | [Dreamcast (`dreamcast_sh4`)](targets/dreamcast_sh4/README.md) — *Power Stone 2* | [Sega Saturn (`saturn_sh2`)](targets/saturn_sh2/README.md) — *Blast Chamber* |
 | :---: | :---: |
